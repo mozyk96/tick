@@ -11,10 +11,12 @@ use module(source_loader)
 use module(syntax_expr)
 use module(text_util)
 use module(x86_native)
+use module(x86_cpu)
 
 struct Settings {
     passes: u16
     explain: bool
+    cpu: x86_cpu::Cpu
 }
 
 fn report(error: diag::Diag, modules: loader::Module[]): i32 {
@@ -55,7 +57,7 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings): i32
     }
     if check_only { return 0 }
     let mut report_counts: usize[] = array_new()
-    for _i in 0..5 {
+    for _i in 0..9 {
         if !array_push(report_counts, 0) { return 1 }
     }
     if !optimize::run(settings.passes, functions, blocks, ops, exprs, args, report_counts) {
@@ -63,7 +65,7 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings): i32
         return 1
     }
     let mut bytes: u8[] = array_new()
-    let emitted = emit_object(lowered.program, settings.passes, layouts, slots, contracts, blocks,
+    let emitted = emit_object(lowered.program, settings.passes, settings.cpu, layouts, slots, contracts, blocks,
         ops, exprs, args, functions, report_counts, bytes)
     if semantic::has_error(emitted) {
         let error = emitted else { return 1 }
@@ -74,17 +76,17 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings): i32
     return 0
 }
 
-fn emit_object(program: ir::Program, passes: u16, layouts: semantic::Layout[], slots: u16[],
+fn emit_object(program: ir::Program, passes: u16, cpu: x86_cpu::Cpu, layouts: semantic::Layout[], slots: u16[],
     contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: mut ir::IrExpr[],
     args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): diag::Diag? {
     if (passes & 16) == 0 {
-        return x86_native::object(program, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes)
+        return x86_native::object(program, passes, cpu, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, report_counts)
     }
     let mut selected: ir::IrFunction[] = array_new()
     let pruned = optimize::prune(program, functions, blocks, ops, exprs, args, selected, report_counts) else {
         return some(diag::make(0, "E_INTERNAL", 0, 0, "failed to remap called functions"))
     }
-    return x86_native::object(pruned, layouts, slots, contracts, blocks, ops, exprs, args, selected, bytes)
+    return x86_native::object(pruned, passes, cpu, layouts, slots, contracts, blocks, ops, exprs, args, selected, bytes, report_counts)
 }
 
 fn link(object: text, executable: text): bool {
@@ -185,6 +187,7 @@ fn command(name: text, count: usize): i32 {
     let mut pending: u8 = 0
     let mut level: u8 = 0
     let mut profile: u8 = 0
+    let mut architecture = "generic"
     let mut passes: u16 = 0
     let mut explain = false
     let mut program_args: text[] = array_new()
@@ -208,7 +211,7 @@ fn command(name: text, count: usize): i32 {
             } else if pending == 5 {
                 if !text_util::text_eq(argument, "x86_64-unknown-linux-gnu") { return usage() }
             } else if pending == 6 {
-                if !text_util::text_eq(argument, "generic") && !text_util::text_eq(argument, "x86-64-v1") { return usage() }
+                architecture = argument
             }
             pending = 0
         } else if run && text_util::text_eq(argument, "--") {
@@ -252,7 +255,11 @@ fn command(name: text, count: usize): i32 {
     if pending != 0 { return usage() }
     let source = input else { return usage() }
     if level == 2 || (level == 0 && profile == 2) { passes = passes | optimize::legacy() }
-    let settings = Settings(passes, explain)
+    let cpu = x86_cpu::select(architecture, run) else {
+        print("error: unsupported CPU or host features for {architecture}")
+        return 1
+    }
+    let settings = Settings(passes, explain, cpu)
     if check {
         let status = compile(source, "", true, settings)
         if status == 0 { print("checked {source}") }
@@ -283,7 +290,7 @@ fn main(): i32 {
         let input = arg_at(1) else { return 2 }
         let output = arg_at(2) else { return 2 }
         if text_util::text_eq(input, output) { return 2 }
-        return compile(input, output, false, Settings(0, false))
+        return compile(input, output, false, Settings(0, false, x86_cpu::Cpu(0, false)))
     }
     return command(name, count)
 }

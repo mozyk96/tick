@@ -6,10 +6,12 @@ use module(x86_code)
 use module(x86_array)
 use module(x86_frame)
 use module(x86_float)
+use module(x86_fast_div)
 use module(x86_integer)
 use module(x86_host)
 use module(x86_process)
 use module(x86_runtime)
+use module(x86_slp)
 use module(x86_text)
 
 pub fn emit(id: usize, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
@@ -18,8 +20,84 @@ pub fn emit(id: usize, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i3
     relocs: mut elf64_object::Reloc[]): bool {
     let mark = array_get(frame, 0) else { return false }
     let e = array_get(exprs, id) else { return false }
+    if scalar_type(e.ty) && straight(e, exprs) {
+        if !scalar(e, 0, exprs, locals, frame, code) || !x86_code::store(code, 5, dest, 0) { return false }
+        return x86_frame::reset(frame, mark)
+    }
     if !expression(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
     return x86_frame::reset(frame, mark)
+}
+
+fn scalar_type(ty: ir::Ty): bool {
+    return ty.kind == ir::ty_kind_int() || ty.kind == ir::ty_kind_bool() || x86_float::class(ty) != 0
+}
+
+fn leaf(e: ir::IrExpr): bool {
+    return e.kind == ir::k_int() || e.kind == ir::k_float() || e.kind == ir::k_bool() || e.kind == ir::k_local()
+}
+
+fn straight(e: ir::IrExpr, exprs: ir::IrExpr[]): bool {
+    if leaf(e) { return scalar_type(e.ty) }
+    if e.kind != ir::k_unary() && e.kind != ir::k_convert() && e.kind != ir::k_binary() { return false }
+    let lhs = array_get(exprs, e.a) else { return false }
+    if !straight(lhs, exprs) { return false }
+    if e.kind != ir::k_binary() { return true }
+    let rhs = array_get(exprs, e.b) else { return false }
+    return straight(rhs, exprs)
+}
+
+fn temporary_register(held: usize): u8[0..15] {
+    if held == 0 { return 10 }
+    if held == 1 { return 11 }
+    if held == 2 { return 8 }
+    return 9
+}
+
+fn scalar_operands(lhs: ir::IrExpr, rhs: ir::IrExpr, held: usize,
+    exprs: ir::IrExpr[], locals: i32[], frame: mut x86_frame::Frame[], code: mut u8[]): bool {
+    if !scalar(lhs, held, exprs, locals, frame, code) { return false }
+    if leaf(rhs) { return x86_slp::load_leaf(rhs, 1, locals, code) }
+    let mark = array_get(frame, 0) else { return false }
+    let ceiling: usize = if mark.cpu.zen3 { 4 } else { 2 }
+    if held < ceiling {
+        let reg = temporary_register(held)
+        let active = checked_add(held, 1) else { return false }
+        return x86_code::mov(code, reg, 0) && scalar(rhs, active, exprs, locals, frame, code) &&
+            x86_code::mov(code, 1, 0) && x86_code::mov(code, 0, reg)
+    }
+    let spill = x86_frame::slot(frame, 8) else { return false }
+    return x86_code::store(code, 5, spill, 0) && scalar(rhs, held, exprs, locals, frame, code) &&
+        x86_code::mov(code, 1, 0) && x86_code::load(code, 0, 5, spill) && x86_frame::reset(frame, mark)
+}
+
+fn scalar(e: ir::IrExpr, held: usize, exprs: ir::IrExpr[], locals: i32[],
+    frame: mut x86_frame::Frame[], code: mut u8[]): bool {
+    if leaf(e) { return x86_slp::load_leaf(e, 0, locals, code) }
+    let lhs = array_get(exprs, e.a) else { return false }
+    let class = x86_float::class(lhs.ty)
+    if e.kind == ir::k_unary() || e.kind == ir::k_convert() {
+        if !scalar(lhs, held, exprs, locals, frame, code) { return false }
+        if e.kind == ir::k_convert() { return x86_integer::normalize(code, e.ty) }
+        if class == 0 { return x86_integer::unary(code, e.op, e.ty) }
+        return x86_float::unary(code, e.op, class == 2)
+    }
+    let rhs = array_get(exprs, e.b) else { return false }
+    if e.op == ir::bin_and() || e.op == ir::bin_or() {
+        if !scalar(lhs, held, exprs, locals, frame, code) || !x86_code::alu(code, 133, 0, 0) { return false }
+        let condition: u8 = if e.op == ir::bin_and() { 4 } else { 5 }
+        let done = x86_code::jump(code, some(condition)) else { return false }
+        return scalar(rhs, held, exprs, locals, frame, code) && x86_code::patch_jump(code, done, array_len(code))
+    }
+    let state = array_get(frame, 0) else { return false }
+    if (state.cpu.features & 4) != 0 && e.op == ir::bin_bit_and() &&
+        lhs.kind == ir::k_unary() && lhs.op == ir::un_bit_not() {
+        let original = array_get(exprs, lhs.a) else { return false }
+        return scalar_operands(original, rhs, held, exprs, locals, frame, code) &&
+            x86_code::and_not(code) && x86_integer::normalize(code, e.ty)
+    }
+    if !scalar_operands(lhs, rhs, held, exprs, locals, frame, code) { return false }
+    if class != 0 { return x86_float::binary(code, e.op, class == 2, (state.cpu.features & 2) != 0) }
+    return integer_operation(e, lhs, exprs, frame, code) && x86_integer::normalize(code, e.ty)
 }
 
 fn alternate(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
@@ -80,7 +158,7 @@ struct CallPart {
     destination: x86_frame::Argument
 }
 
-fn call_function(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
+pub fn call_function(e: ir::IrExpr, dest: i32, forward: i32?, exprs: ir::IrExpr[], args: usize[], locals: i32[],
     layouts: semantic::Layout[], slots: u16[],
     frame: mut x86_frame::Frame[], code: mut u8[], data: mut u8[],
     relocs: mut elf64_object::Reloc[]): bool {
@@ -106,7 +184,18 @@ fn call_function(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], l
     let padded = checked_add(cursor.stack_bytes, 15) else { return false }
     let stack = padded & -16
     if !x86_frame::adjust_stack(code, stack, true) { return false }
-    if hidden && !x86_code::lea(code, 7, 5, dest) { return false }
+    if hidden {
+        let pointer = forward else {
+            if !x86_code::lea(code, 7, 5, dest) { return false }
+            return invoke(e, dest, hidden, words, stack, argument_parts, code, relocs)
+        }
+        if !x86_code::load(code, 7, 5, pointer) { return false }
+    }
+    return invoke(e, dest, hidden, words, stack, argument_parts, code, relocs)
+}
+
+fn invoke(e: ir::IrExpr, dest: i32, hidden: bool, words: u16, stack: i32,
+    argument_parts: CallPart[], code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
     for part in 0..array_len(argument_parts) {
         let arg = array_get(argument_parts, part) else { return false }
         let reg = arg.destination.register
@@ -206,7 +295,7 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
             x86_code::imm(code, 0, 1) && x86_code::store(code, 5, dest, 0)
     }
     if kind == ir::k_record() { return record(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs) }
-    if kind == ir::k_call() { return call_function(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs) }
+    if kind == ir::k_call() { return call_function(e, dest, none, exprs, args, locals, layouts, slots, frame, code, data, relocs) }
     if kind == ir::k_print() { return print_values(e, exprs, args, locals, layouts, slots, frame, code, data, relocs) }
     if kind == ir::k_is_some() || kind == ir::k_payload() || kind == ir::k_field() || kind == ir::k_text_len() {
         let inner = array_get(exprs, e.a) else { return false }
@@ -255,16 +344,40 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
         if class == 0 && inner.ty.kind != ir::ty_kind_int() && inner.ty.kind != ir::ty_kind_bool() { return false }
         if !operand_pair(e, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
         if class != 0 {
-            return kind == ir::k_binary() && x86_float::binary(code, e.op, class == 2) &&
+            return kind == ir::k_binary() && x86_float::binary(code, e.op, class == 2, (state.cpu.features & 2) != 0) &&
                 x86_code::store(code, 5, dest, 0)
         }
         if kind == ir::k_checked() { return x86_integer::checked(code, e.op, inner.ty, dest) }
-        return x86_integer::binary(code, e.op, inner.ty) && x86_integer::normalize(code, e.ty) &&
+        return integer_operation(e, inner, exprs, frame, code) && x86_integer::normalize(code, e.ty) &&
             x86_code::store(code, 5, dest, 0)
     }
     return false
 }
 
+
+fn integer_operation(e: ir::IrExpr, lhs: ir::IrExpr, exprs: ir::IrExpr[],
+    frame: mut x86_frame::Frame[], code: mut u8[]): bool {
+    let state = array_get(frame, 0) else { return false }
+    let rhs = array_get(exprs, e.b) else { return false }
+    if e.op == ir::bin_shl() || e.op == ir::bin_shr() {
+        if rhs.kind == ir::k_int() {
+            let count = rhs.uval
+
+            let group: u8[0..7] = if e.op == ir::bin_shl() { 4 } else if lhs.ty.signed { 7 } else { 5 }
+            return x86_code::group(code, 193, 0, group) && array_push(code, u8(count & 255))
+        }
+        if (state.cpu.features & 8) != 0 {
+            let pp: u8 = if e.op == ir::bin_shl() { 1 } else if lhs.ty.signed { 2 } else { 3 }
+            return x86_code::bmi_shift(code, pp)
+        }
+    }
+    if (state.passes & 128) != 0 && !lhs.ty.signed && rhs.kind == ir::k_int() &&
+        (e.op == ir::bin_div() || e.op == ir::bin_rem()) {
+        let rule = x86_fast_div::magic(rhs.uval) else { return x86_integer::binary(code, e.op, lhs.ty) }
+        return x86_fast_div::emit(code, e.op, rhs.uval, rule) && x86_frame::count_division(frame)
+    }
+    return x86_integer::binary(code, e.op, lhs.ty)
+}
 
 fn array_operation(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
     layouts: semantic::Layout[], slots: u16[], frame: mut x86_frame::Frame[], code: mut u8[],

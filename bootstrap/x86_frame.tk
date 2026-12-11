@@ -2,11 +2,15 @@
 use module(ir)
 use module(object_bytes)
 use module(x86_code)
+use module(x86_cpu)
 
 pub struct Frame {
     used: i32
     high: i32
     heap_text: bool
+    passes: u16
+    cpu: x86_cpu::Cpu
+    fast_divisions: usize
 }
 
 pub fn slot(frame: mut Frame[], bytes: i32): i32? {
@@ -14,13 +18,19 @@ pub fn slot(frame: mut Frame[], bytes: i32): i32? {
     let used = checked_add(current.used, bytes) else { return none }
     if used < 0 || used > 2147483632 { return none }
     let high = if used > current.high { used } else { current.high }
-    if !array_set(frame, 0, Frame(used, high, current.heap_text)) { return none }
+    if !array_set(frame, 0, Frame(used, high, current.heap_text, current.passes, current.cpu, current.fast_divisions)) { return none }
     return some(-used)
 }
 
 pub fn reset(frame: mut Frame[], mark: Frame): bool {
     let current = array_get(frame, 0) else { return false }
-    return array_set(frame, 0, Frame(mark.used, current.high, current.heap_text))
+    return array_set(frame, 0, Frame(mark.used, current.high, current.heap_text, current.passes, current.cpu, current.fast_divisions))
+}
+
+pub fn count_division(frame: mut Frame[]): bool {
+    let state = array_get(frame, 0) else { return false }
+    let count = checked_add(state.fast_divisions, 1) else { return false }
+    return array_set(frame, 0, Frame(state.used, state.high, state.heap_text, state.passes, state.cpu, count))
 }
 
 pub fn finish(code: mut u8[], header: usize, frame: Frame): bool {

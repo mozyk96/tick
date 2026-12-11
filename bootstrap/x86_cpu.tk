@@ -1,0 +1,155 @@
+// AMD64 feature ceilings and Linux-native feature selection. Linux's flags
+// expose AVX and AVX-512 only when the kernel enables the required state.
+use module(source_loader)
+use module(text_util)
+
+pub struct Cpu {
+    features: u8
+    zen3: bool
+}
+
+struct Host {
+    common: u32
+    zen3: bool
+}
+
+fn token_eq(source: text, start: usize, end: usize, token: text): bool {
+    let len = checked_sub(end, start) else { return false }
+    if len != text_len(token) { return false }
+    for i in 0..len {
+        let position = checked_add(start, i) else { return false }
+        let a = text_byte(source, position) else { return false }
+        let b = text_byte(token, i) else { return false }
+        if a != b { return false }
+    }
+    return true
+}
+
+fn cpu_flag(source: text, start: usize, end: usize): u32 {
+    if token_eq(source, start, end, "sse4_1") { return 1 }
+    if token_eq(source, start, end, "avx") { return 2 }
+    if token_eq(source, start, end, "bmi1") { return 4 }
+    if token_eq(source, start, end, "bmi2") { return 8 }
+    if token_eq(source, start, end, "avx512f") { return 16 }
+    if token_eq(source, start, end, "avx512dq") { return 32 }
+    if token_eq(source, start, end, "avx512vl") { return 64 }
+    if token_eq(source, start, end, "lahf_lm") { return 128 }
+    if token_eq(source, start, end, "cx16") { return 256 }
+    if token_eq(source, start, end, "pni") { return 512 }
+    if token_eq(source, start, end, "ssse3") { return 1024 }
+    if token_eq(source, start, end, "sse4_2") { return 2048 }
+    if token_eq(source, start, end, "popcnt") { return 4096 }
+    if token_eq(source, start, end, "avx2") { return 8192 }
+    if token_eq(source, start, end, "f16c") { return 16384 }
+    if token_eq(source, start, end, "fma") { return 32768 }
+    if token_eq(source, start, end, "abm") || token_eq(source, start, end, "lzcnt") { return 65536 }
+    if token_eq(source, start, end, "movbe") { return 131072 }
+    if token_eq(source, start, end, "avx512bw") { return 262144 }
+    if token_eq(source, start, end, "avx512cd") { return 524288 }
+    return 0
+}
+
+fn flags(source: text, start: usize, end: usize): u32 {
+    let mut bits: u32 = 0
+    let mut word = start
+    for i in start..end {
+        let byte = text_byte(source, i) else { return 0 }
+        if byte != 32 && byte != 9 { continue }
+        if i != word { bits = bits | cpu_flag(source, word, i) }
+        let next = checked_add(i, 1) else { return 0 }
+        word = next
+    }
+    if word < end { bits = bits | cpu_flag(source, word, end) }
+    return bits
+}
+
+fn end_key(source: text, start: usize, end: usize): usize {
+    let mut cursor = end
+    while cursor > start {
+        let previous = checked_sub(cursor, 1) else { return start }
+        let byte = text_byte(source, previous) else { return start }
+        if byte != 32 && byte != 9 { return cursor }
+        cursor = previous
+    }
+    return start
+}
+
+fn host(): Host? {
+    let source = source_loader::read_path("/proc/cpuinfo") else { return none }
+    let size = text_len(source)
+    let mut line: usize = 0
+    let mut colon: usize = 0
+    let mut has_colon = false
+    let mut common: u32 = 1048575
+    let mut zen3 = true
+    let mut found = false
+    let mut amd = false
+    let mut family = false
+    let mut model = false
+    for i in 0..size {
+        let byte = text_byte(source, i) else { return none }
+        if byte == 58 && !has_colon {
+            has_colon = true
+            colon = i
+        }
+        if byte != 10 { continue }
+        if has_colon {
+            let key = end_key(source, line, colon)
+            let first = checked_add(colon, 1) else { return none }
+            let mut value = first
+            for j in first..i {
+                let ch = text_byte(source, j) else { return none }
+                value = j
+                if ch != 32 && ch != 9 { break }
+            }
+            if token_eq(source, line, key, "vendor_id") {
+                amd = token_eq(source, value, i, "AuthenticAMD")
+                family = false
+                model = false
+            } else if token_eq(source, line, key, "cpu family") {
+                family = token_eq(source, value, i, "25")
+            } else if token_eq(source, line, key, "model") {
+                model = token_eq(source, value, i, "1") || token_eq(source, value, i, "33") ||
+                    token_eq(source, value, i, "80")
+            } else if token_eq(source, line, key, "flags") {
+                common = common & flags(source, value, i)
+                zen3 = zen3 && amd && family && model
+                found = true
+            }
+        }
+        let next = checked_add(i, 1) else { return none }
+        line = next
+        has_colon = false
+    }
+    if !found { return none }
+    return some(Host(common, zen3))
+}
+
+pub fn level(name: text): u8 {
+    if text_util::text_eq(name, "generic") || text_util::text_eq(name, "x86-64-v1") { return 1 }
+    if text_util::text_eq(name, "x86-64-v2") { return 2 }
+    if text_util::text_eq(name, "x86-64-v3") || text_util::text_eq(name, "znver3") { return 3 }
+    if text_util::text_eq(name, "x86-64-v4") { return 4 }
+    if text_util::text_eq(name, "native") { return 5 }
+    return 0
+}
+
+pub fn select(name: text, executing: bool): Cpu? {
+    let requested = level(name)
+    if requested == 0 { return none }
+    if requested == 1 { return some(Cpu(0, false)) }
+    let tuned = text_util::text_eq(name, "znver3")
+    if requested == 5 {
+        let current = host() else { return none }
+        let wide: u8 = if (current.common & 112) == 112 { 16 } else { 0 }
+        return some(Cpu(u8(current.common & 15) | wide, current.zen3))
+    }
+    if executing {
+        let current = host() else { return none }
+        if (current.common & 8065) != 8065 ||
+            (requested >= 3 && (current.common & 253966) != 253966) ||
+            (requested == 4 && (current.common & 786544) != 786544) { return none }
+    }
+    let features: u8 = if requested == 2 { 1 } else if requested == 3 { 15 } else { 31 }
+    return some(Cpu(features, tuned))
+}

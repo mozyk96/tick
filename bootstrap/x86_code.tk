@@ -182,3 +182,39 @@ pub fn fp_cmp(code: mut u8[], lhs: u8[0..15], rhs: u8[0..15], double: bool): boo
     return rex(code, false, lhs, rhs, false) && array_push(code, 15) && array_push(code, 46) &&
         array_push(code, x86_fields::modrm(3, lhs, rhs))
 }
+
+pub fn avx_scalar(code: mut u8[], opcode: u8, double: bool): bool {
+    return array_push(code, 197) && array_push(code, if double { 251 } else { 250 }) &&
+        array_push(code, opcode) && array_push(code, 193)
+}
+
+pub fn bmi_shift(code: mut u8[], pp: u8): bool {
+    return array_push(code, 196) && array_push(code, 226) && array_push(code, 240 | pp) &&
+        array_push(code, 247) && array_push(code, 192)
+}
+
+pub fn and_not(code: mut u8[]): bool {
+    return array_push(code, 196) && array_push(code, 226) && array_push(code, 248) &&
+        array_push(code, 242) && array_push(code, 193)
+}
+
+pub fn insert_lane1(code: mut u8[], xmm: u8[0..15], wide: bool): bool {
+    return array_push(code, 102) && rex(code, wide, xmm, 0, false) &&
+        array_push(code, 15) && array_push(code, 58) && array_push(code, 34) &&
+        array_push(code, x86_fields::modrm(3, xmm, 0)) && array_push(code, 1)
+}
+
+pub fn extract_lane1(code: mut u8[], wide: bool): bool {
+    return array_push(code, 102) && rex(code, wide, 0, 0, false) &&
+        array_push(code, 15) && array_push(code, 58) && array_push(code, 22) &&
+        array_push(code, 192) && array_push(code, 1)
+}
+
+pub fn packed_mul(code: mut u8[], wide: bool): bool {
+    if wide {
+        return array_push(code, 98) && array_push(code, 242) && array_push(code, 253) &&
+            array_push(code, 8) && array_push(code, 64) && array_push(code, 193)
+    }
+    return array_push(code, 102) && array_push(code, 15) && array_push(code, 56) &&
+        array_push(code, 64) && array_push(code, 193)
+}

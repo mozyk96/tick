@@ -14,11 +14,15 @@ pub fn pass_name(index: usize): text {
     if index == 2 { return "math-opt" }
     if index == 3 { return "dce" }
     if index == 4 { return "prune-functions" }
+    if index == 5 { return "tail-call" }
+    if index == 6 { return "memory-opt" }
+    if index == 7 { return "fast-div" }
+    if index == 8 { return "simd" }
     return ""
 }
 
 pub fn option(name: text): u16 {
-    for i in 0..5 {
+    for i in 0..9 {
         let flag = text_util::text_cat("--", pass_name(usize(i))) else { return 0 }
         if text_util::text_eq(flag, name) { return u16(1) << u16(i) }
     }
@@ -148,15 +152,16 @@ pub fn explain(selected: u16, report: usize[]): bool {
         return true
     }
     print("optimization:")
-    for i in 0..5 {
+    for i in 0..9 {
         let bit = u16(1) << u16(i)
         if (selected & bit) == 0 { continue }
         let name = pass_name(usize(i))
         let count = array_get(report, usize(i)) else { return false }
+        let stage = if i < 5 { "IR" } else { "selection" }
         if count == 0 {
-            print("  --{name} (IR): no eligible sites within this pass's budget and target capabilities")
+            print("  --{name} ({stage}): no eligible sites within this pass's budget and target capabilities")
         } else {
-            print("  --{name} (IR): {count} transformations")
+            print("  --{name} ({stage}): {count} transformations")
         }
     }
     return true

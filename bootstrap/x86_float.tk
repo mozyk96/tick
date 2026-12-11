@@ -13,7 +13,7 @@ pub fn unary(code: mut u8[], op: u8, double: bool): bool {
     return op == ir::un_neg() && x86_code::imm(code, 1, sign) && x86_code::alu(code, 49, 0, 1)
 }
 
-pub fn binary(code: mut u8[], op: u8, double: bool): bool {
+pub fn binary(code: mut u8[], op: u8, double: bool, avx: bool): bool {
     if !x86_code::reg_to_xmm(code, 0, 0, double) || !x86_code::reg_to_xmm(code, 1, 1, double) {
         return false
     }
@@ -22,7 +22,11 @@ pub fn binary(code: mut u8[], op: u8, double: bool): bool {
     else if op == ir::bin_sub() { opcode = 92 }
     else if op == ir::bin_mul() { opcode = 89 }
     else if op == ir::bin_div() { opcode = 94 }
-    if opcode != 0 { return x86_code::fp(code, opcode, 0, 1, double) && x86_code::xmm_to_reg(code, 0, 0, double) }
+    if opcode != 0 {
+        let emitted = if avx { x86_code::avx_scalar(code, opcode, double) }
+            else { x86_code::fp(code, opcode, 0, 1, double) }
+        return emitted && x86_code::xmm_to_reg(code, 0, 0, double)
+    }
 
     let reverse = op == ir::bin_lt() || op == ir::bin_le()
     let lhs: u8[0..15] = if reverse { 1 } else { 0 }

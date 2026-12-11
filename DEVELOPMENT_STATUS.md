@@ -38,11 +38,9 @@ duplicate parameters, and entry-point diagnostics.
 
 ### Remaining work, in dependency order
 
-1. **Next implementation step:** Port the four selection optimizations and
-   feature-aware CPU profiles with native execution checks. The five IR
-   technologies are wired to the Tick CLI.
-2. Port TKC/TKS and project functionality, remaining CLI compatibility and
-   linker settings.
+1. **Next implementation step:** Port TKC parsing, interpolation and canonical
+   formatting from `src/tkc.rs`, then TKS validation and project settings.
+2. Complete remaining CLI compatibility, artifact handling and linker settings.
 3. Port the non-host x86, Windows and AArch64 lowering and object formats.
    Verify target, tooling, optimization and safety parity before calling
    beta.4 complete.
@@ -75,7 +73,7 @@ a seven-argument call, hidden record return, a range loop with continue,
 and absent checked arithmetic. Its object was byte-identical across two
 runs and its executable output matched Stage 0. A potentially zero divisor
 was diagnosed as E303 before any object was written. `bootstrap/verify_linux_bootstrap.sh` reproduced the complete Stage 2 and
-Stage 3 object (SHA-256 `c08d1a2dc2529ce2c6f632b38b02cf15c30c9cb4098168dcb51311624488f78f`).
+Stage 3 object (SHA-256 `b8a82d7e1dd6ec3ece5728af163e21ab97f9e7b8281cb510aeb75971718fd0a9`).
 Stage 2 and Stage 3 emitted identical objects for `examples/hello.tk`, and
 their linked executables passed. Stage 2 also built the frontend conformance
 program, which passed. A Stage 2 host fixture matched Stage 0 output for
@@ -87,6 +85,14 @@ Stage 3 executables with constant folding, integer simplification, DCE, and
 function pruning selected. Stage 2 also ran an SCCP probe. A mixed SSE/GP
 argument fixture that exhausted both register classes matched Stage 0 on
 floating-point output, NaN comparisons, and signed negation.
+
+All nine Tick optimization passes are callable on Linux x86-64. A native
+selection fixture matched Stage 0 with a million-iteration self-tail call,
+two forwarded record results, quotient and remainder by 10 at u64::MAX, and
+two packed u32 products. Disassembly confirmed PMULLD, ANDN, and SHRX.
+The v3 SSE/AVX float path ran on this host. Native CPU detection intersects
+the kernel's per-CPU feature flags read from Linux procfs. The v4 EVEX path
+has not been executed on this host.
 
 A Stage 0 native build of `bootstrap/frontend_conformance.tk --release`
 passed its integrated frontend and range cases. The resulting probe also
