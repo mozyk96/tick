@@ -1,0 +1,83 @@
+// Stack slots and integer parts of the Tick System V AMD64 ABI.
+use module(ir)
+use module(object_bytes)
+use module(x86_code)
+
+pub struct Frame {
+    used: i32
+    high: i32
+}
+
+pub fn slot(frame: mut Frame[], bytes: i32): i32? {
+    let current = array_get(frame, 0) else { return none }
+    let used = checked_add(current.used, bytes) else { return none }
+    if used < 0 || used > 2147483632 { return none }
+    let high = if used > current.high { used } else { current.high }
+    if !array_set(frame, 0, Frame(used, high)) { return none }
+    return some(-used)
+}
+
+pub fn reset(frame: mut Frame[], mark: Frame): bool {
+    let current = array_get(frame, 0) else { return false }
+    return array_set(frame, 0, Frame(mark.used, current.high))
+}
+
+pub fn finish(code: mut u8[], header: usize, frame: Frame): bool {
+    let padded = checked_add(frame.high, 15) else { return false }
+    return object_bytes::patch(code, header, x86_code::signed32(padded & -16), 4)
+}
+
+pub fn part(slot: i32, word: u16): i32? {
+    return checked_add(slot, i32(word) * 8)
+}
+
+pub fn part_count(ty: ir::Ty): u16 {
+    if ty.kind == ir::ty_kind_bytes() ||
+        (ty.kind == ir::ty_kind_array() && ty.access == ir::access_local()) { return 0 }
+    if ty.kind == ir::ty_kind_array() || ty.kind == ir::ty_kind_byte_ref() { return 1 }
+    return ir::ty_words(ty)
+}
+
+pub fn value_slot(frame: mut Frame[], ty: ir::Ty): i32? {
+    let storage = ir::ty_storage_bytes(ty, 8) else {
+        return slot(frame, i32(part_count(ty)) * 8)
+    }
+    if storage > 2147483632 { return none }
+    return slot(frame, i32(storage))
+}
+
+pub fn copy(code: mut u8[], source: i32, dest: i32, count: u16): bool {
+    if source == dest { return true }
+    for i in 0..count {
+        let a = part(source, i) else { return false }
+        let b = part(dest, i) else { return false }
+        if !x86_code::load(code, 0, 5, a) || !x86_code::store(code, 5, b, 0) { return false }
+    }
+    return true
+}
+
+pub fn clear(code: mut u8[], dest: i32, count: u16): bool {
+    if count == 0 { return true }
+    if !x86_code::alu(code, 49, 0, 0) { return false }
+    for i in 0..count {
+        let target = part(dest, i) else { return false }
+        if !x86_code::store(code, 5, target, 0) { return false }
+    }
+    return true
+}
+
+pub fn argument_register(index: usize): u8[0..15] {
+    if index == 0 { return 7 }
+    if index == 1 { return 6 }
+    if index == 2 { return 2 }
+    if index == 3 { return 1 }
+    if index == 4 { return 8 }
+    return 9
+}
+
+pub fn adjust_stack(code: mut u8[], amount: i32, subtract: bool): bool {
+    if amount == 0 { return true }
+    let group: u8[0..7] = if subtract { 5 } else { 0 }
+    return x86_code::group(code, 129, 4, group) &&
+        object_bytes::le(code, x86_code::signed32(amount), 4)
+}

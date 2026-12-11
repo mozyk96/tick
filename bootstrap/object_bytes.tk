@@ -1,0 +1,52 @@
+// Little-endian serialization for object formats and instruction fields.
+pub fn zeros(out: mut u8[], count: usize): bool {
+    for _i in 0..count {
+        if !array_push(out, 0) { return false }
+    }
+    return true
+}
+
+pub fn append(out: mut u8[], src: u8[]): bool {
+    for i in 0..array_len(src) {
+        let value = array_get(src, i) else { return false }
+        if !array_push(out, value) { return false }
+    }
+    return true
+}
+
+pub fn append_text(out: mut u8[], src: text): bool {
+    for i in 0..text_len(src) {
+        let value = text_byte(src, i) else { return false }
+        if !array_push(out, value) { return false }
+    }
+    return true
+}
+
+pub fn le(out: mut u8[], value: u64, width: usize): bool {
+    if width > 8 { return false }
+    let mut remaining = value
+    for _i in 0..width {
+        if !array_push(out, u8(remaining & 255)) { return false }
+        remaining = remaining >> 8
+    }
+    return true
+}
+
+pub fn patch(out: mut u8[], start: usize, value: u64, width: usize): bool {
+    if width > 8 { return false }
+    let end = checked_add(start, width) else { return false }
+    if end > array_len(out) { return false }
+    let mut remaining = value
+    for i in start..end {
+        if !array_set(out, i, u8(remaining & 255)) { return false }
+        remaining = remaining >> 8
+    }
+    return true
+}
+
+pub fn align(out: mut u8[], alignment: usize): bool {
+    let spare = checked_rem(array_len(out), alignment) else { return false }
+    if spare == 0 { return true }
+    let padding = checked_sub(alignment, spare) else { return false }
+    return zeros(out, padding)
+}

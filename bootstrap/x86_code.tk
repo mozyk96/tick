@@ -1,0 +1,152 @@
+// AMD64 encoding primitives from the Stage 0 x86 code buffer.
+use module(object_bytes)
+use module(x86_fields)
+
+pub fn signed32(value: i32): u64 {
+    if value >= 0 { return u64(value) }
+    return u64(i64(value) + 4294967296)
+}
+
+pub fn rex(code: mut u8[], wide: bool, reg: u8[0..15], rm: u8[0..15], force: bool): bool {
+    let prefix = x86_fields::rex(wide, reg, rm, force) else { return true }
+    return array_push(code, prefix)
+}
+
+fn address(code: mut u8[], reg: u8[0..15], base: u8[0..15], disp: i32): bool {
+    let mode = x86_fields::address_mode(base, disp)
+    if !array_push(code, x86_fields::modrm(mode, reg, base)) { return false }
+    let sib = x86_fields::no_index_sib(base)
+    let byte = sib else {
+        return displacement(code, mode, disp)
+    }
+    return array_push(code, byte) && displacement(code, mode, disp)
+}
+
+fn displacement(code: mut u8[], mode: u8, disp: i32): bool {
+    if mode == 0 { return true }
+    let width: usize = if mode == 1 { 1 } else { 4 }
+    return object_bytes::le(code, signed32(disp), width)
+}
+
+pub fn memory(code: mut u8[], opcode: u8, reg: u8[0..15], base: u8[0..15], disp: i32): bool {
+    return rex(code, true, reg, base, false) && array_push(code, opcode) && address(code, reg, base, disp)
+}
+
+pub fn load(code: mut u8[], dst: u8[0..15], base: u8[0..15], disp: i32): bool {
+    return memory(code, 139, dst, base, disp)
+}
+
+pub fn store(code: mut u8[], base: u8[0..15], disp: i32, src: u8[0..15]): bool {
+    return memory(code, 137, src, base, disp)
+}
+
+pub fn lea(code: mut u8[], dst: u8[0..15], base: u8[0..15], disp: i32): bool {
+    return memory(code, 141, dst, base, disp)
+}
+
+pub fn alu(code: mut u8[], opcode: u8, dst: u8[0..15], src: u8[0..15]): bool {
+    return rex(code, true, src, dst, false) && array_push(code, opcode) &&
+        array_push(code, x86_fields::modrm(3, src, dst))
+}
+
+pub fn mov(code: mut u8[], dst: u8[0..15], src: u8[0..15]): bool = alu(code, 137, dst, src)
+
+pub fn group(code: mut u8[], opcode: u8, dst: u8[0..15], digit: u8[0..7]): bool {
+    return rex(code, true, 0, dst, false) && array_push(code, opcode) &&
+        array_push(code, x86_fields::modrm(3, digit, dst))
+}
+
+pub fn imm(code: mut u8[], dst: u8[0..15], value: u64): bool {
+    if value <= 4294967295 {
+        return rex(code, false, 0, dst, false) && array_push(code, 184 | (dst & 7)) &&
+            object_bytes::le(code, value, 4)
+    }
+    if value >= 18446744071562067968 {
+        return group(code, 199, dst, 0) && object_bytes::le(code, value, 4)
+    }
+    return rex(code, true, 0, dst, false) && array_push(code, 184 | (dst & 7)) &&
+        object_bytes::le(code, value, 8)
+}
+
+pub fn imul(code: mut u8[], dst: u8[0..15], src: u8[0..15]): bool {
+    return rex(code, true, dst, src, false) && array_push(code, 15) && array_push(code, 175) &&
+        array_push(code, x86_fields::modrm(3, dst, src))
+}
+
+pub fn norm(code: mut u8[], reg: u8[0..15], bits: u8, signed: bool): bool {
+    if bits == 64 { return true }
+    if bits == 8 || bits == 16 {
+        let opcode: u8 = if signed { 190 } else { 182 }
+        let wide: u8 = if bits == 16 { 1 } else { 0 }
+        if !rex(code, signed, reg, reg, bits == 8 && reg >= 4) ||
+            !array_push(code, 15) || !array_push(code, opcode + wide) { return false }
+    } else if bits == 32 {
+        if !rex(code, signed, reg, reg, false) || !array_push(code, if signed { 99 } else { 137 }) {
+            return false
+        }
+    } else { return false }
+    return array_push(code, x86_fields::modrm(3, reg, reg))
+}
+
+pub fn set(code: mut u8[], condition: u8[0..15], dst: u8[0..15]): bool {
+    return rex(code, false, 0, dst, dst >= 4) && array_push(code, 15) &&
+        array_push(code, 144 | condition) && array_push(code, x86_fields::modrm(3, 0, dst)) &&
+        norm(code, dst, 8, false)
+}
+
+pub fn leave_ret(code: mut u8[]): bool = array_push(code, 201) && array_push(code, 195)
+
+pub fn prologue(code: mut u8[]): usize? {
+    if !array_push(code, 85) || !mov(code, 5, 4) || !group(code, 129, 4, 5) { return none }
+    return displacement_field(code)
+}
+
+fn displacement_field(code: mut u8[]): usize? {
+    let position = array_len(code)
+    if !object_bytes::zeros(code, 4) { return none }
+    return some(position)
+}
+
+pub fn rip(code: mut u8[], dst: u8[0..15], load_value: bool): usize? {
+    if !rex(code, true, dst, 0, false) || !array_push(code, if load_value { 139 } else { 141 }) ||
+        !array_push(code, x86_fields::modrm(0, dst, 5)) { return none }
+    return displacement_field(code)
+}
+
+pub fn call(code: mut u8[]): usize? {
+    if !array_push(code, 232) { return none }
+    return displacement_field(code)
+}
+
+pub fn jump(code: mut u8[], condition: u8?): usize? {
+    let cc = condition else {
+        if !array_push(code, 233) { return none }
+        return displacement_field(code)
+    }
+    if cc > 15 || !array_push(code, 15) || !array_push(code, 128 | cc) { return none }
+    return displacement_field(code)
+}
+
+pub fn patch_jump(code: mut u8[], field: usize, target: usize): bool {
+    let end = checked_add(field, 4) else { return false }
+    if end > array_len(code) || target > array_len(code) { return false }
+    if target >= end {
+        let distance = checked_sub(target, end) else { return false }
+        return distance <= 2147483647 && object_bytes::patch(code, field, u64(distance), 4)
+    }
+    let distance = checked_sub(end, target) else { return false }
+    if distance > 2147483648 { return false }
+    let modulus: u64 = 4294967296
+    let encoded = checked_sub(modulus, u64(distance)) else { return false }
+    return object_bytes::patch(code, field, encoded, 4)
+}
+
+pub fn load_byte(code: mut u8[], dst: u8[0..15], base: u8[0..15], disp: i32): bool {
+    return rex(code, false, dst, base, false) && array_push(code, 15) && array_push(code, 182) &&
+        address(code, dst, base, disp)
+}
+
+pub fn store_byte(code: mut u8[], base: u8[0..15], disp: i32, src: u8[0..15]): bool {
+    return rex(code, false, src, base, src >= 4) && array_push(code, 136) &&
+        address(code, src, base, disp)
+}

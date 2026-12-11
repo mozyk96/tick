@@ -1,0 +1,77 @@
+// Baseline Linux x86-64 output using the same CRT calls as Stage 0.
+use module(elf64_object)
+use module(ir)
+use module(object_bytes)
+use module(x86_code)
+use module(x86_frame)
+
+pub fn call(code: mut u8[], relocs: mut elf64_object::Reloc[], name: text): bool {
+    let field = x86_code::call(code) else { return false }
+    return array_push(relocs, elf64_object::external_call(field, name))
+}
+
+pub fn address(code: mut u8[], data: mut u8[], relocs: mut elf64_object::Reloc[],
+    reg: u8[0..15], value: text): bool {
+    let offset = array_len(data)
+    if !object_bytes::append_text(data, value) { return false }
+    let field = x86_code::rip(code, reg, false) else { return false }
+    return array_push(relocs, elf64_object::data_reloc(field, offset))
+}
+
+fn fwrite_stdout(code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+    if !x86_code::imm(code, 6, 1) { return false }
+    let field = x86_code::rip(code, 1, true) else { return false }
+    return array_push(relocs, elf64_object::external_got(field, "stdout")) &&
+        x86_code::load(code, 1, 1, 0) && call(code, relocs, "fwrite")
+}
+
+fn integer(code: mut u8[], signed: bool, value: i32, scratch: i32): bool {
+    if !x86_code::load(code, 0, 5, value) { return false }
+    if signed {
+        if !x86_code::mov(code, 8, 0) || !x86_code::alu(code, 133, 0, 0) { return false }
+        let nonnegative = x86_code::jump(code, some(u8(9))) else { return false }
+        if !x86_code::group(code, 247, 0, 3) || !x86_code::patch_jump(code, nonnegative, array_len(code)) {
+            return false
+        }
+    }
+    let end = checked_add(scratch, 21) else { return false }
+    if !x86_code::lea(code, 7, 5, end) || !x86_code::imm(code, 1, 10) { return false }
+    let digit = array_len(code)
+    if !x86_code::alu(code, 49, 2, 2) || !x86_code::group(code, 247, 1, 6) ||
+        !x86_code::group(code, 131, 2, 0) || !array_push(code, 48) ||
+        !x86_code::group(code, 255, 7, 1) || !x86_code::store_byte(code, 7, 0, 2) ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    let more = x86_code::jump(code, some(u8(5))) else { return false }
+    if !x86_code::patch_jump(code, more, digit) { return false }
+    if signed {
+        if !x86_code::alu(code, 133, 8, 8) { return false }
+        let nonnegative = x86_code::jump(code, some(u8(9))) else { return false }
+        if !x86_code::group(code, 255, 7, 1) || !x86_code::imm(code, 2, 45) ||
+            !x86_code::store_byte(code, 7, 0, 2) ||
+            !x86_code::patch_jump(code, nonnegative, array_len(code)) { return false }
+    }
+    return x86_code::lea(code, 2, 5, end) && x86_code::alu(code, 41, 2, 7)
+}
+
+pub fn print_part(ty: ir::Ty, value: i32, scratch: i32, code: mut u8[], data: mut u8[],
+    relocs: mut elf64_object::Reloc[]): bool {
+    if ty.kind == ir::ty_kind_text() {
+        let length = x86_frame::part(value, 1) else { return false }
+        if !x86_code::load(code, 7, 5, value) || !x86_code::load(code, 2, 5, length) { return false }
+    } else if ty.kind == ir::ty_kind_bool() {
+        if !x86_code::load(code, 0, 5, value) || !x86_code::alu(code, 133, 0, 0) { return false }
+        let is_false = x86_code::jump(code, some(u8(4))) else { return false }
+        if !address(code, data, relocs, 7, "true") || !x86_code::imm(code, 2, 4) { return false }
+        let done = x86_code::jump(code, none) else { return false }
+        if !x86_code::patch_jump(code, is_false, array_len(code)) ||
+            !address(code, data, relocs, 7, "false") || !x86_code::imm(code, 2, 5) ||
+            !x86_code::patch_jump(code, done, array_len(code)) { return false }
+    } else if ty.kind == ir::ty_kind_int() {
+        if !integer(code, ty.signed, value, scratch) { return false }
+    } else { return false }
+    return fwrite_stdout(code, relocs)
+}
+
+pub fn newline(code: mut u8[], data: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+    return address(code, data, relocs, 7, "\n") && x86_code::imm(code, 2, 1) && fwrite_stdout(code, relocs)
+}

@@ -1,0 +1,71 @@
+// Linux x86-64 bootstrap entry point.
+use module(diag)
+use module(host_io)
+use module(ir)
+use module(lexer)
+use module(loader)
+use module(lower_program)
+use module(semantic)
+use module(source_loader)
+use module(syntax_expr)
+use module(text_util)
+use module(x86_native)
+
+fn report(error: diag::Diag, modules: loader::Module[]): i32 {
+    let message = loader::render_diag(error, modules) else {
+        print(error.code)
+        print(error.message)
+        return 1
+    }
+    print(message)
+    return 1
+}
+
+fn compile(input: text, output: text): i32 {
+    let source = source_loader::read_path(input) else { return 1 }
+    let mut modules: loader::Module[] = array_new()
+    let mut imports: loader::ImportEdge[] = array_new()
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    let loaded = loader::load_project(input, source, modules, imports, tokens, nodes)
+    if semantic::has_error(loaded) {
+        let error = loaded else { return 1 }
+        return report(error, modules)
+    }
+
+    let mut layouts: semantic::Layout[] = array_new()
+    let mut slots: u16[] = array_new()
+    let mut contracts: ir::Contract[] = array_new()
+    let mut exprs: ir::IrExpr[] = array_new()
+    let mut args: usize[] = array_new()
+    let mut ops: ir::IrOp[] = array_new()
+    let mut blocks: ir::IrBlock[] = array_new()
+    let mut functions: ir::IrFunction[] = array_new()
+    let lowered = lower_program::lower(64, modules, imports, tokens, nodes, layouts, slots,
+        contracts, exprs, args, ops, blocks, functions)
+    if semantic::has_error(lowered.error) {
+        let error = lowered.error else { return 1 }
+        return report(error, modules)
+    }
+    let mut bytes: u8[] = array_new()
+    let emitted = x86_native::object(lowered.program, contracts, blocks, ops, exprs, args, functions, bytes)
+    if semantic::has_error(emitted) {
+        let error = emitted else { return 1 }
+        return report(error, modules)
+    }
+    if !host_io::write_file(output, bytes) { return 1 }
+    return 0
+}
+
+fn main(): i32 {
+    if arg_count() != 3 {
+        print("Usage: tick-bootstrap emit-object INPUT OUTPUT")
+        return 2
+    }
+    let command = arg_at(0) else { return 2 }
+    let input = arg_at(1) else { return 2 }
+    let output = arg_at(2) else { return 2 }
+    if !text_util::text_eq(command, "emit-object") { return 2 }
+    if text_util::text_eq(input, output) { return 2 }
+    return compile(input, output)
+}

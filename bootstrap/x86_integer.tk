@@ -1,0 +1,94 @@
+// Integer instruction selection. Operands are in RAX and RCX, result in RAX.
+use module(ir)
+use module(x86_code)
+use module(x86_frame)
+
+pub fn normalize(code: mut u8[], ty: ir::Ty): bool {
+    if ty.kind == ir::ty_kind_bool() { return true }
+    return ty.kind == ir::ty_kind_int() && x86_code::norm(code, 0, ty.bits, ty.signed)
+}
+
+pub fn divide(code: mut u8[], op: u8, signed: bool): bool {
+    if signed {
+        if !array_push(code, 72) || !array_push(code, 153) || !x86_code::group(code, 247, 1, 7) {
+            return false
+        }
+    } else if !x86_code::alu(code, 49, 2, 2) || !x86_code::group(code, 247, 1, 6) {
+        return false
+    }
+    return op != ir::bin_rem() || x86_code::mov(code, 0, 2)
+}
+
+pub fn binary(code: mut u8[], op: u8, ty: ir::Ty): bool {
+    if op == ir::bin_add() { return x86_code::alu(code, 1, 0, 1) }
+    if op == ir::bin_sub() { return x86_code::alu(code, 41, 0, 1) }
+    if op == ir::bin_mul() { return x86_code::imul(code, 0, 1) }
+    if op == ir::bin_div() || op == ir::bin_rem() { return divide(code, op, ty.signed) }
+    if op == ir::bin_bit_and() { return x86_code::alu(code, 33, 0, 1) }
+    if op == ir::bin_bit_or() { return x86_code::alu(code, 9, 0, 1) }
+    if op == ir::bin_bit_xor() { return x86_code::alu(code, 49, 0, 1) }
+    if op == ir::bin_shl() { return x86_code::group(code, 211, 0, 4) }
+    if op == ir::bin_shr() {
+        let digit: u8[0..7] = if ty.signed { 7 } else { 5 }
+        return x86_code::group(code, 211, 0, digit)
+    }
+    let mut condition: u8[0..15] = 4
+    if op == ir::bin_ne() { condition = 5 }
+    else if op == ir::bin_lt() { condition = if ty.signed { 12 } else { 2 } }
+    else if op == ir::bin_le() { condition = if ty.signed { 14 } else { 6 } }
+    else if op == ir::bin_gt() { condition = if ty.signed { 15 } else { 7 } }
+    else if op == ir::bin_ge() { condition = if ty.signed { 13 } else { 3 } }
+    else if op != ir::bin_eq() { return false }
+    return x86_code::alu(code, 57, 0, 1) && x86_code::set(code, condition, 0)
+}
+
+pub fn unary(code: mut u8[], op: u8, ty: ir::Ty): bool {
+    if op == ir::un_not() { return x86_code::alu(code, 133, 0, 0) && x86_code::set(code, 4, 0) }
+    if op == ir::un_neg() { return x86_code::group(code, 247, 0, 3) && normalize(code, ty) }
+    return op == ir::un_bit_not() && x86_code::group(code, 247, 0, 2) && normalize(code, ty)
+}
+
+pub fn checked(code: mut u8[], op: u8, ty: ir::Ty, dest: i32): bool {
+    if ty.kind != ir::ty_kind_int() { return false }
+    let mut failures: usize[] = array_new()
+    if op == ir::bin_div() || op == ir::bin_rem() {
+        if !x86_code::alu(code, 133, 1, 1) { return false }
+        let zero = x86_code::jump(code, some(u8(4))) else { return false }
+        if !array_push(failures, zero) { return false }
+        if ty.signed {
+            let mut minimum: u64 = 9223372036854775808
+            if ty.bits == 8 { minimum = 18446744073709551488 }
+            if ty.bits == 16 { minimum = 18446744073709518848 }
+            if ty.bits == 32 { minimum = 18446744071562067968 }
+            if !x86_code::imm(code, 2, minimum) || !x86_code::alu(code, 57, 0, 2) { return false }
+            let safe = x86_code::jump(code, some(u8(5))) else { return false }
+            if !x86_code::imm(code, 2, 18446744073709551615) || !x86_code::alu(code, 57, 1, 2) { return false }
+            let overflow = x86_code::jump(code, some(u8(4))) else { return false }
+            if !array_push(failures, overflow) || !x86_code::patch_jump(code, safe, array_len(code)) { return false }
+        }
+        if !divide(code, op, ty.signed) { return false }
+    } else if op == ir::bin_add() || op == ir::bin_sub() || op == ir::bin_mul() {
+        if op == ir::bin_mul() && !ty.signed && ty.bits == 64 {
+            if !x86_code::group(code, 247, 1, 4) { return false }
+        } else if !binary(code, op, ty) { return false }
+        let mut cc: u8 = if ty.signed { 0 } else { 2 }
+        if ty.bits != 64 {
+            if !x86_code::mov(code, 2, 0) || !normalize(code, ty) || !x86_code::alu(code, 57, 0, 2) {
+                return false
+            }
+            cc = 5
+        }
+        let overflow = x86_code::jump(code, some(cc)) else { return false }
+        if !array_push(failures, overflow) { return false }
+    } else { return false }
+    let payload = x86_frame::part(dest, 1) else { return false }
+    if !x86_code::store(code, 5, payload, 0) || !x86_code::imm(code, 0, 1) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    let absent = array_len(code)
+    for i in 0..array_len(failures) {
+        let field = array_get(failures, i) else { return false }
+        if !x86_code::patch_jump(code, field, absent) { return false }
+    }
+    return x86_code::alu(code, 49, 0, 0) && x86_code::store(code, 5, payload, 0) &&
+        x86_code::patch_jump(code, done, array_len(code)) && x86_code::store(code, 5, dest, 0)
+}

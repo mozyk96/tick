@@ -1,0 +1,194 @@
+// Linux x86-64 relocatable objects, matching the Stage 0 section layout.
+use module(object_bytes)
+use module(text_util)
+
+pub struct SymbolRange {
+    start: usize
+    size: usize
+}
+
+pub struct Reloc {
+    offset: usize
+    kind: u8
+    target: usize
+    name: text
+}
+
+pub fn function_reloc(offset: usize, target: usize): Reloc = Reloc(offset, 1, target, "")
+pub fn data_reloc(offset: usize, target: usize): Reloc = Reloc(offset, 2, target, "")
+pub fn external_call(offset: usize, name: text): Reloc = Reloc(offset, 3, 0, name)
+pub fn external_got(offset: usize, name: text): Reloc = Reloc(offset, 4, 0, name)
+
+struct External {
+    name: text
+    symbol: u32
+}
+
+struct Section {
+    name: text
+    kind: u32
+    flags: u64
+    offset: usize
+    size: usize
+    link: u32
+    info: u32
+    alignment: usize
+    entry_size: u64
+}
+
+fn push_string(strings: mut u8[], name: text): u32? {
+    let offset = array_len(strings)
+    if offset > 4294967295 || text_len(name) == 0 { return none }
+    for i in 0..text_len(name) {
+        let byte = text_byte(name, i) else { return none }
+        if byte == 0 || !array_push(strings, byte) { return none }
+    }
+    if !array_push(strings, 0) { return none }
+    return some(u32(offset))
+}
+
+fn push_symbol(symbols: mut u8[], name: u32, info: u8, section: u16, extent: SymbolRange): u32? {
+    let index = array_len(symbols) / 24
+    if index > 4294967295 { return none }
+    if !object_bytes::le(symbols, u64(name), 4) || !array_push(symbols, info) || !array_push(symbols, 0) ||
+        !object_bytes::le(symbols, u64(section), 2) ||
+        !object_bytes::le(symbols, u64(extent.start), 8) ||
+        !object_bytes::le(symbols, u64(extent.size), 8) { return none }
+    return some(u32(index))
+}
+
+fn external_symbol(externals: mut External[], strings: mut u8[], symbols: mut u8[], name: text): u32? {
+    for i in 0..array_len(externals) {
+        let external = array_get(externals, i) else { return none }
+        if text_util::text_eq(external.name, name) { return some(external.symbol) }
+    }
+    let label = push_string(strings, name) else { return none }
+    let symbol = push_symbol(symbols, label, 16, 0, SymbolRange(0, 0)) else { return none }
+    if !array_push(externals, External(name, symbol)) { return none }
+    return some(symbol)
+}
+
+fn valid_range(extent: SymbolRange, size: usize): bool {
+    let end = checked_add(extent.start, extent.size) else { return false }
+    return extent.size != 0 && end <= size
+}
+
+fn relocations(relocs: Reloc[], code_size: usize, data_size: usize, function_count: usize,
+    strings: mut u8[], symbols: mut u8[], rela: mut u8[]): bool {
+    let mut externals: External[] = array_new()
+    for i in 0..array_len(relocs) {
+        let reloc = array_get(relocs, i) else { return false }
+        let end = checked_add(reloc.offset, 4) else { return false }
+        if end > code_size { return false }
+        let mut symbol: u32 = 1
+        let mut kind: u64 = 2
+        let mut addend: u64 = 18446744073709551612
+        if reloc.kind == 1 {
+            if reloc.target >= function_count { return false }
+            let index = checked_add(reloc.target, 2) else { return false }
+            if index > 4294967295 { return false }
+            symbol = u32(index)
+        } else if reloc.kind == 2 {
+            if reloc.target > data_size || reloc.target > 9223372036854775807 { return false }
+            if reloc.target >= 4 {
+                let positive = checked_sub(reloc.target, 4) else { return false }
+                addend = u64(positive)
+            } else {
+                let negative = checked_add(addend, u64(reloc.target)) else { return false }
+                addend = negative
+            }
+        } else if reloc.kind == 3 || reloc.kind == 4 {
+            let id = external_symbol(externals, strings, symbols, reloc.name) else { return false }
+            symbol = id
+            kind = if reloc.kind == 3 { 4 } else { 9 }
+        } else { return false }
+        let info = (u64(symbol) << 32) | kind
+        if !object_bytes::le(rela, u64(reloc.offset), 8) || !object_bytes::le(rela, info, 8) ||
+            !object_bytes::le(rela, addend, 8) { return false }
+    }
+    return true
+}
+
+fn section(out: mut u8[], sections: mut Section[], name: text, kind: u32,
+    flags: u64, link: u32, info: u32, alignment: usize, entry_size: u64, data: u8[]): bool {
+    if !object_bytes::align(out, alignment) { return false }
+    let offset = array_len(out)
+    return object_bytes::append(out, data) && array_push(sections,
+        Section(name, kind, flags, offset, array_len(data), link, info, alignment, entry_size))
+}
+
+fn section_header(out: mut u8[], section: Section, name: u32): bool {
+    return object_bytes::le(out, u64(name), 4) &&
+        object_bytes::le(out, u64(section.kind), 4) &&
+        object_bytes::le(out, section.flags, 8) &&
+        object_bytes::zeros(out, 8) &&
+        object_bytes::le(out, u64(section.offset), 8) &&
+        object_bytes::le(out, u64(section.size), 8) &&
+        object_bytes::le(out, u64(section.link), 4) &&
+        object_bytes::le(out, u64(section.info), 4) &&
+        object_bytes::le(out, u64(section.alignment), 8) &&
+        object_bytes::le(out, section.entry_size, 8)
+}
+
+pub fn object(out: mut u8[], code: u8[], data: u8[], functions: SymbolRange[], main: SymbolRange,
+    relocs: Reloc[]): bool {
+    if array_len(out) != 0 || !valid_range(main, array_len(code)) { return false }
+    let mut strings: u8[] = array_new()
+    let mut symbols: u8[] = array_new()
+    let mut rela: u8[] = array_new()
+    if !array_push(strings, 0) || !object_bytes::zeros(symbols, 24) { return false }
+    let rodata = push_symbol(symbols, 0, 3, 2, SymbolRange(0, 0)) else { return false }
+    if rodata != 1 { return false }
+    for i in 0..array_len(functions) {
+        let extent = array_get(functions, i) else { return false }
+        if !valid_range(extent, array_len(code)) { return false }
+        let suffix = text_util::u64_to_text(u64(i)) else { return false }
+        let name = text_util::text_cat("tick_fn_", suffix) else { return false }
+        let label = push_string(strings, name) else { return false }
+        let _symbol = push_symbol(symbols, label, 2, 1, extent) else { return false }
+    }
+    let label = push_string(strings, "main") else { return false }
+    let first_global = push_symbol(symbols, label, 18, 1, main) else { return false }
+    if !relocations(relocs, array_len(code), array_len(data), array_len(functions), strings, symbols, rela) {
+        return false
+    }
+
+    let mut sections: Section[] = array_new()
+    let mut names: u8[] = array_new()
+    let mut name_offsets: u32[] = array_new()
+    let empty: u8[] = array_new()
+    if !object_bytes::zeros(out, 64) ||
+        !section(out, sections, ".text", 1, 6, 0, 0, 16, 0, code) ||
+        !section(out, sections, ".rodata", 1, 2, 0, 0, 16, 0, data) ||
+        !section(out, sections, ".rela.text", 4, 64, 4, 1, 8, 24, rela) ||
+        !section(out, sections, ".symtab", 2, 0, 5, first_global, 8, 24, symbols) ||
+        !section(out, sections, ".strtab", 3, 0, 0, 0, 1, 0, strings) ||
+        !array_push(names, 0) { return false }
+    for i in 0..array_len(sections) {
+        let header = array_get(sections, i) else { return false }
+        let offset = push_string(names, header.name) else { return false }
+        if !array_push(name_offsets, offset) { return false }
+    }
+    let section_names = push_string(names, ".shstrtab") else { return false }
+    let stack = push_string(names, ".note.GNU-stack") else { return false }
+    if !array_push(name_offsets, section_names) || !array_push(name_offsets, stack) ||
+        !section(out, sections, ".shstrtab", 3, 0, 0, 0, 1, 0, names) ||
+        !section(out, sections, ".note.GNU-stack", 1, 0, 0, 0, 1, 0, empty) ||
+        !object_bytes::align(out, 8) { return false }
+    let shoff = array_len(out)
+    if !object_bytes::zeros(out, 64) { return false }
+    for i in 0..array_len(sections) {
+        let header = array_get(sections, i) else { return false }
+        let name = array_get(name_offsets, i) else { return false }
+        if !section_header(out, header, name) { return false }
+    }
+    return object_bytes::patch(out, 0, 282584257676671, 7) &&
+        object_bytes::patch(out, 16, 1, 2) &&
+        object_bytes::patch(out, 18, 62, 2) &&
+        object_bytes::patch(out, 20, 1, 4) &&
+        object_bytes::patch(out, 40, u64(shoff), 8) &&
+        object_bytes::patch(out, 52, 64, 2) &&
+        object_bytes::patch(out, 58, 64, 2) &&
+        object_bytes::patch(out, 60, 8, 2) &&
+        object_bytes::patch(out, 62, 6, 2)
+}
