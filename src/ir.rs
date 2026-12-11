@@ -131,6 +131,20 @@ impl fmt::Display for Interval {
 }
 
 impl Ty {
+    // Slot offsets of the pointers in a value, including record members.
+    // An absent option has a zeroed payload, so its pointer slots are safe
+    // to visit without inspecting the presence tag.
+    pub fn text_slots(self, records: &[Vec<u16>]) -> impl Iterator<Item = u16> + '_ {
+        let ty = self.inner().unwrap_or(self);
+        let shift = u16::from(ty != self);
+        let slots: &[u16] = match ty {
+            Self::Text => &[0],
+            Self::Record { id, .. } => &records[id],
+            _ => &[],
+        };
+        slots.iter().map(move |offset| offset + shift)
+    }
+
     pub fn array_stride(self, word: i32) -> u64 {
         if self
             == (Self::Int {
@@ -248,6 +262,8 @@ impl From<Ty> for Contract {
 pub struct Program {
     pub functions: Vec<Function>,
     pub entry: usize,
+    pub heap_text: bool,
+    pub record_text: Vec<Vec<u16>>,
 }
 
 pub struct Function {
@@ -298,7 +314,7 @@ pub enum Kind {
     ArrayNew,
     ArrayLen(Buffer),
     ArrayPush(Buffer, Box<Expr>),
-    ArrayDrop(Buffer),
+    ArrayDrop(Buffer, Ty),
     ArrayGet(Buffer, Box<Expr>),
     ArraySet(Buffer, Box<Expr>, Box<Expr>),
     BorrowBytes(Buffer),
@@ -316,6 +332,9 @@ pub enum Kind {
     },
     FileClose(Box<Expr>),
     Local(usize),
+    MoveLocal(usize),
+    DropLocal(usize, Ty),
+    TextFromUtf8(Buffer, usize),
     Record(Vec<Expr>),
     Field(Box<Expr>, u16),
     Call(usize, Vec<Expr>),

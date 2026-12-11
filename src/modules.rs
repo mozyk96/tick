@@ -332,6 +332,7 @@ impl Loader {
             records: Vec::new(),
             functions: Vec::new(),
             body: Vec::new(),
+            heap_text: false,
         };
         for (index, mut module) in programs.into_iter().enumerate() {
             let resolver = Resolver {
@@ -356,6 +357,7 @@ impl Loader {
             program.records.append(&mut module.program.records);
             program.functions.append(&mut module.program.functions);
             program.body.append(&mut module.program.body);
+            program.heap_text |= module.program.heap_text;
         }
         Ok(Loaded { program, sources })
     }

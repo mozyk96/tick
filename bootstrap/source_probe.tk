@@ -1,8 +1,10 @@
 use module(source_loader)
+use module(lexer)
 
 fn main(): i32 {
-    let mut bytes: u8[] = array_new()
-    if !source_loader::read_source(0, bytes) { return 1 }
-    print(array_len(bytes))
+    let source = source_loader::read_text(0) else { return 1 }
+    let mut tokens: lexer::Lexeme[] = array_new()
+    if !lexer::collect(source, tokens) { return 2 }
+    print(text_len(source))
     return 0
 }

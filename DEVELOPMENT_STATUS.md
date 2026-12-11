@@ -34,8 +34,9 @@ Tick parser. Stage 0 now supports simple by-value structures, which the
 Tick lexer uses for token and digit-run results. It also supports checked
 fixed arrays for a token window and frame-owned growable arrays for a
 complete token stream. `bootstrap/source_loader.tk` reads bounded chunks
-into a growable byte array and validates UTF-8, but cannot yet turn those
-bytes into an immutable Tick `text` value.
+into a growable byte array, and `text_from_utf8` creates independent
+immutable text for the lexer. The source probe reads and lexes complete
+files, including the Tick lexer itself. It is not a compiler.
 
 The lexer conformance executable passes on x86-64 GNU/Linux. Stage 0
 also emits relocatable objects for i686 Linux, AArch64 Linux, and both
@@ -51,9 +52,10 @@ checkpoint.
 The Rust lexer/parser, AST and semantic analysis, type and safety checks,
 IR, optimizer, register allocation and CPU selection, native x86 and
 AArch64 emission, full object writing, linking, CLI, TKC/TKS and runtime
-lowering remain canonical. The immediate blockers are owned text
-construction and its cleanup, arguments, and process/linker invocation.
-Growable arrays have lexical ownership; there are no raw pointers,
+lowering remain canonical. The next compiler work is the parser and AST,
+and the remaining runtime prerequisites include arguments and linker
+invocation. Growable arrays and constructed text are reclaimed automatically;
+there are no raw pointers,
 user-level references, or file-descriptor ownership types.
 Rust/Cargo are still needed to build the compiler; normal linking and
 startup still use a system linker/driver and the platform CRT. See the
@@ -62,12 +64,10 @@ startup still use a system linker/driver and the platform CRT. See the
 ### Self-hosting migration checkpoint
 
 1. Done: the lexer uses structures and a checked fixed-array token window.
-2. Done: growable arrays own their allocations and are used by the lexer
-   and source loader. Next implement the approved `text_from_utf8(bytes):
-   text?` on fixed and growable byte arrays. Reuse the Tick UTF-8 rules in
-   `bootstrap/source_utf8.tk`; constructed text must outlive its input and
-   be reclaimed when the last owner drops it. Then connect source loading
-   to token collection and use growable arrays for the AST.
+2. Done: growable arrays and owned text connect source loading to token
+   collection. The next frontend implementation step is porting the Pratt
+   expression parser from `src/syntax.rs` to a Tick module, building AST
+   nodes in a growable array and preserving byte spans and depth limits.
 3. Add the required arguments/status and linker process boundary. Port the
    module loader, parser, semantic/type/safety passes and IR; then optimization,
    registers/CPU profiles, native emitters, object writers, linking and

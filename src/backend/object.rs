@@ -25,10 +25,23 @@ pub(super) struct Data {
 
 impl Data {
     pub fn intern(&mut self, bytes: &[u8]) -> usize {
-        if let Some(&offset) = self.offsets.get(bytes) {
+        self.intern_aligned(bytes, 1)
+    }
+
+    pub fn text_literal(&mut self, bytes: &[u8], word: usize) -> usize {
+        let mut literal = vec![0; word]; // immortal reference count
+        literal.extend_from_slice(if bytes.is_empty() { &[0] } else { bytes });
+        self.intern_aligned(&literal, word) + word
+    }
+
+    fn intern_aligned(&mut self, bytes: &[u8], alignment: usize) -> usize {
+        if let Some(&offset) = self.offsets.get(bytes)
+            && offset % alignment == 0
+        {
             return offset;
         }
-        let offset = self.bytes.len();
+        let offset = self.bytes.len().next_multiple_of(alignment);
+        self.bytes.resize(offset, 0);
         self.bytes
             .extend_from_slice(if bytes.is_empty() { &[0] } else { bytes });
         self.offsets.insert(bytes.to_vec(), offset);

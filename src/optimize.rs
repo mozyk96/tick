@@ -239,6 +239,7 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
                     expr(arg, visit);
                 }
             }
+            Kind::TextFromUtf8(_, validator) => visit(validator),
             Kind::Print(parts) | Kind::Record(parts) => {
                 for part in parts {
                     expr(part, visit);
@@ -263,7 +264,7 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
                 expr(a, visit);
                 expr(b, visit);
             }
-            Kind::FileOpen(_, a) => expr(a, visit),
+            Kind::FileOpen(_, a) | Kind::FileClose(a) => expr(a, visit),
             Kind::FileTransfer {
                 fd, offset, count, ..
             } => {
@@ -281,15 +282,16 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
             | Kind::Bool(_)
             | Kind::Text(_)
             | Kind::Local(_)
+            | Kind::MoveLocal(_)
+            | Kind::DropLocal(..)
             | Kind::None
             | Kind::ZeroBytes
             | Kind::ArrayNew
             | Kind::ArrayLen(_)
-            | Kind::ArrayDrop(_)
+            | Kind::ArrayDrop(..)
             | Kind::WriteBytes(_)
             | Kind::BorrowBytes(_)
-            | Kind::ReadBytes(_)
-            | Kind::FileClose(_) => {}
+            | Kind::ReadBytes(_) => {}
         }
     }
     for block in &mut function.blocks {
@@ -403,7 +405,9 @@ fn has_effect(expr: &Expr) -> bool {
         | Kind::BufferSet(..)
         | Kind::ArraySet(..)
         | Kind::ArrayPush(..)
-        | Kind::ArrayDrop(_)
+        | Kind::ArrayDrop(..)
+        | Kind::DropLocal(..)
+        | Kind::TextFromUtf8(..)
         | Kind::WriteBytes(_)
         | Kind::ReadBytes(_)
         | Kind::FileOpen(..)
@@ -429,6 +433,7 @@ fn has_effect(expr: &Expr) -> bool {
         | Kind::Bool(_)
         | Kind::Text(_)
         | Kind::Local(_)
+        | Kind::MoveLocal(_)
         | Kind::None
         | Kind::ZeroBytes
         | Kind::ArrayNew
@@ -443,7 +448,8 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
         | Kind::ReadBytes(buffer)
         | Kind::BorrowBytes(buffer)
         | Kind::ArrayLen(buffer)
-        | Kind::ArrayDrop(buffer) => live[buffer.local] = true,
+        | Kind::ArrayDrop(buffer, _)
+        | Kind::TextFromUtf8(buffer, _) => live[buffer.local] = true,
         Kind::FileOpen(buffer, create) => {
             live[buffer.local] = true;
             mark_reads(create, live);
@@ -475,7 +481,9 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
                 mark_reads(value, live);
             }
         }
-        Kind::Local(local) => live[*local] = true,
+        Kind::Local(local) | Kind::MoveLocal(local) | Kind::DropLocal(local, _) => {
+            live[*local] = true
+        }
         Kind::Call(_, args) | Kind::Print(args) | Kind::Record(args) => {
             for arg in args {
                 mark_reads(arg, live);

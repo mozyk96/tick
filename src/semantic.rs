@@ -11,6 +11,7 @@ struct Signature {
 struct RecordLayout<'a> {
     ty: Ty,
     fields: Vec<(&'a str, Ty, u16)>,
+    text: Vec<u16>,
 }
 
 struct Records<'a> {
@@ -40,6 +41,7 @@ fn record_layout<'a>(
     active.push(id);
     let mut fields: Vec<(&str, Ty, u16)> = Vec::new();
     let mut words = 0;
+    let mut text = Vec::new();
     for (name, field, span) in &declaration.fields {
         if fields
             .iter()
@@ -83,6 +85,20 @@ fn record_layout<'a>(
             ));
         }
         fields.push((name.as_str(), ty, words));
+        let inner = ty.inner().unwrap_or(ty);
+        let offset = words + u16::from(inner != ty);
+        match inner {
+            Ty::Text => text.push(offset),
+            Ty::Record { id, .. } => text.extend(
+                layouts[id]
+                    .as_ref()
+                    .expect("resolved structure")
+                    .text
+                    .iter()
+                    .map(|slot| offset + slot),
+            ),
+            _ => {}
+        }
         words += ty.words();
         if words > ir::MAX_RECORD_WORDS {
             return Err(invalid("structure layout exceeds the bootstrap size limit"));
@@ -93,7 +109,7 @@ fn record_layout<'a>(
     }
     active.pop();
     let ty = Ty::Record { id, words };
-    layouts[id] = Some(RecordLayout { ty, fields });
+    layouts[id] = Some(RecordLayout { ty, fields, text });
     Ok(ty)
 }
 
@@ -206,6 +222,11 @@ pub fn lower(mut ast: syntax::Program, pointer_bits: u8) -> Result<ir::Program, 
         i
     };
     let mut names = HashMap::new();
+    if ast.heap_text {
+        let mut runtime = syntax::parse(include_str!("../bootstrap/source_utf8.tk"))?;
+        runtime.functions[0].name = "$valid_utf8".into();
+        ast.functions.append(&mut runtime.functions);
+    }
     let mut signatures = Vec::new();
     for (i, f) in ast.functions.iter().enumerate() {
         if builtin(&f.name)
@@ -244,9 +265,28 @@ pub fn lower(mut ast: syntax::Program, pointer_bits: u8) -> Result<ir::Program, 
         .functions
         .iter()
         .zip(&signatures)
-        .map(|(f, sig)| Lower::function(f, sig, &names, &signatures, &records, pointer_bits))
+        .map(|(f, sig)| {
+            Lower::function(
+                f,
+                sig,
+                &names,
+                &signatures,
+                &records,
+                pointer_bits,
+                ast.heap_text,
+            )
+        })
         .collect::<Result<_, _>>()?;
-    Ok(ir::Program { functions, entry })
+    Ok(ir::Program {
+        functions,
+        entry,
+        heap_text: ast.heap_text,
+        record_text: records
+            .layouts
+            .into_iter()
+            .map(|layout| layout.text)
+            .collect(),
+    })
 }
 
 fn contract(t: &syntax::TypeAst, void_allowed: bool, pointer_bits: u8) -> Result<Contract, Diag> {
@@ -342,6 +382,7 @@ pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
         name,
         "text_len"
             | "text_byte"
+            | "text_from_utf8"
             | "zero_bytes"
             | "array_fill"
             | "array_new"
@@ -460,13 +501,15 @@ struct Binding {
 #[derive(Default)]
 struct Scope<'a> {
     bindings: HashMap<&'a str, Binding>,
-    owned_arrays: Vec<usize>,
+    owned: Vec<usize>,
 }
 
 struct Lower<'a> {
     names: &'a HashMap<&'a str, usize>,
     signatures: &'a [Signature],
     records: &'a Records<'a>,
+    heap_text: bool,
+    runtime_utf8: bool,
     blocks: Vec<Block>,
     contracts: Vec<Contract>,
     scope: Vec<Scope<'a>>,
@@ -484,11 +527,14 @@ impl<'a> Lower<'a> {
         signatures: &'a [Signature],
         records: &'a Records<'a>,
         pointer_bits: u8,
+        heap_text: bool,
     ) -> Result<ir::Function, Diag> {
         let mut this = Self {
             names,
             signatures,
             records,
+            heap_text,
+            runtime_utf8: f.name == "$valid_utf8",
             blocks: Vec::new(),
             contracts: Vec::new(),
             scope: vec![Scope::default()],
@@ -534,7 +580,7 @@ impl<'a> Lower<'a> {
         }
         let missing_return = if sig.ret.ty == Ty::Void {
             if let Some(b) = this.current {
-                this.drop_arrays_from(0, &f.span);
+                this.drop_owned_from(0, &f.span);
                 this.blocks[b].end = Term::Return(None);
             }
             None
@@ -577,8 +623,9 @@ impl<'a> Lower<'a> {
         c: Contract,
         span: &Span,
     ) -> Result<usize, Diag> {
-        let scope = &mut self.scope.last_mut().expect("function scope").bindings;
-        if scope.contains_key(name) {
+        let owns = self.owns(c.ty);
+        let scope = self.scope.last_mut().expect("function scope");
+        if scope.bindings.contains_key(name) {
             return Err(Diag::new(
                 "E207",
                 span.clone(),
@@ -587,7 +634,10 @@ impl<'a> Lower<'a> {
         }
         let local = self.contracts.len();
         self.contracts.push(c);
-        scope.insert(name, Binding { local, mutable });
+        scope.bindings.insert(name, Binding { local, mutable });
+        if owns {
+            scope.owned.push(local);
+        }
         Ok(local)
     }
 
@@ -605,24 +655,52 @@ impl<'a> Lower<'a> {
         if result.is_ok()
             && let Some(last) = body.last()
         {
-            self.drop_arrays_from(depth, &last.span);
+            self.drop_owned_from(depth, &last.span);
         }
         self.scope.pop();
         result
     }
 
-    fn drop_arrays_from(&mut self, depth: usize, span: &Span) {
+    fn managed(&self, ty: Ty) -> bool {
+        self.heap_text
+            && match ty.inner().unwrap_or(ty) {
+                Ty::Text => true,
+                Ty::Record { id, .. } => !self.records.layouts[id].text.is_empty(),
+                _ => false,
+            }
+    }
+
+    fn owns(&self, ty: Ty) -> bool {
+        match ty {
+            Ty::Array {
+                element,
+                len,
+                access: ArrayAccess::Local,
+            } => len == 0 || self.managed(element.value()),
+            _ => self.managed(ty),
+        }
+    }
+
+    fn drop_owned_from(&mut self, depth: usize, span: &Span) {
         let Some(block) = self.current else { return };
         for scope in self.scope[depth..].iter().rev() {
-            for &local in scope.owned_arrays.iter().rev() {
-                let array = ir::Buffer {
-                    local,
-                    len: 0,
-                    indirect: false,
+            for &local in scope.owned.iter().rev() {
+                let ty = self.contracts[local].ty;
+                let kind = if let Ty::Array { element, len, .. } = ty {
+                    Kind::ArrayDrop(
+                        ir::Buffer {
+                            local,
+                            len,
+                            indirect: false,
+                        },
+                        element.value(),
+                    )
+                } else {
+                    Kind::DropLocal(local, ty)
                 };
                 self.blocks[block]
                     .ops
-                    .push(Op::Eval(node(Ty::Void, Kind::ArrayDrop(array), span)));
+                    .push(Op::Eval(node(Ty::Void, kind, span)));
             }
         }
     }
@@ -742,13 +820,6 @@ impl<'a> Lower<'a> {
                         annotation.unwrap_or_else(|| value.ty.into()),
                         span,
                     )?;
-                    if matches!(value.kind, Kind::ArrayNew) {
-                        self.scope
-                            .last_mut()
-                            .expect("function scope")
-                            .owned_arrays
-                            .push(i);
-                    }
                     self.blocks[b].ops.push(Op::Set(i, value));
                 }
                 StmtKind::Assign { name, op, value } => {
@@ -836,6 +907,13 @@ impl<'a> Lower<'a> {
                         no,
                     ));
                     self.current = Some(no);
+                    if self.managed(optional) {
+                        self.blocks[no].ops.push(Op::Eval(node(
+                            Ty::Void,
+                            Kind::DropLocal(temporary, optional),
+                            span,
+                        )));
+                    }
                     self.scoped(otherwise)?;
                     if self.current.is_some() {
                         return Err(Diag::new(
@@ -855,6 +933,13 @@ impl<'a> Lower<'a> {
                         binding,
                         node(ty, Kind::Payload(Box::new(local())), span),
                     ));
+                    if self.managed(optional) {
+                        self.blocks[yes].ops.push(Op::Eval(node(
+                            Ty::Void,
+                            Kind::DropLocal(temporary, optional),
+                            span,
+                        )));
+                    }
                 }
                 StmtKind::Return(value) => {
                     let result = value
@@ -868,21 +953,17 @@ impl<'a> Lower<'a> {
                         if let Some(e) = result {
                             self.blocks[b].ops.push(Op::Eval(e));
                         }
-                        self.drop_arrays_from(0, span);
+                        self.drop_owned_from(0, span);
                         self.end(Term::Return(None));
                     } else {
-                        let result = if self
-                            .scope
-                            .iter()
-                            .any(|scope| !scope.owned_arrays.is_empty())
-                        {
+                        let result = if self.scope.iter().any(|scope| !scope.owned.is_empty()) {
                             let value = result.expect("checked return");
                             let ty = value.ty;
                             let local = self.contracts.len();
                             self.contracts.push(ty.into());
                             self.blocks[b].ops.push(Op::Set(local, value));
-                            self.drop_arrays_from(0, span);
-                            Some(node(ty, Kind::Local(local), span))
+                            self.drop_owned_from(0, span);
+                            Some(node(ty, Kind::MoveLocal(local), span))
                         } else {
                             result
                         };
@@ -945,7 +1026,7 @@ impl<'a> Lower<'a> {
                         self.loop_targets.last().ok_or_else(|| {
                             Diag::new("E212", span.clone(), "loop control used outside a loop")
                         })?;
-                    self.drop_arrays_from(depth, span);
+                    self.drop_owned_from(depth, span);
                     self.end(Term::Jump(if matches!(stmt.kind, StmtKind::Break) {
                         exit
                     } else {
@@ -1013,7 +1094,7 @@ impl<'a> Lower<'a> {
         self.loop_targets.push((exit, latch, depth));
         self.current = Some(inside);
         self.stmts(body)?;
-        self.drop_arrays_from(depth, &span);
+        self.drop_owned_from(depth, &span);
         self.end(Term::Jump(latch));
         self.loop_targets.pop();
         self.scope.pop();
@@ -1022,7 +1103,7 @@ impl<'a> Lower<'a> {
     }
 
     fn intrinsic<'b>(&self, name: &'b str) -> Option<&'b str> {
-        if self.names.contains_key(name) {
+        if !self.runtime_utf8 && self.names.contains_key(name) {
             None
         } else {
             local_intrinsic(name)
@@ -1121,6 +1202,7 @@ impl<'a> Lower<'a> {
                                 integer_type("usize", self.pointer_bits)
                             }
                             Some("text_byte" | "buffer_byte") => U8.optional(),
+                            Some("text_from_utf8") => Ty::Text.optional(),
                             Some("read_bytes") => {
                                 integer_type("usize", self.pointer_bits).and_then(Ty::optional)
                             }
@@ -1349,6 +1431,22 @@ impl<'a> Lower<'a> {
                         Kind::TextLen(Box::new(self.expr(text, Some(Ty::Text))?)),
                         span,
                     ),
+                    ("text_from_utf8", [bytes]) => {
+                        let (array, element) = self.array_operand(bytes, false)?;
+                        if element != U8 {
+                            return Err(Diag::new(
+                                "E223",
+                                span.clone(),
+                                "`text_from_utf8` requires a byte array",
+                            ));
+                        }
+                        node(
+                            Ty::Text.optional().unwrap(),
+                            Kind::TextFromUtf8(array, self.names["$valid_utf8"]),
+                            span,
+                        )
+                    }
+                    ("text_from_utf8", _) => return Err(arity(name, 1, args.len(), span)),
                     ("text_byte", [text, index]) => node(
                         U8.optional().expect("u8 is optional"),
                         Kind::TextByte(

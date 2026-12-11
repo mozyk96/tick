@@ -258,7 +258,7 @@ impl Eval<'_> {
             Kind::Bool(b) => Value::Bool(if *b { TRUE } else { FALSE }),
             Kind::Float(_) | Kind::Text(_) => Value::Other,
             Kind::ZeroBytes | Kind::ArrayNew => Value::Other,
-            Kind::ArrayLen(array) | Kind::ArrayDrop(array) => {
+            Kind::ArrayLen(array) | Kind::ArrayDrop(array, _) | Kind::TextFromUtf8(array, _) => {
                 self.check_buffer(state, *array, &e.span)?;
                 Value::from_ty(e.ty)
             }
@@ -344,7 +344,7 @@ impl Eval<'_> {
                 self.expr(index, state)?;
                 Value::from_ty(e.ty)
             }
-            Kind::Local(i) => match state[*i] {
+            Kind::Local(i) | Kind::MoveLocal(i) | Kind::DropLocal(i, _) => match state[*i] {
                 Value::Uninit if self.strict => {
                     return Err(Diag::new(
                         "E302",

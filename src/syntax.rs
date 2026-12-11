@@ -6,6 +6,7 @@ pub struct Program {
     pub records: Vec<Record>,
     pub functions: Vec<Function>,
     pub body: Vec<Stmt>,
+    pub heap_text: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -593,6 +594,10 @@ impl Parser {
             records: Vec::new(),
             functions: Vec::new(),
             body: Vec::new(),
+            heap_text: self
+                .tokens
+                .iter()
+                .any(|token| matches!(&token.kind, Kind::Ident(name) if name == "text_from_utf8")),
         };
         self.newlines();
         while !self.at(&Kind::Eof) {

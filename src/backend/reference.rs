@@ -113,6 +113,8 @@ pub fn emit(program: &Program, output: &Path, cpu: &str, release: bool) -> Resul
             runtime: &runtime,
             data: &mut data,
             buffers: Vec::new(),
+            heap_text: program.heap_text,
+            record_text: &program.record_text,
         }
         .function(function)
         .map_err(|err| format!("function {}: {err}", function.name))?;
@@ -177,6 +179,8 @@ struct Runtime {
     close: FuncId,
     realloc: FuncId,
     free: FuncId,
+    malloc: FuncId,
+    memcpy: FuncId,
     putchar: FuncId,
     strfromf: FuncId,
     strfromd: FuncId,
@@ -201,6 +205,8 @@ impl Runtime {
             close: import(module, "close", &[types::I32], types::I32)?,
             realloc: import(module, "realloc", &[PTR, PTR], PTR)?,
             free,
+            malloc: import(module, "malloc", &[PTR], PTR)?,
+            memcpy: import(module, "memcpy", &[PTR, PTR, PTR], PTR)?,
             putchar: import(module, "putchar", &[types::I32], types::I32)?,
             strfromf: import(module, "strfromf", &[PTR, PTR, PTR, types::F32], types::I32)?,
             strfromd: import(module, "strfromd", &[PTR, PTR, PTR, types::F64], types::I32)?,
@@ -272,6 +278,8 @@ struct Lowering<'a, 'builder> {
     runtime: &'a Runtime,
     data: &'a mut HashMap<Vec<u8>, DataId>,
     buffers: Vec<Option<Value>>,
+    heap_text: bool,
+    record_text: &'a [Vec<u16>],
 }
 
 impl Lowering<'_, '_> {
@@ -308,6 +316,19 @@ impl Lowering<'_, '_> {
         {
             self.builder.def_var(var, value);
         }
+        for (&ty, vars) in function
+            .locals
+            .iter()
+            .zip(&locals)
+            .skip(function.params.len())
+        {
+            if self.managed(ty) {
+                for (&ty, &var) in abi_types(ty)?.iter().zip(vars) {
+                    let value = self.zero(ty);
+                    self.builder.def_var(var, value);
+                }
+            }
+        }
         self.builder.ins().jump(blocks[0], &[]);
 
         for (block, &label) in function.blocks.iter().zip(&blocks) {
@@ -341,19 +362,16 @@ impl Lowering<'_, '_> {
                         };
                         let addr = self.buffers[*index].ok_or("expected array slot")?;
                         let mut values = self.expr(value, &locals)?;
-                        let stride;
-                        let count;
-                        if matches!(expr.ty, Ty::Bytes(_)) {
+                        let (stride, count) = if matches!(expr.ty, Ty::Bytes(_)) {
                             let byte = self.builder.ins().uextend(PTR, values[0]);
                             let splat = self.builder.ins().iconst(PTR, 0x0101_0101_0101_0101);
                             values[0] = self.builder.ins().imul(byte, splat);
-                            stride = 8;
-                            count = len.div_ceil(8);
+                            (8, len.div_ceil(8))
                         } else {
-                            stride = i32::from(value.ty.words()) * 8;
-                            count = *len;
-                        }
+                            (i32::from(value.ty.words()) * 8, *len)
+                        };
                         for i in 0..count as i32 {
+                            self.text_refs(value.ty, &values, true);
                             for (part, &value) in values.iter().enumerate() {
                                 self.builder.ins().store(
                                     MemFlagsData::new(),
@@ -363,15 +381,21 @@ impl Lowering<'_, '_> {
                                 );
                             }
                         }
+                        self.text_refs(value.ty, &values, false);
                     }
                     Op::Set(index, expr) => {
                         let values = self.expr(expr, &locals)?;
+                        if self.managed(expr.ty) {
+                            let previous = self.local(*index, &locals);
+                            self.text_refs(expr.ty, &previous, false);
+                        }
                         for (&var, value) in locals[*index].iter().zip(values) {
                             self.builder.def_var(var, value);
                         }
                     }
                     Op::Eval(expr) => {
-                        self.expr(expr, &locals)?;
+                        let values = self.expr(expr, &locals)?;
+                        self.text_refs(expr.ty, &values, false);
                     }
                 }
             }
@@ -412,10 +436,24 @@ impl Lowering<'_, '_> {
             Kind::Float(value) => self.builder.ins().f64const(*value),
             Kind::Bool(value) => self.builder.ins().iconst(types::I8, i64::from(*value)),
             Kind::Text(text) => {
-                let (ptr, len) = self.text(text.as_bytes())?;
+                let (ptr, len) = if self.heap_text {
+                    let mut literal = vec![0; 8];
+                    literal.extend_from_slice(text.as_bytes());
+                    let (base, _) = self.text(&literal)?;
+                    (
+                        self.builder.ins().iadd_imm_u(base, 8),
+                        self.builder.ins().iconst(PTR, text.len() as i64),
+                    )
+                } else {
+                    self.text(text.as_bytes())?
+                };
                 return Ok(vec![ptr, len]);
             }
-            Kind::TextLen(text) => self.expr(text, locals)?[1],
+            Kind::TextLen(text) => {
+                let values = self.expr(text, locals)?;
+                self.text_refs(text.ty, &values, false);
+                values[1]
+            }
             Kind::TextByte(text, index) => {
                 let text = self.expr(text, locals)?;
                 let index = self.expr(index, locals)?[0];
@@ -438,6 +476,7 @@ impl Lowering<'_, '_> {
                     .load(types::I8, MemFlagsData::new(), addr, 0);
                 self.builder.ins().jump(merge, &[loaded.into()]);
                 self.builder.switch_to_block(merge);
+                self.text_refs(Ty::Text, &text, false);
                 return Ok(vec![valid, byte]);
             }
             Kind::ZeroBytes => return Err("buffer initialization must target a local".into()),
@@ -608,11 +647,12 @@ impl Lowering<'_, '_> {
                 self.builder.ins().load(PTR, MemFlagsData::new(), base, 8)
             }
             Kind::ArrayPush(array, value) => self.array_push(*array, value, locals)?,
-            Kind::ArrayDrop(array) => {
-                let base = self.buffer_address(*array, locals)?;
-                let pointer = self.builder.ins().load(PTR, MemFlagsData::new(), base, 0);
-                self.call(self.runtime.free, &[pointer]);
+            Kind::ArrayDrop(array, element) => {
+                self.array_drop(*array, *element, locals)?;
                 return Ok(Vec::new());
+            }
+            Kind::TextFromUtf8(array, validate) => {
+                return self.text_from_utf8(*array, *validate, locals);
             }
             Kind::ArrayGet(array, index) | Kind::ArraySet(array, index, _) => {
                 let index = self.expr(index, locals)?[0];
@@ -642,7 +682,15 @@ impl Lowering<'_, '_> {
                         absent.push(self.zero(ty).into());
                     }
                 }
-                self.builder.ins().brif(valid, access, &[], merge, &absent);
+                if let Some(values) = stored.as_ref().filter(|_| self.managed(element)) {
+                    let rejected = self.builder.create_block();
+                    self.builder.ins().brif(valid, access, &[], rejected, &[]);
+                    self.builder.switch_to_block(rejected);
+                    self.text_refs(element, values, false);
+                    self.builder.ins().jump(merge, &[]);
+                } else {
+                    self.builder.ins().brif(valid, access, &[], merge, &absent);
+                }
                 self.builder.switch_to_block(access);
                 let base = if array.len == 0 {
                     self.builder.ins().load(PTR, MemFlagsData::new(), base, 0)
@@ -657,19 +705,19 @@ impl Lowering<'_, '_> {
                 let addr = self.builder.ins().iadd(base, offset);
                 let mut loaded = Vec::new();
                 if let Some(stored) = stored {
+                    if self.managed(element) {
+                        let previous = self.array_element(addr, element)?;
+                        self.text_refs(element, &previous, false);
+                    }
                     for (part, value) in stored.into_iter().enumerate() {
                         self.builder
                             .ins()
                             .store(MemFlagsData::new(), value, addr, part as i32 * 8);
                     }
                 } else {
-                    for (part, &ty) in abi_types(element)?.iter().enumerate() {
-                        let value =
-                            self.builder
-                                .ins()
-                                .load(ty, MemFlagsData::new(), addr, part as i32 * 8);
-                        loaded.push(value.into());
-                    }
+                    let values = self.array_element(addr, element)?;
+                    self.text_refs(element, &values, true);
+                    loaded.extend(values.into_iter().map(BlockArg::from));
                 }
                 self.builder.ins().jump(merge, &loaded);
                 self.builder.switch_to_block(merge);
@@ -681,17 +729,32 @@ impl Lowering<'_, '_> {
                 values.extend(self.expr(payload, locals)?);
                 return Ok(values);
             }
-            Kind::IsSome(option) => self.expr(option, locals)?[0],
+            Kind::IsSome(option) => {
+                let values = self.expr(option, locals)?;
+                self.text_refs(option.ty, &values, false);
+                values[0]
+            }
             Kind::Payload(option) => {
                 let mut values = self.expr(option, locals)?;
                 values.remove(0);
                 return Ok(values);
             }
-            Kind::Local(index) => {
-                return Ok(locals[*index]
-                    .iter()
-                    .map(|&var| self.builder.use_var(var))
-                    .collect());
+            Kind::Local(index) | Kind::MoveLocal(index) => {
+                let values = self.local(*index, locals);
+                if matches!(expr.kind, Kind::Local(_)) {
+                    self.text_refs(expr.ty, &values, true);
+                }
+                return Ok(values);
+            }
+            Kind::DropLocal(index, ty) => {
+                let values = self.local(*index, locals);
+                self.text_refs(*ty, &values, false);
+                let zero = self.builder.ins().iconst(PTR, 0);
+                for field in ty.text_slots(self.record_text) {
+                    self.builder
+                        .def_var(locals[*index][usize::from(field)], zero);
+                }
+                return Ok(Vec::new());
             }
             Kind::Record(fields) => {
                 let mut parts = Vec::new();
@@ -737,6 +800,8 @@ impl Lowering<'_, '_> {
                         _ => self.builder.ins().ireduce(ty, value),
                     });
                 }
+                self.text_refs(expr.ty, &values, true);
+                self.text_refs(record.ty, &parts, false);
                 return Ok(values);
             }
             Kind::Call(index, args) => {
@@ -750,6 +815,7 @@ impl Lowering<'_, '_> {
                 for part in parts {
                     let values = self.expr(part, locals)?;
                     self.write(part.ty, &values)?;
+                    self.text_refs(part.ty, &values, false);
                 }
                 let newline = self.builder.ins().iconst(types::I32, i64::from(b'\n'));
                 self.call(self.runtime.putchar, &[newline]);
@@ -840,6 +906,178 @@ impl Lowering<'_, '_> {
         Ok(vec![value])
     }
 
+    fn managed(&self, ty: Ty) -> bool {
+        self.heap_text && ty.text_slots(self.record_text).next().is_some()
+    }
+
+    fn local(&mut self, index: usize, locals: &Locals) -> Vec<Value> {
+        locals[index]
+            .iter()
+            .map(|&var| self.builder.use_var(var))
+            .collect()
+    }
+
+    fn text_refs(&mut self, ty: Ty, values: &[Value], retain: bool) {
+        if !self.managed(ty) {
+            return;
+        }
+        for field in ty.text_slots(self.record_text) {
+            let ptr = values[usize::from(field)];
+            let live = self.builder.create_block();
+            let update = self.builder.create_block();
+            let done = self.builder.create_block();
+            self.builder.ins().brif(ptr, live, &[], done, &[]);
+            self.builder.switch_to_block(live);
+            let count = self.builder.ins().load(PTR, MemFlagsData::new(), ptr, -8);
+            self.builder.ins().brif(count, update, &[], done, &[]);
+            self.builder.switch_to_block(update);
+            let next = self
+                .builder
+                .ins()
+                .iadd_imm_s(count, if retain { 1 } else { -1 });
+            self.builder.ins().store(MemFlagsData::new(), next, ptr, -8);
+            if retain {
+                self.builder.ins().jump(done, &[]);
+            } else {
+                let free = self.builder.create_block();
+                self.builder.ins().brif(next, done, &[], free, &[]);
+                self.builder.switch_to_block(free);
+                let header = self.builder.ins().iadd_imm_s(ptr, -8);
+                self.call(self.runtime.free, &[header]);
+                self.builder.ins().jump(done, &[]);
+            }
+            self.builder.switch_to_block(done);
+        }
+    }
+
+    fn array_element(&mut self, address: Value, element: Ty) -> Result<Vec<Value>, String> {
+        Ok(abi_types(element)?
+            .iter()
+            .enumerate()
+            .map(|(part, &ty)| {
+                self.builder
+                    .ins()
+                    .load(ty, MemFlagsData::new(), address, part as i32 * 8)
+            })
+            .collect())
+    }
+
+    fn array_drop(
+        &mut self,
+        array: crate::ir::Buffer,
+        element: Ty,
+        locals: &Locals,
+    ) -> Result<(), String> {
+        let base = self.buffer_address(array, locals)?;
+        let (pointer, len) = if array.len == 0 {
+            (
+                self.builder.ins().load(PTR, MemFlagsData::new(), base, 0),
+                self.builder.ins().load(PTR, MemFlagsData::new(), base, 8),
+            )
+        } else {
+            (base, self.builder.ins().iconst(PTR, i64::from(array.len)))
+        };
+        if self.managed(element) {
+            let check = self.builder.create_block();
+            let drop = self.builder.create_block();
+            let done = self.builder.create_block();
+            let cursor = self.builder.append_block_param(check, PTR);
+            let count = self.builder.append_block_param(check, PTR);
+            self.builder
+                .ins()
+                .jump(check, &[pointer.into(), len.into()]);
+            self.builder.switch_to_block(check);
+            self.builder.ins().brif(count, drop, &[], done, &[]);
+            self.builder.switch_to_block(drop);
+            let values = self.array_element(cursor, element)?;
+            self.text_refs(element, &values, false);
+            let next = self
+                .builder
+                .ins()
+                .iadd_imm_u(cursor, element.array_stride(8) as i64);
+            let remaining = self.builder.ins().iadd_imm_s(count, -1);
+            self.builder
+                .ins()
+                .jump(check, &[next.into(), remaining.into()]);
+            self.builder.switch_to_block(done);
+        }
+        if array.len == 0 {
+            self.call(self.runtime.free, &[pointer]);
+        }
+        Ok(())
+    }
+
+    fn text_from_utf8(
+        &mut self,
+        array: crate::ir::Buffer,
+        validate: usize,
+        locals: &Locals,
+    ) -> Result<Vec<Value>, String> {
+        let base = self.buffer_address(array, locals)?;
+        let (descriptor, bytes, len) = if array.len == 0 {
+            (
+                base,
+                self.builder.ins().load(PTR, MemFlagsData::new(), base, 0),
+                self.builder.ins().load(PTR, MemFlagsData::new(), base, 8),
+            )
+        } else {
+            let descriptor = self.buffer(24);
+            let len = self.builder.ins().iconst(PTR, i64::from(array.len));
+            self.builder
+                .ins()
+                .store(MemFlagsData::new(), base, descriptor, 0);
+            self.builder
+                .ins()
+                .store(MemFlagsData::new(), len, descriptor, 8);
+            self.builder
+                .ins()
+                .store(MemFlagsData::new(), len, descriptor, 16);
+            (descriptor, base, len)
+        };
+        let valid = self.call(self.functions[validate].0, &[descriptor])[0];
+        let fits = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::UnsignedLessThanOrEqual, len, i64::MAX - 8);
+        let ready = self.builder.ins().band(valid, fits);
+        let allocate = self.builder.create_block();
+        let init = self.builder.create_block();
+        let copy = self.builder.create_block();
+        let present = self.builder.create_block();
+        let merge = self.builder.create_block();
+        let result: Vec<_> = [types::I8, PTR, PTR]
+            .into_iter()
+            .map(|ty| self.builder.append_block_param(merge, ty))
+            .collect();
+        let no = self.builder.ins().iconst(types::I8, 0);
+        let zero = self.builder.ins().iconst(PTR, 0);
+        let absent = [no.into(), zero.into(), zero.into()];
+        self.builder
+            .ins()
+            .brif(ready, allocate, &[], merge, &absent);
+        self.builder.switch_to_block(allocate);
+        let size = self.builder.ins().iadd_imm_u(len, 8);
+        let header = self.call(self.runtime.malloc, &[size])[0];
+        self.builder.ins().brif(header, init, &[], merge, &absent);
+        self.builder.switch_to_block(init);
+        let one = self.builder.ins().iconst(PTR, 1);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), one, header, 0);
+        let data = self.builder.ins().iadd_imm_u(header, 8);
+        self.builder.ins().brif(len, copy, &[], present, &[]);
+        self.builder.switch_to_block(copy);
+        self.call(self.runtime.memcpy, &[data, bytes, len]);
+        self.builder.ins().jump(present, &[]);
+        self.builder.switch_to_block(present);
+        let yes = self.builder.ins().iconst(types::I8, 1);
+        self.builder
+            .ins()
+            .jump(merge, &[yes.into(), data.into(), len.into()]);
+        self.builder.switch_to_block(merge);
+        Ok(result)
+    }
+
     fn array_push(
         &mut self,
         array: crate::ir::Buffer,
@@ -859,6 +1097,7 @@ impl Lowering<'_, '_> {
         let grow = self.builder.create_block();
         let resized = self.builder.create_block();
         let append = self.builder.create_block();
+        let abort = self.builder.create_block();
         let done = self.builder.create_block();
         let result = self.builder.append_block_param(done, types::I8);
         let no = self.builder.ins().iconst(types::I8, 0);
@@ -870,7 +1109,7 @@ impl Lowering<'_, '_> {
             cap,
             i64::MAX / bytes / 2,
         );
-        self.builder.ins().brif(fits, grow, &[], done, &[no.into()]);
+        self.builder.ins().brif(fits, grow, &[], abort, &[]);
         self.builder.switch_to_block(grow);
         let one = self.builder.ins().iconst(PTR, 1);
         let empty = self.builder.ins().icmp_imm_u(IntCC::Equal, cap, 0);
@@ -880,9 +1119,10 @@ impl Lowering<'_, '_> {
         let size = self.builder.ins().imul(next, stride);
         let old = self.builder.ins().load(PTR, MemFlagsData::new(), header, 0);
         let ptr = self.call(self.runtime.realloc, &[old, size])[0];
-        self.builder
-            .ins()
-            .brif(ptr, resized, &[], done, &[no.into()]);
+        self.builder.ins().brif(ptr, resized, &[], abort, &[]);
+        self.builder.switch_to_block(abort);
+        self.text_refs(value.ty, &values, false);
+        self.builder.ins().jump(done, &[no.into()]);
         self.builder.switch_to_block(resized);
         self.builder
             .ins()

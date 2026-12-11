@@ -1,10 +1,12 @@
 # Memory and ownership
 
-The implemented subset uses initialized values and immutable text backed
-by static object data. Text assignments, parameters and returns copy a
-view (pointer and byte count), not the bytes. These views can outlive a
-function because their backing storage lasts for the process. Mutable
-bindings can replace a view but cannot mutate the backing bytes.
+The implemented subset uses initialized values and immutable UTF-8 text.
+Literal text has static backing storage. `text_from_utf8` copies bytes
+into owned backing storage that can outlive the source array. Assignments,
+parameters, returns, records and array elements copy the text value, not
+its bytes. The compiler retains and releases constructed text values;
+the backing allocation is freed when the last owner releases it. Neither
+form permits mutation of the backing bytes.
 
 Growable arrays own heap storage, but their descriptors stay in the
 declaring frame and cannot move or escape. Call parameters borrow arrays

@@ -287,6 +287,77 @@ fn main(): i32 {
 }
 
 #[test]
+fn constructed_text_outlives_its_input_and_releases_copies() {
+    let tmp = Scratch::new();
+    let source = r#"
+struct Message { value: text }
+fn make(byte: u8): text? {
+    let mut bytes: u8[] = array_new()
+    if !array_push(bytes, 195) || !array_push(bytes, byte) { return none }
+    return text_from_utf8(bytes)
+}
+fn word(byte: u8): text {
+    let value = make(byte) else { return "invalid" }
+    return value
+}
+fn wrapped(value: text): Message? {
+    return some(Message(value))
+}
+fn main(): i32 {
+    let mut first = Message(word(169))
+    let second = first
+    first = Message(word(182))
+    let mut fixed = array_fill(first, 2)
+    let mut dynamic: Message[] = array_new()
+    if !array_push(dynamic, second) { return 1 }
+    if !array_set(fixed, 0, second) { return 2 }
+    if array_set(fixed, 2, Message(word(169))) { return 3 }
+    let early = array_get(dynamic, 0) else { return 4 }
+    if !array_set(dynamic, 0, first) { return 5 }
+    let replaced = array_get(dynamic, 0) else { return 6 }
+    let fallback = wrapped(word(169)) else { return 7 }
+    print(early.value)
+    print(replaced.value)
+    print(fallback.value)
+    let copy = array_get(fixed, 1) else { return 8 }
+    print(copy.value)
+    print(word(0))
+    let empty: u8[] = array_new()
+    let empty_text = text_from_utf8(empty) else { return 9 }
+    if text_len(empty_text) != 0 { return 10 }
+    let fixed_bytes: u8[1] = array_fill(33, 1)
+    let punctuation = text_from_utf8(fixed_bytes) else { return 11 }
+    print(punctuation)
+    return 0
+}
+"#;
+    for (name, release) in [("debug", false), ("release", true)] {
+        let exe = tmp.join(name);
+        tick::compile(source, &exe, "generic", release).unwrap();
+        let output = Command::new(exe).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(output.stdout, "é\nö\né\nö\ninvalid\n!\n".as_bytes());
+    }
+    #[cfg(feature = "cranelift-reference")]
+    {
+        let input = tmp.join("text.tk");
+        let exe = tmp.join("reference");
+        fs::write(&input, source).unwrap();
+        let build = tick(&tmp.0)
+            .arg("build")
+            .arg(input)
+            .args(["--backend", "cranelift", "--release", "-o"])
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(build.status.success(), "{build:?}");
+        let output = Command::new(exe).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(output.stdout, "é\nö\né\nö\ninvalid\n!\n".as_bytes());
+    }
+}
+
+#[test]
 fn static_failures_are_diagnostic() {
     let cases = [
         (

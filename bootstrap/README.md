@@ -29,9 +29,11 @@ operators, and quoted literals. The conformance executable checks kind
 codes and byte spans, including diagnostics for malformed input, and reads
 tokens through a checked fixed-array window. This is an in-memory token
 cursor backed by a complete growable token collection, not a parser.
-`source_loader.tk` reads a bounded source file into a growable `u8[]` and
-validates UTF-8. An immutable `text` constructor is still needed to connect
-the loader to the lexer.
+`source_loader.tk` reads a bounded source file into a growable `u8[]`.
+`text_from_utf8` validates and copies those bytes to an independently
+owned text value. Its validator is written in Tick in `source_utf8.tk`.
+The source probe connects the loader to the lexer, including for
+`./build/source-probe < bootstrap/lexer.tk`.
 
 The Tick lexer uses the committed `lexer_unicode_data.tk` at build time and
 does not call Rust for Unicode classification. The table is pinned to the

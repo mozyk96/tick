@@ -141,6 +141,11 @@ continuation byte. It returns `none` if the index is at or beyond the
 length, without reading memory. These names are resolved as intrinsic
 calls only when no local function of the same name exists. They do not
 create references, change text or expose raw pointers.
+`text_from_utf8(bytes): text?` accepts a fixed or growable byte array and
+copies its entire logical contents (including embedded NULs) into an
+independent text value. Invalid UTF-8 or allocation failure yields `none`.
+The result can outlive the byte array. Constructed text is reclaimed when
+its last owning value is dropped.
 A byte buffer is a fixed-size, zero-initialized frame region created by
 `zero_bytes(N)` for `1 <= N <= 4096`; it cannot be reassigned, copied,
 printed or returned. `buffer_len(value)` returns `N`. `buffer_byte` and

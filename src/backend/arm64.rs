@@ -33,6 +33,8 @@ pub(super) fn object(
         outgoing: 0,
         selected,
         report,
+        heap_text: program.heap_text,
+        record_text: &program.record_text,
     };
     let mut ranges = Vec::new();
     for (id, f) in program.functions.iter().enumerate() {
@@ -69,6 +71,8 @@ struct Lower<'a> {
     outgoing: i32,
     selected: Technologies,
     report: &'a mut Report,
+    heap_text: bool,
+    record_text: &'a [Vec<u16>],
 }
 
 // AAPCS64 has independent x0–x7 and v0–v7 argument banks. The private
@@ -162,6 +166,13 @@ impl Lower<'_> {
             }
         }
         let mut labels = Vec::new();
+        if self.heap_text {
+            for (&ty, &slot) in f.locals.iter().zip(&self.locals).skip(f.params.len()) {
+                for text in ty.text_slots(self.record_text) {
+                    self.code.store(FP, slot + i32::from(text) * 8, ZR);
+                }
+            }
+        }
         let mut branches = Vec::new();
         for (i, block) in f.blocks.iter().enumerate() {
             labels.push(self.code.pos());
@@ -175,10 +186,21 @@ impl Lower<'_> {
                     continue;
                 }
                 match op {
-                    Op::Set(local, e) => self.value(e, self.locals[*local])?,
+                    Op::Set(local, e) => {
+                        let place = self.locals[*local];
+                        if self.managed(e.ty) {
+                            let value = self.value_slot(e.ty)?;
+                            self.value(e, value)?;
+                            self.text_refs(e.ty, place, false, false)?;
+                            self.copy(value, place, usize::from(e.ty.words()));
+                        } else {
+                            self.value(e, place)?;
+                        }
+                    }
                     Op::Eval(e) => {
                         let slot = self.value_slot(e.ty)?;
                         self.value(e, slot)?;
+                        self.text_refs(e.ty, slot, false, false)?;
                     }
                 }
                 self.used = fixed;
@@ -302,6 +324,10 @@ impl Lower<'_> {
 
     fn address(&mut self, reg: u8, data: &[u8]) {
         let offset = self.data.intern(data);
+        self.data_address(reg, offset);
+    }
+
+    fn data_address(&mut self, reg: u8, offset: usize) {
         self.reloc.push(Reloc {
             offset: self.code.word(0x9000_0000 | u32::from(reg)),
             target: Target::Data(offset),
@@ -347,6 +373,134 @@ impl Lower<'_> {
         }
         self.code.rrr(0x8b00_0000, C, C, A);
         outside
+    }
+
+    fn managed(&self, ty: Ty) -> bool {
+        self.heap_text && ty.text_slots(self.record_text).next().is_some()
+    }
+
+    fn text_refs(&mut self, ty: Ty, slot: i32, indirect: bool, retain: bool) -> Result<(), String> {
+        if !self.managed(ty) {
+            return Ok(());
+        }
+        for field in ty.text_slots(self.record_text) {
+            let offset = i32::from(field) * 8;
+            if indirect {
+                self.load(C, slot);
+                self.code.load(A, C, offset);
+            } else {
+                self.load(A, slot + offset);
+            }
+            self.code.cmp(A, ZR);
+            let null = self.code.jump(Some(EQ));
+            self.code.load(B, A, -8);
+            self.code.cmp(B, ZR);
+            let immortal = self.code.jump(Some(EQ));
+            self.code.address(B, B, if retain { 1 } else { -1 });
+            self.code.store(A, -8, B);
+            if !retain {
+                self.code.cmp(B, ZR);
+                let more = self.code.jump(Some(NE));
+                self.code.address(0, A, -8);
+                self.call(Target::Call("free"));
+                self.here(more)?;
+            }
+            self.here(immortal)?;
+            self.here(null)?;
+        }
+        Ok(())
+    }
+
+    fn text_from_utf8(
+        &mut self,
+        array: crate::ir::Buffer,
+        validate: usize,
+        dest: i32,
+    ) -> Result<(), String> {
+        let bytes = self.slot(8)?;
+        let length = self.slot(8)?;
+        for part in 0..3 {
+            self.store(dest + part * 8, ZR);
+        }
+        self.buffer_address(C, array);
+        if array.len == 0 {
+            self.code.load(A, C, 0);
+            self.store(bytes, A);
+            self.code.load(A, C, 8);
+            self.store(length, A);
+        } else {
+            let header = self.slot(24)?;
+            self.store(bytes, C);
+            self.store(header, C);
+            self.code.imm(A, array.len.into());
+            self.store(length, A);
+            self.store(header + 8, A);
+            self.store(header + 16, A);
+            self.code.address(C, FP, header);
+        }
+        self.code.mov(0, C);
+        self.call(Target::Function(validate));
+        self.code.cmp(0, ZR);
+        let invalid = self.code.jump(Some(EQ));
+        self.load(A, length);
+        self.code.imm(B, i64::MAX as u64 - 8);
+        self.code.cmp(A, B);
+        let oversized = self.code.jump(Some(8)); // unsigned >
+        self.code.address(0, A, 8);
+        self.call(Target::Call("malloc"));
+        self.code.cmp(0, ZR);
+        let failed = self.code.jump(Some(EQ));
+        self.code.imm(B, 1);
+        self.code.store(0, 0, B);
+        self.store(dest, B);
+        self.code.address(0, 0, 8);
+        self.store(dest + 8, 0);
+        self.load(2, length);
+        self.store(dest + 16, 2);
+        self.code.cmp(2, ZR);
+        let empty = self.code.jump(Some(EQ));
+        self.load(1, bytes);
+        self.call(Target::Call("memcpy"));
+        self.here(empty)?;
+        self.here(failed)?;
+        self.here(oversized)?;
+        self.here(invalid)
+    }
+
+    fn array_drop(&mut self, array: crate::ir::Buffer, element: Ty) -> Result<(), String> {
+        let local = self.locals[array.local];
+        if self.managed(element) {
+            let cursor = self.slot(8)?;
+            let remaining = self.slot(8)?;
+            if array.len == 0 {
+                self.load(A, local);
+                self.load(B, local + 8);
+            } else {
+                self.code.address(A, FP, local);
+                self.code.imm(B, array.len.into());
+            }
+            self.store(cursor, A);
+            self.store(remaining, B);
+            let next = self.code.pos();
+            self.load(A, remaining);
+            self.code.cmp(A, ZR);
+            let done = self.code.jump(Some(EQ));
+            self.text_refs(element, cursor, true, false)?;
+            self.load(A, cursor);
+            self.code.address(A, A, element.array_stride(8) as i32);
+            self.store(cursor, A);
+            self.load(A, remaining);
+            self.code.address(A, A, -1);
+            self.store(remaining, A);
+            let back = self.code.jump(None);
+            self.code.patch(back, next)?;
+            self.here(done)?;
+        }
+        if array.len == 0 {
+            self.load(0, local);
+            self.call(Target::Call("free"));
+        }
+        Ok(())
     }
 
     fn array_push(
@@ -406,6 +560,7 @@ impl Lower<'_> {
         let done = self.code.jump(None);
         self.here(too_large)?;
         self.here(failed)?;
+        self.text_refs(value.ty, slot, false, false)?;
         self.code.imm(A, 0);
         self.here(done)?;
         self.store(dest, A);
@@ -503,7 +658,12 @@ impl Lower<'_> {
         let saved = self.used;
         match &e.kind {
             Kind::Text(text) => {
-                self.address(A, text.as_bytes());
+                if self.heap_text {
+                    let offset = self.data.text_literal(text.as_bytes(), 8);
+                    self.data_address(A, offset);
+                } else {
+                    self.address(A, text.as_bytes());
+                }
                 self.store(dest, A);
                 self.code.imm(A, text.len() as u64);
                 self.store(dest + 8, A);
@@ -512,6 +672,7 @@ impl Lower<'_> {
                 let slot = self.value_slot(Ty::Text)?;
                 self.value(text, slot)?;
                 self.copy(slot + 8, dest, 1);
+                self.text_refs(Ty::Text, slot, false, false)?;
             }
             Kind::TextByte(text, index) => {
                 let slot = self.value_slot(Ty::Text)?;
@@ -529,6 +690,7 @@ impl Lower<'_> {
                 self.code.imm(A, 1);
                 self.store(dest, A);
                 self.here(outside)?;
+                self.text_refs(Ty::Text, slot, false, false)?;
             }
             Kind::ZeroBytes => {
                 let Ty::Bytes(len) = e.ty else {
@@ -637,7 +799,19 @@ impl Lower<'_> {
                 self.code.set(A, EQ);
                 self.store(dest, A);
             }
-            Kind::Local(i) => self.copy(self.locals[*i], dest, abi::parts(e.ty).len()),
+            Kind::Local(i) | Kind::MoveLocal(i) => {
+                self.copy(self.locals[*i], dest, abi::parts(e.ty).len());
+                if matches!(e.kind, Kind::Local(_)) {
+                    self.text_refs(e.ty, dest, false, true)?;
+                }
+            }
+            Kind::DropLocal(index, ty) => {
+                let local = self.locals[*index];
+                self.text_refs(*ty, local, false, false)?;
+                for part in ty.text_slots(self.record_text) {
+                    self.store(local + i32::from(part) * 8, ZR);
+                }
+            }
             Kind::ArrayFill(value, len) => {
                 if matches!(e.ty, Ty::Bytes(_)) {
                     self.scalar(value)?;
@@ -651,12 +825,11 @@ impl Lower<'_> {
                     self.value(value, slot)?;
                     let words = value.ty.words();
                     for index in 0..*len as i32 {
-                        self.copy(
-                            slot,
-                            dest + index * i32::from(words) * 8,
-                            usize::from(words),
-                        );
+                        let target = dest + index * i32::from(words) * 8;
+                        self.copy(slot, target, usize::from(words));
+                        self.text_refs(value.ty, target, false, true)?;
                     }
+                    self.text_refs(value.ty, slot, false, false)?;
                 }
             }
             Kind::ArrayNew => {
@@ -670,10 +843,8 @@ impl Lower<'_> {
                 self.store(dest, A);
             }
             Kind::ArrayPush(array, value) => self.array_push(*array, value, dest)?,
-            Kind::ArrayDrop(array) => {
-                self.load(0, self.locals[array.local]);
-                self.call(Target::Call("free"));
-            }
+            Kind::ArrayDrop(array, element) => self.array_drop(*array, *element)?,
+            Kind::TextFromUtf8(array, validate) => self.text_from_utf8(*array, *validate, dest)?,
             Kind::ArrayGet(array, index) => {
                 self.scalar(index)?;
                 let element = e.ty.inner().expect("array option");
@@ -692,6 +863,7 @@ impl Lower<'_> {
                 }
                 self.code.imm(A, 1);
                 self.store(dest, A);
+                self.text_refs(element, dest + 8, false, true)?;
                 self.here(outside)?;
             }
             Kind::ArraySet(array, index, value) => {
@@ -703,6 +875,12 @@ impl Lower<'_> {
                 self.load(A, index_slot);
                 let words = value.ty.words();
                 let outside = self.array_address(*array, value.ty);
+                if self.managed(value.ty) {
+                    let address = self.slot(8)?;
+                    self.store(address, C);
+                    self.text_refs(value.ty, address, true, false)?;
+                    self.load(C, address);
+                }
                 for part in 0..i32::from(words) {
                     self.load(A, slot + part * 8);
                     if value.ty.array_stride(8) == 1 {
@@ -714,6 +892,7 @@ impl Lower<'_> {
                 self.code.imm(A, 1);
                 let done = self.code.jump(None);
                 self.here(outside)?;
+                self.text_refs(value.ty, slot, false, false)?;
                 self.code.imm(A, 0);
                 self.here(done)?;
                 self.store(dest, A);
@@ -740,6 +919,10 @@ impl Lower<'_> {
                     dest,
                     usize::from(e.ty.words()),
                 );
+                self.text_refs(e.ty, dest, false, true)?;
+                if !matches!(record.kind, Kind::Local(_)) {
+                    self.text_refs(record.ty, slot, false, false)?;
+                }
             }
             Kind::None => {
                 for i in 0..abi::parts(e.ty).len() as i32 {
@@ -768,6 +951,10 @@ impl Lower<'_> {
                     dest,
                     abi::parts(e.ty).len(),
                 );
+                self.text_refs(e.ty, dest, false, true)?;
+                if !matches!(option.kind, Kind::Local(_)) {
+                    self.text_refs(option.ty, slot, false, false)?;
+                }
             }
             Kind::Select(cond, yes, no) => {
                 self.scalar(cond)?;
@@ -787,6 +974,7 @@ impl Lower<'_> {
                     let slot = self.value_slot(part.ty)?;
                     self.value(part, slot)?;
                     self.print(part.ty, slot, scratch)?;
+                    self.text_refs(part.ty, slot, false, false)?;
                     self.used = saved;
                 }
                 self.code.imm(0, u64::from(b'\n'));
@@ -871,7 +1059,7 @@ impl Lower<'_> {
             Kind::Bool(b) => u64::from(b),
             Kind::Float(x) if e.ty == Ty::F32 => u64::from((x as f32).to_bits()),
             Kind::Float(x) => x.to_bits(),
-            Kind::Local(i) => {
+            Kind::Local(i) | Kind::MoveLocal(i) => {
                 self.load(reg, self.locals[i]);
                 return true;
             }
