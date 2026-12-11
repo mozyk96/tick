@@ -22,7 +22,7 @@ pub fn read_text(fd: usize): text? {
     return text_from_utf8(bytes)
 }
 
-pub fn read_path(path: text): text? {
+pub fn open_path(path: text): usize? {
     let length = text_len(path)
     if length == 0 || length >= 4096 { return none }
     let mut name = zero_bytes(4096)
@@ -30,7 +30,11 @@ pub fn read_path(path: text): text? {
         let byte = text_byte(path, i) else { return none }
         if byte == 0 || !buffer_set(name, i, byte) { return none }
     }
-    let fd = file_open(name, false) else { return none }
+    return file_open(name, false)
+}
+
+pub fn read_path(path: text): text? {
+    let fd = open_path(path) else { return none }
     let result = read_text(fd)
     if !file_close(fd) { return none }
     return result

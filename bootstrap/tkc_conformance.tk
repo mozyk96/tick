@@ -1,0 +1,34 @@
+use module(semantic)
+use module(text_util)
+use module(tkc)
+use module(tkc_parse)
+use module(tks)
+
+fn result(source: text, schema: text, expected: text): bool {
+    let mut values: tkc_parse::Value[] = array_new()
+    let mut members: tkc_parse::Member[] = array_new()
+    let parsed = tkc::parse(source, values, members)
+    if semantic::has_error(parsed.error) {
+        let error = parsed.error else { return false }
+        return text_util::text_eq(error.code, expected)
+    }
+    let validated = tks::validate(parsed.value, values, members, schema)
+    let failure = validated else { return text_len(expected) == 0 }
+    return text_util::text_eq(failure.code, expected)
+}
+
+fn main(): i32 {
+    if !result("{{ports: [-1, 65535]}}", "{{ports: [int[-1..65535]], note?: string}}", "") { return 1 }
+    if !result("{{ports: [65536]}}", "{{ports: [int[-1..65535]], note?: string}}", "TKC_VALIDATION") { return 2 }
+    if !result("{{ports: [1e1]}}", "{{ports: [int[-1..65535]]}}", "TKC_VALIDATION") { return 3 }
+    if !result("{{ports: [], typo: null}}", "{{ports: [int]}}", "TKC_VALIDATION") { return 4 }
+    if !result("-170141183460469231731687303715884105728", "int", "") { return 5 }
+    if !result("170141183460469231731687303715884105728", "int", "TKC_VALIDATION") { return 6 }
+    if !result("{{}}", "{{a: int, a?: int}}", "TKC_SCHEMA") { return 7 }
+    if !result("{{}}", "{{typo?: sting}}", "TKC_SCHEMA") { return 8 }
+    if !result("a = \"${{b.c}}\"\nb = {{c: \"${{a}}\"}}", "any", "TKC_INTERPOLATION") { return 9 }
+    if !result("{{a: 1, a: 2}}", "any", "TKC_PARSE") { return 10 }
+    if !result("\"\\uD800\"", "string", "TKC_PARSE") { return 11 }
+    print("TKC and TKS conformance passed")
+    return 0
+}

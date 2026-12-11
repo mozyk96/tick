@@ -1,15 +1,19 @@
 // Linux x86-64 bootstrap entry point.
+use module(artifacts)
 use module(diag)
 use module(host_io)
 use module(ir)
 use module(lexer)
 use module(loader)
 use module(optimize)
+use module(project)
 use module(lower_program)
 use module(semantic)
 use module(source_loader)
 use module(syntax_expr)
 use module(text_util)
+use module(tkc)
+use module(tkc_parse)
 use module(x86_native)
 use module(x86_cpu)
 
@@ -30,7 +34,10 @@ fn report(error: diag::Diag, modules: loader::Module[]): i32 {
 }
 
 fn compile(input: text, output: text, check_only: bool, settings: Settings): i32 {
-    let source = source_loader::read_path(input) else { return 1 }
+    let source = source_loader::read_path(input) else {
+        print("error: cannot read source {input}")
+        return 1
+    }
     let mut modules: loader::Module[] = array_new()
     let mut imports: loader::ImportEdge[] = array_new()
     let mut tokens: lexer::Lexeme[] = array_new()
@@ -91,10 +98,18 @@ fn emit_object(program: ir::Program, passes: u16, cpu: x86_cpu::Cpu, layouts: se
 
 fn link(object: text, executable: text): bool {
     let mut args: text[] = array_new()
+    let sysroot = host_io::environment("TICK_SYSROOT")
+    if !linker_sysroot(sysroot, args) { return false }
     if !array_push(args, object) || !array_push(args, "-Wl,-z,noexecstack") ||
         !array_push(args, "-o") || !array_push(args, executable) { return false }
-    let status = process_run("cc", args) else { return false }
+    let driver = with_default(host_io::environment("TICK_LINKER"), "cc")
+    let status = process_run(driver, args) else { return false }
     return status == 0
+}
+
+fn linker_sysroot(value: text?, args: mut text[]): bool {
+    let path = value else { return true }
+    return array_push(args, "--sysroot") && array_push(args, path)
 }
 
 fn explicit_path(path: text): text? {
@@ -104,12 +119,12 @@ fn explicit_path(path: text): text? {
     return text_util::text_cat("./", path)
 }
 
-fn build(input: text, output: text?, run: bool, program_args: text[], settings: Settings): i32 {
+fn build(input: text, root: text, output: text?, run: bool, program_args: text[], settings: Settings): i32 {
     let mut parent = "/tmp"
     if !run {
         let destination = output else {
-            let dir = text_util::path_join(text_util::path_dir(input), "build") else { return 1 }
-            if !host_io::mkdir_p(dir) { return 1 }
+            let dir = text_util::path_join(root, "build") else { return 1 }
+            if host_io::path_test("-L", dir) || !host_io::mkdir_p(dir) { return 1 }
             return build_in(input, none, dir, false, program_args, settings)
         }
         parent = text_util::path_dir(destination)
@@ -121,14 +136,18 @@ fn build_in(input: text, output: text?, parent: text, run: bool, program_args: t
     let keep = !run && !has_text(output)
     let prefix = if keep { "tick-build-" } else { ".tick-link-" }
     let directory = host_io::reserve_directory(parent, prefix) else { return 1 }
-    let status = compile_and_link(input, directory, output, run, program_args, settings)
+    let result = compile_and_link(input, directory, output, run, program_args, settings)
+    let marked = !keep || result != 0 || artifacts::mark(directory)
+    let status = if marked { result } else { 1 }
     let object = text_util::path_join(directory, "program.o") else { return 1 }
     let object_removed = host_io::remove_file(object)
     if !keep || status != 0 {
         let program = text_util::path_join(directory, "program") else { return 1 }
         let program_removed = host_io::remove_file(program)
+        let marker = text_util::path_join(directory, ".tick-build") else { return 1 }
+        let marker_removed = host_io::remove_file(marker)
         let removed = host_io::remove_directory(directory)
-        if status == 0 && (!program_removed || !removed) { return 1 }
+        if status == 0 && (!program_removed || !marker_removed || !removed) { return 1 }
     }
     return if status == 0 && !object_removed { 1 } else { status }
 }
@@ -163,7 +182,7 @@ fn compile_and_link(input: text, directory: text, output: text?, run: bool, prog
 }
 
 fn usage(): i32 {
-    print("Usage: tick <check|build|run> INPUT [options]")
+    print("Usage: tick <check|build|run|test|clean|init|new|fmt> [options]")
     print("  build INPUT [-o OUTPUT]")
     print("  run INPUT [-- ARGS...]")
     print("  --release, --opt 0|3, --explain-opt")
@@ -180,14 +199,19 @@ fn command(name: text, count: usize): i32 {
     let check = text_util::text_eq(name, "check")
     let run = text_util::text_eq(name, "run")
     let build_command = text_util::text_eq(name, "build")
-    if !check && !run && !build_command { return usage() }
+    let test = text_util::text_eq(name, "test")
+    let clean = text_util::text_eq(name, "clean")
+    let build_options = run || build_command || test
+    if !check && !clean && !build_options { return usage() }
     let mut input: text? = none
     let mut output: text? = none
     let mut after_separator = false
     let mut pending: u8 = 0
     let mut level: u8 = 0
     let mut profile: u8 = 0
-    let mut architecture = "generic"
+    let mut architecture: text? = none
+    let mut target_override: text? = none
+    let mut backend_seen = false
     let mut passes: u16 = 0
     let mut explain = false
     let mut program_args: text[] = array_new()
@@ -208,10 +232,11 @@ fn command(name: text, count: usize): i32 {
                 else { return usage() }
             } else if pending == 4 {
                 if !text_util::text_eq(argument, "native") { return usage() }
+                backend_seen = true
             } else if pending == 5 {
-                if !text_util::text_eq(argument, "x86_64-unknown-linux-gnu") { return usage() }
+                target_override = some(argument)
             } else if pending == 6 {
-                architecture = argument
+                architecture = some(argument)
             }
             pending = 0
         } else if run && text_util::text_eq(argument, "--") {
@@ -219,25 +244,28 @@ fn command(name: text, count: usize): i32 {
         } else if build_command && (text_util::text_eq(argument, "-o") || text_util::text_eq(argument, "--output")) {
             if has_text(output) { return usage() }
             pending = 1
-        } else if !check && text_util::text_eq(argument, "--release") {
+        } else if build_options && text_util::text_eq(argument, "--release") {
             if profile != 0 { return usage() }
             profile = 2
-        } else if !check && text_util::text_eq(argument, "--opt") {
+        } else if build_options && text_util::text_eq(argument, "--opt") {
             if level != 0 { return usage() }
             pending = 2
-        } else if !check && text_util::text_eq(argument, "--profile") {
+        } else if build_options && text_util::text_eq(argument, "--profile") {
             if profile != 0 { return usage() }
             pending = 3
-        } else if !check && text_util::text_eq(argument, "--backend") {
+        } else if build_options && text_util::text_eq(argument, "--backend") {
+            if backend_seen { return usage() }
             pending = 4
-        } else if !check && text_util::text_eq(argument, "--target") {
+        } else if build_options && text_util::text_eq(argument, "--target") {
+            if has_text(target_override) { return usage() }
             pending = 5
-        } else if !check && text_util::text_eq(argument, "--cpu") {
+        } else if build_options && text_util::text_eq(argument, "--cpu") {
+            if has_text(architecture) { return usage() }
             pending = 6
-        } else if !check && text_util::text_eq(argument, "--explain-opt") {
+        } else if build_options && text_util::text_eq(argument, "--explain-opt") {
             explain = true
         } else if text_util::text_starts_with(argument, "-") {
-            if check { return usage() }
+            if !build_options { return usage() }
             let pass = optimize::option(argument)
             if pass != 0 {
                 passes = passes | pass
@@ -253,19 +281,175 @@ fn command(name: text, count: usize): i32 {
         }
     }
     if pending != 0 { return usage() }
-    let source = input else { return usage() }
-    if level == 2 || (level == 0 && profile == 2) { passes = passes | optimize::legacy() }
-    let cpu = x86_cpu::select(architecture, run) else {
-        print("error: unsupported CPU or host features for {architecture}")
+    let located = project::locate(input)
+    if semantic::has_error(located.error) {
+        let error = located.error else { return 1 }
+        let message = error.message
+        print("error: {message}")
         return 1
     }
-    let settings = Settings(passes, explain, cpu)
+    if clean { return artifacts::clean(located.root) }
+    let source = located.settings.entry
+    let release = if profile == 2 { located.settings.release } else { located.settings.debug }
+    if level == 2 || (level == 0 && release) { passes = passes | optimize::legacy() }
+    let architecture_name = with_default(architecture, located.settings.cpu)
+    let target_name = with_default(target_override, located.settings.target)
+    if !linux_target(target_name) {
+        print("error: unsupported native target {target_name}")
+        return 1
+    }
+    let cpu = x86_cpu::select(architecture_name, run || test) else {
+        print("error: unsupported CPU or host features for {architecture_name}")
+        return 1
+    }
+    let settings = Settings(passes | located.settings.passes, explain || located.settings.explain, cpu)
     if check {
         let status = compile(source, "", true, settings)
         if status == 0 { print("checked {source}") }
         return status
     }
-    return build(source, output, run, program_args, settings)
+    if test {
+        if !located.manifest { return usage() }
+        return test_project(located.root, settings)
+    }
+    return build(source, located.root, output, run, program_args, settings)
+}
+
+fn with_default(value: text?, fallback: text): text {
+    let chosen = value else { return fallback }
+    return chosen
+}
+
+fn linux_target(triple: text): bool {
+    let mut target = triple
+    let size = text_len(triple)
+    if text_util::text_ends_with(triple, "-elf") && size >= 4 {
+        let base = text_util::text_slice(triple, 0, size - 4) else { return false }
+        target = base
+    }
+    if text_util::text_eq(target, "x86_64-linux-gnu") { return true }
+    if !text_util::text_starts_with(target, "x86_64-") || !text_util::text_ends_with(target, "-linux-gnu") {
+        return false
+    }
+    let count = text_len(target)
+    if count <= 17 { return false }
+    let last = count - 10
+    for i in 7..last {
+        let ch = text_byte(target, i) else { return false }
+        let letter = ch >= 97 && ch <= 122
+        if !letter && (i == 7 || (ch != 95 && (ch < 48 || ch > 57))) { return false }
+    }
+    return true
+}
+
+fn test_project(root: text, settings: Settings): i32 {
+    let dir = text_util::path_join(root, "tests") else { return 1 }
+    let mut tests: text[] = array_new()
+    let arguments: text[] = array_new()
+    if !artifacts::list(dir, "f", "*.tk", tests) { return 1 }
+    let mut failures: usize = 0
+    let mut passes: usize = 0
+    for i in 0..array_len(tests) {
+        let path = array_get(tests, i) else { return 1 }
+        print("test {path}")
+        let status = build(path, root, none, true, arguments, settings)
+        if status == 0 {
+            let next = checked_add(passes, 1) else { return 1 }
+            passes = next
+        } else {
+            let next = checked_add(failures, 1) else { return 1 }
+            failures = next
+            print("{path}: test exited with status {status}")
+        }
+    }
+    print("{passes} passed, {failures} failed")
+    return if failures == 0 { 0 } else { 1 }
+}
+
+fn scaffold(command: text, count: usize): i32 {
+    let create = text_util::text_eq(command, "new")
+    if create && count != 2 { return usage() }
+    if !create && count != 1 { return usage() }
+    let mut root = "."
+    let mut name = "tick-project"
+    if create {
+        let supplied = arg_at(1) else { return 2 }
+        name = supplied
+        root = supplied
+    }
+    if !project::scaffold(root, name, create) {
+        print("error: could not scaffold project {root}")
+        return 1
+    }
+    print("initialized {root}")
+    return 0
+}
+
+
+fn format_config(count: usize): i32 {
+    let mut path: text? = none
+    let mut check = false
+    for i in 1..count {
+        let arg = arg_at(i) else { return 2 }
+        if text_util::text_eq(arg, "--check") {
+            if check { return usage() }
+            check = true
+        } else {
+            if has_text(path) || text_util::text_starts_with(arg, "-") { return usage() }
+            path = some(arg)
+        }
+    }
+    let requested = path else {
+        let root = project::locate_manifest() else { return 1 }
+        let manifest = text_util::path_join(root, "project.tkc") else { return 1 }
+        return format_path(manifest, check)
+    }
+    return format_path(requested, check)
+}
+
+fn format_path(path: text, check: bool): i32 {
+    if !text_util::text_ends_with(path, ".tkc") {
+        print("error: tick fmt supports .tkc files only")
+        return 1
+    }
+    let source = source_loader::read_path(path) else { return 1 }
+    let mut values: tkc_parse::Value[] = array_new()
+    let mut members: tkc_parse::Member[] = array_new()
+    let parsed = tkc::parse(source, values, members)
+    if semantic::has_error(parsed.error) {
+        let error = parsed.error else { return 1 }
+        let message = error.message
+        let code = error.code
+        print("{path}: error[{code}]: {message}")
+        return 1
+    }
+    let mut output: u8[] = array_new()
+    if !tkc::serialize(parsed.value, values, members, output) { return 1 }
+    if check {
+        let canonical = text_from_utf8(output) else { return 1 }
+        if !text_util::text_eq(source, canonical) {
+            print("{path}: differs from canonical TKC")
+            return 1
+        }
+        return 0
+    }
+    return if host_io::write_fd_all(1, output) { 0 } else { 1 }
+}
+
+fn doctor(): i32 {
+    let directory = host_io::reserve_directory("/tmp", ".tick-doctor-") else { return 1 }
+    let source = text_util::path_join(directory, "probe.tk") else { return 1 }
+    let mut bytes: u8[] = array_new()
+    let content = text_util::bytes_push_text(bytes, "fn main() {{}}\n")
+    let written = content && host_io::write_file(source, bytes)
+    let arguments: text[] = array_new()
+    let settings = Settings(0, false, x86_cpu::Cpu(0, false))
+    let result = if written { build(source, directory, none, true, arguments, settings) } else { 1 }
+    let removed = host_io::remove_file(source)
+    let closed = host_io::remove_directory(directory)
+    if result != 0 || !removed || !closed { return 1 }
+    print("Tick native compiler is ready")
+    return 0
 }
 
 fn main(): i32 {
@@ -285,6 +469,12 @@ fn main(): i32 {
         let _status = usage()
         return 0
     }
+    if text_util::text_eq(name, "doctor") {
+        if count != 1 { return usage() }
+        return doctor()
+    }
+    if text_util::text_eq(name, "init") || text_util::text_eq(name, "new") { return scaffold(name, count) }
+    if text_util::text_eq(name, "fmt") { return format_config(count) }
     if text_util::text_eq(name, "emit-object") {
         if count != 3 { return usage() }
         let input = arg_at(1) else { return 2 }

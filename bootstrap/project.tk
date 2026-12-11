@@ -1,0 +1,193 @@
+// Project discovery, manifest settings, and scaffold generation.
+use module(diag)
+use module(host_io)
+use module(optimize)
+use module(semantic)
+use module(source_loader)
+use module(text_util)
+use module(tkc)
+use module(tkc_parse)
+use module(tks)
+
+pub struct Settings {
+    entry: text
+    cpu: text
+    target: text
+    debug: bool
+    release: bool
+    passes: u16
+    explain: bool
+}
+
+pub struct Input {
+    root: text
+    manifest: bool
+    settings: Settings
+    error: diag::Diag?
+}
+
+fn defaults(entry: text): Settings {
+    return Settings(entry, "generic", "x86_64-unknown-linux-gnu", false, true, 0, false)
+}
+
+fn failure(message: text): Input {
+    return Input("", false, defaults(""), some(diag::make(0, "E_PROJECT", 0, 0, message)))
+}
+
+fn field(container: tkc_parse::Value, key: text, values: tkc_parse::Value[],
+    members: tkc_parse::Member[]): tkc_parse::Value? {
+    let id = tkc_parse::find(container, key, members) else { return none }
+    return array_get(values, id)
+}
+
+fn string(container: tkc_parse::Value, key: text, fallback: text,
+    values: tkc_parse::Value[], members: tkc_parse::Member[]): text {
+    let value = field(container, key, values, members) else { return fallback }
+    return value.scalar
+}
+
+fn object(container: tkc_parse::Value, key: text, values: tkc_parse::Value[],
+    members: tkc_parse::Member[]): tkc_parse::Value {
+    let value = field(container, key, values, members) else {
+        return tkc_parse::Value(tkc_parse::object_kind(), "", "", 0, 0)
+    }
+    return value
+}
+
+fn profile(container: tkc_parse::Value, key: text, fallback: u8,
+    values: tkc_parse::Value[], members: tkc_parse::Member[]): u8 {
+    let section = object(container, key, values, members)
+    let value = field(section, "optimization", values, members) else { return fallback }
+    if text_util::text_eq(value.scalar, "0") { return 0 }
+    if text_util::text_eq(value.scalar, "3") { return 3 }
+    return 1
+}
+
+fn schema(): text {
+    return "{{ project: {{name: string, version?: string, entry?: string}}, build?: {{target?: string, cpu?: string}}, profiles?: {{debug?: {{optimization?: number}}, release?: {{optimization?: number}}}}, dependencies?: {{}}, optimizations?: {{sccp?: bool, const-fold?: bool, math-opt?: bool, dce?: bool, prune-functions?: bool, tail-call?: bool, memory-opt?: bool, fast-div?: bool, simd?: bool, explain-opt?: bool}} }}"
+}
+
+// Every project entry component stays below the project directory. The
+// filesystem checks follow the same stable-project-tree assumption as Stage 0.
+fn entry_path(root: text, path: text): text? {
+    if !text_util::text_ends_with(path, ".tk") || text_util::text_starts_with(path, "/") { return none }
+    let mut start: usize = 0
+    let mut actual = root
+    let size = text_len(path)
+    for i in 0..size {
+        let ch = tkc_parse::byte(path, i)
+        if ch == 0 { return none }
+        if ch != 47 { continue }
+        let component = text_util::text_slice(path, start, i) else { return none }
+        start = tkc_parse::step(i)
+        if text_len(component) == 0 || text_util::text_eq(component, ".") { continue }
+        if text_util::text_eq(component, "..") { return none }
+        let joined = text_util::path_join(actual, component) else { return none }
+        if host_io::path_test("-L", joined) || !host_io::path_test("-d", joined) { return none }
+        actual = joined
+    }
+    let file = text_util::text_slice(path, start, size) else { return none }
+    let entry = text_util::path_join(actual, file) else { return none }
+    if host_io::path_test("-L", entry) || !host_io::path_test("-f", entry) { return none }
+    return some(entry)
+}
+
+fn load(root: text): Input {
+    let path = text_util::path_join(root, "project.tkc") else { return failure("invalid manifest path") }
+    if !host_io::path_test("-f", path) { return failure("project.tkc is not a regular file") }
+    let source = source_loader::read_path(path) else { return failure("cannot read project.tkc") }
+    let mut values: tkc_parse::Value[] = array_new()
+    let mut members: tkc_parse::Member[] = array_new()
+    let parsed = tkc::parse(source, values, members)
+    if semantic::has_error(parsed.error) { return Input(root, true, defaults(""), parsed.error) }
+    let checked = tks::validate(parsed.value, values, members, schema())
+    if semantic::has_error(checked) { return Input(root, true, defaults(""), checked) }
+    let root_value = array_get(values, parsed.value) else { return failure("invalid project manifest") }
+    let project = object(root_value, "project", values, members)
+    let name = string(project, "name", "", values, members)
+    if text_len(name) == 0 { return failure("project.name must not be empty") }
+    let entry = entry_path(root, string(project, "entry", "src/main.tk", values, members)) else {
+        return failure("project.entry must resolve below the project root to a regular .tk file")
+    }
+    let build = object(root_value, "build", values, members)
+    let cpu = string(build, "cpu", "generic", values, members)
+    let target = string(build, "target", "x86_64-unknown-linux-gnu", values, members)
+    let profiles = object(root_value, "profiles", values, members)
+    let debug = profile(profiles, "debug", 0, values, members)
+    let release = profile(profiles, "release", 3, values, members)
+    if debug == 1 || release == 1 { return failure("optimization level must be 0 or 3") }
+    let options = object(root_value, "optimizations", values, members)
+    let explain = text_util::text_eq(string(options, "explain-opt", "false", values, members), "true")
+    let mut passes: u16 = 0
+    for i in 0..9 {
+        let pass = optimize::pass_name(usize(i))
+        if text_util::text_eq(string(options, pass, "false", values, members), "true") {
+            passes = passes | (u16(1) << u16(i))
+        }
+    }
+    return Input(root, true, Settings(entry, cpu, target, debug == 3, release == 3, passes, explain), none)
+}
+
+pub fn locate_manifest(): text? {
+    let mut root = "."
+    for _level in 0..512 {
+        let path = text_util::path_join(root, "project.tkc") else { return none }
+        if host_io::path_test("-e", path) || host_io::path_test("-L", path) { return some(root) }
+        let parent = text_util::path_join(root, "..") else { return none }
+        if host_io::same_file(root, parent) { return none }
+        root = parent
+    }
+    return none
+}
+
+pub fn locate(path: text?): Input {
+    let actual = path else {
+        let root = locate_manifest() else { return failure("no project.tkc found; pass a .tk file or run tick init") }
+        return load(root)
+    }
+    if host_io::path_test("-d", actual) { return load(actual) }
+    if text_util::text_ends_with(actual, ".tk") && host_io::path_test("-f", actual) {
+        return Input(text_util::path_dir(actual), false, defaults(actual), none)
+    }
+    return failure("expected a project directory or regular .tk file")
+}
+
+fn alnum(ch: u8): bool {
+    return (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57)
+}
+
+pub fn valid_name(name: text): bool {
+    if !alnum(tkc_parse::byte(name, 0)) { return false }
+    for i in 0..text_len(name) {
+        let ch = tkc_parse::byte(name, i)
+        if !alnum(ch) && ch != 45 && ch != 95 { return false }
+    }
+    return true
+}
+
+pub fn scaffold(root: text, name: text, create_root: bool): bool {
+    if !valid_name(name) { return false }
+    if create_root && !host_io::create_directory(root) { return false }
+    let path = text_util::path_join(root, "project.tkc") else { return false }
+    let entry = text_util::path_join(root, "src/main.tk") else { return false }
+    let src = text_util::path_join(root, "src") else { return false }
+    let tests = text_util::path_join(root, "tests") else { return false }
+    let build = text_util::path_join(root, "build") else { return false }
+    if host_io::path_test("-e", path) || host_io::path_test("-L", path) ||
+        host_io::path_test("-e", entry) || host_io::path_test("-L", entry) ||
+        host_io::path_test("-L", src) || host_io::path_test("-L", tests) || host_io::path_test("-L", build) {
+        return false
+    }
+    if !host_io::mkdir_p(src) || !host_io::mkdir_p(tests) || !host_io::mkdir_p(build) { return false }
+    let manifest = text_util::text_cat3("project: {{name: \"", name,
+        "\", version: \"0.1.0\", entry: \"src/main.tk\"}}\nbuild: {{target: \"x86_64-unknown-linux-gnu\", cpu: \"generic\"}}\nprofiles: {{debug: {{optimization: 0}}, release: {{optimization: 3}}}}") else { return false }
+    let mut values: tkc_parse::Value[] = array_new()
+    let mut members: tkc_parse::Member[] = array_new()
+    let parsed = tkc::parse(manifest, values, members)
+    if semantic::has_error(parsed.error) { return false }
+    let mut bytes: u8[] = array_new()
+    if !tkc::serialize(parsed.value, values, members, bytes) { return false }
+    let formatted = text_from_utf8(bytes) else { return false }
+    return host_io::write_new_text(entry, "fn main() {{\n    print(\"Hello, Tick!\")\n}}\n") &&
+        host_io::write_new_text(path, formatted)
+}

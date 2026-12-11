@@ -1,0 +1,186 @@
+// TKC interpolation and canonical formatting over the parsed value arena.
+use module(diag)
+use module(semantic)
+use module(text_util)
+use module(tkc_parse)
+
+struct Limits {
+    expanded: usize
+    work: usize
+}
+
+fn limit(): diag::Diag? {
+    return some(diag::make(0, "TKC_LIMIT", 0, 0, "interpolation work, output or depth limit exceeded"))
+}
+
+fn invalid(message: text): diag::Diag? {
+    return some(diag::make(0, "TKC_INTERPOLATION", 0, 0, message))
+}
+
+fn charge(out: mut u8[], source: text, start: usize, end: usize, budget: mut Limits[]): bool {
+    let before = array_get(budget, 0) else { return false }
+    let length = checked_sub(end, start) else { return false }
+    let total = checked_add(before.expanded, length) else { return false }
+    if total > 1048576 || !array_set(budget, 0, Limits(total, before.work)) { return false }
+    for i in start..end {
+        let ch = text_byte(source, i) else { return false }
+        if !array_push(out, ch) { return false }
+    }
+    return true
+}
+
+fn lookup(source: text, first: usize, end: usize, root: usize, values: tkc_parse::Value[],
+    members: tkc_parse::Member[]): usize? {
+    let mut begin = first
+    let mut id = root
+    loop {
+        if begin >= end || !tkc_parse::key_start(tkc_parse::byte(source, begin)) { return none }
+        let mut cursor = tkc_parse::step(begin)
+        while cursor < end && tkc_parse::key_continue(tkc_parse::byte(source, cursor)) {
+            cursor = tkc_parse::step(cursor)
+        }
+        let name = text_util::text_slice(source, begin, cursor) else { return none }
+        let object = array_get(values, id) else { return none }
+        let found = tkc_parse::find(object, name, members) else { return none }
+        id = found
+        if cursor == end { return some(id) }
+        if tkc_parse::byte(source, cursor) != 46 { return none }
+        begin = tkc_parse::step(cursor)
+    }
+}
+
+fn render(id: usize, root: usize, depth: usize, values: tkc_parse::Value[], members: tkc_parse::Member[],
+    active: mut usize[], out: mut u8[], budget: mut Limits[]): diag::Diag? {
+    if depth >= 64 { return limit() }
+    let v = array_get(values, id) else { return invalid("invalid interpolation value") }
+    let size = text_len(v.scalar)
+    for i in 0..depth {
+        let ancestor = array_get(active, i) else { return limit() }
+        if ancestor == id { return invalid("cyclic string interpolation") }
+    }
+    let before = array_get(budget, 0) else { return limit() }
+    let work = checked_add(before.work, size) else { return limit() }
+    if work > 4194304 || !array_set(budget, 0, Limits(before.expanded, work)) ||
+        !array_set(active, depth, id) { return limit() }
+
+    let mut cursor: usize = 0
+    let mut pending: usize = 0
+    while cursor < size {
+        if tkc_parse::byte(v.scalar, cursor) != 36 {
+            cursor = tkc_parse::step(cursor)
+            continue
+        }
+        let next = tkc_parse::step(cursor)
+        let mark = tkc_parse::byte(v.scalar, next)
+        if mark != 36 && mark != 123 {
+            cursor = next
+            continue
+        }
+        if !charge(out, v.scalar, pending, cursor, budget) { return limit() }
+        if mark == 36 {
+            if !charge(out, "$", 0, 1, budget) { return limit() }
+            cursor = tkc_parse::step(next)
+        } else {
+            let first = tkc_parse::step(next)
+            let mut end = first
+            while end < size && tkc_parse::byte(v.scalar, end) != 125 { end = tkc_parse::step(end) }
+            if end == size { return invalid("unclosed interpolation") }
+            let target = lookup(v.scalar, first, end, root, values, members) else {
+                return invalid("unknown interpolation key or invalid dotted identifier")
+            }
+            let item = array_get(values, target) else { return invalid("invalid interpolation value") }
+            if item.kind == tkc_parse::string_kind() {
+                let result = render(target, root, depth + 1, values, members, active, out, budget)
+                if semantic::has_error(result) { return result }
+            } else if item.kind == tkc_parse::object_kind() || item.kind == tkc_parse::array_kind() {
+                return invalid("interpolation target must be a scalar")
+            } else if !charge(out, item.scalar, 0, text_len(item.scalar), budget) ||
+                !charge(out, item.unit, 0, text_len(item.unit), budget) { return limit() }
+            cursor = tkc_parse::step(end)
+        }
+        pending = cursor
+    }
+    if !charge(out, v.scalar, pending, size, budget) { return limit() }
+    return none
+}
+
+pub fn parse(source: text, output: mut tkc_parse::Value[], members: mut tkc_parse::Member[]): tkc_parse::Parsed {
+    let mut original: tkc_parse::Value[] = array_new()
+    let parsed = tkc_parse::document(source, false, original, members)
+    if semantic::has_error(parsed.error) { return parsed }
+    let failed = tkc_parse::Parsed(0, 0, limit())
+    let mut active: usize[] = array_new()
+    let mut budget: Limits[] = array_new()
+    if !array_push(budget, Limits(0, 0)) { return failed }
+    for _i in 0..64 {
+        if !array_push(active, 0) { return failed }
+    }
+    for i in 0..array_len(original) {
+        let v = array_get(original, i) else { return failed }
+        if v.kind != tkc_parse::string_kind() {
+            if !array_push(output, v) { return failed }
+            continue
+        }
+        let mut bytes: u8[] = array_new()
+        let error = render(i, parsed.value, 0, original, members, active, bytes, budget)
+        if semantic::has_error(error) { return tkc_parse::Parsed(0, 0, error) }
+        let value = text_from_utf8(bytes) else { return failed }
+        if !array_push(output, tkc_parse::Value(v.kind, value, "", 0, 0)) { return failed }
+    }
+    return parsed
+}
+
+fn indent(out: mut u8[], depth: usize): bool {
+    for _i in 0..depth {
+        if !array_push(out, 32) || !array_push(out, 32) { return false }
+    }
+    return true
+}
+
+fn hex(code: u8[0..15]): u8 {
+    return if code < 10 { code + 48 } else { code + 87 }
+}
+
+fn quote(out: mut u8[], value: text, escape_dollars: bool): bool {
+    if !array_push(out, 34) { return false }
+    for i in 0..text_len(value) {
+        let ch = text_byte(value, i) else { return false }
+        if ch == 34 || ch == 92 {
+            if !array_push(out, 92) || !array_push(out, ch) { return false }
+        } else if ch == 10 || ch == 13 || ch == 9 {
+            let control: u8 = if ch == 10 { 110 } else if ch == 13 { 114 } else { 116 }
+            if !array_push(out, 92) || !array_push(out, control) { return false }
+        } else if ch < 32 {
+            if !text_util::bytes_push_text(out, "\\u00") ||
+                !array_push(out, hex(ch >> 4)) || !array_push(out, hex(ch & 15)) { return false }
+        } else if ch == 36 && escape_dollars {
+            if !array_push(out, 36) || !array_push(out, 36) { return false }
+        } else if !array_push(out, ch) { return false }
+    }
+    return array_push(out, 34)
+}
+
+fn write(id: usize, depth: usize, values: tkc_parse::Value[], members: tkc_parse::Member[], out: mut u8[]): bool {
+    let value = array_get(values, id) else { return false }
+    let object = value.kind == tkc_parse::object_kind()
+    if !object && value.kind != tkc_parse::array_kind() {
+        if value.kind == tkc_parse::string_kind() { return quote(out, value.scalar, true) }
+        return text_util::bytes_push_text(out, value.scalar) && text_util::bytes_push_text(out, value.unit)
+    }
+    if !array_push(out, if object { 123 } else { 91 }) { return false }
+    let next_depth = checked_add(depth, 1) else { return false }
+    let mut link = value.first
+    while link != 0 {
+        let member = array_get(members, link) else { return false }
+        if !array_push(out, 10) || !indent(out, next_depth) { return false }
+        if object && (!quote(out, member.key, false) || !text_util::bytes_push_text(out, ": ")) { return false }
+        if !write(member.value, next_depth, values, members, out) || !array_push(out, 44) { return false }
+        link = member.next
+    }
+    if value.count != 0 && (!array_push(out, 10) || !indent(out, depth)) { return false }
+    return array_push(out, if object { 125 } else { 93 })
+}
+
+pub fn serialize(root: usize, values: tkc_parse::Value[], members: tkc_parse::Member[], out: mut u8[]): bool {
+    return write(root, 0, values, members, out) && array_push(out, 10)
+}

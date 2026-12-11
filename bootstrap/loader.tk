@@ -1,5 +1,6 @@
 // Module loader, import resolver, and source map.
 use module(diag)
+use module(host_io)
 use module(lexer)
 use module(source_loader)
 use module(syntax_expr)
@@ -101,12 +102,24 @@ fn syntax_diag(mod_id: usize, parsed: syntax_expr::Parsed): diag::Diag {
     return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, msg)
 }
 
+fn descriptor_matches(path: text, fd: usize): bool {
+    let number = text_util::u64_to_text(u64(fd)) else { return false }
+    let opened = text_util::text_cat("/proc/self/fd/", number) else { return false }
+    return host_io::path_test("-f", opened) && host_io::same_file(path, opened)
+}
+
+fn read_dependency(path: text): text? {
+    let fd = source_loader::open_path(path) else { return none }
+    let result = if descriptor_matches(path, fd) { source_loader::read_text(fd) } else { none }
+    if !file_close(fd) { return none }
+    return result
+}
+
 fn load_module_recursive(
     mod_id: usize,
     is_entry: bool,
     dir: text,
     depth: usize,
-    total_bytes: usize,
     modules: mut Module[],
     imports: mut ImportEdge[],
     tokens: mut lexer::Lexeme[],
@@ -196,15 +209,31 @@ fn load_module_recursive(
             let dep_path = text_util::path_join(dir, file_name) else {
                 return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
             }
-            let dep_source = source_loader::read_path(dep_path) else {
+            if host_io::path_test("-L", dep_path) || !host_io::path_test("-f", dep_path) {
+                return some(diag::make(mod_id, "E_MODULE_IO", istart, iend,
+                    "expected a regular module file without a symbolic link"))
+            }
+            let entry = array_get(modules, 0) else {
+                return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing entry module"))
+            }
+            if text_util::text_eq(text_util::path_base(entry.path), file_name) {
+                return some(diag::make(mod_id, "E_MODULE_CYCLE", istart, iend, "module import cycle"))
+            }
+            let dep_source = read_dependency(dep_path) else {
                 let msg = text_util::text_cat3("cannot read module `", dep_path, "`") else {
                     return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "cannot read module"))
                 }
                 return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, msg))
             }
-            let slen = text_len(dep_source)
-            let new_total = checked_add(total_bytes, slen) else {
-                return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project size overflow"))
+            let mut new_total = text_len(dep_source)
+            for j in 0..array_len(modules) {
+                let loaded = array_get(modules, j) else {
+                    return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing module"))
+                }
+                let combined = checked_add(new_total, text_len(loaded.source)) else {
+                    return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project size overflow"))
+                }
+                new_total = combined
             }
             if new_total > 4194304 {
                 return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project source exceeds 4 MiB"))
@@ -218,7 +247,7 @@ fn load_module_recursive(
                 let next_depth = checked_add(depth, 1) else {
                     return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "depth overflow"))
                 }
-                let rec_err = load_module_recursive(new_id, false, dir, next_depth, new_total, modules, imports, tokens, nodes, stack)
+                let rec_err = load_module_recursive(new_id, false, dir, next_depth, modules, imports, tokens, nodes, stack)
                 let _has_rec = rec_err else { continue }
                 return rec_err
             }
@@ -246,7 +275,18 @@ pub fn parse_into(
 ): diag::Diag? {
     let mut local_tokens: lexer::Lexeme[] = array_new()
     if !lexer::collect(source, local_tokens) {
-        return some(diag::make(mod_id, "E_SYNTAX", 0, 0, "lexical analysis failed"))
+        let count = array_len(local_tokens)
+        let index = checked_sub(count, 1) else {
+            return some(diag::make(mod_id, "E_SYNTAX", 0, 0, "lexical analysis failed"))
+        }
+        let last = array_get(local_tokens, index) else {
+            return some(diag::make(mod_id, "E_SYNTAX", 0, 0, "lexical analysis failed"))
+        }
+        if last.token.kind >= 224 {
+            let _stored = array_push(modules, Module(mod_id, name, path, source, 0, 0, 0, 0, 0))
+            return some(syntax_diag(mod_id, syntax_expr::diagnostic(last.token.kind, last)))
+        }
+        return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "token allocation failed"))
     }
     let mut local_nodes: syntax_expr::Node[] = array_new()
     let parsed = syntax_program::parse(source, local_tokens, local_nodes)
@@ -295,7 +335,7 @@ pub fn load_project(
     let _has_err = err else {
         let dir = text_util::path_dir(entry_path)
         let mut stack: usize[] = array_new()
-        return load_module_recursive(0, true, dir, 0, slen, modules, imports, tokens, nodes, stack)
+        return load_module_recursive(0, true, dir, 0, modules, imports, tokens, nodes, stack)
     }
     return err
 }

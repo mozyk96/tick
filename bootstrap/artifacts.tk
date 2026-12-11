@@ -1,0 +1,149 @@
+// Linux project enumeration and marked build artifact handling.
+use module(host_io)
+use module(source_loader)
+use module(text_util)
+use module(tkc_parse)
+
+fn append_sorted(paths: mut text[], path: text): bool {
+    let position = array_len(paths)
+    if !array_push(paths, path) { return false }
+    let mut index = position
+    while index != 0 {
+        let previous = checked_sub(index, 1) else { return false }
+        let item = array_get(paths, previous) else { return false }
+        if tkc_parse::compare(item, path) <= 0 { break }
+        if !array_set(paths, index, item) { return false }
+        index = previous
+    }
+    return array_set(paths, index, path)
+}
+
+fn find(scratch: text, args: mut text[], operation: text, format: text): text? {
+    if !array_push(args, operation) || !array_push(args, scratch) { return none }
+    if text_len(format) != 0 && !array_push(args, format) { return none }
+    let status = process_run("/usr/bin/find", args) else { return none }
+    if status != 0 { return none }
+    return source_loader::read_path(scratch)
+}
+
+fn absolute_option_path(path: text): text? {
+    if text_util::text_starts_with(path, "/") || text_util::text_starts_with(path, "./") { return some(path) }
+    return text_util::text_cat("./", path)
+}
+
+fn collect(scratch: text, directory: text, kind: text, pattern: text, paths: mut text[]): bool {
+    let dir = absolute_option_path(directory) else { return false }
+    let mut args: text[] = array_new()
+    if !array_push(args, dir) || !array_push(args, "-mindepth") || !array_push(args, "1") ||
+        !array_push(args, "-maxdepth") || !array_push(args, "1") { return false }
+    if text_len(kind) != 0 && (!array_push(args, "-type") || !array_push(args, kind)) { return false }
+    if text_len(pattern) != 0 && (!array_push(args, "-name") || !array_push(args, pattern)) { return false }
+    let contents = find(scratch, args, "-fprint0", "") else { return false }
+    let mut start: usize = 0
+    let end = text_len(contents)
+    for i in 0..end {
+        if tkc_parse::byte(contents, i) != 0 { continue }
+        let path = text_util::text_slice(contents, start, i) else { return false }
+        if !append_sorted(paths, path) { return false }
+        start = tkc_parse::step(i)
+    }
+    return start == end
+}
+
+pub fn list(directory: text, kind: text, pattern: text, paths: mut text[]): bool {
+    if host_io::path_test("-L", directory) { return false }
+    if !host_io::path_test("-d", directory) {
+        return !host_io::path_test("-e", directory)
+    }
+    let scratch_dir = host_io::reserve_directory("/tmp", ".tick-list-") else { return false }
+    let scratch = text_util::path_join(scratch_dir, "data") else { return false }
+    let ok = collect(scratch, directory, kind, pattern, paths)
+    let file = host_io::remove_file(scratch)
+    let dir = host_io::remove_directory(scratch_dir)
+    return ok && file && dir
+}
+
+fn stamp_data(scratch: text, program: text): text? {
+    let file = absolute_option_path(program) else { return none }
+    let mut args: text[] = array_new()
+    if !array_push(args, file) || !array_push(args, "-maxdepth") || !array_push(args, "0") ||
+        !array_push(args, "-type") || !array_push(args, "f") { return none }
+    return find(scratch, args, "-fprintf", "%D:%i:%s:%T@")
+}
+
+fn stamp(program: text): text? {
+    let scratch_dir = host_io::reserve_directory("/tmp", ".tick-stamp-") else { return none }
+    let scratch = text_util::path_join(scratch_dir, "metadata") else { return none }
+    let contents = stamp_data(scratch, program)
+    let file = host_io::remove_file(scratch)
+    let dir = host_io::remove_directory(scratch_dir)
+    let data = contents else { return none }
+    if !file || !dir { return none }
+    let mut output: u8[] = array_new()
+    if !text_util::bytes_push_text(output, "tick-build-v1\n") { return none }
+    let size = text_len(data)
+    if size == 0 || tkc_parse::byte(data, size - 1) != 48 { return none }
+    let mut fields: u8 = 0
+    let mut dot = false
+    let mut nonzero = false
+    for i in 0..size - 1 {
+        let ch = tkc_parse::byte(data, i)
+        if ch == 58 {
+            if fields >= 3 || !array_push(output, ch) { return none }
+            fields = fields + 1
+            continue
+        }
+        if ch == 46 {
+            if fields != 3 || dot { return none }
+            dot = true
+            continue
+        }
+        if ch < 48 || ch > 57 { return none }
+        if fields == 3 {
+            if !nonzero && ch == 48 { continue }
+            nonzero = true
+        }
+        if !array_push(output, ch) { return none }
+    }
+    if !dot || (!nonzero && !array_push(output, 48)) || !array_push(output, 10) { return none }
+    return text_from_utf8(output)
+}
+
+pub fn mark(directory: text): bool {
+    let program = text_util::path_join(directory, "program") else { return false }
+    let marker = text_util::path_join(directory, ".tick-build") else { return false }
+    let identity = stamp(program) else { return false }
+    return host_io::write_new_text(marker, identity)
+}
+
+fn remove(directory: text): bool {
+    let marker = text_util::path_join(directory, ".tick-build") else { return false }
+    let mut program = text_util::path_join(directory, "program") else { return false }
+    if !host_io::path_test("-e", program) && !host_io::path_test("-L", program) {
+        let windows = text_util::path_join(directory, "program.exe") else { return false }
+        program = windows
+    }
+    if host_io::path_test("-L", marker) || !host_io::path_test("-f", marker) ||
+        host_io::path_test("-L", program) || !host_io::path_test("-f", program) { return false }
+    let identity = source_loader::read_path(marker) else { return false }
+    if text_len(identity) > 256 { return false }
+    let current = stamp(program) else { return false }
+    if !text_util::text_eq(current, identity) { return false }
+    let mut entries: text[] = array_new()
+    if !list(directory, "", "", entries) || array_len(entries) != 2 { return false }
+    return host_io::remove_file(program) && host_io::remove_file(marker) &&
+        host_io::remove_directory(directory)
+}
+
+pub fn clean(root: text): i32 {
+    let build = text_util::path_join(root, "build") else { return 1 }
+    let mut paths: text[] = array_new()
+    if !list(build, "d", "tick-build-*", paths) { return 1 }
+    let mut count: usize = 0
+    for i in 0..array_len(paths) {
+        let directory = array_get(paths, i) else { return 1 }
+        if remove(directory) { count = tkc_parse::step(count) }
+    }
+    print("removed {count} build artifact(s)")
+    return 0
+}

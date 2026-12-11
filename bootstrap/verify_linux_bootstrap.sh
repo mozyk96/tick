@@ -27,4 +27,28 @@ env -i PATH= "$work/stage2" emit-object bootstrap/frontend_conformance.tk "$work
 "$linker" "$work/frontend.o" -o "$work/frontend"
 "$work/frontend"
 
+env -i PATH= "$work/stage2" emit-object bootstrap/tkc_conformance.tk "$work/tkc.o"
+"$linker" "$work/tkc.o" -o "$work/tkc"
+"$work/tkc"
+
+# Exercise the standard driver after independent object reproduction.
+"$work/stage2" build bootstrap/compiler.tk --release -o "$work/stage3-release"
+"$work/stage3" build bootstrap/compiler.tk --release -o "$work/stage4-release"
+cmp "$work/stage3-release" "$work/stage4-release"
+
+(
+    cd "$work"
+    "$work/stage2" new example
+    cd example
+    "$work/stage2" fmt --check
+    "$work/stage2" check
+    "$work/stage2" run --release > "$work/project.out"
+    printf 'Hello, Tick!\n' | cmp - "$work/project.out"
+    "$work/stage2" build
+    "$work/stage2" clean
+    test ! -e build/tick-build-0/program
+    printf 'fn main(): i32 = 0\n' > tests/pass.tk
+    "$work/stage2" test
+)
+
 sha256sum "$work/stage2.o" "$work/stage3.o"

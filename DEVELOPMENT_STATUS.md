@@ -38,11 +38,12 @@ duplicate parameters, and entry-point diagnostics.
 
 ### Remaining work, in dependency order
 
-1. **Next implementation step:** Port TKC parsing, interpolation and canonical
-   formatting from `src/tkc.rs`, then TKS validation and project settings.
-2. Complete remaining CLI compatibility, artifact handling and linker settings.
-3. Port the non-host x86, Windows and AArch64 lowering and object formats.
-   Verify target, tooling, optimization and safety parity before calling
+1. **Next implementation step:** Port ELF32, AMD64/i386 COFF and AArch64 ELF
+   relocations and object sections. Connect the previously supported Linux
+   i686, Windows x86 and Linux AArch64 machine-code backends in Tick.
+2. Finish CLI and diagnostic parity, including canonical filesystem paths,
+   platform-specific linker selection and host-only defaults.
+3. Re-run integrated native and target-matrix validation before calling
    beta.4 complete.
 
 ## Experimental Tick Safety Synthesis
@@ -73,7 +74,7 @@ a seven-argument call, hidden record return, a range loop with continue,
 and absent checked arithmetic. Its object was byte-identical across two
 runs and its executable output matched Stage 0. A potentially zero divisor
 was diagnosed as E303 before any object was written. `bootstrap/verify_linux_bootstrap.sh` reproduced the complete Stage 2 and
-Stage 3 object (SHA-256 `b8a82d7e1dd6ec3ece5728af163e21ab97f9e7b8281cb510aeb75971718fd0a9`).
+Stage 3 object (SHA-256 `534975335658838e1ffd63d4ac155093df16dcc8473a2c1af15345c9986c212b`).
 Stage 2 and Stage 3 emitted identical objects for `examples/hello.tk`, and
 their linked executables passed. Stage 2 also built the frontend conformance
 program, which passed. A Stage 2 host fixture matched Stage 0 output for
@@ -93,6 +94,17 @@ two packed u32 products. Disassembly confirmed PMULLD, ANDN, and SHRX.
 The v3 SSE/AVX float path ran on this host. Native CPU detection intersects
 the kernel's per-CPU feature flags read from Linux procfs. The v4 EVEX path
 has not been executed on this host.
+
+TKC parsing, interpolation and formatting and TKS shape and inclusive
+i128 range validation are ported. Formatter output for forward
+interpolation, literal dollars, a surrogate pair and an escaped NUL
+matched Stage 0 byte-for-byte. The bootstrap script exercised project
+scaffolding, format checks, builds, tests and marked artifact cleanup using
+Stage 2. Import reads now reject symlinks and non-regular files, check
+opened-file identity, and enforce one project-wide source byte budget.
+Project filesystem operations currently use Linux procfs and system
+utilities via the native process ABI. Project entry symlinks and some CLI
+spellings still differ from Stage 0.
 
 A Stage 0 native build of `bootstrap/frontend_conformance.tk --release`
 passed its integrated frontend and range cases. The resulting probe also

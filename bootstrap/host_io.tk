@@ -1,6 +1,7 @@
 // Host file and process I/O helpers using approved Stage 0 builtins.
 use module(binary_stream)
 use module(text_util)
+use module(source_loader)
 
 pub fn fill_path_buffer(path: text, name: mut u8[4096]): bool {
     let length = text_len(path)
@@ -22,7 +23,7 @@ fn open_write_fd(path: text): usize? {
     return file_open(name, true)
 }
 
-fn write_fd_all(fd: usize, bytes: u8[]): bool {
+pub fn write_fd_all(fd: usize, bytes: u8[]): bool {
     let total = array_len(bytes)
     let mut offset: usize = 0
     while offset < total {
@@ -93,4 +94,82 @@ pub fn link_new(source: text, output: text): bool {
         !array_push(args, source) || !array_push(args, output) { return false }
     let status = process_run("/bin/ln", args) else { return false }
     return status == 0
+}
+
+pub fn path_test(flag: text, path: text): bool {
+    let mut args: text[] = array_new()
+    if !array_push(args, flag) || !array_push(args, path) { return false }
+    let status = process_run("/usr/bin/test", args) else { return false }
+    return status == 0
+}
+
+pub fn same_file(left: text, right: text): bool {
+    let mut args: text[] = array_new()
+    if !array_push(args, left) || !array_push(args, "-ef") || !array_push(args, right) { return false }
+    let status = process_run("/usr/bin/test", args) else { return false }
+    return status == 0
+}
+
+pub fn create_directory(path: text): bool {
+    let mut args: text[] = array_new()
+    if !array_push(args, "--") || !array_push(args, path) { return false }
+    let status = process_run("/bin/mkdir", args) else { return false }
+    return status == 0
+}
+
+pub fn write_new_text(path: text, value: text): bool {
+    let dir = reserve_directory(text_util::path_dir(path), ".tick-write-") else { return false }
+    let temp = text_util::path_join(dir, "file") else { return false }
+    let mut data: u8[] = array_new()
+    let written = text_util::bytes_push_text(data, value) && write_file(temp, data) && link_new(temp, path)
+    let removed_file = remove_file(temp)
+    let removed_dir = remove_directory(dir)
+    return written && removed_file && removed_dir
+}
+
+// Linux exposes the inherited environment as NUL-terminated byte strings.
+// Only a requested value is decoded as UTF-8.
+fn open_environment(): usize? {
+    let mut path = zero_bytes(4096)
+    if !fill_path_buffer("/proc/self/environ", path) { return none }
+    return file_open(path, false)
+}
+
+pub fn environment(key: text): text? {
+    let fd = open_environment() else { return none }
+    let mut bytes: u8[] = array_new()
+    let read = source_loader::read_source(fd, bytes)
+    if !file_close(fd) || !read { return none }
+    let size = array_len(bytes)
+    let len = text_len(key)
+    let mut start: usize = 0
+    for i in 0..size {
+        let ch = array_get(bytes, i) else { return none }
+        if ch != 0 { continue }
+        let equal = checked_add(start, len) else { return none }
+        if equal < i && environment_key(key, bytes, start, equal) {
+            let first = checked_add(equal, 1) else { return none }
+            let mut value: u8[] = array_new()
+            for j in first..i {
+                let byte = array_get(bytes, j) else { return none }
+                if !array_push(value, byte) { return none }
+            }
+            return text_from_utf8(value)
+        }
+        let next = checked_add(i, 1) else { return none }
+        start = next
+    }
+    return none
+}
+
+fn environment_key(key: text, bytes: u8[], start: usize, end: usize): bool {
+    let equal = array_get(bytes, end) else { return false }
+    if equal != 61 { return false }
+    for i in 0..text_len(key) {
+        let index = checked_add(start, i) else { return false }
+        let ch = array_get(bytes, index) else { return false }
+        let expected = text_byte(key, i) else { return false }
+        if ch != expected { return false }
+    }
+    return true
 }

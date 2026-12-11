@@ -1,0 +1,237 @@
+// TKS rule compilation and bounded validation against resolved TKC values.
+use module(diag)
+use module(semantic)
+use module(text_util)
+use module(tkc_parse)
+
+struct Integer {
+    negative: bool
+    digits: text
+}
+
+struct Rule {
+    kind: u8
+    lo: Integer
+    hi: Integer
+}
+
+fn schema_error(message: text): diag::Diag? {
+    return some(diag::make(0, "TKC_SCHEMA", 0, 0, message))
+}
+
+fn mismatch(path: text, message: text): diag::Diag? {
+    let detail = text_util::text_cat3(path, ": ", message) else { return schema_error(message) }
+    return some(diag::make(0, "TKC_VALIDATION", 0, 0, detail))
+}
+
+fn exhausted(): diag::Diag? {
+    return some(diag::make(0, "TKC_LIMIT", 0, 0, "schema validation step limit exceeded"))
+}
+
+fn trim(source: text): text? {
+    let size = text_len(source)
+    let mut first: usize = 0
+    let mut end = size
+    while first < end {
+        let ch = tkc_parse::byte(source, first)
+        if ch != 32 && (ch < 9 || ch > 13) { break }
+        first = tkc_parse::step(first)
+    }
+    while end > first {
+        let previous = checked_sub(end, 1) else { return none }
+        let ch = tkc_parse::byte(source, previous)
+        if ch != 32 && (ch < 9 || ch > 13) { break }
+        end = previous
+    }
+    return text_util::text_slice(source, first, end)
+}
+
+fn integer(source: text): Integer? {
+    let size = text_len(source)
+    if size > 40 { return none }
+    let negative = tkc_parse::byte(source, 0) == 45
+    let start: usize = if negative { 1 } else { 0 }
+    let count = checked_sub(size, start) else { return none }
+    if count == 0 || (count != 1 && tkc_parse::byte(source, start) == 48) { return none }
+    for i in start..size {
+        let ch = tkc_parse::byte(source, i)
+        if ch < 48 || ch > 57 { return none }
+    }
+    let digits = text_util::text_slice(source, start, size) else { return none }
+    let bound = if negative { "170141183460469231731687303715884105728" }
+        else { "170141183460469231731687303715884105727" }
+    if count > 39 || (count == 39 && tkc_parse::compare(digits, bound) > 0) { return none }
+    return some(Integer(negative && !text_util::text_eq(digits, "0"), digits))
+}
+
+fn less(a: Integer, b: Integer): bool {
+    if a.negative != b.negative { return a.negative }
+    let a_len = text_len(a.digits)
+    let b_len = text_len(b.digits)
+    if a_len != b_len { return if a.negative { a_len > b_len } else { a_len < b_len } }
+    let comparison = tkc_parse::compare(a.digits, b.digits)
+    return if a.negative { comparison > 0 } else { comparison < 0 }
+}
+
+fn plain(kind: u8): Rule = Rule(kind, Integer(false, ""), Integer(false, ""))
+
+fn ranged(rule: text, start: usize): Rule? {
+    let size = text_len(rule)
+    let end = checked_sub(size, 1) else { return none }
+    if tkc_parse::byte(rule, end) != 93 { return none }
+    for i in start..end {
+        if tkc_parse::byte(rule, i) != 46 || tkc_parse::byte(rule, tkc_parse::step(i)) != 46 { continue }
+        let lo_hint = text_util::text_slice(rule, start, i) else { return none }
+        let hi_hint = text_util::text_slice(rule, tkc_parse::step(tkc_parse::step(i)), end) else { return none }
+        let lo_text = trim(lo_hint) else { return none }
+        let hi_text = trim(hi_hint) else { return none }
+        let lo = integer(lo_text) else { return none }
+        let hi = integer(hi_text) else { return none }
+        if less(hi, lo) { return none }
+        return some(Rule(9, lo, hi))
+    }
+    return none
+}
+
+fn atom(value: text): Rule? {
+    if text_util::text_eq(value, "object") { return some(plain(tkc_parse::object_kind())) }
+    if text_util::text_eq(value, "array") { return some(plain(tkc_parse::array_kind())) }
+    if text_util::text_eq(value, "string") { return some(plain(tkc_parse::string_kind())) }
+    if text_util::text_eq(value, "number") { return some(plain(tkc_parse::number_kind())) }
+    if text_util::text_eq(value, "boolean") || text_util::text_eq(value, "bool") { return some(plain(tkc_parse::bool_kind())) }
+    if text_util::text_eq(value, "null") { return some(plain(tkc_parse::null_kind())) }
+    if text_util::text_eq(value, "unit") { return some(plain(tkc_parse::unit_kind())) }
+    if text_util::text_eq(value, "any") { return some(plain(8)) }
+    if text_util::text_eq(value, "int") || text_util::text_eq(value, "integer") {
+        return some(Rule(9, Integer(true, "170141183460469231731687303715884105728"),
+            Integer(false, "170141183460469231731687303715884105727")))
+    }
+    if text_util::text_starts_with(value, "int[") { return ranged(value, 4) }
+    if text_util::text_starts_with(value, "integer[") { return ranged(value, 8) }
+    return none
+}
+
+fn bare_key(key: text, optional: bool): text? {
+    if !optional { return some(key) }
+    let size = checked_sub(text_len(key), 1) else { return none }
+    return text_util::text_slice(key, 0, size)
+}
+
+fn has_id(id: usize?): bool {
+    let _value = id else { return false }
+    return true
+}
+
+fn compile(values: tkc_parse::Value[], members: tkc_parse::Member[], rules: mut Rule[]): diag::Diag? {
+    for i in 0..array_len(values) {
+        let v = array_get(values, i) else { return schema_error("invalid schema arena") }
+        let mut rule = plain(0)
+        if v.kind == tkc_parse::object_kind() {
+            rule = plain(10)
+            let mut link = v.first
+            while link != 0 {
+                let field = array_get(members, link) else { return schema_error("invalid schema arena") }
+                link = field.next
+                if !text_util::text_ends_with(field.key, "?") { continue }
+                let bare = bare_key(field.key, true) else { return schema_error("invalid optional key") }
+                if !text_util::text_ends_with(bare, "?") && has_id(tkc_parse::find(v, bare, members)) {
+                    return schema_error("field declared both required and optional")
+                }
+            }
+        } else if v.kind == tkc_parse::array_kind() {
+            if v.count != 1 { return schema_error("an array schema must have exactly one item rule") }
+            rule = plain(11)
+        } else if v.kind == tkc_parse::string_kind() {
+            let compiled = atom(v.scalar) else { return schema_error("unknown schema type or malformed integer range") }
+            rule = compiled
+        } else { return schema_error("expected a type name, object rule, or array rule") }
+        if !array_push(rules, rule) { return exhausted() }
+    }
+    return none
+}
+
+fn charge(steps: mut usize[]): bool {
+    let previous = array_get(steps, 0) else { return false }
+    let next = checked_sub(previous, 1) else { return false }
+    return array_set(steps, 0, next)
+}
+
+fn check(id: usize, schema: usize, path: text, values: tkc_parse::Value[], members: tkc_parse::Member[],
+    schema_values: tkc_parse::Value[], schema_members: tkc_parse::Member[], rules: Rule[],
+    steps: mut usize[]): diag::Diag? {
+    if !charge(steps) { return exhausted() }
+    let value = array_get(values, id) else { return schema_error("invalid value arena") }
+    let rule = array_get(rules, schema) else { return schema_error("invalid schema arena") }
+    if rule.kind == 8 { return none }
+    if rule.kind == 9 {
+        if value.kind != tkc_parse::number_kind() { return mismatch(path, "expected an integer") }
+        let number = integer(value.scalar) else { return mismatch(path, "expected an integer") }
+        if less(number, rule.lo) || less(rule.hi, number) { return mismatch(path, "integer is outside the schema range") }
+        return none
+    }
+    if rule.kind < 8 {
+        if value.kind == rule.kind { return none }
+        return mismatch(path, "value does not have the type required by the schema")
+    }
+    let container = array_get(schema_values, schema) else { return schema_error("invalid schema arena") }
+    if rule.kind == 11 {
+        if value.kind != tkc_parse::array_kind() { return mismatch(path, "expected array") }
+        let inner = array_get(schema_members, container.first) else { return schema_error("invalid array rule") }
+        let mut link = value.first
+        let mut index: usize = 0
+        while link != 0 {
+            let item = array_get(members, link) else { return schema_error("invalid array arena") }
+            let number = text_util::u64_to_text(u64(index)) else { return exhausted() }
+            let suffix = text_util::text_cat3("[", number, "]") else { return exhausted() }
+            let nested = text_util::text_cat(path, suffix) else { return exhausted() }
+            let failure = check(item.value, inner.value, nested, values, members, schema_values, schema_members, rules, steps)
+            if semantic::has_error(failure) { return failure }
+            index = tkc_parse::step(index)
+            link = item.next
+        }
+        return none
+    }
+    if value.kind != tkc_parse::object_kind() { return mismatch(path, "expected object") }
+    let mut link = container.first
+    while link != 0 {
+        if !charge(steps) { return exhausted() }
+        let field = array_get(schema_members, link) else { return schema_error("invalid schema arena") }
+        link = field.next
+        let optional = text_util::text_ends_with(field.key, "?")
+        let name = bare_key(field.key, optional) else { return schema_error("invalid optional key") }
+        let nested = text_util::text_cat3(path, ".", name) else { return exhausted() }
+        let actual = tkc_parse::find(value, name, members) else {
+            if optional { continue }
+            return mismatch(nested, "missing required field")
+        }
+        let failure = check(actual, field.value, nested, values, members, schema_values, schema_members, rules, steps)
+        if semantic::has_error(failure) { return failure }
+    }
+    link = value.first
+    while link != 0 {
+        if !charge(steps) { return exhausted() }
+        let item = array_get(members, link) else { return schema_error("invalid value arena") }
+        link = item.next
+        let optional = text_util::text_cat(item.key, "?") else { return exhausted() }
+        if has_id(tkc_parse::find(container, optional, schema_members)) { continue }
+        if !text_util::text_ends_with(item.key, "?") && has_id(tkc_parse::find(container, item.key, schema_members)) {
+            continue
+        }
+        return mismatch(path, "unexpected field")
+    }
+    return none
+}
+
+pub fn validate(root: usize, values: tkc_parse::Value[], members: tkc_parse::Member[],
+    schema: text): diag::Diag? {
+    let mut schema_values: tkc_parse::Value[] = array_new()
+    let mut schema_members: tkc_parse::Member[] = array_new()
+    let parsed = tkc_parse::document(schema, true, schema_values, schema_members)
+    if semantic::has_error(parsed.error) { return parsed.error }
+    let mut rules: Rule[] = array_new()
+    let compiled = compile(schema_values, schema_members, rules)
+    if semantic::has_error(compiled) { return compiled }
+    let mut steps: usize[] = array_new()
+    if !array_push(steps, 65536) { return exhausted() }
+    return check(root, parsed.value, "$", values, members, schema_values, schema_members, rules, steps)
+}

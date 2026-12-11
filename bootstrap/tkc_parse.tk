@@ -1,0 +1,442 @@
+// Bounded parser for the standalone TKC data language and TKS rules.
+use module(diag)
+use module(semantic)
+use module(syntax_expr)
+use module(text_util)
+
+pub fn object_kind(): u8 = 1
+pub fn array_kind(): u8 = 2
+pub fn string_kind(): u8 = 3
+pub fn number_kind(): u8 = 4
+pub fn bool_kind(): u8 = 5
+pub fn null_kind(): u8 = 6
+pub fn unit_kind(): u8 = 7
+
+pub struct Value {
+    kind: u8
+    scalar: text
+    unit: text
+    first: usize
+    count: usize
+}
+
+pub struct Member {
+    key: text
+    value: usize
+    next: usize
+}
+
+pub struct Parsed {
+    value: usize
+    next: usize
+    error: diag::Diag?
+}
+
+struct Trivia {
+    next: usize
+    newline: bool
+    error: diag::Diag?
+}
+
+struct TextResult {
+    value: text
+    next: usize
+    error: diag::Diag?
+}
+
+struct Quad {
+    value: u32
+    next: usize
+}
+
+pub fn byte(source: text, index: usize): u8 {
+    let value = text_byte(source, index) else { return 255 }
+    return value
+}
+
+pub fn step(index: usize): usize = syntax_expr::advance(index)
+
+fn issue(index: usize, message: text): diag::Diag {
+    return diag::make(0, "TKC_PARSE", index, step(index), message)
+}
+
+fn error(index: usize, message: text): Parsed = Parsed(0, index, some(issue(index, message)))
+
+fn limit(index: usize): Parsed {
+    return Parsed(0, index, some(diag::make(0, "TKC_LIMIT", index, index, "TKC nesting or node limit exceeded")))
+}
+
+fn append(values: mut Value[], value: Value, index: usize): Parsed {
+    let id = array_len(values)
+    if id >= 16384 || !array_push(values, value) { return limit(index) }
+    return Parsed(id, index, none)
+}
+
+pub fn key_start(ch: u8): bool {
+    return (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch == 95
+}
+
+fn digit(ch: u8): bool = ch >= 48 && ch <= 57
+
+pub fn key_continue(ch: u8): bool = key_start(ch) || digit(ch) || ch == 45
+
+fn line_comment(source: text, start: usize): usize {
+    let mut index = start
+    loop {
+        let ch = byte(source, index)
+        if ch == 255 || ch == 10 || ch == 13 { return index }
+        index = step(index)
+    }
+}
+
+fn trivia(source: text, start: usize): Trivia {
+    let mut index = start
+    let mut newline = false
+    loop {
+        let ch = byte(source, index)
+        if ch == 32 || ch == 9 || ch == 10 || ch == 13 {
+            newline = newline || ch == 10 || ch == 13
+            index = step(index)
+        } else if ch == 35 {
+            index = line_comment(source, index)
+        } else if ch == 47 {
+            let marker = byte(source, step(index))
+            if marker == 47 { index = line_comment(source, index) }
+            else if marker == 42 {
+                let begin = index
+                index = step(step(index))
+                loop {
+                    let body = byte(source, index)
+                    if body == 255 { return Trivia(index, newline, some(issue(begin, "unclosed block comment"))) }
+                    newline = newline || body == 10 || body == 13
+                    if body == 42 && byte(source, step(index)) == 47 {
+                        index = step(step(index))
+                        break
+                    }
+                    index = step(index)
+                }
+            } else { return Trivia(index, newline, none) }
+        } else { return Trivia(index, newline, none) }
+    }
+}
+
+fn separator(source: text, first: usize, end: u8): Trivia {
+    let skipped = trivia(source, first)
+    let failure = skipped.error else {
+        let ch = byte(source, skipped.next)
+        if ch == 44 { return trivia(source, step(skipped.next)) }
+        if ch == end || skipped.newline { return skipped }
+        return Trivia(skipped.next, false, some(issue(skipped.next, "expected a comma, newline, or closing delimiter")))
+    }
+    return Trivia(skipped.next, false, some(failure))
+}
+
+fn hex_quad(source: text, start: usize): Quad? {
+    let mut index = start
+    let mut value: u32 = 0
+    for _i in 0..4 {
+        let ch = byte(source, index)
+        let mut nibble: u8 = 0
+        if digit(ch) {
+            let number = checked_sub(ch, u8(48)) else { return none }
+            nibble = number
+        } else if ch >= 97 && ch <= 102 { nibble = ch - 87 }
+        else if ch >= 65 && ch <= 70 { nibble = ch - 55 }
+        else { return none }
+        let scaled = checked_mul(value, u32(16)) else { return none }
+        let next = checked_add(scaled, u32(nibble)) else { return none }
+        value = next
+        index = step(index)
+    }
+    return some(Quad(value, index))
+}
+
+fn utf8(buf: mut u8[], code: u32): bool {
+    if code <= 127 { return array_push(buf, u8(code)) }
+    if code <= 2047 {
+        return array_push(buf, 192 | u8(code >> 6)) && array_push(buf, 128 | u8(code & 63))
+    }
+    if code >= 55296 && code <= 57343 { return false }
+    if code <= 65535 {
+        return array_push(buf, 224 | u8(code >> 12)) && array_push(buf, 128 | u8((code >> 6) & 63)) &&
+            array_push(buf, 128 | u8(code & 63))
+    }
+    if code > 1114111 { return false }
+    return array_push(buf, 240 | u8(code >> 18)) && array_push(buf, 128 | u8((code >> 12) & 63)) &&
+        array_push(buf, 128 | u8((code >> 6) & 63)) && array_push(buf, 128 | u8(code & 63))
+}
+
+fn unicode_escape(source: text, first: usize, buf: mut u8[]): usize? {
+    let high = hex_quad(source, first) else { return none }
+    let upper = high.value
+    if upper >= 55296 && upper <= 56319 && byte(source, high.next) == 92 &&
+        byte(source, step(high.next)) == 117 {
+        let tail = hex_quad(source, step(step(high.next))) else { return none }
+        let lower = tail.value
+        if lower < 56320 || lower > 57343 { return none }
+        let code = 65536 + ((upper - 55296) << 10) + (lower - 56320)
+        if !utf8(buf, code) { return none }
+        return some(tail.next)
+    }
+    if !utf8(buf, upper) { return none }
+    return some(high.next)
+}
+
+fn string(source: text, start: usize): TextResult {
+    let mut buf: u8[] = array_new()
+    let mut index = step(start)
+    loop {
+        let ch = byte(source, index)
+        if ch == 34 {
+            let result = text_from_utf8(buf) else { return TextResult("", index, some(issue(index, "could not store string"))) }
+            return TextResult(result, step(index), none)
+        }
+        if ch == 255 { return TextResult("", index, some(issue(index, "unclosed string"))) }
+        if ch < 32 { return TextResult("", index, some(issue(index, "unescaped control character"))) }
+        index = step(index)
+        let mut decoded = ch
+        if ch == 92 {
+            let escaped = byte(source, index)
+            index = step(index)
+            if escaped == 117 {
+                let next = unicode_escape(source, index, buf) else {
+                    return TextResult("", index, some(issue(index, "invalid Unicode escape")))
+                }
+                index = next
+                continue
+            }
+            decoded = escaped
+            if escaped == 98 { decoded = 8 }
+            else if escaped == 102 { decoded = 12 }
+            else if escaped == 110 { decoded = 10 }
+            else if escaped == 114 { decoded = 13 }
+            else if escaped == 116 { decoded = 9 }
+            else if escaped != 34 && escaped != 92 && escaped != 47 {
+                return TextResult("", index, some(issue(index, "invalid string escape")))
+            }
+        }
+        if !array_push(buf, decoded) { return TextResult("", index, some(issue(index, "could not store string"))) }
+    }
+}
+
+fn key(source: text, index: usize, schema: bool): TextResult {
+    let first = byte(source, index)
+    if first == 34 { return string(source, index) }
+    if !key_start(first) { return TextResult("", index, some(issue(index, "expected an object key"))) }
+    let mut end = step(index)
+    while key_continue(byte(source, end)) { end = step(end) }
+    if schema && byte(source, end) == 63 { end = step(end) }
+    let name = text_util::text_slice(source, index, end) else {
+        return TextResult("", index, some(issue(index, "could not store object key")))
+    }
+    return TextResult(name, end, none)
+}
+
+fn digits(source: text, index: usize): usize {
+    let mut end = index
+    while digit(byte(source, end)) { end = step(end) }
+    return end
+}
+
+fn number(source: text, start: usize, values: mut Value[]): Parsed {
+    let mut end = start
+    if byte(source, end) == 45 { end = step(end) }
+    if byte(source, end) == 48 {
+        end = step(end)
+        if digit(byte(source, end)) { return error(end, "leading zero in number") }
+    } else {
+        let next = digits(source, end)
+        if next == end { return error(end, "expected a digit") }
+        end = next
+    }
+    if byte(source, end) == 46 {
+        let first = step(end)
+        end = digits(source, first)
+        if end == first { return error(end, "expected a digit") }
+    }
+    let mark = byte(source, end)
+    if mark == 101 || mark == 69 {
+        let marker = step(end)
+        let next = byte(source, marker)
+        if digit(next) || next == 43 || next == 45 {
+            let first = if next == 43 || next == 45 { step(marker) } else { marker }
+            end = digits(source, first)
+            if end == first { return error(end, "expected a digit") }
+        }
+    }
+    let scalar = text_util::text_slice(source, start, end) else { return limit(end) }
+    let unit_start = end
+    let first = byte(source, end)
+    if first == 37 { end = step(end) }
+    else if key_start(first) && first != 95 {
+        end = step(end)
+        while key_start(byte(source, end)) || digit(byte(source, end)) { end = step(end) }
+    }
+    if end == unit_start { return append(values, Value(number_kind(), scalar, "", 0, 0), end) }
+    let unit = text_util::text_slice(source, unit_start, end) else { return limit(end) }
+    return append(values, Value(unit_kind(), scalar, unit, 0, 0), end)
+}
+
+fn word(source: text, start: usize, schema: bool, values: mut Value[]): Parsed {
+    let mut end = step(start)
+    while key_continue(byte(source, end)) { end = step(end) }
+    if schema {
+        if byte(source, end) == 91 {
+            end = step(end)
+            while byte(source, end) != 93 && byte(source, end) != 255 { end = step(end) }
+            if byte(source, end) == 255 { return error(end, "unclosed schema range") }
+            end = step(end)
+        }
+        let rule = text_util::text_slice(source, start, end) else { return limit(end) }
+        return append(values, Value(string_kind(), rule, "", 0, 0), end)
+    }
+    let name = text_util::text_slice(source, start, end) else { return limit(end) }
+    if text_util::text_eq(name, "true") || text_util::text_eq(name, "false") {
+        return append(values, Value(bool_kind(), name, "", 0, 0), end)
+    }
+    if text_util::text_eq(name, "null") { return append(values, Value(null_kind(), name, "", 0, 0), end) }
+    return error(start, "unknown literal")
+}
+
+pub fn compare(left: text, right: text): i32 {
+    let a = text_len(left)
+    let b = text_len(right)
+    let size = if a < b { a } else { b }
+    for i in 0..size {
+        let x = byte(left, i)
+        let y = byte(right, i)
+        if x != y { return if x < y { -1 } else { 1 } }
+    }
+    if a == b { return 0 }
+    return if a < b { -1 } else { 1 }
+}
+
+pub fn find(container: Value, name: text, members: Member[]): usize? {
+    if container.kind != object_kind() { return none }
+    let mut link = container.first
+    while link != 0 {
+        let found = array_get(members, link) else { return none }
+        let order = compare(found.key, name)
+        if order > 0 { return none }
+        if order == 0 { return some(found.value) }
+        link = found.next
+    }
+    return none
+}
+
+fn collection(source: text, start: usize, depth: u8, schema: bool, kind: u8, end: u8,
+    values: mut Value[], members: mut Member[]): Parsed {
+    let space = trivia(source, start)
+    if semantic::has_error(space.error) { return Parsed(0, space.next, space.error) }
+    return collection_items(source, space.next, depth, schema, kind, end, values, members)
+}
+
+fn collection_items(source: text, start: usize, depth: u8, schema: bool, kind: u8, end: u8,
+    values: mut Value[], members: mut Member[]): Parsed {
+    if depth > 64 { return limit(start) }
+    let child_depth = depth + u8(1)
+    let mut pos = start
+    let mut first: usize = 0
+    let mut last: usize = 0
+    let mut count: usize = 0
+    while byte(source, pos) != end {
+        let key_pos = pos
+        let mut name = ""
+        let mut previous = last
+        let mut following: usize = 0
+        if kind == object_kind() {
+            let k = key(source, pos, schema)
+            if semantic::has_error(k.error) { return Parsed(0, k.next, k.error) }
+            name = k.value
+            let skipped = trivia(source, k.next)
+            if semantic::has_error(skipped.error) { return Parsed(0, skipped.next, skipped.error) }
+            let ch = byte(source, skipped.next)
+            if ch != 58 && ch != 61 { return error(skipped.next, "expected ':' or '=' after key") }
+            let value_start = trivia(source, step(skipped.next))
+            if semantic::has_error(value_start.error) { return Parsed(0, value_start.next, value_start.error) }
+            pos = value_start.next
+            previous = 0
+            following = first
+            while following != 0 {
+                let candidate = array_get(members, following) else { return limit(key_pos) }
+                let order = compare(candidate.key, name)
+                if order == 0 { return error(key_pos, "duplicate key") }
+                if order > 0 { break }
+                previous = following
+                following = candidate.next
+            }
+        }
+        let item = value(source, pos, child_depth, schema, values, members)
+        if semantic::has_error(item.error) { return item }
+        let added = add_member(previous, name, item.value, following, members) else { return limit(item.next) }
+        if previous == 0 { first = added }
+        if following == 0 { last = added }
+        let advance = separator(source, item.next, end)
+        if semantic::has_error(advance.error) { return Parsed(0, advance.next, advance.error) }
+        pos = advance.next
+        count = step(count)
+    }
+    let next = if end == 255 { pos } else { step(pos) }
+    return append(values, Value(kind, "", "", first, count), next)
+}
+
+fn add_member(previous: usize, key: text, value: usize, following: usize, members: mut Member[]): usize? {
+    let id = array_len(members)
+    if id >= 16384 || !array_push(members, Member(key, value, following)) { return none }
+    if previous != 0 {
+        let old = array_get(members, previous) else { return none }
+        if !array_set(members, previous, Member(old.key, old.value, id)) { return none }
+    }
+    return some(id)
+}
+
+fn value(source: text, index: usize, depth: u8, schema: bool,
+    values: mut Value[], members: mut Member[]): Parsed {
+    if depth > 64 || array_len(values) >= 16384 { return limit(index) }
+    let ch = byte(source, index)
+    if ch == 123 { return collection(source, step(index), depth, schema, object_kind(), 125, values, members) }
+    if ch == 91 { return collection(source, step(index), depth, schema, array_kind(), 93, values, members) }
+    if ch == 34 {
+        let result = string(source, index)
+        let failure = result.error else {
+            return append(values, Value(string_kind(), result.value, "", 0, 0), result.next)
+        }
+        return Parsed(0, result.next, some(failure))
+    }
+    if ch == 45 || digit(ch) { return number(source, index, values) }
+    if key_start(ch) { return word(source, index, schema, values) }
+    return error(index, "expected a value")
+}
+
+fn implicit(source: text, start: usize, schema: bool): bool {
+    let k = key(source, start, schema)
+    let _failure = k.error else {
+        let space = trivia(source, k.next)
+        let next = byte(source, space.next)
+        return next == 58 || next == 61
+    }
+    return false
+}
+
+pub fn document(source: text, schema: bool, values: mut Value[], members: mut Member[]): Parsed {
+    if text_len(source) > 1048576 || array_len(values) != 0 || array_len(members) != 0 {
+        return limit(0)
+    }
+    if !array_push(members, Member("", 0, 0)) { return limit(0) }
+    let space = trivia(source, 0)
+    let failure = space.error else {
+        let parsed = if implicit(source, space.next, schema) {
+            collection(source, space.next, 0, schema, object_kind(), 255, values, members)
+        } else { value(source, space.next, 0, schema, values, members) }
+        let parse_error = parsed.error else {
+            let tail = trivia(source, parsed.next)
+            let tail_error = tail.error else {
+                if byte(source, tail.next) != 255 { return error(tail.next, "unexpected content after document") }
+                return parsed
+            }
+            return Parsed(0, tail.next, some(tail_error))
+        }
+        return Parsed(0, parsed.next, some(parse_error))
+    }
+    return Parsed(0, space.next, some(failure))
+}
