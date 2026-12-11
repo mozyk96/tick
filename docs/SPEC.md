@@ -110,6 +110,21 @@ continuation byte. It returns `none` if the index is at or beyond the
 length, without reading memory. These names are resolved as intrinsic
 calls only when no local function of the same name exists. They do not
 create references, change text or expose raw pointers.
+A byte buffer is a fixed-size, zero-initialized frame region created by
+`zero_bytes(N)` for `1 <= N <= 4096`; it cannot be reassigned, copied,
+printed or returned. `buffer_len(value)` returns `N`. `buffer_byte` and
+`buffer_set` bounds-check the index and return an optional or `bool`
+respectively; `write_bytes` writes the whole buffer to standard output and
+`read_bytes` fills it from standard input, returning `usize?` with `none`
+on failure and zero at EOF. Read-only and exclusive buffer parameters are
+written `u8[N]` and `mut u8[N]`; the length must match exactly at the call
+site and the same buffer cannot be passed to two exclusive parameters.
+`file_open(path, create)` accepts a `u8[N]` whose last byte is NUL, opens
+the path read-only or creates/truncates it for writing, and returns
+`usize?`. `file_read(fd, buffer)` and `file_write(fd, buffer)` require a
+valid descriptor and return the transferred count as `usize?`;
+`file_close(fd)` returns `bool`. Descriptors are plain integers at this
+boundary; there is no ownership type, seek, or process interface.
 `print(value)` writes one scalar value followed by a newline, printing
 decimal integers, `true`/`false`, UTF-8 bytes, or a formatted float.
 It returns `void`. A print attempt is not a recoverable I/O operation.

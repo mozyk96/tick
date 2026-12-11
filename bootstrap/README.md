@@ -18,6 +18,11 @@ target/debug/tick build bootstrap/lexer_probe.tk --release -o build/lexer-probe
 a byte offset or `none`; the lexer probe covers base 2, 10 and 16, malformed
 separators, UTF-8 boundaries, and EOF. It does not tokenize source or
 replace the Rust scanner in the production compiler.
+`elf64_header.tk`, `elf32_header.tk` and `coff_header.tk` port the object
+header writers and are checked byte-for-byte against `backend/elf` and
+`backend/coff` for the x86-64, AArch64, i686, Win64 and Win32 targets.
+Checked frame byte buffers and the `file_open`/`file_read`/`file_write`/
+`file_close` intrinsics are exercised by the native and cross-runner tests.
 
 The Stage 0 **tool** builds these fragments into native executables, but
 does not build a complete Tick compiler. There are no Stage 1 or Stage 2
@@ -30,7 +35,9 @@ platform C runtime still participate in normal linking and executable
 startup/formatting. Cranelift is only an opt-in reference backend.
 
 The immediate blockers to a full compiler in Tick are mutable collections
-and byte buffers, records for tokens/IR, text construction, file and
-process interfaces, and explicit ownership/allocation/cleanup semantics
-for those facilities. No raw-pointer escape hatch, syscall API or
-freestanding platform runtime has been added.
+and growable text construction, records for tokens/IR, command-line and
+process interfaces, and explicit ownership/allocation/cleanup semantics for
+those facilities. The file interface is deliberately narrow: frame-buffer
+paths, no seek/stat/rename, and no user-level descriptor ownership type.
+No raw-pointer escape hatch, direct syscall API or freestanding platform
+runtime has been added.

@@ -27,8 +27,11 @@
    assembly source is generated. System/runtime libraries are not constrained
    by Tick's own instruction selector.
 
-The runtime boundary handles immutable static UTF-8 views, formatting, and
-console writes. The 64-bit Linux backends use glibc `strfromf`/`strfromd`
+The runtime boundary handles immutable static UTF-8 views, formatting,
+console writes, checked frame buffers, and NUL-terminated frame-buffer file
+paths. File operations call the platform C runtime (`open`/`read`/`write`/
+`close`, and their MinGW/MSVCRT spellings) with explicit binary flags; no
+raw pointer, direct syscall or user-level descriptor type is exposed. The 64-bit Linux backends use glibc `strfromf`/`strfromd`
 for floating output; 32-bit Linux uses `snprintf` with an exactly promoted
 `f32`. Windows uses MinGW formatting and CRT `_write` in binary mode.
 There are no user-level pointers, heap operations, or foreign declarations.

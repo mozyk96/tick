@@ -21,7 +21,9 @@ for what runs today.
    command-line arguments, process exit and invoking the linker. Specify
    resource ownership, typed I/O errors, UTF-8 validation, escape processing
    and short read/write handling. Make TKC/TKS available to the Tick CLI
-   without calling the Rust implementation at runtime.
+   without calling the Rust implementation at runtime. Beta.4 starts this
+   with frame-buffer open/read/write/close over NUL-terminated paths;
+   arguments, process control and linker invocation remain to be designed.
 4. **Port and validate:** migrate lexer, parser, resolution and diagnostics,
    CFG and range verification, optimization, x86 byte emission, ABI, ELF,
    linking and CLI. Port against the Rust behavior and regression fixtures.
