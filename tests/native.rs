@@ -1,0 +1,347 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static SERIAL: AtomicUsize = AtomicUsize::new(0);
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("tick-test-{}-{now}-{serial}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const PROGRAM: &str = r#"
+fn inc(x: u8): u8 {
+    if x < 255 {
+        return x + 1
+    }
+    return x
+}
+
+fn bounded(x: u8[0..10]): u8[0..11] = x + 1
+fn choose(active: bool): text = if active { "λ" } else { "inactive" }
+fn quotient_large(x: u8): bool = x != 0 && 100 / x > 1
+fn square(x: f64): f64 = x * x
+fn echo(x: text): text = x
+fn show_side_effect(): bool {
+    print("unreachable")
+    return true
+}
+
+fn main(): i32 {
+    let mut n: u8 = 0
+    while n < 20 {
+        n += 1
+        if n < 20 {
+            continue
+        }
+        print(n)
+    }
+    loop {
+        print(echo(choose(quotient_large(0))))
+        break
+    }
+    print(echo(choose(quotient_large(2))))
+    print(inc(255))
+    print(bounded(10))
+    print(square(1.5))
+    print(2 ** 8)
+    print(false && show_side_effect())
+    print(true || show_side_effect())
+    let minimum: i64 = -9223372036854775807 - 1
+    print(minimum + 9223372036854775807 == -1)
+    return 7
+}
+"#;
+
+fn tick(dir: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tick"));
+    command.current_dir(dir);
+    command
+}
+
+#[test]
+fn native_elf_and_optimization_equivalence() {
+    let tmp = Scratch::new();
+    for (name, release) in [("debug", false), ("release", true)] {
+        let exe = tmp.join(name);
+        tick::compile(PROGRAM, &exe, "generic", release).unwrap();
+        let data = fs::read(&exe).unwrap();
+        assert_eq!(&data[..6], b"\x7fELF\x02\x01");
+        assert_eq!(u16::from_le_bytes([data[18], data[19]]), 62); // EM_X86_64
+        let run = Command::new(&exe).output().unwrap();
+        assert_eq!(run.status.code(), Some(7));
+        assert_eq!(
+            run.stdout,
+            "20\ninactive\nλ\n255\n11\n2.25\n256\nfalse\ntrue\ntrue\n".as_bytes()
+        );
+        assert!(run.stderr.is_empty());
+    }
+}
+
+#[test]
+fn static_failures_are_diagnostic() {
+    let cases = [
+        (
+            "let a: u8 = 200\nlet b: u8 = 100\nlet c: u8 = a + b",
+            "E305",
+            "suggested type: u16",
+        ),
+        ("fn f(x: u8): u8 = 10 / x", "E303", "divisor may be zero"),
+        ("fn f(x: u8): u8 = x << 8", "E303", "shift count"),
+        ("fn f(x: i8): i8 = x / -1", "E303", "signed minimum"),
+        ("fn f(x: u8): u8 = x + 1", "E305", "1..256"),
+        ("fn f(x: u8[0..5]) {}\nf(6)", "E305", "expected range: 0..5"),
+        ("let a: u8[0..5] = 6", "E305", "calculated result: 6"),
+        (
+            "fn f(x: bool): i32 { if x { return 3 } }",
+            "E301",
+            "does not return",
+        ),
+        ("fn main() {}\nprint(1)", "E201", "explicit main"),
+        ("let x = 1\nx = 2", "E210", "immutable"),
+        ("let x: i128 = 1", "E204", "not supported"),
+        ("fn f(x: i32): u8 = u8(x)", "E305", "expected range: 0..255"),
+        (
+            "let name = \"Tick\"\nlet s = \"{name}\"",
+            "E220",
+            "only supported in a literal directly passed to `print`",
+        ),
+        ("checked_div(3, 0)", "E221", "unused optional value"),
+        ("let x = some(1) else {}", "E222", "must exit"),
+        ("let x = none", "E221", "expected optional type"),
+    ];
+    for (code, id, message) in cases {
+        let err = tick::check(code).unwrap_err();
+        assert_eq!(err.code, id, "{code}: {err:?}");
+        assert!(err.message.contains(message), "{code}: {err:?}");
+        assert!(err.render("case.tk", code).contains("case.tk:"));
+    }
+    let overflow = tick::check(cases[0].0).unwrap_err();
+    assert!(
+        overflow
+            .message
+            .contains("expected range: 0..255; calculated result: 300")
+    );
+    for malformed in [
+        "let x = (",
+        "print(\"",
+        "/*",
+        "let r = &mut data",
+        "unsafe {}",
+        "fn f() -> i32 { return 1 }",
+        "print(1);",
+        "let x = none?",
+    ] {
+        assert!(tick::check(malformed).is_err(), "{malformed}");
+    }
+}
+
+#[test]
+fn safety_proof_joins_paths_and_honors_budget() {
+    let unsafe_join = "fn f(flag: bool): u8 {
+        let mut x: u8 = 250
+        if flag { x = 255 }
+        return x + 1
+    }";
+    let err = tick::check(unsafe_join).unwrap_err();
+    assert_eq!(err.code, "E305");
+    assert!(err.message.contains("251..256"));
+
+    let mut large = String::new();
+    for i in 0..320 {
+        large.push_str(&format!("let x{i} = 0\n"));
+    }
+    large.push_str(&"if true {}\n".repeat(320));
+    let err = tick::check(&large).unwrap_err();
+    assert_eq!(err.code, "E304");
+    assert!(err.message.contains("could not be proven"));
+}
+
+#[test]
+fn ranges_checked_operations_and_options() {
+    let tmp = Scratch::new();
+    let program = r#"
+fn maybe_text(on: bool): text? = if on { some("Tick\0native") } else { none }
+fn text_test(on: bool) {
+    let greeting = maybe_text(on) else {
+        print("missing")
+        return
+    }
+    print("{{{greeting}}}")
+}
+
+fn divided(n: i64, d: i64) {
+    let q = checked_div(n, d) else {
+        print("cannot divide")
+        return
+    }
+    print(q)
+}
+
+fn arithmetic(n: u64, m: u64) {
+    let p = checked_mul(n, m) else {
+        print("overflow")
+        return
+    }
+    let q = checked_sub(p, 1) else {
+        print("underflow")
+        return
+    }
+    let r = checked_add(q, 2) else {
+        print("overflow")
+        return
+    }
+    print(r)
+}
+
+fn signed_arithmetic(n: i64, m: i64) {
+    let p = checked_mul(n, m) else {
+        print("signed overflow")
+        return
+    }
+    print(p)
+}
+
+const upper: u8 = 255
+for i in 0..12 {
+    if i < 11 { continue }
+    print(i + 1)
+}
+for j in 254..=upper {
+    print(u16(j) + 1)
+}
+for j in upper..upper {
+    print("empty range executed")
+}
+text_test(true)
+text_test(false)
+divided(-9223372036854775808, -1)
+divided(0, 3)
+divided(4, 0)
+arithmetic(18446744073709551615, 2)
+arithmetic(0, 2)
+arithmetic(3, 2)
+signed_arithmetic(-9223372036854775808, -1)
+signed_arithmetic(-3, 2)
+"#;
+    let expected = b"12\n255\n256\n{Tick\0native}\nmissing\ncannot divide\n0\ncannot divide\noverflow\nunderflow\n7\nsigned overflow\n-6\n";
+    for (name, cpu, release) in [("debug", "generic", false), ("release", "native", true)] {
+        let exe = tmp.join(name);
+        tick::compile(program, &exe, cpu, release).unwrap_or_else(|error| match error {
+            tick::CompileError::Diagnostic(d) => panic!("{}", d.render("options.tk", program)),
+            tick::CompileError::Backend(s) => panic!("{s}"),
+        });
+        let run = Command::new(exe).output().unwrap();
+        assert!(run.status.success());
+        assert_eq!(run.stdout, expected);
+    }
+}
+
+#[test]
+fn local_modules_link_and_preserve_diagnostic_paths() {
+    let tmp = Scratch::new();
+    let entry = tmp.join("main.tk");
+    fs::write(&entry, "use module(player)\nprint(player::score(5))\n").unwrap();
+    let player = tmp.join("player.tk");
+    fs::write(&player, "use module(bonus)\npub fn score(value: u8[0..50]): u16 = u16(value) + bonus::points()\nfn secret(): u8 = 77\n").unwrap();
+    let bonus = tmp.join("bonus.tk");
+    fs::write(&bonus, "pub fn points(): u16[0..99] = 8\n").unwrap();
+    let run = tick(&tmp.0).args(["run", "main.tk"]).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"13\n");
+
+    let error =
+        tick::check_source_at(&entry, "use module(player)\nprint(player::secret())").unwrap_err();
+    assert!(
+        error.contains("main.tk:2") && error.contains("E_MODULE_PRIVATE"),
+        "{error}"
+    );
+
+    fs::write(&bonus, "pub fn points(): u16[0..99] = 100\n").unwrap();
+    let source = fs::read_to_string(&entry).unwrap();
+    let error = tick::check_source_at(&entry, &source).unwrap_err();
+    assert!(
+        error.contains("bonus.tk:1") && error.contains("E305"),
+        "{error}"
+    );
+
+    fs::write(&bonus, "use module(player)\npub fn points(): u16 = 8\n").unwrap();
+    let error = tick::check_source_at(&entry, &source).unwrap_err();
+    assert!(error.contains("E_MODULE_CYCLE"), "{error}");
+}
+
+#[test]
+fn cli_scaffolds_checks_builds_and_runs() {
+    let tmp = Scratch::new();
+    let version = tick(&tmp.0).arg("--version").output().unwrap();
+    assert_eq!(version.stdout, b"tick 1.0.0-beta.1\n");
+    let create = tick(&tmp.0).args(["new", "hello"]).output().unwrap();
+    assert!(
+        create.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&create.stderr)
+    );
+    let project = tmp.join("hello");
+    assert!(
+        tick(&project)
+            .arg("check")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let run = tick(&project)
+        .args(["run", "--release", "--", "example"])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.stdout.ends_with(b"Hello, Tick!\n"));
+    let target = tick(&project)
+        .args(["build", "--target", "aarch64-unknown-linux-gnu"])
+        .output()
+        .unwrap();
+    assert!(!target.status.success());
+    assert!(String::from_utf8_lossy(&target.stderr).contains("unsupported target"));
+    let feature = tick(&project).args(["build", "--lto"]).output().unwrap();
+    assert!(!feature.status.success());
+    assert!(
+        tick(&project)
+            .arg("clean")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(project.join("src/main.tk").is_file());
+}

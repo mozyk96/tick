@@ -1,0 +1,150 @@
+# Tick SDK
+
+Tick 1.0.0-beta.1 ships one `tick` executable. Native builds require an
+x86-64 Linux GNU host, a stable Rust toolchain compatible with the
+dependencies in `Cargo.lock`, and a system `cc` driver that can link host
+executables. Put `cc` on `PATH` before building Tick programs.
+
+From the Tick repository:
+
+```sh
+cargo build --locked --release
+cargo install --locked --path .
+tick --version
+tick doctor
+```
+
+The first command also produces `target/release/tick`, which can be run
+directly. `tick doctor` compiles, links, and runs a small native program.
+
+## Projects and single files
+
+```sh
+tick new hello
+cd hello
+tick check
+tick run
+tick build --release
+tick test
+```
+
+`tick new hello` creates a directory named `hello`. `tick init` scaffolds the
+current directory. Both create `project.tkc`, `src/main.tk`, `tests/`, and
+`build/`; they refuse to overwrite existing scaffold files. The generated
+program prints `Hello, Tick!`.
+
+`tick build`, `tick run`, and `tick check` accept a project directory or a
+single `.tk` file. When no path is provided, Tick searches the current
+directory and its ancestors for `project.tkc`. An explicit `.tk` file is used
+as the entry point without reading a nearby manifest. Both forms support
+local module imports.
+
+```sh
+tick check ./examples/hello.tk
+tick run ./examples/hello.tk -- first "second argument"
+tick build ./examples/hello.tk -o ./hello
+```
+
+`tick check` runs the frontend and static checks without linking. `tick run`
+starts a temporary native executable in the caller's working directory,
+inherits standard input/output/error, forwards arguments after `--`, and
+returns the program's exit status. On Unix, a signal termination is reported
+as `128 + signal`. The beta language cannot read `argv` yet, although arguments
+are present at the process boundary.
+
+### Local modules
+
+`use module(player)` loads `player.tk` from the same directory as the file
+containing the import. For example, `src/main.tk` can use:
+
+```tick
+use module(player)
+
+fn main() {
+    player::announce()
+}
+```
+
+With this in `src/player.tk`:
+
+```tick
+pub fn announce() {
+    print("Player ready")
+}
+```
+
+Only `pub fn` declarations can be called across a module boundary. Qualified
+calls require a direct import in the calling file. Imported modules may
+import their own siblings; the loader rejects cycles and bounds recursive
+loading.
+
+## Manifest and build flags
+
+```tkc
+project: {
+  name: "hello"
+  version: "0.1.0"
+  entry: "src/main.tk"
+}
+build: {
+  target: "x86_64-unknown-linux-gnu"
+  cpu: "generic"
+}
+profiles: {
+  debug: { optimization: 0 }
+  release: { optimization: 3 }
+}
+dependencies: {}
+```
+
+`project.name` is required; `version` is optional metadata and `entry`
+defaults to `src/main.tk`. The entry must be a project-relative `.tk` path;
+it cannot contain `..` or resolve outside the project. The remaining top-level
+sections are optional. Unknown settings and nonempty `dependencies` are
+errors. Local and remote package resolution, dependency scripts, and a Tick
+package lockfile are unavailable in this beta. Local `use module(...)` imports
+do not require or use the manifest's `dependencies` section.
+
+`tick build`, `tick run`, and `tick test` accept:
+
+| Flag | Effect |
+| --- | --- |
+| `--target <triple>` | Override the manifest target. The supported target is `x86_64-unknown-linux-gnu` (alias `x86_64-linux-gnu`); cross-compilation is unavailable. |
+| `--cpu generic\|native` | Override the CPU setting. `generic` is the portable baseline and the default; `native` selects host CPU features. |
+| `--release` or `--profile debug\|release` | Select a named profile. `debug` is the default. |
+| `--opt 0\|3` | Override the selected profile's optimization level. Level 0 is the default for `debug`; level 3 is the default for `release`. Static checks apply at both levels. |
+
+The flags may be combined, but specify each setting only once. Options such as
+`--lto`, `--features`, `--jobs`, and unsupported CPU profiles are rejected.
+
+`tick build` prints the path to its executable. By default each build gets its
+own directory under `build/` in the project root (or next to the standalone
+source file). To choose a stable path, use `-o <file>` or `--output <file>`.
+The destination's parent must exist, and Tick refuses to replace an existing
+file.
+
+`tick clean [path]` removes default build artifacts it recognizes and keeps
+the `build/` directory. It leaves unrelated files, modified artifacts, and
+explicit `--output` paths alone. `tick run` and `tick test` use temporary
+executables and do not populate `build/`.
+
+## Testing and formatting
+
+`tick test [project]` discovers regular `tests/*.tk` files in a project and
+runs them in sorted filename order. Each is its own program with its own
+entry point. Exit zero means pass; a compile error or nonzero exit means fail.
+Tick reports the total and exits nonzero if any test failed. No test source
+means zero tests ran. Every regular `.tk` directly under `tests/` is discovered
+as a test program, including files imported by other tests.
+
+`tick fmt [file.tkc]` prints canonical TKC to standard output; with no path it
+uses `project.tkc`. Use `tick fmt --check [file.tkc]` to require canonical
+formatting without printing it. Formatting serializes parsed values, so its
+output drops comments and replaces interpolation expressions with resolved
+text. It does not edit input files. Tick `.tk` source formatting and `.tks`
+schema formatting are unavailable. CLI entry files, test files, and TKC files
+must be UTF-8 and are limited to 1 MiB per file.
+
+For all commands and flags, see `tick --help`. See [the language
+specification](SPEC.md) and [TKC format documentation](TKC.md) for implemented
+syntax and limitations.

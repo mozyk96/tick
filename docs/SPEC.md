@@ -1,0 +1,171 @@
+# Tick language — implemented grammar
+
+Tick files are UTF-8 and use `.tk`. Keywords are case sensitive. Identifiers
+start with `_` or an alphabetic Unicode scalar and continue with `_` or
+alphanumeric scalars. LF, CRLF and CR line endings are accepted. Line
+comments start at `//`. `/* ... */` comments can nest. Newlines separate
+statements; a closing brace or end of file can also end the last statement.
+Semicolons are not separators.
+
+Parenthesized expressions and argument or parameter lists can span lines.
+An infix or prefix operator at the end of a line continues its expression
+on the next line. Outside a delimited list, a newline before an infix
+operator does not continue the previous expression. An `else` may follow
+its closing brace on a subsequent line.
+
+## Declarations and control flow
+
+The following notation omits optional whitespace and comment productions.
+`NL+` means one or more newlines.
+
+```text
+file       := (import | declaration | stmt) separated by NL+
+import     := "use" "module" "(" name ")"
+declaration:= ["pub"] "fn" name "(" parameters? ")" [":" type]
+              (block | "=" expr)
+parameters := (name ":" type) ("," name ":" type)* ","?
+type       := scalar ["[" signed-integer ".." signed-integer "]" | "?"]
+block      := "{" (stmt separated by NL+)? "}"
+stmt       := "let" ["mut"] name [":" type] "=" expr ["else" block]
+            | "const" name [":" type] "=" literal
+            | name ("=" | compound-assignment) expr
+            | "return" [expr]
+            | "if" expr block ["else" (block | if-stmt)]
+            | "while" expr block | "loop" block
+            | "for" name "in" expr (".." | "..=") expr block
+            | "break" | "continue" | expr
+expr       := literal | name | call | "(" expr ")"
+            | prefix expr | expr infix expr
+            | "if" expr "{" expr "}" "else" ("{" expr "}" | if-expr)
+call       := [name "::"] name "(" (expr ("," expr)* ","?)? ")"
+```
+
+Bindings are lexical and initialized at declaration. Only `let mut`
+permits assignment. It is an error to redeclare a name in the same scope;
+an inner scope may shadow it. Parameters are immutable. A literal `const`
+is a lexical immutable binding, not a separate exported compile-time item.
+Functions are resolved independently of declaration order. An expression body
+returns its value; a block for a non-void result must return a value on
+every reachable exit. A `void` function may fall through, use bare
+`return`, or return a `void` expression evaluated for its effects.
+`break` and `continue` apply to the innermost loop. The integer range loop
+evaluates the lower then upper bound once, with a common integer type.
+It binds an immutable index and advances toward the upper bound, excluding
+it for `..` or including it for `..=`. A reversed range is empty.
+
+Executable statements outside functions form an implicit, parameterless
+`void` entry. An explicit `main` cannot coexist with top-level executable
+statements. It takes no parameters and returns `void` (status 0) or `i32`
+(passed to the host). Program arguments are forwarded by the SDK but are
+not accessible within Tick yet.
+
+### Local modules
+
+`use module(player)` loads the non-symlink sibling file `player.tk`.
+Only direct imports are in scope, and only functions marked `pub`
+may be called through an import (`player::score()`). Functions within
+the same file can call one another without qualification. Dependencies
+cannot contain executable top-level statements or their own `main`.
+Repeated declarations/imports and circular imports are diagnosed.
+`use lib(...)` and package manifests with dependencies remain unsupported.
+
+## Expressions and types
+
+Implemented scalar types: `bool`, `void`, `text`, `f32`, `f64`, `i8`, `i16`,
+`i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`, and `usize`. `void` is a
+function result, not a value that can be bound or passed. `isize` and
+`usize` are aliases for `i64` and `u64` on the supported target.
+
+Integer literals can be decimal, `0x` hexadecimal, or `0b` binary. Separators
+are underscores between digits, not part of the value. Decimal floats use
+a decimal point and/or exponent. Integer and floating literals default to
+`i32` and `f64`, respectively. Integer literals may take an expected
+integer representation; float literals may take `f32`. A typed peer can
+provide context for literal operands. Values of different integer types
+or signedness do not implicitly convert; integer casts use a type name as
+a function, e.g. `u16(x)`, and require a proof that the value fits.
+Floating literals round to their representation; non-finite literals
+are diagnosed. Floating arithmetic and comparisons follow IEEE scalar
+semantics. No implicit int/float or float-width conversions are provided.
+
+Integer constraints such as `u8[0..100]` include both endpoints. They are
+contracts on bindings, parameters and return values, not separate machine
+representations. A constrained destination does not allow arithmetic to
+overflow its underlying representation.
+
+`bool` literals are `true` and `false`. No implicit truthiness is provided.
+`text` is immutable UTF-8. Double-quoted literals support `\\`, `\"`,
+`\n`, `\r`, `\t`, and `\0`; raw line breaks inside them are invalid.
+Double braces `{{` and `}}` produce literal braces. A literal passed directly
+to `print` can contain `{name}` for a scalar local or parameter; this writes
+the pieces in order without building a new text value. Interpolation in
+other contexts or with arbitrary expressions is not implemented.
+`print(value)` writes one scalar value followed by a newline, printing
+decimal integers, `true`/`false`, UTF-8 bytes, or a formatted float.
+It returns `void`. A print attempt is not a recoverable I/O operation.
+
+Operator precedence, highest first (operators at the same level associate
+left unless noted):
+
+| Level | Operators |
+|---|---|
+| Power | `**` (right-associative, constant integer operands only) |
+| Prefix | `-`, `!`, `~` |
+| Product | `*`, `/`, `%` |
+| Sum | `+`, `-` |
+| Shift | `<<`, `>>` |
+| Order | `<`, `<=`, `>`, `>=` |
+| Equality | `==`, `!=` |
+| Bitwise AND | `&` |
+| Bitwise XOR | `^` |
+| Bitwise OR | `\|` |
+| Logical AND | `&&` |
+| Logical OR | `\|\|` |
+
+`&&`, `||`, and conditional expressions are lazy. Other operands and call
+arguments are evaluated left to right. The two operands of a binary
+operation use one representation. Comparisons yield `bool`; bools admit
+equality and logic but not ordering; text has no comparison or arithmetic.
+Integer division truncates toward zero, and remainder has the dividend's
+sign when nonzero. Signed right shift fills with the sign bit; unsigned
+right shift fills with zero. Left shift multiplies by a power of two and
+must fit. Shift counts are nonnegative and strictly below the width.
+Assignments are statements, not expressions. Compound forms are `+=`, `-=`,
+`*=`, `/=`, `%=`, `**=`, `&=`, `|=`, `^=`, `<<=`, and `>>=`; their ordinary
+operator restrictions still apply, so `**=` cannot use a mutable base.
+
+### Optional values
+
+`T?` is implemented for unconstrained integer types and `text`. Its internal
+representation has a presence tag and payload; it is not a nullable reference.
+Use `none` where an expected optional type is known, or construct a present
+value with `some(value)`. `checked_add`, `checked_sub`, `checked_mul`,
+`checked_div`, and `checked_rem` take two operands of one integer type and
+return an option of that type. They return `none` for overflow or underflow.
+Division and remainder also return `none` for a zero divisor or a signed
+minimum operand paired with `-1`.
+
+```tick
+fn report(divisor: u8) {
+    let value: u8 = checked_div(100, divisor) else {
+        print("division was not possible")
+        return
+    }
+    print(value)
+}
+```
+
+`let ... else` unwraps the initializer on success. A fallback must transfer
+control out of the binding site with `return`, `break`, or `continue`; it
+cannot see the new binding. Standalone optional expression statements are
+rejected. Typed errors, an error binding after `else`, and postfix propagation
+with `?` are not implemented.
+
+## Implementation boundary
+
+There are no structures, user-defined methods, enums, generics, interfaces,
+arrays, vectors, complex numbers, lists, `char`, `i128`/`u128`, `f16`/`f128`,
+reference creation, raw pointers, user-written `unsafe`, async, or FFI.
+The bootstrap does not parse these constructs as successful stand-ins.
+See [SAFETY](SAFETY.md) for proof limits and
+[development status](../DEVELOPMENT_STATUS.md) for the remaining work.

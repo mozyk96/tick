@@ -1,0 +1,11 @@
+fn increment(value: u8): u8 {
+    if value < 255 {
+        return value + 1
+    }
+    return value
+}
+
+fn main() {
+    print("Hello, Tick!")
+    print(increment(41))
+}
