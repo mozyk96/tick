@@ -163,7 +163,7 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8,
     blocks: mut ir::IrBlock[], functions: mut ir::IrFunction[]): diag::Diag? {
     let decl = sig.declaration
     let body = loader::mod_node(m, nodes, decl.node.c) else { return internal(m, decl.node) }
-    if body.tag != 20 { return internal(m, body) }
+    if body.tag != 20 && body.tag != 40 { return internal(m, body) }
     let local_start = array_len(contracts)
     let block_start = array_len(blocks)
     let op_start = array_len(ops)
@@ -228,15 +228,17 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
     let mut head = base.binding
     let mut flow = entry
     let mut link = body.a
-    let count = if body.tag == 20 { body.b } else { 1 }
+    let chained = body.tag == 20 || body.tag == 40
+    let count = if chained { body.b } else { 1 }
     for _i in 0..count {
         let mut stmt = body
-        if body.tag == 20 {
+        if chained {
             let item = loader::mod_node(m, nodes, link) else { return failed(internal(m, body)) }
             let child = loader::mod_node(m, nodes, item.a) else { return failed(internal(m, item)) }
             stmt = child
             link = item.b
         }
+        if body.tag == 40 && stmt.tag >= 40 { continue }
         if !flow.live {
             return failed(some(semantic::report(m.id, stmt, "E208", "unreachable statement after control transfer")))
         }

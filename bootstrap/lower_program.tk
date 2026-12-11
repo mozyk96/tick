@@ -1,0 +1,110 @@
+// Assemble the frontend arenas and run mandatory range verification before
+// handing a program to the backend.
+use module(diag)
+use module(ir)
+use module(lexer)
+use module(loader)
+use module(lower_body)
+use module(lower_expr)
+use module(range)
+use module(semantic)
+use module(syntax_expr)
+use module(text_util)
+use module(utf8_runtime_source)
+
+pub struct Result {
+    program: ir::Program
+    error: diag::Diag?
+}
+
+fn failed(error: diag::Diag?): Result {
+    return Result(ir::Program(0, false, false), error)
+}
+
+fn internal(): Result {
+    return failed(some(diag::make(0, "E_INTERNAL", 0, 0, "invalid program lowering arena")))
+}
+
+fn token_is(source: text, token: lexer::Lexeme, expected: text): bool {
+    let len = checked_sub(token.token.end, token.start) else { return false }
+    if len != text_len(expected) { return false }
+    for i in 0..len {
+        let offset = checked_add(token.start, i) else { return false }
+        let actual = text_byte(source, offset) else { return false }
+        let wanted = text_byte(expected, i) else { return false }
+        if actual != wanted { return false }
+    }
+    return true
+}
+
+fn runtime_flags(source: text, token: lexer::Lexeme): u8 {
+    if token.token.kind != 2 { return 0 }
+    if token_is(source, token, "arg_at") { return 3 }
+    if token_is(source, token, "arg_count") { return 2 }
+    if token_is(source, token, "text_from_utf8") { return 1 }
+    return 0
+}
+
+// The caller passes a loaded project and empty output arenas. Discard the
+// output arenas on error.
+pub fn lower(pointer_bits: u8, modules: mut loader::Module[],
+    imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[],
+    layouts: mut semantic::Layout[], slots: mut u16[], contracts: mut ir::Contract[],
+    exprs: mut ir::IrExpr[], args: mut usize[], ops: mut ir::IrOp[], blocks: mut ir::IrBlock[],
+    functions: mut ir::IrFunction[]): Result {
+    let mut flags: u8 = 0
+    for i in 0..array_len(modules) {
+        let m = array_get(modules, i) else { return internal() }
+        for j in 0..m.tok_count {
+            flags = flags | runtime_flags(m.source, loader::mod_token(m, tokens, j))
+        }
+    }
+    let heap_text = (flags & 1) != 0
+    let process_args = (flags & 2) != 0
+
+    let mut declarations: semantic::Declaration[] = array_new()
+    let mut fields: semantic::Field[] = array_new()
+    let mut signatures: semantic::Signature[] = array_new()
+    let mut params: semantic::Parameter[] = array_new()
+    let declared = semantic::declarations(modules, imports, tokens, nodes, pointer_bits,
+        declarations, layouts, fields, slots, signatures, params)
+    if semantic::has_error(declared) { return failed(declared) }
+    let mut validator: usize = 0
+    if heap_text {
+        validator = array_len(signatures)
+        let mod_id = array_len(modules)
+        let parsed = loader::parse_into(mod_id, "$runtime", "<utf8 runtime>", utf8_runtime_source::source(), modules, tokens, nodes)
+        if semantic::has_error(parsed) { return failed(parsed) }
+        let m = array_get(modules, mod_id) else { return internal() }
+        let root = loader::mod_node(m, nodes, m.prog_node) else { return internal() }
+        if root.b != 1 { return internal() }
+        let item = loader::mod_node(m, nodes, root.a) else { return internal() }
+        let f = loader::mod_node(m, nodes, item.a) else { return internal() }
+        if f.tag != 42 { return internal() }
+        let decl = semantic::Declaration(validator, mod_id, f, "$valid_utf8")
+        let error = semantic::signature(decl, modules, tokens, nodes, imports, declarations,
+            layouts, signatures, params, pointer_bits)
+        if semantic::has_error(error) { return failed(error) }
+    }
+
+    let mut bindings: lower_expr::Binding[] = array_new()
+    let mut entry: usize? = none
+    for i in 0..array_len(signatures) {
+        let sig = array_get(signatures, i) else { return internal() }
+        let decl = sig.declaration
+        if decl.id != i { return internal() }
+        let m = array_get(modules, decl.mod_id) else { return internal() }
+        if m.id == 0 && (text_util::text_eq(decl.name, "main") || text_util::text_eq(decl.name, "$entry")) {
+            entry = some(i)
+        }
+        let user = !heap_text || i != validator
+        let error = lower_body::function(m, sig, pointer_bits, process_args && user, heap_text, heap_text,
+            validator, tokens, nodes, imports, declarations, layouts, fields, signatures,
+            params, bindings, contracts, exprs, args, ops, blocks, functions)
+        if semantic::has_error(error) { return failed(error) }
+    }
+    let start = entry else { return internal() }
+    let verified = range::verify(functions, contracts, blocks, ops, exprs, args)
+    if semantic::has_error(verified) { return failed(verified) }
+    return Result(ir::Program(start, heap_text, process_args), none)
+}

@@ -1,0 +1,243 @@
+// Expression transfer functions. Speculative evaluation substitutes type
+// bounds for invalid results. Only the strict replay can authorize emission.
+use module(diag)
+use module(ir)
+use module(range_int)
+use module(range_state)
+use module(semantic)
+
+pub struct Result {
+    value: range_state::Value
+    error: diag::Diag?
+}
+
+pub fn error(mod_id: usize, start: usize, end: usize, code: text, message: text): Result {
+    return Result(range_state::uninit(), some(diag::make(mod_id, code, start, end, message)))
+}
+
+fn fail(e: ir::IrExpr, code: text, message: text): Result {
+    return error(e.mod_id, e.start, e.end, code, message)
+}
+
+fn internal(e: ir::IrExpr): Result = fail(e, "E_INTERNAL", "invalid range analysis arena")
+
+pub fn budget(mod_id: usize, start: usize, end: usize): Result {
+    return error(mod_id, start, end, "E304", "safety could not be proven within the analysis budget; split the function or simplify control flow")
+}
+
+pub fn spend(fuel: mut usize[], cost: usize): bool {
+    let remaining = array_get(fuel, 0) else { return false }
+    let next = checked_sub(remaining, cost) else { return false }
+    return array_set(fuel, 0, next)
+}
+
+pub fn fit(e: ir::IrExpr, value: range_state::Value, contract: ir::Contract, strict: bool): Result {
+    if contract.range.has_range && value.kind == 1 && !range_int::covers(contract.range, value.limits) {
+        if strict { return fail(e, "E305", "calculated integer range exceeds the required range") }
+        return Result(range_state::integer(contract.range), none)
+    }
+    return Result(value, none)
+}
+
+fn int_bounds(lo: u64, hi: u64): ir::Interval {
+    return ir::Interval(true, ir::IntValue(false, lo), ir::IntValue(false, hi))
+}
+
+fn calculated(e: ir::IrExpr, result: range_int::Calculation, strict: bool): Result {
+    if !result.valid {
+        if strict { return fail(e, "E303", "integer operation could overflow, divide by zero, or shift beyond the type width") }
+        return Result(range_state::from_type(e.ty), none)
+    }
+    let limits = range_int::interval(result)
+    if !limits.has_range {
+        if strict { return fail(e, "E305", "calculated integer range exceeds the required range") }
+        return Result(range_state::from_type(e.ty), none)
+    }
+    return fit(e, range_state::integer(limits), ir::contract_from_ty(e.ty), strict)
+}
+
+fn checked(op: u8, lhs: range_state::Value, rhs: range_state::Value, ty: ir::Ty): range_state::Value {
+    let bounds = ir::ty_bounds(ty)
+    if lhs.kind != 1 || rhs.kind != 1 { return range_state::optional(3, bounds) }
+    if op == ir::bin_div() || op == ir::bin_rem() {
+        if range_int::singleton(rhs.limits, ir::IntValue(false, 0)) ||
+            (ty.signed && range_int::singleton(lhs.limits, bounds.lo) &&
+            range_int::singleton(rhs.limits, ir::IntValue(true, 1))) {
+            return range_state::optional(1, ir::interval_none())
+        }
+    }
+    let result = range_int::calculate(op, lhs.limits, rhs.limits, ty)
+    if !result.valid { return range_state::optional(3, bounds) }
+    let exact = range_int::interval(result)
+    if exact.has_range && range_int::covers(bounds, exact) { return range_state::optional(2, exact) }
+    let payload = range_int::intersect(result, bounds)
+    if !payload.has_range { return range_state::optional(1, payload) }
+    return range_state::optional(3, payload)
+}
+
+fn uses_buffer(kind: u8): bool {
+    return (kind >= ir::k_array_len() && kind <= ir::k_file_transfer()) ||
+        kind == ir::k_process_run() || kind == ir::k_text_from_utf8()
+}
+
+pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
+    contracts: ir::Contract[], functions: ir::IrFunction[],
+    state: range_state::Value[], fuel: mut usize[]): Result {
+    let e = array_get(exprs, id) else { return error(0, 0, 0, "E_INTERNAL", "invalid range expression index") }
+    if !spend(fuel, 1) { return budget(e.mod_id, e.start, e.end) }
+    let kind = e.kind
+    let top = range_state::from_type(e.ty)
+    if kind == ir::k_int() {
+        return fit(e, range_state::integer(range_int::point(range_int::literal(e))), ir::contract_from_ty(e.ty), strict)
+    }
+    if kind == ir::k_bool() { return Result(range_state::boolean(if e.uval != 0 { 2 } else { 1 }), none) }
+    if kind == ir::k_float() || kind == ir::k_text() || kind == ir::k_zero_bytes() || kind == ir::k_array_new() {
+        return Result(top, none)
+    }
+    if kind == ir::k_none() { return Result(range_state::optional(1, ir::interval_none()), none) }
+    if kind == ir::k_local() || kind == ir::k_move_local() || kind == ir::k_drop_local() {
+        let local = array_get(state, e.a) else { return internal(e) }
+        if local.kind != 0 { return fit(e, local, ir::contract_from_ty(e.ty), strict) }
+        if strict { return fail(e, "E302", "local is not definitely initialized") }
+        return Result(top, none)
+    }
+    if uses_buffer(kind) {
+        let buffer = array_get(state, e.buf.local) else { return internal(e) }
+        if strict && buffer.kind == 0 { return fail(e, "E302", "buffer is not definitely initialized") }
+        if kind == ir::k_array_len() || kind == ir::k_array_drop() || kind == ir::k_text_from_utf8() ||
+            kind == ir::k_write_bytes() || kind == ir::k_borrow_bytes() { return Result(top, none) }
+        if kind == ir::k_read_bytes() {
+            return Result(range_state::optional(3, int_bounds(0, u64(e.buf.len))), none)
+        }
+    }
+    if kind == ir::k_call() || kind == ir::k_record() || kind == ir::k_print() {
+        let mut param_start: usize = 0
+        let mut result = top
+        if kind == ir::k_call() {
+            let callee = array_get(functions, e.c) else { return internal(e) }
+            if callee.param_count != e.b { return internal(e) }
+            param_start = callee.param_start
+            result = range_state::from_contract(callee.ret_contract)
+        }
+        for i in 0..e.b {
+            let index = checked_add(e.a, i) else { return internal(e) }
+            let arg = array_get(args, index) else { return internal(e) }
+            let value = expression(arg, strict, exprs, args, contracts, functions, state, fuel)
+            if semantic::has_error(value.error) { return value }
+            if kind == ir::k_call() {
+                let param = checked_add(param_start, i) else { return internal(e) }
+                let contract = array_get(contracts, param) else { return internal(e) }
+                let param_expr = array_get(exprs, arg) else { return internal(e) }
+                let fitted = fit(param_expr, value.value, contract, strict)
+                if semantic::has_error(fitted.error) { return fitted }
+            }
+        }
+        return Result(result, none)
+    }
+    let lhs = expression(e.a, strict, exprs, args, contracts, functions, state, fuel)
+    if semantic::has_error(lhs.error) { return lhs }
+    if kind == ir::k_some() {
+        let payload = if lhs.value.kind == 1 { lhs.value.limits } else { ir::interval_none() }
+        return Result(range_state::optional(2, payload), none)
+    }
+    if kind == ir::k_is_some() {
+        let flags = if lhs.value.kind == 3 { lhs.value.flags } else { 3 }
+        return Result(range_state::boolean(flags), none)
+    }
+    if kind == ir::k_payload() {
+        if lhs.value.kind == 3 && lhs.value.flags == 2 {
+            if lhs.value.limits.has_range {
+                return fit(e, range_state::integer(lhs.value.limits), ir::contract_from_ty(e.ty), strict)
+            }
+            return Result(range_state::other(), none)
+        }
+        if strict { return fail(e, "E306", "could not prove the optional value is present") }
+        return Result(top, none)
+    }
+    if kind == ir::k_convert() { return fit(e, lhs.value, ir::contract_from_ty(e.ty), strict) }
+    if kind == ir::k_unary() {
+        if e.op == ir::un_not() { return Result(range_state::boolean(range_int::invert(range_state::truth(lhs.value))), none) }
+        if lhs.value.kind != 1 { return Result(top, none) }
+        let limits = lhs.value.limits
+        if e.op == ir::un_neg() {
+            let result = ir::Interval(true, range_int::negate(limits.hi), range_int::negate(limits.lo))
+            return fit(e, range_state::integer(result), ir::contract_from_ty(e.ty), strict)
+        }
+        if e.op == ir::un_bit_not() {
+            let result = range_int::Calculation(range_int::bit_not(limits.hi, e.ty), range_int::bit_not(limits.lo, e.ty), true)
+            return calculated(e, result, strict)
+        }
+        return internal(e)
+    }
+    if kind == ir::k_select() || (kind == ir::k_binary() && (e.op == ir::bin_and() || e.op == ir::bin_or())) {
+        let condition = array_get(exprs, e.a) else { return internal(e) }
+        let flags = range_state::truth(lhs.value)
+        let mut merged = top
+        let mut present = false
+        let and_flag: u8 = if e.op == ir::bin_and() { 2 } else { 1 }
+        let locals = array_len(state)
+        let cost = checked_add(locals, 1) else { return budget(e.mod_id, e.start, e.end) }
+        let mut guarded: range_state::Value[] = array_new()
+        for arm in 0..2 {
+            let is_true = arm == 0
+            let flag: u8 = if is_true { 2 } else { 1 }
+            if (flags & flag) == 0 { continue }
+            let mut value = range_state::boolean(flag)
+            if kind == ir::k_select() || flag == and_flag {
+                if !spend(fuel, cost) { return budget(e.mod_id, e.start, e.end) }
+                if !range_state::copy(state, 0, locals, guarded) { return internal(e) }
+                let possible = range_state::assume(condition, exprs, guarded, is_true)
+                if possible == 0 { continue }
+                if possible != 1 { return internal(e) }
+                let target = if kind != ir::k_select() || is_true { e.b } else { e.c }
+                let result = expression(target, strict, exprs, args, contracts, functions, guarded, fuel)
+                if semantic::has_error(result.error) { return result }
+                value = result.value
+            }
+            merged = if present { range_state::join(merged, value) } else { value }
+            present = true
+        }
+        if !present && kind == ir::k_binary() { return Result(range_state::boolean(0), none) }
+        return fit(e, merged, ir::contract_from_ty(e.ty), strict)
+    }
+    if kind == ir::k_file_open() { return Result(range_state::optional(3, int_bounds(0, 4294967295)), none) }
+    if kind == ir::k_array_fill() || kind == ir::k_array_get() || kind == ir::k_array_push() ||
+        kind == ir::k_buffer_byte() || kind == ir::k_arg_at() || kind == ir::k_process_run() ||
+        kind == ir::k_field() || kind == ir::k_text_len() || kind == ir::k_file_close() {
+        return Result(top, none)
+    }
+    if kind != ir::k_binary() && kind != ir::k_checked() && kind != ir::k_array_set() &&
+        kind != ir::k_buffer_set() && kind != ir::k_text_byte() && kind != ir::k_file_transfer() {
+        return internal(e)
+    }
+    let rhs = expression(e.b, strict, exprs, args, contracts, functions, state, fuel)
+    if semantic::has_error(rhs.error) { return rhs }
+    if kind == ir::k_file_transfer() {
+        let count = expression(e.c, strict, exprs, args, contracts, functions, state, fuel)
+        if semantic::has_error(count.error) { return count }
+        let limit = ir::IntValue(false, u64(e.buf.len))
+        let hi = if count.value.kind == 1 { range_int::min(limit, count.value.limits.hi) } else { limit }
+        return Result(range_state::optional(3, ir::Interval(true, ir::IntValue(false, 0), hi)), none)
+    }
+    if kind == ir::k_checked() {
+        let operand = array_get(exprs, e.a) else { return internal(e) }
+        return Result(checked(e.op, lhs.value, rhs.value, operand.ty), none)
+    }
+    if kind != ir::k_binary() { return Result(top, none) }
+    if lhs.value.kind == 1 && rhs.value.kind == 1 {
+        let a = lhs.value.limits
+        let b = rhs.value.limits
+        let comparison = range_int::compare(e.op, a, b)
+        if comparison != 0 { return Result(range_state::boolean(comparison), none) }
+        return calculated(e, range_int::calculate(e.op, a, b, e.ty), strict)
+    }
+    if lhs.value.kind == 2 && rhs.value.kind == 2 {
+        let a = lhs.value.flags
+        let b = rhs.value.flags
+        let agree: u8 = if (a & b) != 0 { 2 } else { 0 }
+        let differ: u8 = if ((a & 2) != 0 && (b & 1) != 0) || ((a & 1) != 0 && (b & 2) != 0) { 1 } else { 0 }
+        let result = agree | differ
+        return Result(range_state::boolean(if e.op == ir::bin_eq() { result } else { range_int::invert(result) }), none)
+    }
+    return Result(top, none)
+}

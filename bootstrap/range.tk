@@ -1,0 +1,191 @@
+// Forward analysis of reachable block entries, followed by strict replay.
+use module(diag)
+use module(ir)
+use module(range_eval)
+use module(range_state)
+use module(semantic)
+
+struct Entry {
+    reachable: bool
+    queued: bool
+    updates: u8
+}
+
+fn invalid(f: ir::IrFunction): diag::Diag? {
+    return range_eval::error(f.mod_id, f.start, f.end, "E_INTERNAL", "invalid range analysis arena").error
+}
+
+fn budget(f: ir::IrFunction): diag::Diag? {
+    return range_eval::budget(f.mod_id, f.start, f.end).error
+}
+
+fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
+    exprs: ir::IrExpr[], args: usize[], contracts: ir::Contract[], functions: ir::IrFunction[],
+    working: mut range_state::Value[], fuel: mut usize[]): range_eval::Result {
+    let fallback = range_eval::Result(range_state::other(), none)
+    let internal = range_eval::Result(range_state::uninit(), invalid(f))
+    for i in 0..block.op_count {
+        let index = checked_add(block.op_start, i) else { return internal }
+        let op = array_get(ops, index) else { return internal }
+        let value = range_eval::expression(op.expr, strict, exprs, args, contracts, functions, working, fuel)
+        if semantic::has_error(value.error) { return value }
+        if op.kind == ir::op_eval() { continue }
+        if op.kind != ir::op_set() || op.local >= f.local_count { return internal }
+        let slot = checked_add(f.local_start, op.local) else { return internal }
+        let contract = array_get(contracts, slot) else { return internal }
+        let e = array_get(exprs, op.expr) else { return internal }
+        let fitted = range_eval::fit(e, value.value, contract, strict)
+        if semantic::has_error(fitted.error) { return fitted }
+        if !array_set(working, op.local, fitted.value) { return internal }
+    }
+    if block.term == ir::term_branch() {
+        return range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel)
+    }
+    if block.term == ir::term_return() && f.ret.kind != ir::ty_kind_void() {
+        let result = range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel)
+        if semantic::has_error(result.error) { return result }
+        let e = array_get(exprs, block.term_expr) else { return internal }
+        return range_eval::fit(e, result.value, f.ret_contract, strict)
+    }
+    return fallback
+}
+
+// Return 0 for no change, 1 for a changed entry and 2 for an invalid arena.
+fn merge(f: ir::IrFunction, target: usize, reachable: bool, widen: bool, contracts: ir::Contract[],
+    state: range_state::Value[], entries: mut range_state::Value[]): u8 {
+    let start = checked_mul(target, f.local_count) else { return 2 }
+    let mut changed = !reachable
+    for i in 0..f.local_count {
+        let slot = checked_add(start, i) else { return 2 }
+        let value = array_get(state, i) else { return 2 }
+        let mut next = value
+        if reachable {
+            let old = array_get(entries, slot) else { return 2 }
+            next = range_state::join(old, value)
+            if widen {
+                let index = checked_add(f.local_start, i) else { return 2 }
+                let contract = array_get(contracts, index) else { return 2 }
+                next = range_state::widen(old, next, contract)
+            }
+            changed = changed || !range_state::same(old, next)
+        }
+        if !array_set(entries, slot, next) { return 2 }
+    }
+    return if changed { 1 } else { 0 }
+}
+
+fn advance(index: usize, limit: usize): usize? {
+    let next = checked_add(index, 1) else { return none }
+    return some(if next == limit { 0 } else { next })
+}
+
+fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir::Contract[],
+    blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[],
+    fuel: mut usize[]): diag::Diag? {
+    if f.block_count == 0 || f.param_count > f.local_count { return invalid(f) }
+    let width = if f.local_count == 0 { 1 } else { f.local_count }
+    let size = checked_mul(f.block_count, width) else { return budget(f) }
+    if size > 250000 { return budget(f) }
+    let cost = checked_add(f.local_count, 1) else { return budget(f) }
+    let state_count = checked_mul(f.block_count, f.local_count) else { return budget(f) }
+    let queue_limit = checked_add(f.block_count, 1) else { return budget(f) }
+    let mut work: range_state::Value[] = array_new()
+    let mut edge: range_state::Value[] = array_new()
+    let mut states: range_state::Value[] = array_new()
+    let mut entries: Entry[] = array_new()
+    let mut queue: usize[] = array_new()
+    for _slot in 0..state_count {
+        if !array_push(states, range_state::uninit()) { return budget(f) }
+    }
+    for i in 0..f.param_count {
+        let index = checked_add(f.param_start, i) else { return invalid(f) }
+        let contract = array_get(contracts, index) else { return invalid(f) }
+        if !array_set(states, i, range_state::from_contract(contract)) { return invalid(f) }
+    }
+    if !array_push(entries, Entry(true, true, 0)) { return budget(f) }
+    for _i in 1..f.block_count {
+        if !array_push(entries, Entry(false, false, 0)) { return budget(f) }
+    }
+    for _i in 0..queue_limit {
+        if !array_push(queue, 0) { return budget(f) }
+    }
+    let mut head: usize = 0
+    let mut tail: usize = 1
+    while head != tail {
+        let id = array_get(queue, head) else { return invalid(f) }
+        let next_head = advance(head, queue_limit) else { return invalid(f) }
+        head = next_head
+        let entry = array_get(entries, id) else { return invalid(f) }
+        if !entry.reachable || !array_set(entries, id, Entry(true, false, entry.updates)) { return invalid(f) }
+        if !range_eval::spend(fuel, cost) { return budget(f) }
+        let start = checked_mul(id, f.local_count) else { return invalid(f) }
+        if !range_state::copy(states, start, f.local_count, work) { return budget(f) }
+        let index = checked_add(f.block_start, id) else { return invalid(f) }
+        let block = array_get(blocks, index) else { return invalid(f) }
+        let result = apply(f, block, false, ops, exprs, args, contracts, functions, work, fuel)
+        if semantic::has_error(result.error) { return result.error }
+
+        let branch = block.term == ir::term_branch()
+        if !branch && block.term != ir::term_jump() { continue }
+        let arms: usize = if branch { 2 } else { 1 }
+        let flags = range_state::truth(result.value)
+        for arm in 0..arms {
+            let is_true = arm == 0
+            let flag: u8 = if is_true { 2 } else { 1 }
+            let target = if is_true { block.term_a } else { block.term_b }
+            if branch && (flags & flag) == 0 { continue }
+            if !range_state::copy(work, 0, f.local_count, edge) { return budget(f) }
+            if branch {
+                let cond = array_get(exprs, block.term_expr) else { return invalid(f) }
+                let possible = range_state::assume(cond, exprs, edge, is_true)
+                if possible == 0 { continue }
+                if possible != 1 { return invalid(f) }
+            }
+            let relative = checked_sub(target, f.block_start) else { return invalid(f) }
+            let previous = array_get(entries, relative) else { return invalid(f) }
+            let destination = array_get(blocks, target) else { return invalid(f) }
+            let changed = merge(f, relative, previous.reachable,
+                destination.widen && previous.updates >= 8, contracts, edge, states)
+            if changed == 0 { continue }
+            if changed != 1 { return invalid(f) }
+            // Only the threshold affects widening. Saturate there.
+            let increment: u8 = if previous.updates < 8 { 1 } else { 0 }
+            let updates = checked_add(previous.updates, increment) else { return invalid(f) }
+            if !array_set(entries, relative, Entry(true, true, updates)) { return invalid(f) }
+            if !previous.queued {
+                if !array_set(queue, tail, relative) { return invalid(f) }
+                let next_tail = advance(tail, queue_limit) else { return invalid(f) }
+                if next_tail == head { return invalid(f) }
+                tail = next_tail
+            }
+        }
+    }
+
+    for id in 0..f.block_count {
+        let entry = array_get(entries, id) else { return invalid(f) }
+        if !entry.reachable { continue }
+        if !range_eval::spend(fuel, cost) { return budget(f) }
+        let start = checked_mul(id, f.local_count) else { return invalid(f) }
+        if !range_state::copy(states, start, f.local_count, work) { return budget(f) }
+        let index = checked_add(f.block_start, id) else { return invalid(f) }
+        let block = array_get(blocks, index) else { return invalid(f) }
+        if block.term == ir::term_unreachable() && f.has_missing_return && f.missing_return == index {
+            return range_eval::error(f.mod_id, f.start, f.end, "E301", "a reachable path does not return a value").error
+        }
+        let result = apply(f, block, true, ops, exprs, args, contracts, functions, work, fuel)
+        if semantic::has_error(result.error) { return result.error }
+    }
+    return none
+}
+
+pub fn verify(functions: ir::IrFunction[], contracts: ir::Contract[], blocks: ir::IrBlock[],
+    ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[]): diag::Diag? {
+    let mut fuel: usize[] = array_new()
+    if !array_push(fuel, 4000000) { return range_eval::budget(0, 0, 0).error }
+    for i in 0..array_len(functions) {
+        let f = array_get(functions, i) else { return range_eval::budget(0, 0, 0).error }
+        let result = verify_function(f, functions, contracts, blocks, ops, exprs, args, fuel)
+        if semantic::has_error(result) { return result }
+    }
+    return none
+}

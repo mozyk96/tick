@@ -473,7 +473,7 @@ fn layout_record(decl: Declaration, depth: usize, modules: loader::Module[], tok
     return none
 }
 
-fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Lexeme[],
+pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Lexeme[],
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: Declaration[], layouts: Layout[],
     signatures: mut Signature[], params: mut Parameter[], pointer_bits: u8): diag::Diag? {
     let node = decl.node

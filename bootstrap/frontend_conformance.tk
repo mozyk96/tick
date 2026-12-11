@@ -1,0 +1,77 @@
+use module(diag)
+use module(ir)
+use module(lexer)
+use module(loader)
+use module(lower_program)
+use module(semantic)
+use module(source_loader)
+use module(syntax_expr)
+use module(text_util)
+use module(utf8_runtime_source)
+
+fn check(path: text, source: text, expected: text): bool {
+    let mut modules: loader::Module[] = array_new()
+    let mut imports: loader::ImportEdge[] = array_new()
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    let loaded = loader::load_project(path, source, modules, imports, tokens, nodes)
+    if semantic::has_error(loaded) {
+        let error = loaded else { return false }
+        return matches(error, expected, modules)
+    }
+    let mut layouts: semantic::Layout[] = array_new()
+    let mut slots: u16[] = array_new()
+    let mut contracts: ir::Contract[] = array_new()
+    let mut exprs: ir::IrExpr[] = array_new()
+    let mut args: usize[] = array_new()
+    let mut ops: ir::IrOp[] = array_new()
+    let mut blocks: ir::IrBlock[] = array_new()
+    let mut functions: ir::IrFunction[] = array_new()
+    let result = lower_program::lower(64, modules, imports, tokens, nodes, layouts, slots,
+        contracts, exprs, args, ops, blocks, functions)
+    let error = result.error else {
+        return text_len(expected) == 0 && result.program.entry < array_len(functions)
+    }
+    return matches(error, expected, modules)
+}
+
+fn matches(error: diag::Diag, expected: text, modules: loader::Module[]): bool {
+    if text_util::text_eq(error.code, expected) { return true }
+    let rendered = loader::render_diag(error, modules) else {
+        print(error.code)
+        print(error.message)
+        return false
+    }
+    print(rendered)
+    return false
+}
+
+fn main(): i32 {
+    if arg_count() == 1 {
+        let path = arg_at(0) else { return 1 }
+        let source = source_loader::read_path(path) else { return 2 }
+        return if check(path, source, "") { 0 } else { 3 }
+    }
+    let validator = source_loader::read_path("bootstrap/source_utf8.tk") else { return 4 }
+    let embedded = utf8_runtime_source::source()
+    let offset = checked_sub(text_len(validator), text_len(embedded)) else { return 4 }
+    let body = text_util::text_slice(validator, offset, text_len(validator)) else { return 4 }
+    if !text_util::text_eq(body, embedded) { return 4 }
+    if !check("probe.tk", "print(5)", "") { return 5 }
+    if !check("probe.tk", "fn main(): i32 {{ if false {{ return 1 }} }}", "E301") { return 6 }
+    if !check("probe.tk", "fn main(): i32 {{ if true {{ return 1 }} }}", "") { return 7 }
+    if !check("probe.tk", "fn divide(x: i32): i32 {{ return 1 / x }}\nfn main() {{}}", "E303") { return 8 }
+    if !check("probe.tk", "fn divide(x: i32): i32 {{\n if x <= 0 {{ return 0 }}\n return 1 / x\n}}\nfn main() {{}}", "") { return 9 }
+    if !check("probe.tk", "fn inc(x: u64): u64 {{ return x + 1 }}\nfn main() {{}}", "E305") { return 10 }
+    if !check("probe.tk", "fn bounded(x: u8[0..10]): u8 {{ return x }}\nfn main() {{ print(bounded(11)) }}", "E305") { return 11 }
+    if !check("probe.tk", "fn main() {{\n for i in 254..=255 {{ print(i) }}\n let max: u64 = 18446744073709551615\n let x = checked_add(max, 1) else {{ return }}\n print(x)\n}}", "") { return 12 }
+    if !check("probe.tk", "fn helper(): text? {{ return arg_at(0) }}\nfn main() {{\n let x = helper() else {{ return }}\n print(x)\n}}", "") { return 13 }
+    if !check("probe.tk", "fn main() {{\n let x = arg_count()\n print(x)\n}}", "") { return 14 }
+    if !check("probe.tk", "fn guarded(x: u8): bool {{ return x < 10 && x + 1 < 11 }}\nfn main() {{}}", "") { return 15 }
+    if !check("probe.tk", "fn main() {{\n let x: u8 = 255\n for i in x..=x {{ print(i) }}\n}}", "") { return 16 }
+    if !check("probe.tk", "fn main() {{\n let max: u64 = 18446744073709551615\n let shift: u64 = 1\n print(max << shift)\n}}", "E305") { return 17 }
+    if !check("probe.tk", "fn main() {{\n let min: i64 = -9223372036854775808\n print(min / -1)\n}}", "E303") { return 18 }
+    if !check("probe.tk", "fn main() {{\n let signed: i8 = -127\n let bits: u8 = 1\n let shifted: i8[-64..-64] = signed >> i8(bits)\n print(shifted)\n}}", "") { return 19 }
+    print("frontend conformance passed")
+    return 0
+}

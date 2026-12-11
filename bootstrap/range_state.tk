@@ -1,0 +1,180 @@
+// Abstract local values and edge refinement for mandatory range checking.
+use module(ir)
+use module(range_int)
+
+pub struct Value {
+    kind: u8
+    flags: u8
+    limits: ir::Interval
+}
+
+pub fn uninit(): Value = Value(0, 0, ir::interval_none())
+pub fn integer(limits: ir::Interval): Value = Value(1, 0, limits)
+pub fn boolean(flags: u8): Value = Value(2, flags, ir::interval_none())
+pub fn optional(flags: u8, limits: ir::Interval): Value = Value(3, flags, limits)
+pub fn other(): Value = Value(4, 0, ir::interval_none())
+
+pub fn from_contract(c: ir::Contract): Value {
+    if c.range.has_range { return integer(c.range) }
+    if c.ty.kind == ir::ty_kind_bool() { return boolean(3) }
+    if c.ty.kind == ir::ty_kind_opt() {
+        let inner = ir::ty_inner(c.ty) else { return other() }
+        return optional(3, ir::ty_bounds(inner))
+    }
+    return other()
+}
+
+pub fn from_type(ty: ir::Ty): Value = from_contract(ir::contract_from_ty(ty))
+
+pub fn truth(v: Value): u8 {
+    return if v.kind == 2 { v.flags } else { 3 }
+}
+
+pub fn same(a: Value, b: Value): bool {
+    if a.kind != b.kind || a.flags != b.flags || a.limits.has_range != b.limits.has_range { return false }
+    return !a.limits.has_range || (range_int::equal(a.limits.lo, b.limits.lo) &&
+        range_int::equal(a.limits.hi, b.limits.hi))
+}
+
+pub fn join(a: Value, b: Value): Value {
+    if a.kind == 0 || b.kind == 0 { return uninit() }
+    if a.kind != b.kind { return other() }
+    if a.kind == 2 { return boolean(a.flags | b.flags) }
+    let mut limits = a.limits
+    if !limits.has_range {
+        limits = b.limits
+    } else if b.limits.has_range {
+        limits = ir::Interval(true, range_int::min(limits.lo, b.limits.lo),
+            range_int::max(limits.hi, b.limits.hi))
+    }
+    return Value(a.kind, a.flags | b.flags, limits)
+}
+
+pub fn widen(old: Value, next: Value, c: ir::Contract): Value {
+    if old.kind != next.kind || !old.limits.has_range || !next.limits.has_range { return next }
+    let allowed = from_contract(c).limits
+    if !allowed.has_range { return next }
+    let lo = if ir::int_less(next.limits.lo, old.limits.lo) { allowed.lo } else { next.limits.lo }
+    let hi = if ir::int_less(old.limits.hi, next.limits.hi) { allowed.hi } else { next.limits.hi }
+    return Value(next.kind, next.flags, ir::Interval(true, lo, hi))
+}
+
+pub fn copy(src: Value[], start: usize, count: usize, dst: mut Value[]): bool {
+    for i in 0..count {
+        let index = checked_add(start, i) else { return false }
+        let value = array_get(src, index) else { return false }
+        if i < array_len(dst) {
+            if !array_set(dst, i, value) { return false }
+        } else if !array_push(dst, value) { return false }
+    }
+    return true
+}
+
+fn negate_relation(op: u8): u8 {
+    if op == ir::bin_lt() { return ir::bin_ge() }
+    if op == ir::bin_le() { return ir::bin_gt() }
+    if op == ir::bin_gt() { return ir::bin_le() }
+    if op == ir::bin_ge() { return ir::bin_lt() }
+    if op == ir::bin_eq() { return ir::bin_ne() }
+    return ir::bin_eq()
+}
+
+fn reverse_relation(op: u8): u8 {
+    if op == ir::bin_lt() { return ir::bin_gt() }
+    if op == ir::bin_le() { return ir::bin_ge() }
+    if op == ir::bin_gt() { return ir::bin_lt() }
+    if op == ir::bin_ge() { return ir::bin_le() }
+    return op
+}
+
+// 0 means infeasible, 1 means feasible, and 2 reports an invalid arena.
+fn constrain(target: ir::IrExpr, against: ir::IrExpr, op: u8, state: mut Value[]): u8 {
+    if target.kind != ir::k_local() { return 1 }
+    let old = array_get(state, target.a) else { return 2 }
+    if old.kind != 1 { return 1 }
+    let mut rhs = ir::interval_none()
+    if against.kind == ir::k_int() {
+        let value = range_int::literal(against)
+        if !ir::interval_contains(ir::ty_bounds(against.ty), value) { return 1 }
+        rhs = range_int::point(value)
+    } else if against.kind == ir::k_local() {
+        let other_value = array_get(state, against.a) else { return 2 }
+        if other_value.kind == 1 { rhs = other_value.limits }
+    }
+    if !rhs.has_range { return 1 }
+
+    let mut lo = old.limits.lo
+    let mut hi = old.limits.hi
+    if op == ir::bin_lt() {
+        let bound = range_int::add(rhs.hi, ir::IntValue(true, 1))
+        if bound.beyond { return 0 }
+        hi = range_int::min(hi, bound.value)
+    } else if op == ir::bin_le() {
+        hi = range_int::min(hi, rhs.hi)
+    } else if op == ir::bin_gt() {
+        let bound = range_int::add(rhs.lo, ir::IntValue(false, 1))
+        if bound.beyond { return 0 }
+        lo = range_int::max(lo, bound.value)
+    } else if op == ir::bin_ge() {
+        lo = range_int::max(lo, rhs.lo)
+    } else if op == ir::bin_eq() {
+        lo = range_int::max(lo, rhs.lo)
+        hi = range_int::min(hi, rhs.hi)
+    } else if op == ir::bin_ne() && range_int::equal(rhs.lo, rhs.hi) {
+        if range_int::equal(lo, rhs.lo) {
+            let bound = range_int::add(lo, ir::IntValue(false, 1))
+            if bound.beyond { return 0 }
+            lo = bound.value
+        } else if range_int::equal(hi, rhs.lo) {
+            let bound = range_int::add(hi, ir::IntValue(true, 1))
+            if bound.beyond { return 0 }
+            hi = bound.value
+        }
+    }
+    if ir::int_less(hi, lo) { return 0 }
+    if !array_set(state, target.a, integer(ir::Interval(true, lo, hi))) { return 2 }
+    return 1
+}
+
+pub fn assume(e: ir::IrExpr, exprs: ir::IrExpr[], state: mut Value[], is_true: bool): u8 {
+    let flag: u8 = if is_true { 2 } else { 1 }
+    if e.kind == ir::k_bool() { return if (e.uval != 0) == is_true { 1 } else { 0 } }
+    if e.kind == ir::k_local() && e.ty.kind == ir::ty_kind_bool() {
+        let value = array_get(state, e.a) else { return 2 }
+        if value.kind != 2 { return 1 }
+        let known = value.flags & flag
+        if known == 0 { return 0 }
+        if !array_set(state, e.a, boolean(known)) { return 2 }
+        return 1
+    }
+    if e.kind == ir::k_unary() && e.op == ir::un_not() {
+        let arg = array_get(exprs, e.a) else { return 2 }
+        return assume(arg, exprs, state, !is_true)
+    }
+    if e.kind == ir::k_is_some() {
+        let arg = array_get(exprs, e.a) else { return 2 }
+        if arg.kind != ir::k_local() { return 1 }
+        let value = array_get(state, arg.a) else { return 2 }
+        if value.kind != 3 { return 1 }
+        let known = value.flags & flag
+        if known == 0 { return 0 }
+        let limits = if is_true { value.limits } else { ir::interval_none() }
+        if !array_set(state, arg.a, optional(known, limits)) { return 2 }
+        return 1
+    }
+    if e.kind != ir::k_binary() { return 1 }
+    if (e.op == ir::bin_and() && is_true) || (e.op == ir::bin_or() && !is_true) {
+        let lhs = array_get(exprs, e.a) else { return 2 }
+        let rhs = array_get(exprs, e.b) else { return 2 }
+        let first = assume(lhs, exprs, state, is_true)
+        if first != 1 { return first }
+        return assume(rhs, exprs, state, is_true)
+    }
+    if e.op < ir::bin_eq() || e.op > ir::bin_ge() { return 1 }
+    let lhs = array_get(exprs, e.a) else { return 2 }
+    let rhs = array_get(exprs, e.b) else { return 2 }
+    let relation = if is_true { e.op } else { negate_relation(e.op) }
+    let first = constrain(lhs, rhs, relation, state)
+    if first != 1 { return first }
+    return constrain(rhs, lhs, reverse_relation(relation), state)
+}

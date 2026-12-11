@@ -1,0 +1,236 @@
+// Interval arithmetic for the range verifier. Inputs have already been
+// checked against their expression types. An endpoint beyond u64 magnitude
+// can be compared with every supported type bound without keeping its bits.
+use module(ir)
+
+pub struct Endpoint {
+    value: ir::IntValue
+    beyond: bool
+}
+
+pub struct Calculation {
+    lo: Endpoint
+    hi: Endpoint
+    valid: bool
+}
+
+fn number(negative: bool, magnitude: u64): ir::IntValue {
+    return ir::IntValue(negative && magnitude != 0, magnitude)
+}
+
+fn zero(): ir::IntValue = ir::IntValue(false, 0)
+
+fn endpoint(value: ir::IntValue): Endpoint = Endpoint(value, false)
+
+fn outside(negative: bool): Endpoint = Endpoint(ir::IntValue(negative, 0), true)
+
+pub fn negate(value: ir::IntValue): ir::IntValue = number(!value.negative, value.magnitude)
+
+pub fn equal(a: ir::IntValue, b: ir::IntValue): bool {
+    return a.negative == b.negative && a.magnitude == b.magnitude
+}
+
+pub fn min(a: ir::IntValue, b: ir::IntValue): ir::IntValue {
+    return if ir::int_less(a, b) { a } else { b }
+}
+
+pub fn max(a: ir::IntValue, b: ir::IntValue): ir::IntValue {
+    return if ir::int_less(a, b) { b } else { a }
+}
+
+pub fn singleton(interval: ir::Interval, value: ir::IntValue): bool {
+    return interval.has_range && equal(interval.lo, value) && equal(interval.hi, value)
+}
+
+pub fn covers(expected: ir::Interval, actual: ir::Interval): bool {
+    return ir::interval_contains(expected, actual.lo) && ir::interval_contains(expected, actual.hi)
+}
+
+pub fn point(value: ir::IntValue): ir::Interval = ir::Interval(true, value, value)
+
+fn less(a: Endpoint, b: Endpoint): bool {
+    if a.beyond && b.beyond { return a.value.negative && !b.value.negative }
+    if a.beyond { return a.value.negative }
+    if b.beyond { return !b.value.negative }
+    return ir::int_less(a.value, b.value)
+}
+
+pub fn add(a: ir::IntValue, b: ir::IntValue): Endpoint {
+    if a.negative == b.negative {
+        let sum = checked_add(a.magnitude, b.magnitude) else { return outside(a.negative) }
+        return endpoint(number(a.negative, sum))
+    }
+    if a.magnitude >= b.magnitude {
+        let difference = checked_sub(a.magnitude, b.magnitude) else { return outside(a.negative) }
+        return endpoint(number(a.negative, difference))
+    }
+    let difference = checked_sub(b.magnitude, a.magnitude) else { return outside(b.negative) }
+    return endpoint(number(b.negative, difference))
+}
+
+pub fn literal(e: ir::IrExpr): ir::IntValue {
+    return decode(e.uval, e.ty.signed)
+}
+
+fn decode(bits: u64, signed: bool): ir::IntValue {
+    if signed && bits >> 63 != 0 {
+        let magnitude = checked_add(~bits, 1) else { return zero() }
+        return number(true, magnitude)
+    }
+    return number(false, bits)
+}
+
+fn encode(x: ir::IntValue): u64 {
+    if !x.negative { return x.magnitude }
+    let bits = checked_add(~x.magnitude, 1) else { return 0 }
+    return bits
+}
+
+pub fn bit_not(a: ir::IntValue, ty: ir::Ty): Endpoint {
+    if ty.signed { return add(negate(a), number(true, 1)) }
+    return endpoint(number(false, ir::ty_bounds(ty).hi.magnitude ^ a.magnitude))
+}
+
+fn corner(op: u8, a: ir::IntValue, b: ir::IntValue): Endpoint {
+    let negative = a.negative != b.negative
+    if op == ir::bin_mul() {
+        let product = checked_mul(a.magnitude, b.magnitude) else { return outside(negative) }
+        return endpoint(number(negative, product))
+    }
+    if op == ir::bin_div() {
+        let quotient = checked_div(a.magnitude, b.magnitude) else { return outside(negative) }
+        return endpoint(number(negative, quotient))
+    }
+    if b.magnitude >= 64 { return outside(a.negative) }
+    let shift = b.magnitude & 63
+    let scale = u64(1) << shift
+    if op == ir::bin_shl() {
+        let shifted = checked_mul(a.magnitude, scale) else { return outside(a.negative) }
+        return endpoint(number(a.negative, shifted))
+    }
+    let quotient = a.magnitude >> shift
+    let mask = checked_sub(scale, 1) else { return outside(a.negative) }
+    if a.negative && (a.magnitude & mask) != 0 {
+        let rounded = checked_add(quotient, 1) else { return outside(true) }
+        return endpoint(number(true, rounded))
+    }
+    return endpoint(number(a.negative, quotient))
+}
+
+fn corners(op: u8, a: ir::Interval, b: ir::Interval): Calculation {
+    let first = corner(op, a.lo, b.lo)
+    let second = corner(op, a.lo, b.hi)
+    let third = corner(op, a.hi, b.lo)
+    let fourth = corner(op, a.hi, b.hi)
+    let mut lo = first
+    let mut hi = first
+    if less(second, lo) { lo = second }
+    if less(third, lo) { lo = third }
+    if less(fourth, lo) { lo = fourth }
+    if less(hi, second) { hi = second }
+    if less(hi, third) { hi = third }
+    if less(hi, fourth) { hi = fourth }
+    return Calculation(lo, hi, true)
+}
+
+fn bounded(lo: ir::IntValue, hi: ir::IntValue): Calculation {
+    return Calculation(endpoint(lo), endpoint(hi), true)
+}
+
+fn invalid(): Calculation = Calculation(endpoint(zero()), endpoint(zero()), false)
+
+pub fn calculate(op: u8, a: ir::Interval, b: ir::Interval, ty: ir::Ty): Calculation {
+    let bounds = ir::ty_bounds(ty)
+    if !bounds.has_range { return invalid() }
+    if op == ir::bin_add() { return Calculation(add(a.lo, b.lo), add(a.hi, b.hi), true) }
+    if op == ir::bin_sub() { return Calculation(add(a.lo, negate(b.hi)), add(a.hi, negate(b.lo)), true) }
+    if op == ir::bin_mul() { return corners(op, a, b) }
+    if op == ir::bin_div() || op == ir::bin_rem() {
+        if ir::interval_contains(b, zero()) || (ty.signed &&
+            ir::interval_contains(a, bounds.lo) && ir::interval_contains(b, number(true, 1))) {
+            return invalid()
+        }
+        if op == ir::bin_div() { return corners(op, a, b) }
+        if equal(a.lo, a.hi) && equal(b.lo, b.hi) {
+            let remainder = checked_rem(a.lo.magnitude, b.lo.magnitude) else { return invalid() }
+            let result = number(a.lo.negative, remainder)
+            return bounded(result, result)
+        }
+        let magnitude = max(number(false, b.lo.magnitude), number(false, b.hi.magnitude)).magnitude
+        let limit = checked_sub(magnitude, 1) else { return invalid() }
+        return bounded(max(min(a.lo, zero()), number(true, limit)),
+            min(max(a.hi, zero()), number(false, limit)))
+    }
+    if op == ir::bin_shl() || op == ir::bin_shr() {
+        if b.lo.negative || b.hi.magnitude >= u64(ty.bits) { return invalid() }
+        return corners(op, a, b)
+    }
+    if op != ir::bin_bit_and() && op != ir::bin_bit_or() && op != ir::bin_bit_xor() { return invalid() }
+    if equal(a.lo, a.hi) && equal(b.lo, b.hi) {
+        let left = encode(a.lo)
+        let right = encode(b.lo)
+        let mut result = left ^ right
+        if op == ir::bin_bit_and() { result = left & right }
+        if op == ir::bin_bit_or() { result = left | right }
+        let value = decode(result, ty.signed)
+        return bounded(value, value)
+    }
+    if op == ir::bin_bit_and() && (!a.lo.negative || !b.lo.negative) {
+        let mut hi = if !a.lo.negative { a.hi } else { b.hi }
+        if !b.lo.negative { hi = min(hi, b.hi) }
+        return bounded(zero(), hi)
+    }
+    if op != ir::bin_bit_and() {
+        if singleton(a, zero()) { return bounded(b.lo, b.hi) }
+        if singleton(b, zero()) { return bounded(a.lo, a.hi) }
+        if !a.lo.negative && !b.lo.negative {
+            let mut mask = max(a.hi, b.hi).magnitude
+            mask = mask | (mask >> 1)
+            mask = mask | (mask >> 2)
+            mask = mask | (mask >> 4)
+            mask = mask | (mask >> 8)
+            mask = mask | (mask >> 16)
+            mask = mask | (mask >> 32)
+            let lo = if op == ir::bin_bit_or() { max(a.lo, b.lo) } else { zero() }
+            return bounded(lo, number(false, mask))
+        }
+    }
+    return bounded(bounds.lo, bounds.hi)
+}
+
+pub fn interval(result: Calculation): ir::Interval {
+    if !result.valid || result.lo.beyond || result.hi.beyond { return ir::interval_none() }
+    return ir::Interval(true, result.lo.value, result.hi.value)
+}
+
+pub fn intersect(result: Calculation, bounds: ir::Interval): ir::Interval {
+    let low = endpoint(bounds.lo)
+    let high = endpoint(bounds.hi)
+    if !result.valid || less(result.hi, low) || less(high, result.lo) { return ir::interval_none() }
+    let lo = if less(result.lo, low) { bounds.lo } else { result.lo.value }
+    let hi = if less(high, result.hi) { bounds.hi } else { result.hi.value }
+    return ir::Interval(true, lo, hi)
+}
+
+pub fn compare(op: u8, a: ir::Interval, b: ir::Interval): u8 {
+    if op == ir::bin_gt() { return compare(ir::bin_lt(), b, a) }
+    if op == ir::bin_ge() { return compare(ir::bin_le(), b, a) }
+    if op == ir::bin_ne() { return invert(compare(ir::bin_eq(), a, b)) }
+    let mut yes = false
+    let mut no = false
+    if op == ir::bin_lt() {
+        yes = ir::int_less(a.hi, b.lo)
+        no = !ir::int_less(a.lo, b.hi)
+    } else if op == ir::bin_le() {
+        yes = !ir::int_less(b.lo, a.hi)
+        no = ir::int_less(b.hi, a.lo)
+    } else if op == ir::bin_eq() {
+        yes = equal(a.lo, a.hi) && singleton(b, a.lo)
+        no = ir::int_less(a.hi, b.lo) || ir::int_less(b.hi, a.lo)
+    } else { return 0 }
+    if yes { return 2 }
+    if no { return 1 }
+    return 3
+}
+
+pub fn invert(flags: u8): u8 = ((flags & 2) >> 1) | ((flags & 1) << 1)

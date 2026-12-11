@@ -235,7 +235,7 @@ fn load_module_recursive(
     return none
 }
 
-fn parse_into(
+pub fn parse_into(
     mod_id: usize,
     name: text,
     path: text,
