@@ -167,6 +167,7 @@ pub struct IrOp {
     expr: usize
 }
 
+// Branch and jump targets index the shared block arena.
 pub struct IrBlock {
     op_start: usize
     op_count: usize
@@ -191,6 +192,7 @@ pub struct IrFunction {
     ret: Ty
     ret_contract: Contract
     has_missing_return: bool
+    // Shared block arena index when has_missing_return is true.
     missing_return: usize
 }
 

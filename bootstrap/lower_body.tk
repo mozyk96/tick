@@ -1,5 +1,5 @@
 // Function-body lowering. Arenas belong to the caller and must be discarded
-// if a diagnostic is returned. Only straight-line statements are supported.
+// if a diagnostic is returned.
 use module(diag)
 use module(ir)
 use module(lexer)
@@ -54,34 +54,103 @@ fn owns(ty: ir::Ty, heap_text: bool, layouts: semantic::Layout[]): bool {
     return managed(ty, heap_text, layouts)
 }
 
-fn cleanup(m: loader::Module, node: syntax_expr::Node, heap_text: bool,
-    layouts: semantic::Layout[], contracts: ir::Contract[], local_start: usize,
-    local_count: usize, exprs: mut ir::IrExpr[], ops: mut ir::IrOp[]): diag::Diag? {
-    let mut cursor = local_count
-    while cursor != 0 {
-        cursor = cursor - 1
-        let index = checked_add(local_start, cursor) else { return internal(m, node) }
-        let c = array_get(contracts, index) else { return internal(m, node) }
-        let ty = c.ty
-        if !owns(ty, heap_text, layouts) { continue }
-        let mut kind = ir::k_drop_local()
-        let mut buf = ir::Buffer(0, 0, false)
-        let mut extra = ty
-        if ty.kind == ir::ty_kind_array() {
-            let element = ir::ty_inner(ty) else { return internal(m, node) }
-            kind = ir::k_array_drop()
-            buf = ir::Buffer(cursor, ty.len, false)
-            extra = element
-        }
-        let value = ir::IrExpr(ir::ty_void(), kind, 0, false, m.id, node.start, node.end,
-            cursor, 0, 0, 0, 0, 0.0, "", buf, extra)
-        let emitted = lower_expr::emit(exprs, value)
-        if semantic::has_error(emitted.error) { return emitted.error }
-        if !array_push(ops, ir::IrOp(ir::op_eval(), 0, emitted.value.id)) {
-            return some(semantic::allocation(m.id, node))
-        }
+fn drop_local(m: loader::Module, node: syntax_expr::Node, ty: ir::Ty,
+    local: usize, exprs: mut ir::IrExpr[], ops: mut ir::IrOp[]): diag::Diag? {
+    let mut kind = ir::k_drop_local()
+    let mut buf = ir::Buffer(0, 0, false)
+    let mut extra = ty
+    if ty.kind == ir::ty_kind_array() {
+        let element = ir::ty_inner(ty) else { return internal(m, node) }
+        kind = ir::k_array_drop()
+        buf = ir::Buffer(local, ty.len, false)
+        extra = element
+    }
+    let value = ir::IrExpr(ir::ty_void(), kind, 0, false, m.id, node.start, node.end,
+        local, 0, 0, 0, 0, 0.0, "", buf, extra)
+    let emitted = lower_expr::emit(exprs, value)
+    if semantic::has_error(emitted.error) { return emitted.error }
+    if !array_push(ops, ir::IrOp(ir::op_eval(), 0, emitted.value.id)) {
+        return some(semantic::allocation(m.id, node))
     }
     return none
+}
+
+fn cleanup(m: loader::Module, node: syntax_expr::Node, heap_text: bool,
+    layouts: semantic::Layout[], bindings: lower_expr::Binding[], head: usize,
+    stop: usize, exprs: mut ir::IrExpr[], ops: mut ir::IrOp[]): diag::Diag? {
+    let mut cursor = head
+    while cursor != stop {
+        let index = checked_sub(cursor, 1) else { return internal(m, node) }
+        let binding = array_get(bindings, index) else { return internal(m, node) }
+        cursor = binding.previous
+        if !owns(binding.contract.ty, heap_text, layouts) { continue }
+        let error = drop_local(m, node, binding.contract.ty, binding.local, exprs, ops)
+        if semantic::has_error(error) { return error }
+    }
+    return none
+}
+
+fn has_owned(heap_text: bool, layouts: semantic::Layout[],
+    bindings: lower_expr::Binding[], head: usize): bool {
+    let mut cursor = head
+    while cursor != 0 {
+        let index = checked_sub(cursor, 1) else { return false }
+        let binding = array_get(bindings, index) else { return false }
+        if owns(binding.contract.ty, heap_text, layouts) { return true }
+        cursor = binding.previous
+    }
+    return false
+}
+
+fn duplicate_in_scope(bindings: lower_expr::Binding[], head: usize, stop: usize, name: text): bool {
+    let mut cursor = head
+    while cursor != stop {
+        let index = checked_sub(cursor, 1) else { return false }
+        let binding = array_get(bindings, index) else { return false }
+        if text_util::text_eq(binding.name, name) { return true }
+        cursor = binding.previous
+    }
+    return false
+}
+
+struct Flow {
+    block: usize
+    op_start: usize
+    live: bool
+}
+
+struct LoopTarget {
+    exit: usize
+    next: usize
+    scope: usize
+}
+
+struct BodyResult {
+    flow: Flow
+    error: diag::Diag?
+}
+
+fn failed(error: diag::Diag?): BodyResult {
+    return BodyResult(Flow(0, 0, false), error)
+}
+
+fn reserve(blocks: mut ir::IrBlock[], widen: bool): usize? {
+    let id = array_len(blocks)
+    if !array_push(blocks, ir::IrBlock(0, 0, ir::term_unreachable(), 0, 0, 0, widen)) { return none }
+    return some(id)
+}
+
+fn finish(blocks: mut ir::IrBlock[], flow: Flow, op_end: usize,
+    term: u8, value: usize, yes: usize, no: usize): bool {
+    let old = array_get(blocks, flow.block) else { return false }
+    let count = checked_sub(op_end, flow.op_start) else { return false }
+    return array_set(blocks, flow.block, ir::IrBlock(flow.op_start, count, term, value, yes, no, old.widen))
+}
+
+fn link_exit(blocks: mut ir::IrBlock[], id: usize, target: usize): bool {
+    let old = array_get(blocks, id) else { return false }
+    return array_set(blocks, id, ir::IrBlock(old.op_start, old.op_count,
+        ir::term_jump(), 0, target, 0, old.widen))
 }
 
 pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8,
@@ -118,126 +187,374 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8,
         let next_arg = checked_add(argc, 1) else { return internal(m, decl.node) }
         argv = next_arg
     }
-    let mut term = ir::term_unreachable()
-    let mut term_expr: usize = 0
-    let mut returned = false
-    let mut link = body.a
-    for _i in 0..body.b {
-        let item = loader::mod_node(m, nodes, link) else { return internal(m, body) }
-        let stmt = loader::mod_node(m, nodes, item.a) else { return internal(m, item) }
-        link = item.b
-        if returned { return some(semantic::report(m.id, stmt, "E208", "unreachable statement after control transfer")) }
-        let ctx = lower_expr::ExprContext(m, head, pointer_bits, process_args, argc, argv, has_validator, validator)
-        if stmt.tag == 21 || stmt.tag == 22 {
-            if stmt.c != 0 { return some(semantic::report(m.id, stmt, "E_INTERNAL", "optional destructuring is not yet implemented")) }
-            let mut annotation: ir::Ty? = none
-            let mut contract = ir::contract_from_ty(ir::ty_void())
-            if stmt.a != 0 {
-                let type_node = loader::mod_node(m, nodes, stmt.a) else { return internal(m, stmt) }
-                let resolved = semantic::resolve_type(m, type_node, tokens, imports, declarations, layouts, pointer_bits, semantic::type_local())
-                if semantic::has_error(resolved.error) { return resolved.error }
-                contract = resolved.contract
-                annotation = some(contract.ty)
-            }
-            let value = lower_expr::initializer(ctx, stmt.b, annotation, tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
-            if semantic::has_error(value.error) { return value.error }
-            if value.value.ty.kind == ir::ty_kind_void() { return some(semantic::report(m.id, stmt, "E209", "cannot bind a void value")) }
-            if stmt.a == 0 { contract = ir::contract_from_ty(value.value.ty) }
-            let name = loader::token_text(m, tokens, stmt.label) else { return some(semantic::allocation(m.id, stmt)) }
-            let existing = lower_expr::lookup(bindings, head, name)
-            let duplicate = existing else {
-                let local = checked_sub(array_len(contracts), local_start) else { return internal(m, decl.node) }
-                if !array_push(contracts, contract) || !array_push(bindings, lower_expr::Binding(name, local, head, stmt.op != 0, contract)) || !array_push(ops, ir::IrOp(ir::op_set(), local, value.value.id)) {
-                    return some(semantic::allocation(m.id, stmt))
-                }
-                head = array_len(bindings)
-                continue
-            }
-            return some(semantic::report(m.id, stmt, "E207", semantic::named_message("duplicate local `", duplicate.name, "` in the same scope")))
-        }
-        if stmt.tag == 29 {
-            let name = loader::token_text(m, tokens, stmt.label) else { return some(semantic::allocation(m.id, stmt)) }
-            let binding = lower_expr::lookup(bindings, head, name) else {
-                return some(semantic::report(m.id, stmt, "E218", semantic::named_message("unknown name `", name, "`")))
-            }
-            if !binding.mutable { return some(semantic::report(m.id, stmt, "E210", "cannot reassign an immutable local")) }
-            let ty = binding.contract.ty
-            if ir::ty_is_region(ty) { return some(semantic::report(m.id, stmt, "E223", "arrays cannot be reassigned; use `array_set` or `buffer_set`")) }
-            let rhs = lower_expr::expression(ctx, stmt.a, some(ty), tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
-            if semantic::has_error(rhs.error) { return rhs.error }
-            let mut value = rhs.value
-            if stmt.op != 61 {
-                let left = lower_expr::emit(exprs, ir::expression(ty, ir::k_local(), 0, m.id, stmt.start, stmt.end, binding.local, 0, 0, 0, ""))
-                if semantic::has_error(left.error) { return left.error }
-                let result = lower_expr::binary(ctx, stmt, exprs, lower_expr::binary_operator(stmt.op), left.value, value)
-                if semantic::has_error(result.error) { return result.error }
-                value = result.value
-            }
-            if !array_push(ops, ir::IrOp(ir::op_set(), binding.local, value.id)) { return some(semantic::allocation(m.id, stmt)) }
-            continue
-        }
-        if stmt.tag == 28 {
-            let value = lower_expr::expression(ctx, stmt.a, none, tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
-            if semantic::has_error(value.error) { return value.error }
-            if value.value.ty.kind == ir::ty_kind_opt() { return some(semantic::report(m.id, stmt, "E221", "unused optional value; bind it or handle absence with `let ... else`")) }
-            if !array_push(ops, ir::IrOp(ir::op_eval(), 0, value.value.id)) { return some(semantic::allocation(m.id, stmt)) }
-            continue
-        }
-        if stmt.tag == 23 {
-            if stmt.a == 0 {
-                if sig.result.ty.kind != ir::ty_kind_void() { return some(semantic::report(m.id, stmt, "E215", "return value required")) }
-            } else {
-                let value = lower_expr::expression(ctx, stmt.a, some(sig.result.ty), tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
-                if semantic::has_error(value.error) { return value.error }
-                term_expr = value.value.id
-                if sig.result.ty.kind == ir::ty_kind_void() {
-                    if !array_push(ops, ir::IrOp(ir::op_eval(), 0, term_expr)) { return some(semantic::allocation(m.id, stmt)) }
-                    term_expr = 0
-                }
-            }
-            let owned_count = checked_sub(array_len(contracts), local_start) else { return internal(m, stmt) }
-            let mut has_owned = false
-            for i in 0..owned_count {
-                let index = checked_add(local_start, i) else { return internal(m, stmt) }
-                let c = array_get(contracts, index) else { return internal(m, stmt) }
-                if owns(c.ty, heap_text, layouts) { has_owned = true }
-            }
-            if has_owned && sig.result.ty.kind != ir::ty_kind_void() {
-                let temporary = owned_count
-                if !array_push(contracts, ir::contract_from_ty(sig.result.ty)) ||
-                    !array_push(ops, ir::IrOp(ir::op_set(), temporary, term_expr)) {
-                    return some(semantic::allocation(m.id, stmt))
-                }
-                let moved = lower_expr::emit(exprs, ir::expression(sig.result.ty, ir::k_move_local(), 0,
-                    m.id, stmt.start, stmt.end, temporary, 0, 0, 0, ""))
-                if semantic::has_error(moved.error) { return moved.error }
-                term_expr = moved.value.id
-            }
-            let dropped = cleanup(m, stmt, heap_text, layouts, contracts, local_start, owned_count, exprs, ops)
-            if semantic::has_error(dropped) { return dropped }
-            term = ir::term_return()
-            returned = true
-            continue
-        }
-        return some(semantic::report(m.id, stmt, "E_INTERNAL", "statement lowering is not yet implemented"))
-    }
+    let entry = reserve(blocks, false) else { return some(semantic::allocation(m.id, body)) }
+    let ctx = lower_expr::ExprContext(m, head, pointer_bits, process_args, argc, argv, has_validator, validator)
+    let lowered = statements(ctx, body, sig.result.ty, local_start, 0, sig.result.ty.kind == ir::ty_kind_void(), heap_text,
+        Flow(entry, op_start, true), none, tokens, nodes, imports, declarations, layouts, fields,
+        signatures, params, bindings, contracts, exprs, args, ops, blocks)
+    if semantic::has_error(lowered.error) { return lowered.error }
+    let flow = lowered.flow
     let budget_error = check_storage(m, decl.node, pointer_bits, contracts, local_start)
     if semantic::has_error(budget_error) { return budget_error }
-    if !returned && sig.result.ty.kind == ir::ty_kind_void() {
-        let count = checked_sub(array_len(contracts), local_start) else { return internal(m, body) }
-        let dropped = cleanup(m, body, heap_text, layouts, contracts, local_start, count, exprs, ops)
-        if semantic::has_error(dropped) { return dropped }
-        term = ir::term_return()
+    let missing = flow.live && sig.result.ty.kind != ir::ty_kind_void()
+    if flow.live {
+        let term = if missing { ir::term_unreachable() } else { ir::term_return() }
+        if !finish(blocks, flow, array_len(ops), term, 0, 0, 0) { return internal(m, body) }
     }
-    let op_count = checked_sub(array_len(ops), op_start) else { return internal(m, body) }
-    if !array_push(blocks, ir::IrBlock(op_start, op_count, term, term_expr, 0, 0, false)) { return some(semantic::allocation(m.id, body)) }
+    let block_count = checked_sub(array_len(blocks), block_start) else { return internal(m, body) }
+    let missing_block = flow.block
     let count = checked_sub(array_len(contracts), local_start) else { return internal(m, decl.node) }
     let mut fn_params = sig.count
     if process_args {
         let extended = checked_add(sig.count, 2) else { return internal(m, decl.node) }
         fn_params = extended
     }
-    let fun = ir::IrFunction(decl.name, m.id, decl.node.start, decl.node.end, local_start, fn_params, local_start, count, block_start, 1, sig.result.ty, sig.result, !returned && sig.result.ty.kind != ir::ty_kind_void(), 0)
+    let fun = ir::IrFunction(decl.name, m.id, decl.node.start, decl.node.end, local_start, fn_params, local_start, count, block_start, block_count, sig.result.ty, sig.result, missing, missing_block)
     if !array_push(functions, fun) { return some(semantic::allocation(m.id, body)) }
     return none
+}
+
+// Each recursive arm owns its lexical scope. A live result still needs a
+// terminator. Its operations stay contiguous until the caller ends the block.
+fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::Ty,
+    local_start: usize, scope: usize, drop_on_exit: bool, heap_text: bool, entry: Flow, loop_target: LoopTarget?,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
+    declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
+    signatures: semantic::Signature[], params: semantic::Parameter[],
+    bindings: mut lower_expr::Binding[], contracts: mut ir::Contract[],
+    exprs: mut ir::IrExpr[], args: mut usize[], ops: mut ir::IrOp[],
+    blocks: mut ir::IrBlock[]): BodyResult {
+    let m = base.source
+    let mut head = base.binding
+    let mut flow = entry
+    let mut link = body.a
+    let count = if body.tag == 20 { body.b } else { 1 }
+    for _i in 0..count {
+        let mut stmt = body
+        if body.tag == 20 {
+            let item = loader::mod_node(m, nodes, link) else { return failed(internal(m, body)) }
+            let child = loader::mod_node(m, nodes, item.a) else { return failed(internal(m, item)) }
+            stmt = child
+            link = item.b
+        }
+        if !flow.live {
+            return failed(some(semantic::report(m.id, stmt, "E208", "unreachable statement after control transfer")))
+        }
+        let ctx = lower_expr::ExprContext(m, head, base.pointer_bits, base.process_args,
+            base.argc, base.argv, base.has_validator, base.validator)
+        if stmt.tag == 21 || stmt.tag == 22 {
+            let mut annotation: ir::Ty? = none
+            let mut contract = ir::contract_from_ty(ir::ty_void())
+            if stmt.a != 0 {
+                let type_node = loader::mod_node(m, nodes, stmt.a) else { return failed(internal(m, stmt)) }
+                let resolved = semantic::resolve_type(m, type_node, tokens, imports, declarations, layouts, base.pointer_bits, semantic::type_local())
+                if semantic::has_error(resolved.error) { return failed(resolved.error) }
+                contract = resolved.contract
+                annotation = some(contract.ty)
+            }
+            let unwrap = stmt.c != 0
+            if unwrap && stmt.a != 0 {
+                let optional = ir::ty_optional(contract.ty) else {
+                    return failed(some(semantic::report(m.id, stmt, "E221", "this binding must have an integer or text payload type")))
+                }
+                annotation = some(optional)
+            }
+            let value = if unwrap {
+                lower_expr::expression(ctx, stmt.b, annotation, tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
+            } else {
+                lower_expr::initializer(ctx, stmt.b, annotation, tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
+            }
+            if semantic::has_error(value.error) { return failed(value.error) }
+            let mut initial = value.value
+            let mut temporary: usize = 0
+            if unwrap {
+                let payload = ir::ty_inner(value.value.ty) else {
+                    return failed(some(semantic::report(m.id, stmt, "E221", "`let ... else` requires an optional initializer")))
+                }
+                if value.value.ty.kind != ir::ty_kind_opt() {
+                    return failed(some(semantic::report(m.id, stmt, "E221", "`let ... else` requires an optional initializer")))
+                }
+                let slot = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
+                temporary = slot
+                if !array_push(contracts, ir::contract_from_ty(value.value.ty)) ||
+                    !array_push(ops, ir::IrOp(ir::op_set(), temporary, value.value.id)) {
+                    return failed(some(semantic::allocation(m.id, stmt)))
+                }
+                let local_expr = lower_expr::emit(exprs, ir::expression(value.value.ty, ir::k_local(), 0, m.id, stmt.start, stmt.end, temporary, 0, 0, 0, ""))
+                if semantic::has_error(local_expr.error) { return failed(local_expr.error) }
+                let test = lower_expr::emit(exprs, ir::expression(ir::ty_bool(), ir::k_is_some(), 0, m.id, stmt.start, stmt.end, local_expr.value.id, 0, 0, 0, ""))
+                if semantic::has_error(test.error) { return failed(test.error) }
+                let yes = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
+                let no = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
+                let end = array_len(ops)
+                if !finish(blocks, flow, end, ir::term_branch(), test.value.id, yes, no) { return failed(internal(m, stmt)) }
+                if managed(value.value.ty, heap_text, layouts) {
+                    let dropped = drop_local(m, stmt, value.value.ty, temporary, exprs, ops)
+                    if semantic::has_error(dropped) { return failed(dropped) }
+                }
+                let fallback = loader::mod_node(m, nodes, stmt.c) else { return failed(internal(m, stmt)) }
+                let absent = statements(ctx, fallback, ret, local_start, head, true, heap_text,
+                    Flow(no, end, true), loop_target, tokens, nodes, imports, declarations, layouts,
+                    fields, signatures, params, bindings, contracts, exprs, args, ops, blocks)
+                if semantic::has_error(absent.error) { return failed(absent.error) }
+                if absent.flow.live {
+                    return failed(some(semantic::report(m.id, stmt, "E222", "`let ... else` must exit with return, break, or continue")))
+                }
+                flow = Flow(yes, array_len(ops), true)
+                let extracted = lower_expr::emit(exprs, ir::expression(payload, ir::k_payload(), 0, m.id, stmt.start, stmt.end, local_expr.value.id, 0, 0, 0, ""))
+                if semantic::has_error(extracted.error) { return failed(extracted.error) }
+                initial = extracted.value
+            }
+            if initial.ty.kind == ir::ty_kind_void() { return failed(some(semantic::report(m.id, stmt, "E209", "cannot bind a void value"))) }
+            if stmt.a == 0 { contract = ir::contract_from_ty(initial.ty) }
+            let name = loader::token_text(m, tokens, stmt.label) else { return failed(some(semantic::allocation(m.id, stmt))) }
+            if duplicate_in_scope(bindings, head, scope, name) {
+                return failed(some(semantic::report(m.id, stmt, "E207", semantic::named_message("duplicate local `", name, "` in the same scope"))))
+            }
+            let local = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
+            if !array_push(contracts, contract) || !array_push(bindings, lower_expr::Binding(name, local, head, stmt.op != 0, contract)) || !array_push(ops, ir::IrOp(ir::op_set(), local, initial.id)) {
+                return failed(some(semantic::allocation(m.id, stmt)))
+            }
+            head = array_len(bindings)
+            if unwrap && managed(value.value.ty, heap_text, layouts) {
+                let dropped = drop_local(m, stmt, value.value.ty, temporary, exprs, ops)
+                if semantic::has_error(dropped) { return failed(dropped) }
+            }
+            continue
+        }
+        if stmt.tag == 29 {
+            let name = loader::token_text(m, tokens, stmt.label) else { return failed(some(semantic::allocation(m.id, stmt))) }
+            let binding = lower_expr::lookup(bindings, head, name) else {
+                return failed(some(semantic::report(m.id, stmt, "E218", semantic::named_message("unknown name `", name, "`"))))
+            }
+            if !binding.mutable { return failed(some(semantic::report(m.id, stmt, "E210", "cannot reassign an immutable local"))) }
+            let ty = binding.contract.ty
+            if ir::ty_is_region(ty) { return failed(some(semantic::report(m.id, stmt, "E223", "arrays cannot be reassigned; use `array_set` or `buffer_set`"))) }
+            let rhs = lower_expr::expression(ctx, stmt.a, some(ty), tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
+            if semantic::has_error(rhs.error) { return failed(rhs.error) }
+            let mut value = rhs.value
+            if stmt.op != 61 {
+                let left = lower_expr::emit(exprs, ir::expression(ty, ir::k_local(), 0, m.id, stmt.start, stmt.end, binding.local, 0, 0, 0, ""))
+                if semantic::has_error(left.error) { return failed(left.error) }
+                let result = lower_expr::binary(ctx, stmt, exprs, lower_expr::binary_operator(stmt.op), left.value, value)
+                if semantic::has_error(result.error) { return failed(result.error) }
+                value = result.value
+            }
+            if !array_push(ops, ir::IrOp(ir::op_set(), binding.local, value.id)) { return failed(some(semantic::allocation(m.id, stmt))) }
+            continue
+        }
+        if stmt.tag == 28 {
+            let value = lower_expr::expression(ctx, stmt.a, none, tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
+            if semantic::has_error(value.error) { return failed(value.error) }
+            if value.value.ty.kind == ir::ty_kind_opt() { return failed(some(semantic::report(m.id, stmt, "E221", "unused optional value; bind it or handle absence with `let ... else`"))) }
+            if !array_push(ops, ir::IrOp(ir::op_eval(), 0, value.value.id)) { return failed(some(semantic::allocation(m.id, stmt))) }
+            continue
+        }
+        if stmt.tag == 23 {
+            let mut term_expr: usize = 0
+            if stmt.a == 0 {
+                if ret.kind != ir::ty_kind_void() { return failed(some(semantic::report(m.id, stmt, "E215", "return value required"))) }
+            } else {
+                let value = lower_expr::expression(ctx, stmt.a, some(ret), tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
+                if semantic::has_error(value.error) { return failed(value.error) }
+                term_expr = value.value.id
+                if ret.kind == ir::ty_kind_void() {
+                    if !array_push(ops, ir::IrOp(ir::op_eval(), 0, term_expr)) { return failed(some(semantic::allocation(m.id, stmt))) }
+                    term_expr = 0
+                }
+            }
+            let owned_count = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
+            if ret.kind != ir::ty_kind_void() && has_owned(heap_text, layouts, bindings, head) {
+                let temporary = owned_count
+                if !array_push(contracts, ir::contract_from_ty(ret)) ||
+                    !array_push(ops, ir::IrOp(ir::op_set(), temporary, term_expr)) {
+                    return failed(some(semantic::allocation(m.id, stmt)))
+                }
+                let moved = lower_expr::emit(exprs, ir::expression(ret, ir::k_move_local(), 0,
+                    m.id, stmt.start, stmt.end, temporary, 0, 0, 0, ""))
+                if semantic::has_error(moved.error) { return failed(moved.error) }
+                term_expr = moved.value.id
+            }
+            let dropped = cleanup(m, stmt, heap_text, layouts, bindings, head, 0, exprs, ops)
+            if semantic::has_error(dropped) { return failed(dropped) }
+            if !finish(blocks, flow, array_len(ops), ir::term_return(), term_expr, 0, 0) { return failed(internal(m, stmt)) }
+            flow = Flow(flow.block, flow.op_start, false)
+            continue
+        }
+        if stmt.tag == 24 {
+            let cond = lower_expr::expression(ctx, stmt.a, some(ir::ty_bool()), tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
+            if semantic::has_error(cond.error) { return failed(cond.error) }
+            let yes = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
+            let no = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
+            if !finish(blocks, flow, array_len(ops), ir::term_branch(), cond.value.id, yes, no) {
+                return failed(internal(m, stmt))
+            }
+            let yes_body = loader::mod_node(m, nodes, stmt.b) else { return failed(internal(m, stmt)) }
+            let yes_result = statements(ctx, yes_body, ret, local_start, head, true, heap_text,
+                Flow(yes, array_len(ops), true), loop_target, tokens, nodes, imports, declarations,
+                layouts, fields, signatures, params, bindings, contracts, exprs, args, ops, blocks)
+            if semantic::has_error(yes_result.error) { return failed(yes_result.error) }
+            let yes_exit = yes_result.flow
+            if yes_exit.live && !finish(blocks, yes_exit, array_len(ops), ir::term_unreachable(), 0, 0, 0) {
+                return failed(internal(m, stmt))
+            }
+            let no_entry = Flow(no, array_len(ops), true)
+            let mut no_exit = no_entry
+            if stmt.c != 0 {
+                let no_body = loader::mod_node(m, nodes, stmt.c) else { return failed(internal(m, stmt)) }
+                let no_result = statements(ctx, no_body, ret, local_start, head, true, heap_text,
+                    no_entry, loop_target, tokens, nodes, imports, declarations, layouts, fields,
+                    signatures, params, bindings, contracts, exprs, args, ops, blocks)
+                if semantic::has_error(no_result.error) { return failed(no_result.error) }
+                no_exit = no_result.flow
+            }
+            flow = no_exit
+            if yes_exit.live || no_exit.live {
+                let join = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
+                if yes_exit.live && !link_exit(blocks, yes_exit.block, join) { return failed(internal(m, stmt)) }
+                if no_exit.live && !finish(blocks, no_exit, array_len(ops), ir::term_jump(), 0, join, 0) {
+                    return failed(internal(m, stmt))
+                }
+                flow = Flow(join, array_len(ops), true)
+            }
+            continue
+        }
+        if stmt.tag == 25 || stmt.tag == 27 {
+            let header = reserve(blocks, true) else { return failed(some(semantic::allocation(m.id, stmt))) }
+            let inside = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
+            let exit = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
+            let end = array_len(ops)
+            if !finish(blocks, flow, end, ir::term_jump(), 0, header, 0) { return failed(internal(m, stmt)) }
+            let mut term = ir::term_jump()
+            let mut value: usize = 0
+            let mut fallback: usize = 0
+            let mut child_id = stmt.a
+            if stmt.tag == 25 {
+                let cond = lower_expr::expression(ctx, stmt.a, some(ir::ty_bool()), tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
+                if semantic::has_error(cond.error) { return failed(cond.error) }
+                term = ir::term_branch()
+                value = cond.value.id
+                fallback = exit
+                child_id = stmt.b
+            }
+            if !finish(blocks, Flow(header, end, true), end, term, value, inside, fallback) { return failed(internal(m, stmt)) }
+            let child = loader::mod_node(m, nodes, child_id) else { return failed(internal(m, stmt)) }
+            let result = statements(ctx, child, ret, local_start, head, true, heap_text,
+                Flow(inside, end, true), some(LoopTarget(exit, header, head)), tokens, nodes,
+                imports, declarations, layouts, fields, signatures, params, bindings, contracts, exprs, args, ops, blocks)
+            if semantic::has_error(result.error) { return failed(result.error) }
+            if result.flow.live && !finish(blocks, result.flow, array_len(ops), ir::term_jump(), 0, header, 0) {
+                return failed(internal(m, stmt))
+            }
+            flow = Flow(exit, array_len(ops), true)
+            continue
+        }
+        if stmt.tag == 26 {
+            let hint = range_hint(ctx, stmt, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
+            let lowered = range_loop(ctx, stmt, ret, local_start, heap_text, flow, hint,
+                tokens, nodes, imports, declarations, layouts, fields, signatures, params,
+                bindings, contracts, exprs, args, ops, blocks)
+            if semantic::has_error(lowered.error) { return lowered }
+            flow = lowered.flow
+            continue
+        }
+        if stmt.tag == 30 || stmt.tag == 31 {
+            let target = loop_target else {
+                return failed(some(semantic::report(m.id, stmt, "E212", "loop control used outside a loop")))
+            }
+            let dropped = cleanup(m, stmt, heap_text, layouts, bindings, head, target.scope, exprs, ops)
+            if semantic::has_error(dropped) { return failed(dropped) }
+            let next = if stmt.tag == 30 { target.exit } else { target.next }
+            if !finish(blocks, flow, array_len(ops), ir::term_jump(), 0, next, 0) { return failed(internal(m, stmt)) }
+            flow = Flow(flow.block, flow.op_start, false)
+            continue
+        }
+        return failed(some(semantic::report(m.id, stmt, "E_INTERNAL", "statement lowering is not yet implemented")))
+    }
+    if flow.live && drop_on_exit {
+        let dropped = cleanup(m, body, heap_text, layouts, bindings, head, scope, exprs, ops)
+        if semantic::has_error(dropped) { return failed(dropped) }
+    }
+    return BodyResult(flow, none)
+}
+
+fn range_hint(ctx: lower_expr::ExprContext, stmt: syntax_expr::Node, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
+    layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
+    bindings: lower_expr::Binding[]): ir::Ty? {
+    let first = lower_expr::hint(ctx, stmt.a, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings) else {
+        return lower_expr::hint(ctx, stmt.b, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
+    }
+    return some(first)
+}
+
+fn range_loop(ctx: lower_expr::ExprContext, stmt: syntax_expr::Node, ret: ir::Ty,
+    local_start: usize, heap_text: bool, flow: Flow, hint: ir::Ty?,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
+    declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
+    signatures: semantic::Signature[], params: semantic::Parameter[],
+    bindings: mut lower_expr::Binding[], contracts: mut ir::Contract[],
+    exprs: mut ir::IrExpr[], args: mut usize[], ops: mut ir::IrOp[],
+    blocks: mut ir::IrBlock[]): BodyResult {
+    let m = ctx.source
+    let start = lower_expr::expression(ctx, stmt.a, hint, tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
+    if semantic::has_error(start.error) { return failed(start.error) }
+    let ty = start.value.ty
+    if ty.kind != ir::ty_kind_int() {
+        return failed(some(semantic::report(m.id, stmt, "E219", "range loop bounds must be integers")))
+    }
+    let end = lower_expr::expression(ctx, stmt.b, some(ty), tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
+    if semantic::has_error(end.error) { return failed(end.error) }
+    let name = loader::token_text(m, tokens, stmt.label) else { return failed(some(semantic::allocation(m.id, stmt))) }
+    let index = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
+    let limit = checked_add(index, 1) else { return failed(internal(m, stmt)) }
+    let contract = ir::contract_from_ty(ty)
+    if !array_push(contracts, contract) || !array_push(contracts, contract) ||
+        !array_push(bindings, lower_expr::Binding(name, index, ctx.binding, false, contract)) ||
+        !array_push(ops, ir::IrOp(ir::op_set(), index, start.value.id)) ||
+        !array_push(ops, ir::IrOp(ir::op_set(), limit, end.value.id)) {
+        return failed(some(semantic::allocation(m.id, stmt)))
+    }
+    let inside_ctx = lower_expr::ExprContext(m, array_len(bindings), ctx.pointer_bits, ctx.process_args,
+        ctx.argc, ctx.argv, ctx.has_validator, ctx.validator)
+    let header = reserve(blocks, true) else { return failed(some(semantic::allocation(m.id, stmt))) }
+    let inside = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
+    let latch = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
+    let increment = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
+    let exit = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
+    let op_end = array_len(ops)
+    if !finish(blocks, flow, op_end, ir::term_jump(), 0, header, 0) { return failed(internal(m, stmt)) }
+
+    let left = lower_expr::emit(exprs, ir::expression(ty, ir::k_local(), 0, m.id, stmt.start, stmt.end, index, 0, 0, 0, ""))
+    if semantic::has_error(left.error) { return failed(left.error) }
+    let right = lower_expr::emit(exprs, ir::expression(ty, ir::k_local(), 0, m.id, stmt.start, stmt.end, limit, 0, 0, 0, ""))
+    if semantic::has_error(right.error) { return failed(right.error) }
+    let test = if stmt.op == 0 { ir::bin_lt() } else { ir::bin_le() }
+    let condition = lower_expr::binary(ctx, stmt, exprs, test, left.value, right.value)
+    if semantic::has_error(condition.error) { return failed(condition.error) }
+    let can_advance = lower_expr::binary(ctx, stmt, exprs, ir::bin_lt(), left.value, right.value)
+    if semantic::has_error(can_advance.error) { return failed(can_advance.error) }
+    if !finish(blocks, Flow(header, op_end, true), op_end, ir::term_branch(), condition.value.id, inside, exit) ||
+        !finish(blocks, Flow(latch, op_end, true), op_end, ir::term_branch(), can_advance.value.id, increment, exit) {
+        return failed(internal(m, stmt))
+    }
+    let one = lower_expr::emit(exprs, ir::expression(ty, ir::k_int(), 0, m.id, stmt.start, stmt.end, 0, 0, 0, 1, ""))
+    if semantic::has_error(one.error) { return failed(one.error) }
+    let next = lower_expr::binary(ctx, stmt, exprs, ir::bin_add(), left.value, one.value)
+    if semantic::has_error(next.error) { return failed(next.error) }
+    if !array_push(ops, ir::IrOp(ir::op_set(), index, next.value.id)) { return failed(some(semantic::allocation(m.id, stmt))) }
+    if !finish(blocks, Flow(increment, op_end, true), array_len(ops), ir::term_jump(), 0, header, 0) {
+        return failed(internal(m, stmt))
+    }
+
+    let body = loader::mod_node(m, nodes, stmt.c) else { return failed(internal(m, stmt)) }
+    let lowered = statements(inside_ctx, body, ret, local_start, ctx.binding, true, heap_text,
+        Flow(inside, array_len(ops), true), some(LoopTarget(exit, latch, ctx.binding)),
+        tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings,
+        contracts, exprs, args, ops, blocks)
+    if semantic::has_error(lowered.error) { return lowered }
+    if lowered.flow.live && !finish(blocks, lowered.flow, array_len(ops), ir::term_jump(), 0, latch, 0) {
+        return failed(internal(m, stmt))
+    }
+    return BodyResult(Flow(exit, array_len(ops), true), none)
 }

@@ -27,7 +27,7 @@ executables. Linux x86-64 is the first self-hosting target.
 | Module loader and diagnostics | Tick ports are present and Stage 0 checks them. Filesystem identity and complete diagnostic parity remain open. |
 | Declarations and IR types | Module-local and qualified symbol lookup, public visibility, by-value record layouts and text slots, function signatures, entry rules, integer and array contracts. The flattened IR type definitions build with Stage 0. |
 | Expression lowering | Stage 0 checks `bootstrap/lower_expr.tk`. It contains binding lookup, contextual typing, literal and operator lowering, record construction and field access, calls and region borrows, print templates, optional expressions, intrinsics, and array initializers. It emits typed nodes and argument indices into caller-owned arenas. Function-body integration and end-to-end expression behavior remain unverified. |
-| Function-body lowering | `bootstrap/lower_body.tk` lowers parameters, hidden argument locals, straight-line bindings, assignments, expression statements and returns into caller-owned IR arenas. A native Stage 0 conformance probe covers this subset and its storage limit. It emits reverse-order cleanup for owned straight-line locals and preserves return values across cleanup. It rejects unsupported control flow; scoped cleanup and range analysis are not yet implemented, and this path is not connected to emission. |
+| Function-body lowering | `bootstrap/lower_body.tk` lowers parameters, hidden argument locals, bindings, assignments, expression statements, returns, conditionals, all loop forms and optional destructuring into caller-owned IR arenas. It emits reverse-order ownership cleanup on lexical and control-transfer exits, and preserves return values across cleanup. The native Stage 0 body probe validates control-flow structure and diagnostics. Mandatory range analysis and emission remain open. |
 | Float literals | Tick decimal-to-IEEE conversion emits binary32 and binary64 bit patterns. A native Stage 0 probe passed cases for normal values, subnormal values, midpoint rounding, overflow, and underflow. |
 | Native host interfaces | Stage 0 implements `arg_count` and `arg_at` and supports shell-free `process_run` on Linux x86-64. |
 | Encoding and object formats | Partial x86 field and ELF32/ELF64/COFF header ports. |
@@ -39,11 +39,10 @@ duplicate parameters, and entry-point diagnostics.
 
 ### Remaining work, in dependency order
 
-1. **Next implementation step:** Extend `bootstrap/lower_body.tk` with
-   branches, loops, optional destructuring, lexical scopes and owned-value
-   cleanup. Connect the existing argument ABI and UTF-8 validation function
-   when assembling the program. Port mandatory range analysis before enabling
-   emission. Validate expression borrow checks and diagnostics against Stage 0.
+1. **Next implementation step:** Port mandatory range analysis from
+   `src/range.rs` for the flattened Tick IR. Wire program-level lowering,
+   argument ABI and UTF-8 validation before enabling emission. Validate
+   expression borrow checks and diagnostics against Stage 0.
 2. Port the optimization passes, CPU profiles, ABI lowering and register
    allocation. Finish Linux x86-64 instruction generation, ELF writing,
    linker orchestration, and runtime lowering.
@@ -75,10 +74,10 @@ approval of the unresolved-case policy before integration.
 
 ## Validation
 
-The straight-line body and owned cleanup probe was built and run on Linux x86-64 with
+The body and owned cleanup probe was built and run on Linux x86-64 with
 `target/debug/tick build bootstrap/lower_body_conformance.tk --release`.
 It checks successful lowering, immutable and unknown assignments, duplicate
-bindings, unreachable statements, unsupported control flow, aggregate storage limits, and array/text cleanup. The Stage 0 aggregate range-analysis work limit was raised from one to four million for the growing bootstrap; the focused fail-closed budget test passed.
+bindings, unreachable statements, aggregate storage limits, and array/text cleanup. It checks range-loop and conditional block targets, widening headers, cleanup on fallthrough, break and continue, and diagnoses invalid loop control, out-of-scope references and invalid optional destructuring. The Stage 0 aggregate range-analysis work limit was raised from one to four million for the growing bootstrap; the focused fail-closed budget test passed.
 
 Recorded before the pause:
 

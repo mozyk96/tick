@@ -270,7 +270,7 @@ fn first_hint(a: ir::Ty?, b: ir::Ty?): ir::Ty? {
     return some(ty)
 }
 
-fn hint(ctx: ExprContext, id: usize, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[],
+pub fn hint(ctx: ExprContext, id: usize, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[],
     imports: loader::ImportEdge[], declarations: semantic::Declaration[],
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
     bindings: Binding[]): ir::Ty? {
