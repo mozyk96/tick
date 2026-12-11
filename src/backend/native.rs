@@ -159,6 +159,9 @@ impl Lower<'_> {
     }
 
     fn value_slot(&mut self, ty: Ty) -> Result<i32, String> {
+        if let Ty::Bytes(len) = ty {
+            return self.slots(len.next_multiple_of(self.calls.abi.word() as u32) as i32);
+        }
         self.slots(self.calls.abi.word() * abi::parts(ty).len() as i32)
     }
 
@@ -427,6 +430,55 @@ impl Lower<'_> {
                 self.store(dest, RAX);
                 self.here(outside)?;
             }
+            Kind::ZeroBytes => {
+                let Ty::Bytes(len) = expr.ty else {
+                    return Err("expected buffer storage".into());
+                };
+                self.code.alu(0x31, RAX, RAX);
+                for offset in (0..len as i32).step_by(word as usize) {
+                    self.store(dest + offset, RAX);
+                }
+            }
+            Kind::BufferByte(buffer, index) => {
+                self.scalar(index)?;
+                self.code.imm(RCX, buffer.len.into());
+                self.code.alu(0x31, RDX, RDX);
+                self.store(dest, RDX);
+                self.store(dest + word, RDX);
+                self.code.alu(0x39, RCX, RAX);
+                let outside = self.code.jump(Some(BE));
+                self.code.lea(RCX, RBP, self.locals[buffer.local]);
+                self.code.alu(0x01, RAX, RCX);
+                self.code.load_byte(RAX, RAX);
+                self.store(dest + word, RAX);
+                self.code.imm(RAX, 1);
+                self.store(dest, RAX);
+                self.here(outside)?;
+            }
+            Kind::BufferSet(..) | Kind::WriteBytes(_) => {
+                self.scalar(expr)?;
+                self.store(dest, RAX);
+            }
+            Kind::ReadBytes(buffer) => {
+                runtime::read_buffer(
+                    self.code,
+                    self.calls.abi,
+                    self.locals[buffer.local],
+                    buffer.len,
+                    self.relocs,
+                )?;
+                self.code.imm(RCX, buffer.len.into());
+                self.code.alu(0x39, RCX, RAX);
+                let error = self.code.jump(Some(B));
+                self.store(dest + word, RAX);
+                self.code.imm(RAX, 1);
+                let done = self.code.jump(None);
+                self.here(error)?;
+                self.code.alu(0x31, RAX, RAX);
+                self.store(dest + word, RAX);
+                self.here(done)?;
+                self.store(dest, RAX);
+            }
             Kind::Local(index) => self.copy(self.locals[*index], dest, count),
             Kind::None => {
                 self.code.alu(0x31, RAX, RAX);
@@ -602,6 +654,27 @@ impl Lower<'_> {
 
     fn compute(&mut self, expr: &Expr) -> Result<(), String> {
         match &expr.kind {
+            Kind::WriteBytes(buffer) => runtime::write_buffer(
+                self.code,
+                self.calls.abi,
+                self.locals[buffer.local],
+                buffer.len,
+                self.relocs,
+            ),
+            Kind::BufferSet(buffer, index, value) => {
+                self.operands(index, value)?;
+                self.code.imm(RDX, buffer.len.into());
+                self.code.alu(0x39, RDX, RAX);
+                let outside = self.code.jump(Some(BE));
+                self.code.lea(RDX, RBP, self.locals[buffer.local]);
+                self.code.alu(0x01, RAX, RDX);
+                self.code.store_byte(RAX, RCX);
+                self.code.imm(RAX, 1);
+                let done = self.code.jump(None);
+                self.here(outside)?;
+                self.code.alu(0x31, RAX, RAX);
+                self.here(done)?;
+            }
             Kind::Convert(arg) => {
                 self.scalar(arg)?;
                 self.normalize(RAX, expr.ty);

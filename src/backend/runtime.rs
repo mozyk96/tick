@@ -44,18 +44,103 @@ pub(super) fn write(
         Ty::F32 | Ty::F64 => float(code, ty, value, scratch, bytes, data, relocs),
         Ty::Optional(_) => return Err("cannot print an optional value".into()),
         Ty::Void => return Err("cannot print a void value".into()),
+        Ty::Bytes(_) => return Err("cannot print a buffer directly".into()),
     }
 
     if windows {
         write_windows(code, relocs);
     } else {
-        code.imm(RSI, 1);
-        relocs.push(Reloc {
-            offset: code.rip(RCX, true),
-            target: Target::Got("stdout"),
-        });
-        code.load(RCX, RCX, 0);
-        call(code, "fwrite", relocs);
+        fwrite_stdout(code, relocs);
+    }
+    Ok(())
+}
+
+fn fwrite_stdout(code: &mut Code, relocs: &mut Vec<Reloc>) {
+    code.imm(RSI, 1);
+    relocs.push(Reloc {
+        offset: code.rip(RCX, true),
+        target: Target::Got("stdout"),
+    });
+    code.load(RCX, RCX, 0);
+    call(code, "fwrite", relocs);
+}
+
+pub(super) fn write_buffer(
+    code: &mut Code,
+    abi: Convention,
+    slot: i32,
+    len: u32,
+    relocs: &mut Vec<Reloc>,
+) {
+    if abi.is_32() {
+        code.lea(RAX, RBP, slot);
+        code.store(RSP, 4, RAX);
+        code.imm(RAX, len.into());
+        code.store(RSP, 8, RAX);
+        write_i686_bytes(code, abi, relocs);
+    } else if abi == Convention::Win64 {
+        code.lea(R9, RBP, slot);
+        code.imm(RDX, len.into());
+        write_windows(code, relocs);
+        code.norm(RAX, 32, false); // _write returns int
+    } else {
+        code.lea(RDI, RBP, slot);
+        code.imm(RDX, len.into());
+        fwrite_stdout(code, relocs);
+    }
+    code.imm(RCX, len.into());
+    code.alu(0x39, RAX, RCX);
+    code.set(4, RAX);
+}
+
+pub(super) fn read_buffer(
+    code: &mut Code,
+    abi: Convention,
+    slot: i32,
+    len: u32,
+    relocs: &mut Vec<Reloc>,
+) -> Result<(), String> {
+    let windows = matches!(abi, Convention::Win32 | Convention::Win64);
+    let mode_failed = if windows {
+        if abi == Convention::Win32 {
+            code.imm(RAX, 0);
+            code.store(RSP, 0, RAX);
+            code.imm(RAX, 0x8000);
+            code.store(RSP, 4, RAX);
+        } else {
+            code.imm(RCX, 0);
+            code.imm(RDX, 0x8000);
+        }
+        call(code, "_setmode", relocs);
+        code.norm(RAX, 32, true);
+        code.imm(RCX, u64::MAX);
+        code.alu(0x39, RAX, RCX);
+        Some(code.jump(Some(4)))
+    } else {
+        None
+    };
+    if abi.is_32() {
+        code.imm(RAX, 0);
+        code.store(RSP, 0, RAX);
+        code.lea(RAX, RBP, slot);
+        code.store(RSP, 4, RAX);
+        code.imm(RAX, len.into());
+        code.store(RSP, 8, RAX);
+    } else if abi == Convention::Win64 {
+        code.imm(RCX, 0);
+        code.lea(RDX, RBP, slot);
+        code.imm(R8, len.into());
+    } else {
+        code.imm(RDI, 0);
+        code.lea(RSI, RBP, slot);
+        code.imm(RDX, len.into());
+    }
+    call(code, if windows { "_read" } else { "read" }, relocs);
+    if abi == Convention::Win64 {
+        code.norm(RAX, 32, true);
+    }
+    if let Some(failed) = mode_failed {
+        code.patch(failed, code.pos())?;
     }
     Ok(())
 }

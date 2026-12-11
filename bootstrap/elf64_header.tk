@@ -1,0 +1,29 @@
+// Port of the ELF64 header serialization in src/backend/elf.rs.
+// The caller must lay out the sections and compute shoff first.
+fn byte(value: u64, index: u64[0..7]): u8 {
+    return u8((value >> (index << 3)) & 255)
+}
+
+pub fn write(arm: bool, shoff: u64): bool {
+    let mut header = zero_bytes(64)
+    let machine: u8 = if arm { 183 } else { 62 }
+    if (!buffer_set(header, 0, 127)
+        || !buffer_set(header, 1, 69)
+        || !buffer_set(header, 2, 76)
+        || !buffer_set(header, 3, 70)
+        || !buffer_set(header, 4, 2)
+        || !buffer_set(header, 5, 1)
+        || !buffer_set(header, 6, 1)
+        || !buffer_set(header, 16, 1)
+        || !buffer_set(header, 18, machine)
+        || !buffer_set(header, 20, 1)
+        || !buffer_set(header, 52, 64)
+        || !buffer_set(header, 58, 64)
+        || !buffer_set(header, 60, 8)
+        || !buffer_set(header, 62, 6)) { return false }
+    for i in 0..8 {
+        if i < 0 || i > 7 { return false }
+        if !buffer_set(header, 40 + usize(i), byte(shoff, u64(i))) { return false }
+    }
+    return write_bytes(header)
+}

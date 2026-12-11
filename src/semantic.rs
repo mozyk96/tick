@@ -142,15 +142,27 @@ pub(crate) fn builtin(name: &str) -> bool {
         || matches!(name, "print" | "some")
 }
 
-pub(crate) fn text_intrinsic(name: &str) -> Option<&str> {
+pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
     let name = name.strip_prefix('@').unwrap_or(name);
-    matches!(name, "text_len" | "text_byte").then_some(name)
+    matches!(
+        name,
+        "text_len"
+            | "text_byte"
+            | "zero_bytes"
+            | "buffer_len"
+            | "buffer_byte"
+            | "buffer_set"
+            | "write_bytes"
+            | "read_bytes"
+    )
+    .then_some(name)
 }
 
 const U8: Ty = Ty::Int {
     signed: false,
     bits: 8,
 };
+const BUFFER_BUDGET: u32 = 4096;
 
 fn checked_operator(name: &str) -> Option<Bin> {
     Some(match name {
@@ -236,6 +248,21 @@ impl<'a> Lower<'a> {
             this.bind(name, false, c, span)?;
         }
         this.stmts(&f.body)?;
+        let storage: u64 = this
+            .contracts
+            .iter()
+            .filter_map(|c| match c.ty {
+                Ty::Bytes(len) => Some(u64::from(len.next_multiple_of(8))),
+                _ => None,
+            })
+            .sum();
+        if storage > u64::from(BUFFER_BUDGET) {
+            return Err(Diag::new(
+                "E223",
+                f.span.clone(),
+                "byte buffers exceed the 4096-byte per-function storage budget",
+            ));
+        }
         let missing_return = if sig.ret.ty == Ty::Void {
             if let Some(b) = this.current {
                 this.blocks[b].end = Term::Return(None);
@@ -326,7 +353,31 @@ impl<'a> Lower<'a> {
                         .as_ref()
                         .map(|t| contract(t, false, self.pointer_bits))
                         .transpose()?;
-                    let value = self.expr(value, annotation.map(|c| c.ty))?;
+                    let value = if let ExprKind::Call(callee, args) = &value.kind
+                        && self.intrinsic(callee) == Some("zero_bytes")
+                    {
+                        let [arg] = args.as_slice() else {
+                            return Err(arity("zero_bytes", 1, args.len(), &value.span));
+                        };
+                        let ExprKind::Int(n) = &arg.kind else {
+                            return Err(Diag::new(
+                                "E223",
+                                arg.span.clone(),
+                                "buffer length must be an integer literal",
+                            ));
+                        };
+                        let len = integer(n, &arg.span)?;
+                        if !(1..=i128::from(BUFFER_BUDGET)).contains(&len) || annotation.is_some() {
+                            return Err(Diag::new(
+                                "E223",
+                                value.span.clone(),
+                                "`zero_bytes` requires an unannotated binding and a length in 1..4096",
+                            ));
+                        }
+                        node(Ty::Bytes(len as u32), Kind::ZeroBytes, &value.span)
+                    } else {
+                        self.expr(value, annotation.map(|c| c.ty))?
+                    };
                     if value.ty == Ty::Void {
                         return Err(Diag::new("E209", value.span, "cannot bind a void value"));
                     }
@@ -351,6 +402,13 @@ impl<'a> Lower<'a> {
                     }
                     let i = binding.local;
                     let ty = self.contracts[i].ty;
+                    if matches!(ty, Ty::Bytes(_)) {
+                        return Err(Diag::new(
+                            "E223",
+                            span.clone(),
+                            "byte buffers cannot be reassigned; use `buffer_set`",
+                        ));
+                    }
                     let rhs = self.expr(value, Some(ty))?;
                     let rhs = if let Some(op) = op {
                         binary(*op, node(ty, Kind::Local(i), span), rhs, span)?
@@ -581,6 +639,38 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
+    fn intrinsic<'b>(&self, name: &'b str) -> Option<&'b str> {
+        if self.names.contains_key(name) {
+            None
+        } else {
+            local_intrinsic(name)
+        }
+    }
+
+    fn buffer_operand(&self, e: &syntax::Expr, write: bool) -> Result<ir::Buffer, Diag> {
+        if let ExprKind::Name(name) = &e.kind
+            && let Some(binding) = self.lookup(name)
+            && let Ty::Bytes(len) = self.contracts[binding.local].ty
+        {
+            if write && !binding.mutable {
+                return Err(Diag::new(
+                    "E210",
+                    e.span.clone(),
+                    format!("`{name}` is immutable; declare it with `let mut` to write to it"),
+                ));
+            }
+            return Ok(ir::Buffer {
+                local: binding.local,
+                len,
+            });
+        }
+        Err(Diag::new(
+            "E223",
+            e.span.clone(),
+            "expected a local byte buffer",
+        ))
+    }
+
     // Numeric literals inherit an expected numeric type. Otherwise an explicitly
     // typed peer takes precedence over literal defaults.
     fn hint(&self, e: &syntax::Expr) -> Option<Ty> {
@@ -602,9 +692,15 @@ impl<'a> Lower<'a> {
                                 .get(name.as_str())
                                 .map(|&i| self.signatures[i].ret.ty)
                         })
-                        .or_else(|| match text_intrinsic(name) {
-                            Some("text_len") => integer_type("usize", self.pointer_bits),
-                            Some("text_byte") => U8.optional(),
+                        .or_else(|| match self.intrinsic(name) {
+                            Some("text_len" | "buffer_len") => {
+                                integer_type("usize", self.pointer_bits)
+                            }
+                            Some("text_byte" | "buffer_byte") => U8.optional(),
+                            Some("read_bytes") => {
+                                integer_type("usize", self.pointer_bits).and_then(Ty::optional)
+                            }
+                            Some("buffer_set" | "write_bytes") => Some(Ty::Bool),
                             _ => None,
                         })
                 }
@@ -665,6 +761,13 @@ impl<'a> Lower<'a> {
             }
             ExprKind::Name(name) => {
                 let i = self.lookup(name).ok_or_else(|| unknown(name, span))?.local;
+                if matches!(self.contracts[i].ty, Ty::Bytes(_)) {
+                    return Err(Diag::new(
+                        "E223",
+                        span.clone(),
+                        "byte buffers cannot be copied, passed or returned",
+                    ));
+                }
                 node(self.contracts[i].ty, Kind::Local(i), span)
             }
             ExprKind::Call(name, args) if name == "print" => {
@@ -690,7 +793,7 @@ impl<'a> Lower<'a> {
                     vec![self.expr(arg, None)?]
                 };
                 for part in &parts {
-                    if part.ty == Ty::Void || part.ty.inner().is_some() {
+                    if matches!(part.ty, Ty::Void | Ty::Bytes(_)) || part.ty.inner().is_some() {
                         return Err(Diag::new(
                             "E209",
                             part.span.clone(),
@@ -714,14 +817,12 @@ impl<'a> Lower<'a> {
                 })?;
                 node(ty, Kind::Some(Box::new(arg)), span)
             }
-            ExprKind::Call(name, args)
-                if text_intrinsic(name).is_some() && !self.names.contains_key(name.as_str()) =>
-            {
+            ExprKind::Call(name, args) if self.intrinsic(name).is_some() => {
                 let index_ty = Ty::Int {
                     signed: false,
                     bits: self.pointer_bits,
                 };
-                let name = text_intrinsic(name).expect("text intrinsic");
+                let name = self.intrinsic(name).expect("local intrinsic");
                 match (name, args.as_slice()) {
                     ("text_len", [text]) => node(
                         index_ty,
@@ -736,14 +837,55 @@ impl<'a> Lower<'a> {
                         ),
                         span,
                     ),
-                    _ => {
+                    ("buffer_len", [buffer]) => node(
+                        index_ty,
+                        Kind::Int(self.buffer_operand(buffer, false)?.len.into()),
+                        span,
+                    ),
+                    ("buffer_byte", [buffer, index]) => node(
+                        U8.optional().expect("u8 is optional"),
+                        Kind::BufferByte(
+                            self.buffer_operand(buffer, false)?,
+                            Box::new(self.expr(index, Some(index_ty))?),
+                        ),
+                        span,
+                    ),
+                    ("buffer_set", [buffer, index, value]) => node(
+                        Ty::Bool,
+                        Kind::BufferSet(
+                            self.buffer_operand(buffer, true)?,
+                            Box::new(self.expr(index, Some(index_ty))?),
+                            Box::new(self.expr(value, Some(U8))?),
+                        ),
+                        span,
+                    ),
+                    ("write_bytes", [buffer]) => node(
+                        Ty::Bool,
+                        Kind::WriteBytes(self.buffer_operand(buffer, false)?),
+                        span,
+                    ),
+                    ("read_bytes", [buffer]) => node(
+                        index_ty.optional().expect("usize is optional"),
+                        Kind::ReadBytes(self.buffer_operand(buffer, true)?),
+                        span,
+                    ),
+                    ("zero_bytes", _) => {
                         return Err(Diag::new(
-                            "E213",
+                            "E223",
                             span.clone(),
-                            format!(
-                                "`{name}` requires {} argument(s)",
-                                if name == "text_len" { 1 } else { 2 }
-                            ),
+                            "`zero_bytes` is only allowed as a direct let initializer",
+                        ));
+                    }
+                    _ => {
+                        return Err(arity(
+                            name,
+                            match name {
+                                "text_len" | "buffer_len" | "write_bytes" | "read_bytes" => 1,
+                                "buffer_set" => 3,
+                                _ => 2,
+                            },
+                            args.len(),
+                            span,
                         ));
                     }
                 }

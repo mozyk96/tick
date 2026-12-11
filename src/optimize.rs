@@ -249,8 +249,12 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
             | Kind::Some(a)
             | Kind::IsSome(a)
             | Kind::Payload(a)
+            | Kind::BufferByte(_, a)
             | Kind::Unary(_, a) => expr(a, visit),
-            Kind::Checked(_, a, b) | Kind::Binary(_, a, b) | Kind::TextByte(a, b) => {
+            Kind::Checked(_, a, b)
+            | Kind::Binary(_, a, b)
+            | Kind::TextByte(a, b)
+            | Kind::BufferSet(_, a, b) => {
                 expr(a, visit);
                 expr(b, visit);
             }
@@ -264,7 +268,10 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
             | Kind::Bool(_)
             | Kind::Text(_)
             | Kind::Local(_)
-            | Kind::None => {}
+            | Kind::None
+            | Kind::ZeroBytes
+            | Kind::WriteBytes(_)
+            | Kind::ReadBytes(_) => {}
         }
     }
     for block in &mut function.blocks {
@@ -373,12 +380,17 @@ fn has_effect(expr: &Expr) -> bool {
     // Integer operations and unwrapping have already been safety-checked.
     // A call can print or fail to return, even when its result is unused.
     match &expr.kind {
-        Kind::Call(..) | Kind::Print(_) => true,
+        Kind::Call(..)
+        | Kind::Print(_)
+        | Kind::BufferSet(..)
+        | Kind::WriteBytes(_)
+        | Kind::ReadBytes(_) => true,
         Kind::TextLen(arg)
         | Kind::Convert(arg)
         | Kind::Some(arg)
         | Kind::IsSome(arg)
         | Kind::Payload(arg)
+        | Kind::BufferByte(_, arg)
         | Kind::Unary(_, arg) => has_effect(arg),
         Kind::Checked(_, lhs, rhs) | Kind::Binary(_, lhs, rhs) | Kind::TextByte(lhs, rhs) => {
             has_effect(lhs) || has_effect(rhs)
@@ -389,12 +401,21 @@ fn has_effect(expr: &Expr) -> bool {
         | Kind::Bool(_)
         | Kind::Text(_)
         | Kind::Local(_)
-        | Kind::None => false,
+        | Kind::None
+        | Kind::ZeroBytes => false,
     }
 }
 
 fn mark_reads(expr: &Expr, live: &mut [bool]) {
     match &expr.kind {
+        Kind::WriteBytes(buffer) | Kind::ReadBytes(buffer) => live[buffer.local] = true,
+        Kind::BufferByte(buffer, index) | Kind::BufferSet(buffer, index, _) => {
+            live[buffer.local] = true;
+            mark_reads(index, live);
+            if let Kind::BufferSet(_, _, value) = &expr.kind {
+                mark_reads(value, live);
+            }
+        }
         Kind::Local(local) => live[*local] = true,
         Kind::Call(_, args) | Kind::Print(args) => {
             for arg in args {
@@ -416,7 +437,12 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
             mark_reads(yes, live);
             mark_reads(no, live);
         }
-        Kind::Int(_) | Kind::Float(_) | Kind::Bool(_) | Kind::Text(_) | Kind::None => {}
+        Kind::Int(_)
+        | Kind::Float(_)
+        | Kind::Bool(_)
+        | Kind::Text(_)
+        | Kind::None
+        | Kind::ZeroBytes => {}
     }
 }
 
@@ -468,11 +494,15 @@ impl Folder<'_> {
                 }
                 None
             }
-            Kind::Some(a) | Kind::IsSome(a) | Kind::Payload(a) | Kind::TextLen(a) => {
+            Kind::Some(a)
+            | Kind::IsSome(a)
+            | Kind::Payload(a)
+            | Kind::TextLen(a)
+            | Kind::BufferByte(_, a) => {
                 self.fold(a, known);
                 None
             }
-            Kind::Checked(_, a, b) | Kind::TextByte(a, b) => {
+            Kind::Checked(_, a, b) | Kind::TextByte(a, b) | Kind::BufferSet(_, a, b) => {
                 self.fold(a, known);
                 self.fold(b, known);
                 None

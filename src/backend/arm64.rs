@@ -120,6 +120,9 @@ impl Lower<'_> {
     }
 
     fn value_slot(&mut self, ty: Ty) -> Result<i32, String> {
+        if let Ty::Bytes(len) = ty {
+            return self.slot(len.next_multiple_of(8) as i32);
+        }
         self.slot(8 * abi::parts(ty).len() as i32)
     }
 
@@ -417,6 +420,46 @@ impl Lower<'_> {
                 self.store(dest, A);
                 self.here(outside)?;
             }
+            Kind::ZeroBytes => {
+                let Ty::Bytes(len) = e.ty else {
+                    return Err("expected buffer storage".into());
+                };
+                for offset in (0..len as i32).step_by(8) {
+                    self.store(dest + offset, ZR);
+                }
+            }
+            Kind::BufferByte(buffer, index) => {
+                self.scalar(index)?;
+                self.code.imm(B, buffer.len.into());
+                self.store(dest, ZR);
+                self.store(dest + 8, ZR);
+                self.code.cmp(A, B);
+                let outside = self.code.jump(Some(2)); // HS: unsigned index >= length
+                self.code.address(B, FP, self.locals[buffer.local]);
+                self.code.rrr(0x8b00_0000, A, B, A);
+                self.code.rr(0x3940_0000, A, A); // ldrb wA, [xA]
+                self.store(dest + 8, A);
+                self.code.imm(A, 1);
+                self.store(dest, A);
+                self.here(outside)?;
+            }
+            Kind::ReadBytes(buffer) => {
+                self.code.imm(0, 0);
+                self.code.address(1, FP, self.locals[buffer.local]);
+                self.code.imm(2, buffer.len.into());
+                self.call(Target::Call("read"));
+                self.code.imm(B, buffer.len.into());
+                self.code.cmp(B, 0);
+                let error = self.code.jump(Some(3)); // LO: unsigned capacity < result
+                self.store(dest + 8, 0);
+                self.code.imm(A, 1);
+                let done = self.code.jump(None);
+                self.here(error)?;
+                self.store(dest + 8, ZR);
+                self.code.imm(A, 0);
+                self.here(done)?;
+                self.store(dest, A);
+            }
             Kind::Local(i) => self.copy(self.locals[*i], dest, abi::parts(e.ty).len()),
             Kind::None => {
                 for i in 0..abi::parts(e.ty).len() as i32 {
@@ -524,6 +567,11 @@ impl Lower<'_> {
             }
             _ => return Err("cannot print a non-scalar value".into()),
         }
+        self.fwrite_stdout();
+        Ok(())
+    }
+
+    fn fwrite_stdout(&mut self) {
         self.code.imm(1, 1);
         self.reloc.push(Reloc {
             offset: self.code.word(0x9000_0003),
@@ -535,7 +583,6 @@ impl Lower<'_> {
         });
         self.code.load(3, 3, 0);
         self.call(Target::Call("fwrite"));
-        Ok(())
     }
 
     fn leaf(&mut self, e: &Expr, reg: u8) -> bool {
@@ -580,6 +627,28 @@ impl Lower<'_> {
             return Ok(());
         }
         match &e.kind {
+            Kind::WriteBytes(buffer) => {
+                self.code.address(0, FP, self.locals[buffer.local]);
+                self.code.imm(2, buffer.len.into());
+                self.fwrite_stdout();
+                self.code.imm(B, buffer.len.into());
+                self.code.cmp(0, B);
+                self.code.set(A, EQ);
+            }
+            Kind::BufferSet(buffer, index, value) => {
+                self.operands(index, value)?;
+                self.code.imm(C, buffer.len.into());
+                self.code.cmp(A, C);
+                let outside = self.code.jump(Some(2));
+                self.code.address(C, FP, self.locals[buffer.local]);
+                self.code.rrr(0x8b00_0000, A, C, A);
+                self.code.rr(0x3900_0000, B, A); // strb wB, [xA]
+                self.code.imm(A, 1);
+                let done = self.code.jump(None);
+                self.here(outside)?;
+                self.code.imm(A, 0);
+                self.here(done)?;
+            }
             Kind::Convert(a) => self.scalar(a)?,
             Kind::Unary(op, a) => {
                 self.scalar(a)?;

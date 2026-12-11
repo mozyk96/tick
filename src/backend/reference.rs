@@ -112,6 +112,7 @@ pub fn emit(program: &Program, output: &Path, cpu: &str, release: bool) -> Resul
             functions: &functions,
             runtime: &runtime,
             data: &mut data,
+            buffers: Vec::new(),
         }
         .function(function)
         .map_err(|err| format!("function {}: {err}", function.name))?;
@@ -138,7 +139,7 @@ fn abi_types(ty: Ty) -> Result<&'static [Type], String> {
         Ty::Optional(OptionalTy::Int { bits: 16, .. }) => Ok(&[types::I8, types::I16]),
         Ty::Optional(OptionalTy::Int { bits: 32, .. }) => Ok(&[types::I8, types::I32]),
         Ty::Optional(OptionalTy::Int { bits: 64, .. }) => Ok(&[types::I8, types::I64]),
-        Ty::Void => Ok(&[]),
+        Ty::Void | Ty::Bytes(_) => Ok(&[]),
         Ty::Int { bits, .. } | Ty::Optional(OptionalTy::Int { bits, .. }) => Err(format!(
             "{bits}-bit integers are unsupported by the backend"
         )),
@@ -148,6 +149,7 @@ fn abi_types(ty: Ty) -> Result<&'static [Type], String> {
 struct Runtime {
     stdout: DataId,
     fwrite: FuncId,
+    read: FuncId,
     putchar: FuncId,
     strfromf: FuncId,
     strfromd: FuncId,
@@ -161,6 +163,7 @@ impl Runtime {
         Ok(Self {
             stdout,
             fwrite: import(module, "fwrite", &[PTR, PTR, PTR, PTR], PTR)?,
+            read: import(module, "read", &[types::I32, PTR, PTR], PTR)?,
             putchar: import(module, "putchar", &[types::I32], types::I32)?,
             strfromf: import(module, "strfromf", &[PTR, PTR, PTR, types::F32], types::I32)?,
             strfromd: import(module, "strfromd", &[PTR, PTR, PTR, types::F64], types::I32)?,
@@ -231,6 +234,7 @@ struct Lowering<'a, 'builder> {
     functions: &'a [(FuncId, Signature)],
     runtime: &'a Runtime,
     data: &'a mut HashMap<Vec<u8>, DataId>,
+    buffers: Vec<Option<Value>>,
 }
 
 impl Lowering<'_, '_> {
@@ -253,6 +257,14 @@ impl Lowering<'_, '_> {
         let start = self.builder.create_block();
         self.builder.append_block_params_for_function_params(start);
         self.builder.switch_to_block(start);
+        self.buffers = function
+            .locals
+            .iter()
+            .map(|ty| match *ty {
+                Ty::Bytes(len) => Some(self.buffer(len.next_multiple_of(8))),
+                _ => None,
+            })
+            .collect();
         let params = self.builder.block_params(start).to_vec();
         for (&var, value) in locals
             .iter()
@@ -268,6 +280,18 @@ impl Lowering<'_, '_> {
             self.builder.switch_to_block(label);
             for op in &block.ops {
                 match op {
+                    Op::Set(index, expr) if matches!(expr.kind, Kind::ZeroBytes) => {
+                        let Ty::Bytes(len) = expr.ty else {
+                            return Err("expected buffer storage".into());
+                        };
+                        let addr = self.buffers[*index].ok_or("expected buffer slot")?;
+                        let zero = self.builder.ins().iconst(types::I64, 0);
+                        for offset in (0..len as i32).step_by(8) {
+                            self.builder
+                                .ins()
+                                .store(MemFlagsData::new(), zero, addr, offset);
+                        }
+                    }
                     Op::Set(index, expr) => {
                         let values = self.expr(expr, &locals)?;
                         for (&var, value) in locals[*index].iter().zip(values) {
@@ -343,6 +367,68 @@ impl Lowering<'_, '_> {
                 self.builder.ins().jump(merge, &[loaded.into()]);
                 self.builder.switch_to_block(merge);
                 return Ok(vec![valid, byte]);
+            }
+            Kind::ZeroBytes => return Err("buffer initialization must target a local".into()),
+            Kind::WriteBytes(buffer) => {
+                let ptr = self.buffers[buffer.local].ok_or("expected buffer slot")?;
+                let len = self.builder.ins().iconst(PTR, i64::from(buffer.len));
+                let written = self.fwrite_stdout(ptr, len);
+                self.builder.ins().icmp(IntCC::Equal, written, len)
+            }
+            Kind::ReadBytes(buffer) => {
+                let ptr = self.buffers[buffer.local].ok_or("expected buffer slot")?;
+                let fd = self.builder.ins().iconst(types::I32, 0);
+                let len = self.builder.ins().iconst(PTR, i64::from(buffer.len));
+                let count = self.call(self.runtime.read, &[fd, ptr, len])[0];
+                let valid = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::UnsignedLessThanOrEqual, count, len);
+                let zero = self.builder.ins().iconst(PTR, 0);
+                let count = self.builder.ins().select(valid, count, zero);
+                return Ok(vec![valid, count]);
+            }
+            Kind::BufferByte(buffer, index) | Kind::BufferSet(buffer, index, _) => {
+                let index = self.expr(index, locals)?[0];
+                let stored = if let Kind::BufferSet(_, _, value) = &expr.kind {
+                    Some(self.expr(value, locals)?[0])
+                } else {
+                    None
+                };
+                let valid = self.builder.ins().icmp_imm_u(
+                    IntCC::UnsignedLessThan,
+                    index,
+                    i64::from(buffer.len),
+                );
+                let access = self.builder.create_block();
+                let merge = self.builder.create_block();
+                let addr = self.buffers[buffer.local].ok_or("expected buffer slot")?;
+                if let Some(stored) = stored {
+                    self.builder.ins().brif(valid, access, &[], merge, &[]);
+                    self.builder.switch_to_block(access);
+                    let address = self.builder.ins().iadd(addr, index);
+                    self.builder
+                        .ins()
+                        .store(MemFlagsData::new(), stored, address, 0);
+                    self.builder.ins().jump(merge, &[]);
+                    self.builder.switch_to_block(merge);
+                    valid
+                } else {
+                    let byte = self.builder.append_block_param(merge, types::I8);
+                    let zero = self.builder.ins().iconst(types::I8, 0);
+                    self.builder
+                        .ins()
+                        .brif(valid, access, &[], merge, &[zero.into()]);
+                    self.builder.switch_to_block(access);
+                    let address = self.builder.ins().iadd(addr, index);
+                    let loaded =
+                        self.builder
+                            .ins()
+                            .load(types::I8, MemFlagsData::new(), address, 0);
+                    self.builder.ins().jump(merge, &[loaded.into()]);
+                    self.builder.switch_to_block(merge);
+                    return Ok(vec![valid, byte]);
+                }
             }
             Kind::None => {
                 if expr.ty.inner().is_none() {
@@ -723,15 +809,20 @@ impl Lowering<'_, '_> {
             }
             Ty::Optional(_) => return Err("cannot print an optional value".into()),
             Ty::Void => return Err("cannot print a void value".into()),
+            Ty::Bytes(_) => return Err("cannot print a buffer directly".into()),
         };
+        self.fwrite_stdout(ptr, len);
+        Ok(())
+    }
+
+    fn fwrite_stdout(&mut self, ptr: Value, len: Value) -> Value {
         let stdout_address = self.address_of(self.runtime.stdout);
         let stdout = self
             .builder
             .ins()
             .load(PTR, MemFlagsData::new(), stdout_address, 0);
         let byte = self.builder.ins().iconst(PTR, 1);
-        self.call(self.runtime.fwrite, &[ptr, byte, len, stdout]);
-        Ok(())
+        self.call(self.runtime.fwrite, &[ptr, byte, len, stdout])[0]
     }
 
     fn format_integer(

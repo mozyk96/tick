@@ -1,7 +1,7 @@
 //! Load sibling Tick modules and resolve their direct function calls.
 
 use crate::diagnostic::{Diag, Span};
-use crate::semantic::{builtin, text_intrinsic};
+use crate::semantic::{builtin, local_intrinsic};
 use crate::syntax::{self, Expr, ExprKind, Function, Program, Stmt, StmtKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -481,8 +481,8 @@ impl Resolver<'_> {
             ExprKind::Call(name, arguments) => {
                 if let Some(symbol) = self.resolve_call(name, &expression.span)? {
                     name.clone_from(&symbol.flat_name);
-                } else if text_intrinsic(name).is_some() {
-                    // Unspellable marker: an unresolved text intrinsic in this
+                } else if local_intrinsic(name).is_some() {
+                    // Unspellable marker: an unresolved intrinsic in this
                     // module must not bind to a same-named entry function.
                     name.insert(0, '@');
                 }
@@ -536,7 +536,8 @@ impl Resolver<'_> {
             return Ok(Some(symbol));
         }
         let symbol = self.symbols[self.index].get(name);
-        if symbol.is_none() && self.index != 0 && !builtin(name) && text_intrinsic(name).is_none() {
+        if symbol.is_none() && self.index != 0 && !builtin(name) && local_intrinsic(name).is_none()
+        {
             return Err(Diag::new(
                 "E218",
                 span.clone(),

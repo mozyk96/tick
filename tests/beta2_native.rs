@@ -1,8 +1,9 @@
 #![cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -48,10 +49,26 @@ impl Drop for Scratch {
 }
 
 fn assert_run(executable: &Path, code: i32, stdout: &[u8]) {
-    let result = Command::new(executable)
-        .env("LC_ALL", "C")
-        .output()
+    assert_run_with_input(executable, code, stdout, &[]);
+}
+
+fn run_with_input(command: &mut Command, input: &[u8]) -> Output {
+    command.env("LC_ALL", "C");
+    if input.is_empty() {
+        return command.output().unwrap();
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn assert_run_with_input(executable: &Path, code: i32, stdout: &[u8], stdin: &[u8]) {
+    let result = run_with_input(&mut Command::new(executable), stdin);
     assert_eq!(
         result.status.code(),
         Some(code),
@@ -368,6 +385,7 @@ fn cross_run(
     source: &str,
     code: i32,
     expected: &[u8],
+    input: &[u8],
 ) {
     let scratch = Scratch::new(source);
     let win = target.contains("windows");
@@ -412,11 +430,7 @@ fn cross_run(
         assert_eq!(bytes[18..20], [if narrow { 3 } else { 183 }, 0]);
         inspect_stack_segment(&path);
     }
-    let result = Command::new(runner)
-        .arg(path)
-        .env("LC_ALL", "C")
-        .output()
-        .unwrap();
+    let result = run_with_input(Command::new(runner).arg(path), input);
     assert_eq!(result.status.code(), Some(code), "{result:?}");
     assert_eq!(result.stdout, expected, "{result:?}");
 }
@@ -481,21 +495,172 @@ fn beta4_checked_text_and_lexer_fragment() {
     assert_run(&exe, 0, b"42\n6\n5\n2\n-\n-\n-\n1\n");
 }
 
+const BYTE_BUFFERS: &str = r#"
+fn index(): usize {
+    print("index")
+    return 1
+}
+fn byte(): u8 {
+    print("byte")
+    return 255
+}
+fn main(): i32 {
+    let sentinel = 42
+    let mut data = zero_bytes(3)
+    let unused = buffer_set(data, index(), byte())
+    let mut outside: usize = 0
+    outside = ~outside
+    if buffer_set(data, outside, byte()) { return 1 }
+    if buffer_set(data, buffer_len(data), 9) { return 2 }
+    let observed = buffer_byte(data, 1) else { return 3 }
+    print(observed)
+    print(sentinel)
+    let miss = buffer_byte(data, outside) else {
+        for iteration in 0..2 {
+            let mut page = zero_bytes(7)
+            let zero = buffer_byte(page, 6) else { return 4 }
+            if zero != 0 { return 5 }
+            if !buffer_set(page, 6, 99) { return 6 }
+        }
+        if !write_bytes(data) { return 7 }
+        let mut input = zero_bytes(4)
+        let len: usize[0..4] = read_bytes(input) else { return 9 }
+        if len != 3 { return 10 }
+        let eof = read_bytes(input) else { return 11 }
+        if eof != 0 { return 12 }
+        if !write_bytes(input) { return 13 }
+        return 0
+    }
+    return 8
+}
+"#;
+const BYTE_BUFFERS_INPUT: &[u8] = b"\xff\r\n";
+const BYTE_BUFFERS_OUTPUT: &[u8] = b"index\nbyte\nbyte\n255\n42\n\0\xff\0\xff\r\n\0";
+
+#[test]
+fn checked_byte_buffers() {
+    let scratch = Scratch::new(BYTE_BUFFERS);
+    for profile in ["debug", "release"] {
+        let exe = scratch.build(profile, &["--profile", profile]);
+        assert_run_with_input(&exe, 0, BYTE_BUFFERS_OUTPUT, BYTE_BUFFERS_INPUT);
+    }
+    #[cfg(feature = "cranelift-reference")]
+    {
+        let exe = scratch.build("reference", &["--backend", "cranelift"]);
+        assert_run_with_input(&exe, 0, BYTE_BUFFERS_OUTPUT, BYTE_BUFFERS_INPUT);
+    }
+    for source in [
+        "fn main() { let b = zero_bytes(0) }",
+        "fn main() { let b = zero_bytes(4097) }",
+        "fn main() { let a = zero_bytes(4096)\n let b = zero_bytes(1) }",
+        "fn main() { let b = zero_bytes(8)\n buffer_set(b, 0, 2) }",
+        "fn main() { let b = zero_bytes(8)\n let n = read_bytes(b) }",
+        "fn main() { let b = zero_bytes(8)\n let a = b }",
+        "fn main() { let mut b = zero_bytes(8)\n b = zero_bytes(8) }",
+        "fn main() { let b = zero_bytes(8)\n print(\"{b}\") }",
+        "fn f(a: usize) {}\nfn main() { let b = zero_bytes(8)\n f(b) }",
+    ] {
+        let invalid = Scratch::new(source);
+        let error = invalid.build_command("invalid").output().unwrap();
+        assert!(!error.status.success(), "accepted {source}");
+        assert!(
+            String::from_utf8_lossy(&error.stderr).contains("error[E"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn tick_object_headers_match_native_writers() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch::new("fn main(): i32 = 0");
+    let driver = scratch.0.join("capture");
+    fs::write(
+        &driver,
+        "#!/bin/sh\nfirst=$1\nfor last do :; done\ncp \"$first\" \"$last\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&driver, fs::Permissions::from_mode(0o700)).unwrap();
+    for (module, source) in [
+        ("elf32_header", include_str!("../bootstrap/elf32_header.tk")),
+        ("elf64_header", include_str!("../bootstrap/elf64_header.tk")),
+        ("coff_header", include_str!("../bootstrap/coff_header.tk")),
+    ] {
+        fs::write(scratch.0.join(format!("{module}.tk")), source).unwrap();
+    }
+    for (target, arm, narrow) in [
+        ("x86_64-linux-gnu", false, false),
+        ("aarch64-linux-gnu", true, false),
+        ("i686-linux-gnu", false, true),
+        ("x86_64-pc-windows-gnu", false, false),
+        ("i686-pc-windows-gnu", false, true),
+    ] {
+        fs::write(scratch.0.join("main.tk"), "fn main(): i32 = 0").unwrap();
+        let fixture = format!("{target}.o");
+        let result = scratch
+            .build_command(&fixture)
+            .args(["--target", target])
+            .env("TICK_LINKER", &driver)
+            .env_remove("TICK_SYSROOT")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let object = fs::read(scratch.0.join(fixture)).unwrap();
+        let (module, args, len) = if target.contains("windows") {
+            let table = u32::from_le_bytes(object[8..12].try_into().unwrap());
+            let count = u32::from_le_bytes(object[12..16].try_into().unwrap());
+            ("coff_header", format!("{narrow}, {table}, {count}"), 20)
+        } else if narrow {
+            let shoff = u32::from_le_bytes(object[32..36].try_into().unwrap());
+            ("elf32_header", format!("{shoff}"), 52)
+        } else {
+            let shoff = u64::from_le_bytes(object[40..48].try_into().unwrap());
+            ("elf64_header", format!("{arm}, {shoff}"), 64)
+        };
+        fs::write(scratch.0.join("main.tk"), format!(
+            "use module({module})\nfn main(): i32 {{ return if {module}::write({args}) {{ 0 }} else {{ 1 }} }}\n",
+        )).unwrap();
+        assert_run(
+            &scratch.build(&format!("emit-{target}"), &["--release"]),
+            0,
+            &object[..len],
+        );
+    }
+}
+
 fn verify_cross(target: &str, env_prefix: &str) {
     let Some(linker) = std::env::var_os(format!("{env_prefix}_LINKER")) else {
         return;
     };
     let runner = std::env::var_os(format!("{env_prefix}_RUNNER"))
         .expect("set the runner for cross execution");
-    cross_run(target, &linker, &runner, TEXT_BYTES, 0, TEXT_BYTES_OUTPUT);
+    cross_run(
+        target,
+        &linker,
+        &runner,
+        TEXT_BYTES,
+        0,
+        TEXT_BYTES_OUTPUT,
+        &[],
+    );
+    cross_run(
+        target,
+        &linker,
+        &runner,
+        BYTE_BUFFERS,
+        0,
+        BYTE_BUFFERS_OUTPUT,
+        BYTE_BUFFERS_INPUT,
+    );
     if target.starts_with("i686") {
-        cross_run(target, &linker, &runner, NARROW, 37, NARROW_OUTPUT);
+        cross_run(target, &linker, &runner, NARROW, 37, NARROW_OUTPUT, &[]);
     } else {
         for (source, code, expected) in [
             (MIXED, 23, MIXED_OUTPUT),
             (VALUES, 0, VALUES_OUTPUT.as_bytes()),
         ] {
-            cross_run(target, &linker, &runner, source, code, expected);
+            cross_run(target, &linker, &runner, source, code, expected, &[]);
         }
     }
     if target.starts_with("aarch64") {
@@ -513,6 +678,7 @@ fn verify_cross(target: &str, env_prefix: &str) {
         "#,
             0,
             b"-32\n",
+            &[],
         );
     }
     let mut source = String::from("fn main() {\n");
@@ -521,7 +687,7 @@ fn verify_cross(target: &str, env_prefix: &str) {
         writeln!(&mut source, "let item{i} = {i}").unwrap();
     }
     source.push_str("print(item1099)\n}\n");
-    cross_run(target, &linker, &runner, &source, 0, b"1099\n");
+    cross_run(target, &linker, &runner, &source, 0, b"1099\n", &[]);
 }
 
 #[test]

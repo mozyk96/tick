@@ -9,6 +9,7 @@ pub enum Ty {
     F32,
     F64,
     Text,
+    Bytes(u32),
     Optional(OptionalTy),
     Void,
 }
@@ -27,6 +28,7 @@ impl fmt::Display for Ty {
             Self::F32 => f.write_str("f32"),
             Self::F64 => f.write_str("f64"),
             Self::Text => f.write_str("text"),
+            Self::Bytes(len) => write!(f, "u8[{len}]"),
             Self::Optional(_) => write!(f, "{}?", self.inner().expect("optional type")),
             Self::Void => f.write_str("void"),
         }
@@ -167,6 +169,11 @@ pub enum Kind {
     Text(String),
     TextLen(Box<Expr>),
     TextByte(Box<Expr>, Box<Expr>),
+    ZeroBytes,
+    BufferByte(Buffer, Box<Expr>),
+    BufferSet(Buffer, Box<Expr>, Box<Expr>),
+    WriteBytes(Buffer),
+    ReadBytes(Buffer),
     Local(usize),
     Call(usize, Vec<Expr>),
     Print(Vec<Expr>),
@@ -179,4 +186,11 @@ pub enum Kind {
     Unary(Un, Box<Expr>),
     Binary(Bin, Box<Expr>, Box<Expr>),
     Select(Box<Expr>, Box<Expr>, Box<Expr>),
+}
+
+// A non-escaping frame region, never a first-class address.
+#[derive(Clone, Copy)]
+pub struct Buffer {
+    pub local: usize,
+    pub len: u32,
 }

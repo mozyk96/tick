@@ -1,0 +1,22 @@
+// Port of the file header serialization in src/backend/coff.rs.
+// The caller supplies the symbol table offset and COFF symbol count.
+fn byte(value: u32, index: u32[0..3]): u8 {
+    return u8((value >> (index << 3)) & 255)
+}
+
+pub fn write(i686: bool, symbols: u32, count: u32): bool {
+    let mut header = zero_bytes(20)
+    let machine_low: u8 = if i686 { 76 } else { 100 }
+    let machine_high: u8 = if i686 { 1 } else { 134 }
+    let sections: u8 = if i686 { 2 } else { 4 }
+    if (!buffer_set(header, 0, machine_low)
+        || !buffer_set(header, 1, machine_high)
+        || !buffer_set(header, 2, sections)) { return false }
+    for i in 0..4 {
+        if i < 0 || i > 3 { return false }
+        let index = usize(i)
+        if (!buffer_set(header, 8 + index, byte(symbols, u32(i)))
+            || !buffer_set(header, 12 + index, byte(count, u32(i)))) { return false }
+    }
+    return write_bytes(header)
+}

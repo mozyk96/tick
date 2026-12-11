@@ -1,0 +1,27 @@
+// Port of the ELF32 header serialization in src/backend/elf.rs.
+fn byte(value: u32, index: u32[0..3]): u8 {
+    return u8((value >> (index << 3)) & 255)
+}
+
+pub fn write(shoff: u32): bool {
+    let mut header = zero_bytes(52)
+    if (!buffer_set(header, 0, 127)
+        || !buffer_set(header, 1, 69)
+        || !buffer_set(header, 2, 76)
+        || !buffer_set(header, 3, 70)
+        || !buffer_set(header, 4, 1)
+        || !buffer_set(header, 5, 1)
+        || !buffer_set(header, 6, 1)
+        || !buffer_set(header, 16, 1)
+        || !buffer_set(header, 18, 3)
+        || !buffer_set(header, 20, 1)
+        || !buffer_set(header, 40, 52)
+        || !buffer_set(header, 46, 40)
+        || !buffer_set(header, 48, 8)
+        || !buffer_set(header, 50, 6)) { return false }
+    for i in 0..4 {
+        if i < 0 || i > 3 { return false }
+        if !buffer_set(header, 32 + usize(i), byte(shoff, u32(i))) { return false }
+    }
+    return write_bytes(header)
+}

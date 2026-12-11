@@ -2,7 +2,7 @@
 //! by a diagnostic replay at the converged block entries. Only the replay can
 //! authorize code generation.
 use crate::diagnostic::{Diag, Span};
-use crate::ir::{Contract, Expr, Function, Interval, Kind, Op, Program, Term, Ty};
+use crate::ir::{Buffer, Contract, Expr, Function, Interval, Kind, Op, Program, Term, Ty};
 use crate::syntax::{Bin, Un};
 use std::collections::VecDeque;
 
@@ -240,12 +240,46 @@ impl Eval<'_> {
         }
     }
 
+    fn check_buffer(&self, state: &State, buffer: Buffer, span: &Span) -> Result<(), Diag> {
+        if self.strict && matches!(state[buffer.local], Value::Uninit) {
+            return Err(Diag::new(
+                "E302",
+                span.clone(),
+                "buffer is not definitely initialized",
+            ));
+        }
+        Ok(())
+    }
+
     fn expr(&mut self, e: &Expr, state: &State) -> Result<Value, Diag> {
         spend(self.fuel, 1, &e.span)?;
         let result = match &e.kind {
             Kind::Int(n) => Value::Int(Interval::one(*n as i128)),
             Kind::Bool(b) => Value::Bool(if *b { TRUE } else { FALSE }),
             Kind::Float(_) | Kind::Text(_) => Value::Other,
+            Kind::ZeroBytes => Value::Other,
+            Kind::WriteBytes(buffer) => {
+                self.check_buffer(state, *buffer, &e.span)?;
+                Value::from_ty(e.ty)
+            }
+            Kind::ReadBytes(buffer) => {
+                self.check_buffer(state, *buffer, &e.span)?;
+                Value::Optional {
+                    presence: BOTH,
+                    payload: Some(Interval {
+                        lo: 0,
+                        hi: i128::from(buffer.len),
+                    }),
+                }
+            }
+            Kind::BufferByte(buffer, index) | Kind::BufferSet(buffer, index, _) => {
+                self.check_buffer(state, *buffer, &e.span)?;
+                self.expr(index, state)?;
+                if let Kind::BufferSet(_, _, value) = &e.kind {
+                    self.expr(value, state)?;
+                }
+                Value::from_ty(e.ty)
+            }
             Kind::TextLen(text) => {
                 self.expr(text, state)?;
                 Value::from_ty(e.ty)
