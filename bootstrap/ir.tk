@@ -1,0 +1,355 @@
+// Intermediate representation types and arena structures for the Tick compiler.
+
+pub fn ty_kind_int(): u8 = 1
+pub fn ty_kind_bool(): u8 = 2
+pub fn ty_kind_f32(): u8 = 3
+pub fn ty_kind_f64(): u8 = 4
+pub fn ty_kind_text(): u8 = 5
+pub fn ty_kind_bytes(): u8 = 6
+pub fn ty_kind_byte_ref(): u8 = 7
+pub fn ty_kind_record(): u8 = 8
+pub fn ty_kind_array(): u8 = 9
+pub fn ty_kind_opt(): u8 = 10
+pub fn ty_kind_void(): u8 = 11
+
+pub fn access_local(): u8 = 0
+pub fn access_read(): u8 = 1
+pub fn access_write(): u8 = 2
+
+// Binary operators
+pub fn bin_add(): u8 = 1
+pub fn bin_sub(): u8 = 2
+pub fn bin_mul(): u8 = 3
+pub fn bin_div(): u8 = 4
+pub fn bin_rem(): u8 = 5
+pub fn bin_bit_and(): u8 = 6
+pub fn bin_bit_or(): u8 = 7
+pub fn bin_bit_xor(): u8 = 8
+pub fn bin_shl(): u8 = 9
+pub fn bin_shr(): u8 = 10
+pub fn bin_eq(): u8 = 11
+pub fn bin_ne(): u8 = 12
+pub fn bin_lt(): u8 = 13
+pub fn bin_le(): u8 = 14
+pub fn bin_gt(): u8 = 15
+pub fn bin_ge(): u8 = 16
+pub fn bin_and(): u8 = 17
+pub fn bin_or(): u8 = 18
+
+// Unary operators
+pub fn un_neg(): u8 = 1
+pub fn un_not(): u8 = 2
+pub fn un_bit_not(): u8 = 3
+
+// IR expression kinds
+pub fn k_int(): u8 = 1
+pub fn k_float(): u8 = 2
+pub fn k_bool(): u8 = 3
+pub fn k_text(): u8 = 4
+pub fn k_text_len(): u8 = 5
+pub fn k_text_byte(): u8 = 6
+pub fn k_zero_bytes(): u8 = 7
+pub fn k_array_fill(): u8 = 8
+pub fn k_array_new(): u8 = 9
+pub fn k_array_len(): u8 = 10
+pub fn k_array_push(): u8 = 11
+pub fn k_array_drop(): u8 = 12
+pub fn k_array_get(): u8 = 13
+pub fn k_array_set(): u8 = 14
+pub fn k_borrow_bytes(): u8 = 15
+pub fn k_buffer_byte(): u8 = 16
+pub fn k_buffer_set(): u8 = 17
+pub fn k_write_bytes(): u8 = 18
+pub fn k_read_bytes(): u8 = 19
+pub fn k_file_open(): u8 = 20
+pub fn k_file_transfer(): u8 = 21
+pub fn k_file_close(): u8 = 22
+pub fn k_process_run(): u8 = 23
+pub fn k_local(): u8 = 24
+pub fn k_move_local(): u8 = 25
+pub fn k_drop_local(): u8 = 26
+pub fn k_text_from_utf8(): u8 = 27
+pub fn k_arg_at(): u8 = 28
+pub fn k_record(): u8 = 29
+pub fn k_field(): u8 = 30
+pub fn k_call(): u8 = 31
+pub fn k_print(): u8 = 32
+pub fn k_convert(): u8 = 33
+pub fn k_none(): u8 = 34
+pub fn k_some(): u8 = 35
+pub fn k_is_some(): u8 = 36
+pub fn k_payload(): u8 = 37
+pub fn k_checked(): u8 = 38
+pub fn k_unary(): u8 = 39
+pub fn k_binary(): u8 = 40
+pub fn k_select(): u8 = 41
+
+// Op kinds
+pub fn op_set(): u8 = 1
+pub fn op_eval(): u8 = 2
+
+// Terminator kinds
+pub fn term_jump(): u8 = 1
+pub fn term_branch(): u8 = 2
+pub fn term_return(): u8 = 3
+pub fn term_unreachable(): u8 = 4
+
+pub struct Ty {
+    kind: u8
+    signed: bool
+    bits: u8
+    len: u32
+    access: u8
+    id: usize
+    words: u16
+    elem_kind: u8
+    elem_signed: bool
+    elem_bits: u8
+    elem_id: usize
+    elem_words: u16
+}
+
+// Sign and magnitude preserve both i64::MIN and the full u64 range.
+pub struct IntValue {
+    negative: bool
+    magnitude: u64
+}
+
+pub struct Interval {
+    has_range: bool
+    lo: IntValue
+    hi: IntValue
+}
+
+pub struct Contract {
+    ty: Ty
+    range: Interval
+}
+
+pub struct Buffer {
+    local: usize
+    len: u32
+    indirect: bool
+}
+
+pub struct IrExpr {
+    ty: Ty
+    kind: u8
+    op: u8
+    flag: bool
+    mod_id: usize
+    start: usize
+    end: usize
+    a: usize
+    b: usize
+    c: usize
+    d: usize
+    uval: u64
+    fval: f64
+    text_val: text
+    buf: Buffer
+    extra_ty: Ty
+}
+
+pub struct IrOp {
+    kind: u8
+    local: usize
+    expr: usize
+}
+
+pub struct IrBlock {
+    op_start: usize
+    op_count: usize
+    term: u8
+    term_expr: usize
+    term_a: usize
+    term_b: usize
+    widen: bool
+}
+
+pub struct IrFunction {
+    name: text
+    mod_id: usize
+    start: usize
+    end: usize
+    param_start: usize
+    param_count: usize
+    local_start: usize
+    local_count: usize
+    block_start: usize
+    block_count: usize
+    ret: Ty
+    ret_contract: Contract
+    has_missing_return: bool
+    missing_return: usize
+}
+
+pub struct RecordMeta {
+    id: usize
+    words: u16
+    slot_start: usize
+    slot_count: usize
+}
+
+pub struct Program {
+    entry: usize
+    heap_text: bool
+    process_args: bool
+}
+
+pub fn ty_void(): Ty {
+    return Ty(ty_kind_void(), false, 0, 0, 0, 0, 0, 0, false, 0, 0, 0)
+}
+
+pub fn ty_bool(): Ty {
+    return Ty(ty_kind_bool(), false, 0, 0, 0, 0, 1, 0, false, 0, 0, 0)
+}
+
+pub fn ty_f32(): Ty {
+    return Ty(ty_kind_f32(), false, 0, 0, 0, 0, 1, 0, false, 0, 0, 0)
+}
+
+pub fn ty_f64(): Ty {
+    return Ty(ty_kind_f64(), false, 0, 0, 0, 0, 1, 0, false, 0, 0, 0)
+}
+
+pub fn ty_text(): Ty {
+    return Ty(ty_kind_text(), false, 0, 0, 0, 0, 2, 0, false, 0, 0, 0)
+}
+
+pub fn ty_int(signed: bool, bits: u8): Ty {
+    return Ty(ty_kind_int(), signed, bits, 0, 0, 0, 1, 0, false, 0, 0, 0)
+}
+
+pub fn ty_i32(): Ty {
+    return ty_int(true, 32)
+}
+
+pub fn ty_u8(): Ty {
+    return ty_int(false, 8)
+}
+
+pub fn ty_usize(pointer_bits: u8): Ty {
+    return ty_int(false, pointer_bits)
+}
+
+pub fn ty_bytes(len: u32): Ty {
+    return Ty(ty_kind_bytes(), false, 0, len, access_local(), 0, 0, 0, false, 0, 0, 0)
+}
+
+pub fn ty_byte_ref(len: u32, writable: bool): Ty {
+    let mut acc = access_read()
+    if writable { acc = access_write() }
+    return Ty(ty_kind_byte_ref(), false, 0, len, acc, 0, 1, 0, false, 0, 0, 0)
+}
+
+pub fn ty_record(id: usize, words: u16): Ty {
+    return Ty(ty_kind_record(), false, 0, 0, 0, id, words, 0, false, 0, 0, 0)
+}
+
+pub fn ty_optional(inner: Ty): Ty? {
+    if inner.kind == ty_kind_int() || inner.kind == ty_kind_bool() || inner.kind == ty_kind_f32() || inner.kind == ty_kind_f64() || inner.kind == ty_kind_text() || inner.kind == ty_kind_record() {
+        let w = ty_words(inner)
+        let opt_w = checked_add(u16(1), w) else { return none }
+        return some(Ty(ty_kind_opt(), false, 0, 0, 0, 0, opt_w, inner.kind, inner.signed, inner.bits, inner.id, w))
+    }
+    return none
+}
+
+pub fn ty_array(inner: Ty, len: u32, access: u8): Ty? {
+    if inner.kind == ty_kind_int() || inner.kind == ty_kind_bool() || inner.kind == ty_kind_f32() || inner.kind == ty_kind_f64() || inner.kind == ty_kind_text() || inner.kind == ty_kind_record() {
+        let w = ty_words(inner)
+        let mut arr_w: u16 = 0
+        if access != access_local() { arr_w = 1 }
+        return some(Ty(ty_kind_array(), false, 0, len, access, 0, arr_w, inner.kind, inner.signed, inner.bits, inner.id, w))
+    }
+    return none
+}
+
+pub fn ty_inner(t: Ty): Ty? {
+    if t.kind != ty_kind_opt() && t.kind != ty_kind_array() { return none }
+    return some(Ty(t.elem_kind, t.elem_signed, t.elem_bits, 0, 0, t.elem_id, t.elem_words, 0, false, 0, 0, 0))
+}
+
+pub fn ty_words(t: Ty): u16 {
+    if t.kind == ty_kind_void() || t.kind == ty_kind_bytes() { return 0 }
+    if t.kind == ty_kind_array() {
+        if t.access == access_local() { return 0 }
+        return 1
+    }
+    if t.kind == ty_kind_text() { return 2 }
+    if t.kind == ty_kind_opt() { return t.words }
+    if t.kind == ty_kind_record() { return t.words }
+    return 1
+}
+
+pub fn ty_eq(a: Ty, b: Ty): bool {
+    if a.kind != b.kind { return false }
+    if a.kind == ty_kind_int() { return a.signed == b.signed && a.bits == b.bits }
+    if a.kind == ty_kind_bytes() { return a.len == b.len }
+    if a.kind == ty_kind_byte_ref() { return a.len == b.len && a.access == b.access }
+    if a.kind == ty_kind_record() { return a.id == b.id }
+    if a.kind == ty_kind_opt() {
+        return a.elem_kind == b.elem_kind && a.elem_signed == b.elem_signed && a.elem_bits == b.elem_bits && a.elem_id == b.elem_id
+    }
+    if a.kind == ty_kind_array() {
+        return a.len == b.len && a.access == b.access && a.elem_kind == b.elem_kind && a.elem_signed == b.elem_signed && a.elem_bits == b.elem_bits && a.elem_id == b.elem_id
+    }
+    return true
+}
+
+pub fn ty_array_stride(elem: Ty, word: u32): u64 {
+    if elem.kind == ty_kind_int() && !elem.signed && elem.bits == 8 { return 1 }
+    return u64(ty_words(elem)) * u64(word)
+}
+
+pub fn ty_storage_bytes(t: Ty, word: u32): u32? {
+    if word == 0 { return none }
+    if t.kind == ty_kind_bytes() {
+        let rem = t.len % word
+        if rem == 0 { return some(t.len) }
+        let pad = checked_sub(word, rem) else { return none }
+        return checked_add(t.len, pad)
+    }
+    if t.kind == ty_kind_array() && t.access == access_local() {
+        if t.len == 0 { return checked_mul(u32(3), word) }
+        let ew = u32(t.elem_words)
+        let nw = checked_mul(t.len, ew) else { return none }
+        return checked_mul(nw, word)
+    }
+    return none
+}
+
+pub fn ty_bounds(t: Ty): Interval {
+    if t.kind != ty_kind_int() { return interval_none() }
+    if !t.signed {
+        let lo = IntValue(false, 0)
+        if t.bits == 8 { return Interval(true, lo, IntValue(false, 255)) }
+        if t.bits == 16 { return Interval(true, lo, IntValue(false, 65535)) }
+        if t.bits == 32 { return Interval(true, lo, IntValue(false, 4294967295)) }
+        return Interval(true, lo, IntValue(false, 18446744073709551615))
+    }
+    if t.bits == 8 { return Interval(true, IntValue(true, 128), IntValue(false, 127)) }
+    if t.bits == 16 { return Interval(true, IntValue(true, 32768), IntValue(false, 32767)) }
+    if t.bits == 32 { return Interval(true, IntValue(true, 2147483648), IntValue(false, 2147483647)) }
+    return Interval(true, IntValue(true, 9223372036854775808), IntValue(false, 9223372036854775807))
+}
+
+pub fn contract_from_ty(t: Ty): Contract {
+    return Contract(t, ty_bounds(t))
+}
+
+pub fn interval_none(): Interval {
+    let zero = IntValue(false, 0)
+    return Interval(false, zero, zero)
+}
+
+pub fn int_less(a: IntValue, b: IntValue): bool {
+    if a.negative != b.negative { return a.negative }
+    if a.negative { return a.magnitude > b.magnitude }
+    return a.magnitude < b.magnitude
+}
+
+pub fn interval_contains(range: Interval, value: IntValue): bool {
+    return range.has_range && !int_less(value, range.lo) && !int_less(range.hi, value)
+}

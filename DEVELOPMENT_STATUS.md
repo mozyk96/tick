@@ -18,72 +18,38 @@ ownership features are claimed. Unsupported targets and options are errors.
 
 ## Bootstrap status — beta.4 completion gate not met
 
-**Estimate: about 20% of the full migration.** The source-to-AST path and
-most language/data prerequisites work, but there is no Tick source-to-object
-pipeline and none of the three bootstrap gates has been met. This is a
-component estimate, not a line-count estimate.
+Stage 0 remains the Rust compiler. There are no Stage 1 or Stage 2 compiler
+executables. Linux x86-64 is the first self-hosting target.
 
-| Status | Component |
+| Component | Tick implementation and verification |
 |---|---|
-| Implemented in Stage 0 and used by Tick code | By-value and cross-module structures, checked fixed arrays, scoped growable arrays, bounded file I/O, owned UTF-8 text construction and cleanup. |
-| Implemented in Tick | Bounded source loading, UTF-8 validation, Unicode-aware lexing, token collection, and parsing declarations, statements, types, and Pratt expressions into a source-spanned arena AST. |
-| Implemented; validation incomplete | `arg_count` / `arg_at` use a private Stage 0 entry/call ABI. The Tick source probe accepts one file path or reads stdin. Both paths were smoke-tested on Linux x86-64; the argument-specific cross-target and regression checks are still pending. |
-| Partial Tick ports | Chunked binary transport, ELF32/ELF64/COFF header writers, and a leaf x86 encoding fragment. These are not a complete object writer or backend. |
-| Untouched as Tick compiler ports | Module resolution, semantic/type/safety analysis and diagnostic parity, IR lowering, optimizations, register allocation, CPU profiles, full x86-64/i686/AArch64 emitters and ABI/runtime lowering, object/link orchestration, TKC/TKS, CLI, and project compilation. Rust remains canonical for these and for the compiler as a whole. |
-| Approved but not implemented | Shell-free `process_run(executable: text, args: text[]): i32?`. |
+| Source, lexer, parser | Bounded source loading, owned UTF-8 text, Unicode lexer and spanned AST arena. The earlier lexer and parser probes passed. |
+| Module loader and diagnostics | Tick ports are present and Stage 0 checks them. Filesystem identity and complete diagnostic parity remain open. |
+| Declarations and IR types | Module-local and qualified symbol lookup, public visibility, by-value record layouts and text slots, function signatures, entry rules, integer and array contracts. The flattened IR type definitions build with Stage 0. |
+| Native host interfaces | Stage 0 implements `arg_count` and `arg_at` and supports shell-free `process_run` on Linux x86-64. |
+| Encoding and object formats | Partial x86 field and ELF32/ELF64/COFF header ports. |
 
-| Gate | Status |
-|---|---|
-| Stage 0 builds complete Tick compiler | Not met. Stage 0 builds probes, not a complete Tick compiler. |
-| Stage 1 compiles itself | No Stage 1 executable. |
-| Stage 2 rebuilds itself and runs programs without Rust | No Stage 2 executable; isolation and reproducibility have not been tested. |
-
-**Known limitations:** the source probe stops at syntax and reports parser
-codes and byte spans, not the full Rust diagnostic messages. Path loading
-uses the existing file API; it does not reproduce the Rust module loader's
-regular-file, symlink, or identity checks. File descriptors still require
-explicit close. Cross-target object emission is not cross-target execution.
-Rust/Cargo still build Stage 0. The intended native compiler may retain
-the system linker/driver and platform CRT, but not a Rust or Cranelift
-fallback.
+The Linux x86-64 Stage 0 declaration probe loaded an imported Tick file and
+verified public and private record references, optional nested text offsets,
+recursive record rejection, full-width unsigned contracts, invalid ranges,
+duplicate parameters, and entry-point diagnostics.
 
 ### Remaining work, in dependency order
 
-1. **Exact next step:** add Stage 0 semantic and IR lowering for the
-   approved `process_run(text, text[]): i32?`. Implement synchronous,
-   shell-free native launch/wait with separate arguments, inherited
-   streams/environment, embedded-NUL rejection, and cleanup on failure.
-   Add Linux/Windows target lowering and verify launch failure, arguments,
-   and exit status. Cover the existing `arg_count`/`arg_at` paths too.
-2. Port module loading, import resolution and source maps/diagnostics.
-   Identify the minimal host filesystem operations needed for the existing
-   identity checks, safe temporary/output files and project traversal;
-   obtain approval for any new public interface before implementing it.
-3. Port symbol resolution, types, contracts, semantic analysis, and the
-   existing safety analysis. Match the Rust positive and negative cases.
-4. Port IR construction and runtime lowering. Port and check existing
-   optimization passes, CPU profiles, ABI handling and register allocation.
-5. Port and verify full x86-64/i686 and AArch64 emission and ELF32/ELF64/COFF
-   writers, including relocations, symbols, unwind metadata and linking.
-6. Port TKC/TKS, CLI behavior and project compilation. Connect all Tick
-   modules into a native compiler entry point and verify feature/target parity.
-7. Use Rust Stage 0 to build the complete Tick compiler into Stage 1.
-   Run Stage 1 without Rust, Cargo or Stage 0 available to build Stage 2.
-8. Run Stage 2 in the same isolation to rebuild the complete compiler and
-   compile/run representative programs. Compare Stage 2 and subsequent
-   outputs where reproducibility applies. Only then make Tick canonical
-   and retain the Rust bootstrap for recovery.
-
-**Rust versus Tick:** Stage 0 changes are still needed for approved host
-operations that Tick cannot express yet: process invocation and any
-strictly necessary filesystem boundary. AST consumers, analysis, IR,
-optimization, register/CPU handling and binary formatting can already be
-ported in Tick with the available data types. No general raw pointers,
-FFI, or unchecked escape hatch is required for that work.
-
-See [beta.2 versus beta.3 measurements](experiments/backend-perf/README.md#beta3-comparison)
-for historical compiler measurements. No compiler performance comparison
-was run for beta.4.
+1. **Next:** Connect the declaration arenas from `bootstrap/semantic.tk`
+   to body lowering. Port lexical bindings and the `hint` and `expr`
+   methods from `src/semantic.rs`, then statements, scoped cleanup,
+   borrow checks, control-flow IR, and mandatory range analysis.
+2. Port the optimization passes, CPU profiles, ABI lowering and register
+   allocation. Finish Linux x86-64 instruction generation, ELF writing,
+   linker orchestration, and runtime lowering.
+3. Port CLI, TKC/TKS and project compilation. Build the complete Tick
+   compiler with Stage 0. Use Stage 1 to build Stage 2, then use Stage 2
+   to rebuild itself and compile and run representative programs without
+   Rust, Cargo or Stage 0 available.
+4. Port the remaining supported architectures and platforms directly in
+   Tick. Verify target and optimization parity before calling beta.4
+   self-hosted.
 
 ## Experimental Tick Safety Synthesis
 

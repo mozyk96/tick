@@ -1,0 +1,550 @@
+use module(diag)
+use module(ir)
+use module(lexer)
+use module(loader)
+use module(syntax_expr)
+use module(text_util)
+
+pub struct Declaration {
+    id: usize
+    mod_id: usize
+    node: syntax_expr::Node
+    name: text
+}
+
+pub struct Parameter {
+    name: text
+    contract: ir::Contract
+}
+
+pub struct Signature {
+    declaration: Declaration
+    start: usize
+    count: usize
+    result: ir::Contract
+}
+
+pub struct Field {
+    name: text
+    ty: ir::Ty
+    offset: u16
+}
+
+pub struct Layout {
+    state: u8
+    meta: ir::RecordMeta
+    field_start: usize
+    field_count: usize
+}
+
+pub struct TypeResult {
+    contract: ir::Contract
+    error: diag::Diag?
+}
+
+pub struct SymbolResult {
+    declaration: Declaration?
+    error: diag::Diag?
+}
+
+pub fn type_local(): u8 = 0
+pub fn type_parameter(): u8 = 1
+pub fn type_result_context(): u8 = 2
+pub fn type_field(): u8 = 3
+
+fn report(mod_id: usize, node: syntax_expr::Node, code: text, message: text): diag::Diag {
+    return diag::make(mod_id, code, node.start, node.end, message)
+}
+
+fn allocation(mod_id: usize, node: syntax_expr::Node): diag::Diag {
+    return report(mod_id, node, "E_MODULE_LIMIT", "semantic arena allocation failed")
+}
+
+fn named_message(prefix: text, name: text, suffix: text): text {
+    let msg = text_util::text_cat3(prefix, name, suffix) else { return prefix }
+    return msg
+}
+
+pub fn integer_type(name: text, pointer_bits: u8): ir::Ty? {
+    let prefix = text_byte(name, 0) else { return none }
+    if prefix != 105 && prefix != 117 { return none }
+    let len = text_len(name)
+    let signed = prefix == 105
+    let first = text_byte(name, 1) else { return none }
+    if len == 2 && first == 56 { return some(ir::ty_int(signed, 8)) }
+    if len == 3 {
+        let second = text_byte(name, 2) else { return none }
+        if first == 49 && second == 54 { return some(ir::ty_int(signed, 16)) }
+        if first == 51 && second == 50 { return some(ir::ty_int(signed, 32)) }
+        if first == 54 && second == 52 { return some(ir::ty_int(signed, 64)) }
+    }
+    if text_util::text_eq(name, "isize") || text_util::text_eq(name, "usize") {
+        return some(ir::ty_int(signed, pointer_bits))
+    }
+    return none
+}
+
+pub fn checked_operator(name: text): u8 {
+    if text_util::text_eq(name, "checked_add") { return ir::bin_add() }
+    if text_util::text_eq(name, "checked_sub") { return ir::bin_sub() }
+    if text_util::text_eq(name, "checked_mul") { return ir::bin_mul() }
+    if text_util::text_eq(name, "checked_div") { return ir::bin_div() }
+    if text_util::text_eq(name, "checked_rem") { return ir::bin_rem() }
+    return 0
+}
+
+fn builtin(name: text): bool {
+    let _ty = integer_type(name, 64) else {
+        return checked_operator(name) != 0 || text_util::text_eq(name, "print") || text_util::text_eq(name, "some")
+    }
+    return true
+}
+
+fn intrinsic(name: text): bool {
+    return text_util::text_eq(name, "text_len") || text_util::text_eq(name, "text_byte") ||
+        text_util::text_eq(name, "text_from_utf8") || text_util::text_eq(name, "arg_count") ||
+        text_util::text_eq(name, "arg_at") || text_util::text_eq(name, "zero_bytes") ||
+        text_util::text_eq(name, "array_fill") || text_util::text_eq(name, "array_new") ||
+        text_util::text_eq(name, "array_len") || text_util::text_eq(name, "array_push") ||
+        text_util::text_eq(name, "array_get") || text_util::text_eq(name, "array_set") ||
+        text_util::text_eq(name, "buffer_len") || text_util::text_eq(name, "buffer_byte") ||
+        text_util::text_eq(name, "buffer_set") || text_util::text_eq(name, "write_bytes") ||
+        text_util::text_eq(name, "read_bytes") || text_util::text_eq(name, "file_open") ||
+        text_util::text_eq(name, "file_read") || text_util::text_eq(name, "file_write") ||
+        text_util::text_eq(name, "file_close") || text_util::text_eq(name, "process_run")
+}
+
+fn reserved_record(name: text): bool {
+    return builtin(name) || intrinsic(name) || text_util::text_eq(name, "main") ||
+        text_util::text_eq(name, "bool") || text_util::text_eq(name, "void") ||
+        text_util::text_eq(name, "text") || text_util::text_eq(name, "f32") ||
+        text_util::text_eq(name, "f64")
+}
+
+fn find_symbol(declarations: Declaration[], mod_id: usize, name: text): Declaration? {
+    for i in 0..array_len(declarations) {
+        let decl = array_get(declarations, i) else { return none }
+        if decl.mod_id == mod_id && text_util::text_eq(decl.name, name) { return some(decl) }
+    }
+    return none
+}
+
+fn has_symbol(symbol: Declaration?): bool {
+    let _symbol = symbol else { return false }
+    return true
+}
+
+fn has_error(error: diag::Diag?): bool {
+    let _error = error else { return false }
+    return true
+}
+
+pub fn resolve(m: loader::Module, node: syntax_expr::Node, member: usize, tokens: lexer::Lexeme[],
+    imports: loader::ImportEdge[], declarations: Declaration[]): SymbolResult {
+    let name = loader::token_text(m, tokens, node.label) else {
+        return SymbolResult(none, some(allocation(m.id, node)))
+    }
+    if member == node.label { return SymbolResult(find_symbol(declarations, m.id, name), none) }
+    let target = loader::find_import(imports, m.id, name) else {
+        let message = named_message("module `", name, "` is not directly imported in this file")
+        return SymbolResult(none, some(report(m.id, node, "E_MODULE_IMPORT", message)))
+    }
+    let symbol_name = loader::token_text(m, tokens, member) else {
+        return SymbolResult(none, some(allocation(m.id, node)))
+    }
+    let symbol = find_symbol(declarations, target, symbol_name) else {
+        let prefix = named_message("module `", name, "` has no function `")
+        return SymbolResult(none, some(report(m.id, node, "E_MODULE_CALL", named_message(prefix, symbol_name, "`"))))
+    }
+    if symbol.node.op == 0 {
+        let category = if symbol.node.tag == 43 { "structure `" } else { "function `" }
+        let prefix = named_message(category, name, "::")
+        let message = named_message(prefix, symbol_name, "` is private")
+        return SymbolResult(none, some(report(m.id, node, "E_MODULE_PRIVATE", message)))
+    }
+    return SymbolResult(some(symbol), none)
+}
+
+pub fn integer_token(m: loader::Module, tokens: lexer::Lexeme[], label: usize): ir::IntValue? {
+    let initial = loader::mod_token(m, tokens, label)
+    let negative = initial.token.kind == 45
+    let index = if negative { syntax_expr::advance(label) } else { label }
+    let token = loader::mod_token(m, tokens, index)
+    if token.token.kind != 3 { return none }
+    let mut pos = token.start
+    let mut radix: u64 = 10
+    let first = text_byte(m.source, pos) else { return none }
+    if first == 48 {
+        let next = checked_add(pos, 1) else { return none }
+        if next < token.token.end {
+            let second = text_byte(m.source, next) else { return none }
+            if second == 120 || second == 98 {
+                radix = if second == 120 { 16 } else { 2 }
+                let digits = checked_add(next, 1) else { return none }
+                pos = digits
+            }
+        }
+    }
+    let mut value: u64 = 0
+    while pos < token.token.end {
+        let byte = text_byte(m.source, pos) else { return none }
+        let next = checked_add(pos, 1) else { return none }
+        pos = next
+        if byte == 95 { continue }
+        let mut digit: u8 = 16
+        if byte >= 48 && byte <= 57 { digit = byte - 48 }
+        if byte >= 65 && byte <= 70 { digit = byte - 55 }
+        if byte >= 97 && byte <= 102 { digit = byte - 87 }
+        if u64(digit) >= radix { return none }
+        let scaled = checked_mul(value, radix) else { return none }
+        let sum = checked_add(scaled, u64(digit)) else { return none }
+        value = sum
+    }
+    return some(ir::IntValue(negative && value != 0, value))
+}
+
+fn scalar(name: text, pointer_bits: u8, allow_void: bool): ir::Ty? {
+    if text_util::text_eq(name, "bool") { return some(ir::ty_bool()) }
+    if text_util::text_eq(name, "text") { return some(ir::ty_text()) }
+    if text_util::text_eq(name, "f32") { return some(ir::ty_f32()) }
+    if text_util::text_eq(name, "f64") { return some(ir::ty_f64()) }
+    if allow_void && text_util::text_eq(name, "void") { return some(ir::ty_void()) }
+    return integer_type(name, pointer_bits)
+}
+
+fn checked_type(ty: ir::Ty): TypeResult {
+    return TypeResult(ir::contract_from_ty(ty), none)
+}
+
+fn bad_type(error: diag::Diag): TypeResult {
+    return TypeResult(ir::contract_from_ty(ir::ty_void()), some(error))
+}
+
+// The context distinguishes local types, parameters, results, and record fields.
+fn apply_type(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Lexeme[],
+    base: ir::Ty, pointer_bits: u8, context: u8): TypeResult {
+    let optional = (node.op & 1) != 0
+    let array = (node.op & 12) != 0
+    let range = (node.op & 16) != 0
+    let mut ty = base
+    if optional {
+        let invalid = report(m.id, node, "E204", "optional types require an unconstrained value type")
+        if range { return bad_type(invalid) }
+        let wrapped = ir::ty_optional(ty) else { return bad_type(invalid) }
+        ty = wrapped
+    }
+    if array {
+        if context == type_result_context() || context == type_field() {
+            return bad_type(report(m.id, node, "E223", "arrays cannot be structure fields or function results"))
+        }
+        let word = u32(pointer_bits / 8)
+        let stride = ir::ty_array_stride(ty, word)
+        let mut len: u32 = 0
+        if (node.op & 8) != 0 {
+            let bound = integer_token(m, tokens, node.a) else {
+                return bad_type(report(m.id, node, "E206", "invalid integer literal or magnitude exceeds the compiler's supported range"))
+            }
+            let invalid = report(m.id, node, "E223", "array length must be positive and fit the 4096-byte storage limit")
+            if stride == 0 { return bad_type(invalid) }
+            let magnitude = bound.magnitude
+            if bound.negative || magnitude == 0 || magnitude > 4096 { return bad_type(invalid) }
+            if magnitude > 4096 / stride { return bad_type(invalid) }
+            len = u32(magnitude)
+        }
+        let writable = (node.op & 2) != 0
+        if ir::ty_eq(ty, ir::ty_u8()) && len != 0 {
+            if context == type_parameter() { return checked_type(ir::ty_byte_ref(len, writable)) }
+            return checked_type(ir::ty_bytes(len))
+        }
+        let mut access = ir::access_local()
+        if context == type_parameter() { access = if writable { ir::access_write() } else { ir::access_read() } }
+        let array_ty = ir::ty_array(ty, len, access) else {
+            return bad_type(report(m.id, node, "E223", "array needs a scalar or structure element type"))
+        }
+        return checked_type(array_ty)
+    }
+    if range {
+        let invalid = report(m.id, node, "E206", "invalid integer literal or magnitude exceeds the compiler's supported range")
+        let lo = integer_token(m, tokens, node.a) else { return bad_type(invalid) }
+        let hi = integer_token(m, tokens, node.b) else { return bad_type(invalid) }
+        let bounds = ir::ty_bounds(ty)
+        if ir::int_less(hi, lo) || !ir::interval_contains(bounds, lo) || !ir::interval_contains(bounds, hi) {
+            return bad_type(report(m.id, node, "E205", "invalid inclusive range for type"))
+        }
+        return TypeResult(ir::Contract(ty, ir::Interval(true, lo, hi)), none)
+    }
+    return checked_type(ty)
+}
+
+fn type_result(m: loader::Module, node: syntax_expr::Node, symbol: Declaration?,
+    tokens: lexer::Lexeme[], layouts: Layout[], pointer_bits: u8, context: u8): TypeResult {
+    let decl = symbol else {
+        let name = loader::token_text(m, tokens, node.label) else { return bad_type(allocation(m.id, node)) }
+        if node.label != node.c {
+            return bad_type(report(m.id, node, "E225", "qualified name is not a structure"))
+        }
+        let base = scalar(name, pointer_bits, context == type_result_context()) else {
+            return bad_type(report(m.id, node, "E204", named_message("type `", name, "` is not supported here")))
+        }
+        return apply_type(m, node, tokens, base, pointer_bits, context)
+    }
+    if decl.node.tag != 43 {
+        if node.label != node.c { return bad_type(report(m.id, node, "E225", "qualified name is not a structure")) }
+        return type_result(m, node, none, tokens, layouts, pointer_bits, context)
+    }
+    let layout = array_get(layouts, decl.id) else { return bad_type(allocation(m.id, node)) }
+    if layout.state != 2 { return bad_type(report(m.id, node, "E225", "unresolved structure layout")) }
+    return apply_type(m, node, tokens, ir::ty_record(decl.id, layout.meta.words), pointer_bits, context)
+}
+
+pub fn resolve_type(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Lexeme[],
+    imports: loader::ImportEdge[], declarations: Declaration[], layouts: Layout[],
+    pointer_bits: u8, context: u8): TypeResult {
+    let resolved = resolve(m, node, node.c, tokens, imports, declarations)
+    let error = resolved.error else {
+        return type_result(m, node, resolved.declaration, tokens, layouts, pointer_bits, context)
+    }
+    return bad_type(error)
+}
+
+fn collect_declarations(modules: loader::Module[], tokens: lexer::Lexeme[], nodes: syntax_expr::Node[],
+    declarations: mut Declaration[], layouts: mut Layout[]): diag::Diag? {
+    let mut function_id: usize = 0
+    // Structures and functions share the namespace. Enter structures first,
+    // so a collision between the two is reported at the function declaration.
+    for pass in 0..2 {
+        let tag: u8 = if pass == 0 { 43 } else { 42 }
+        for i in 0..array_len(modules) {
+            let m = array_get(modules, i) else { return some(diag::make(i, "E_INTERNAL", 0, 0, "missing module")) }
+            let program = loader::mod_node(m, nodes, m.prog_node) else {
+                return some(diag::make(i, "E_INTERNAL", 0, 0, "missing program node"))
+            }
+            let mut next = program.a
+            while next != 0 {
+                let link = loader::mod_node(m, nodes, next) else { return some(allocation(i, program)) }
+                next = link.b
+                let node = loader::mod_node(m, nodes, link.a) else { return some(allocation(i, program)) }
+                if node.tag != tag { continue }
+                let name = loader::token_text(m, tokens, node.label) else { return some(allocation(i, node)) }
+                let used = has_symbol(find_symbol(declarations, i, name))
+                if tag == 43 {
+                    if used || reserved_record(name) {
+                        return some(report(i, node, "E225", named_message("duplicate or reserved structure `", name, "`")))
+                    }
+                    let id = array_len(layouts)
+                    if !array_push(layouts, Layout(0, ir::RecordMeta(id, 0, 0, 0), 0, 0)) ||
+                        !array_push(declarations, Declaration(id, i, node, name)) {
+                        return some(allocation(i, node))
+                    }
+                } else {
+                    if used || builtin(name) {
+                        return some(report(i, node, "E202", named_message("duplicate or reserved function `", name, "`")))
+                    }
+                    if !array_push(declarations, Declaration(function_id, i, node, name)) { return some(allocation(i, node)) }
+                    let following = checked_add(function_id, 1) else { return some(allocation(i, node)) }
+                    function_id = following
+                }
+            }
+        }
+    }
+    return none
+}
+
+fn target_field_supported(ty: ir::Ty, pointer_bits: u8): bool {
+    if pointer_bits != 32 { return true }
+    let payload = ir::ty_inner(ty) else { return ty.kind != ir::ty_kind_f64() && ty.bits != 64 }
+    return payload.kind != ir::ty_kind_f64() && payload.bits != 64
+}
+
+fn add_text_slots(ty: ir::Ty, offset: u16, layouts: Layout[],
+    slots: u16[], destination: mut u16[]): bool {
+    let mut value = ty
+    let mut payload_offset = offset
+    if ty.kind == ir::ty_kind_opt() {
+        let inner = ir::ty_inner(ty) else { return false }
+        value = inner
+        let shifted = checked_add(offset, u16(1)) else { return false }
+        payload_offset = shifted
+    }
+    if value.kind == ir::ty_kind_text() { return array_push(destination, payload_offset) }
+    if value.kind == ir::ty_kind_record() {
+        let layout = array_get(layouts, value.id) else { return false }
+        for i in 0..layout.meta.slot_count {
+            let index = checked_add(layout.meta.slot_start, i) else { return false }
+            let slot = array_get(slots, index) else { return false }
+            let shifted = checked_add(payload_offset, slot) else { return false }
+            if !array_push(destination, shifted) { return false }
+        }
+    }
+    return true
+}
+
+fn layout_dependency(symbol: Declaration?, depth: usize, modules: loader::Module[], tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: Declaration[],
+    layouts: mut Layout[], fields: mut Field[], slots: mut u16[], pointer_bits: u8): diag::Diag? {
+    let child = symbol else { return none }
+    if child.node.tag != 43 { return none }
+    return layout_record(child, depth, modules, tokens, nodes, imports, declarations,
+        layouts, fields, slots, pointer_bits)
+}
+
+fn layout_record(decl: Declaration, depth: usize, modules: loader::Module[], tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: Declaration[],
+    layouts: mut Layout[], fields: mut Field[], slots: mut u16[], pointer_bits: u8): diag::Diag? {
+    let node = decl.node
+    let mod_id = decl.mod_id
+    let oom = allocation(mod_id, node)
+    let layout = array_get(layouts, decl.id) else { return some(oom) }
+    if layout.state == 2 { return none }
+    if layout.state == 1 { return some(report(mod_id, node, "E225", "structure contains itself by value")) }
+    let too_large = report(mod_id, node, "E225", "structure layout exceeds the bootstrap size limit")
+    if depth >= 64 || node.b > 128 { return some(too_large) }
+    let m = array_get(modules, mod_id) else { return some(oom) }
+    if !array_set(layouts, decl.id, Layout(1, layout.meta, 0, 0)) { return some(oom) }
+
+    // Child records finish first. Local staging keeps each record's own
+    // fields and text slots contiguous in the flattened IR arenas.
+    let mut record_fields: Field[] = array_new()
+    let mut record_slots: u16[] = array_new()
+    let mut words: u16 = 0
+    let mut next = node.a
+    while next != 0 {
+        let link = loader::mod_node(m, nodes, next) else { return some(oom) }
+        let field = loader::mod_node(m, nodes, link.a) else { return some(oom) }
+        let type_node = loader::mod_node(m, nodes, field.a) else { return some(oom) }
+        let name = loader::token_text(m, tokens, field.label) else { return some(oom) }
+        next = link.b
+        for i in 0..array_len(record_fields) {
+            let previous = array_get(record_fields, i) else { return some(oom) }
+            if text_util::text_eq(previous.name, name) {
+                return some(report(mod_id, field, "E225", named_message("duplicate structure field `", name, "`")))
+            }
+        }
+        if (type_node.op & 16) != 0 {
+            return some(report(mod_id, type_node, "E225", "structure fields do not support range contracts yet"))
+        }
+        let resolved = resolve(m, type_node, type_node.c, tokens, imports, declarations)
+        if has_error(resolved.error) { return resolved.error }
+        if (type_node.op & 12) != 0 {
+            return some(report(mod_id, type_node, "E223", "arrays cannot be structure fields or function results"))
+        }
+        let nested = checked_add(depth, 1) else { return some(too_large) }
+        let err = layout_dependency(resolved.declaration, nested, modules, tokens, nodes, imports, declarations,
+            layouts, fields, slots, pointer_bits)
+        if has_error(err) { return err }
+        let typed = type_result(m, type_node, resolved.declaration, tokens, layouts, pointer_bits, type_field())
+        if has_error(typed.error) { return typed.error }
+        let ty = typed.contract.ty
+        if !target_field_supported(ty, pointer_bits) {
+            return some(report(mod_id, type_node, "E_TARGET_TYPE", "structure field type is not implemented on i686"))
+        }
+        let end = checked_add(words, ir::ty_words(ty)) else { return some(too_large) }
+        if end > 128 { return some(too_large) }
+        if !add_text_slots(ty, words, layouts, slots, record_slots) ||
+            !array_push(record_fields, Field(name, ty, words)) { return some(oom) }
+        words = end
+    }
+    if words == 0 { return some(report(mod_id, node, "E225", "structure must have at least one field")) }
+    let field_start = array_len(fields)
+    let field_count = array_len(record_fields)
+    let slot_start = array_len(slots)
+    let slot_count = array_len(record_slots)
+    for i in 0..field_count {
+        let field = array_get(record_fields, i) else { return some(oom) }
+        if !array_push(fields, field) { return some(oom) }
+    }
+    for i in 0..slot_count {
+        let slot = array_get(record_slots, i) else { return some(oom) }
+        if !array_push(slots, slot) { return some(oom) }
+    }
+    let meta = ir::RecordMeta(decl.id, words, slot_start, slot_count)
+    if !array_set(layouts, decl.id, Layout(2, meta, field_start, field_count)) { return some(oom) }
+    return none
+}
+
+fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: Declaration[], layouts: Layout[],
+    signatures: mut Signature[], params: mut Parameter[], pointer_bits: u8): diag::Diag? {
+    let node = decl.node
+    let oom = allocation(decl.mod_id, node)
+    let m = array_get(modules, decl.mod_id) else { return some(oom) }
+    let start = array_len(params)
+    let mut next = node.a
+    while next != 0 {
+        let link = loader::mod_node(m, nodes, next) else { return some(oom) }
+        let parameter = loader::mod_node(m, nodes, link.a) else { return some(oom) }
+        let type_node = loader::mod_node(m, nodes, parameter.a) else { return some(oom) }
+        let name = loader::token_text(m, tokens, parameter.label) else { return some(oom) }
+        let typed = resolve_type(m, type_node, tokens, imports, declarations, layouts, pointer_bits, type_parameter())
+        if has_error(typed.error) { return typed.error }
+        for i in start..array_len(params) {
+            let previous = array_get(params, i) else { return some(oom) }
+            if text_util::text_eq(name, previous.name) {
+                return some(report(m.id, parameter, "E207", named_message("duplicate local `", name, "` in the same scope")))
+            }
+        }
+        if !array_push(params, Parameter(name, typed.contract)) { return some(oom) }
+        next = link.b
+    }
+    let mut result = checked_type(ir::ty_void())
+    if node.b != 0 {
+        let type_node = loader::mod_node(m, nodes, node.b) else { return some(oom) }
+        result = resolve_type(m, type_node, tokens, imports, declarations, layouts, pointer_bits, type_result_context())
+    }
+    if has_error(result.error) { return result.error }
+    let count = checked_sub(array_len(params), start) else { return some(oom) }
+    if m.id == 0 && text_util::text_eq(decl.name, "main") {
+        if count != 0 || (result.contract.ty.kind != ir::ty_kind_void() && !ir::ty_eq(result.contract.ty, ir::ty_i32())) {
+            return some(report(m.id, node, "E203", "main must have no parameters and return void or i32"))
+        }
+    }
+    if !array_push(signatures, Signature(decl, start, count, result.contract)) { return some(oom) }
+    return none
+}
+
+fn complete_entry(modules: loader::Module[], nodes: syntax_expr::Node[], symbols: Declaration[],
+    signatures: mut Signature[]): diag::Diag? {
+    let internal = diag::make(0, "E_INTERNAL", 0, 0, "missing entry module or program")
+    let m = array_get(modules, 0) else { return some(internal) }
+    let program = loader::mod_node(m, nodes, m.prog_node) else { return some(internal) }
+    let main = find_symbol(symbols, 0, "main")
+    if has_symbol(main) {
+        let mut next = program.a
+        while next != 0 {
+            let link = loader::mod_node(m, nodes, next) else { return some(internal) }
+            let statement = loader::mod_node(m, nodes, link.a) else { return some(internal) }
+            if statement.tag < 40 {
+                return some(report(0, statement, "E201", "top-level code cannot coexist with explicit main"))
+            }
+            next = link.b
+        }
+        return none
+    }
+    // The implicit body refers to the program chain. Lowering skips
+    // declarations and imports while visiting this function's statements.
+    let node = syntax_expr::Node(42, 0, program.start, program.end, 0, 0, m.prog_node, 0)
+    let decl = Declaration(array_len(signatures), 0, node, "$entry")
+    let result = ir::contract_from_ty(ir::ty_void())
+    if !array_push(signatures, Signature(decl, 0, 0, result)) { return some(allocation(0, node)) }
+    return none
+}
+
+// The caller provides empty arenas. A diagnostic aborts the pass and the
+// caller discards the arenas. Function bodies are lowered in a later pass.
+pub fn declarations(modules: loader::Module[], imports: loader::ImportEdge[], tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], pointer_bits: u8, symbols: mut Declaration[], layouts: mut Layout[],
+    fields: mut Field[], slots: mut u16[], signatures: mut Signature[], params: mut Parameter[]): diag::Diag? {
+    let err = collect_declarations(modules, tokens, nodes, symbols, layouts)
+    if has_error(err) { return err }
+    for i in 0..array_len(symbols) {
+        let symbol = array_get(symbols, i) else { return some(diag::make(0, "E_INTERNAL", 0, 0, "missing declaration")) }
+        if symbol.node.tag == 43 {
+            let err = layout_record(symbol, 0, modules, tokens, nodes, imports, symbols, layouts, fields, slots, pointer_bits)
+            if has_error(err) { return err }
+        } else {
+            let err = signature(symbol, modules, tokens, nodes, imports, symbols, layouts, signatures, params, pointer_bits)
+            if has_error(err) { return err }
+        }
+    }
+    return complete_entry(modules, nodes, symbols, signatures)
+}
