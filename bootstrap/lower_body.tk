@@ -33,7 +33,8 @@ fn check_storage(m: loader::Module, node: syntax_expr::Node, pointer_bits: u8,
 // and records containing text are managed only when heap text is enabled.
 fn managed(ty: ir::Ty, heap_text: bool, layouts: semantic::Layout[]): bool {
     if !heap_text { return false }
-    let inner = ir::ty_inner(ty) else { return managed_value(ty, layouts) }
+    if ty.kind != ir::ty_kind_opt() { return managed_value(ty, layouts) }
+    let inner = ir::ty_inner(ty) else { return false }
     return managed_value(inner, layouts)
 }
 

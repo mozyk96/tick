@@ -37,11 +37,13 @@ fn check(source: text, expected_error: text, heap_text: bool): bool {
         let failure = err else { continue }
         return text_util::text_eq(failure.code, expected_error)
     }
+    let borrowed_test = text_util::text_eq(expected_error, "borrowed")
     let cleanup_test = text_util::text_eq(expected_error, "cleanup")
     let void_cleanup_test = text_util::text_eq(expected_error, "void_cleanup")
-    if !text_util::text_eq(expected_error, "") && !cleanup_test && !void_cleanup_test { return false }
+    if !text_util::text_eq(expected_error, "") && !cleanup_test && !void_cleanup_test && !borrowed_test { return false }
     let fun = array_get(functions, 0) else { return false }
     let block = array_get(blocks, fun.block_start) else { return false }
+    if borrowed_test { return block.term == ir::term_return() && block.op_count == 0 }
     if cleanup_test || void_cleanup_test {
         let expected_ops: usize = if void_cleanup_test { 2 } else { 3 }
         if block.term != ir::term_return() || block.op_count != expected_ops { return false }
@@ -70,6 +72,7 @@ fn main(): i32 {
     if !check("fn main(): i32 {{\n let a: i32[] = array_new()\n return 7\n}}", "cleanup", false) { return 8 }
     if !check("fn main() {{\n let a: i32[] = array_new()\n}}", "void_cleanup", false) { return 9 }
     if !check("fn f(): text {{\n let a = \"hello\"\n return a\n}}\nfn main(): i32 {{ return 0 }}", "cleanup", true) { return 10 }
+    if !check("fn f(a: text[]): i32 {{ return 0 }}\nfn main(): i32 {{ return 0 }}", "borrowed", true) { return 11 }
     print("body lowering conformance passed")
     return 0
 }
