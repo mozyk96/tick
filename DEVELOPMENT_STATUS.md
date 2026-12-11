@@ -29,7 +29,7 @@ Stage 0 builds the complete Tick compiler into Stage 1 on Linux x86-64. Stage 1 
 | Mandatory range verification | The Tick frontend uses a bounded CFG worklist with widening, edge refinement and strict replay. Native Stage 0 probes cover reachable missing returns, guarded arithmetic, contract violations, checked optionals, and full-width integer boundaries. Safety diagnostic messages and broad differential coverage remain open. |
 | Float literals | Tick decimal-to-IEEE conversion emits binary32 and binary64 bit patterns. A native Stage 0 probe passed cases for normal values, subnormal values, midpoint rounding, overflow, and underflow. |
 | Native host interfaces | The Tick Linux backend implements argv, UTF-8 validation and ownership, growable and fixed arrays, buffer and file I/O, and process execution. Stage 2 uses these paths to build its own source. |
-| Encoding and object formats | The Tick compiler emits Linux x86-64 ELF relocatables with text, data, symbols, and relocations. Baseline code generation covers integer and SSE2 operations, mixed-class calls and returns, control flow, optional values, arrays, text and records. ELF32 and COFF remain partial header ports. |
+| Encoding and object formats | The Tick compiler emits Linux x86-64 ELF relocatables with text, data, symbols, and relocations. Baseline code generation covers integer and SSE2 operations, mixed-class calls and returns, control flow, optional values, arrays, text and records. The Tick ELF writer now includes i386 REL and AArch64 RELA serialization. The COFF writer includes AMD64 and i386 serialization, with AMD64 unwind records. Windows x86-64 lowering and CLI target routing are wired. i686 and AArch64 instruction selection remain open. |
 
 The Linux x86-64 Stage 0 declaration probe loaded an imported Tick file and
 verified public and private record references, optional nested text offsets,
@@ -38,9 +38,15 @@ duplicate parameters, and entry-point diagnostics.
 
 ### Remaining work, in dependency order
 
-1. **Next implementation step:** Port ELF32, AMD64/i386 COFF and AArch64 ELF
-   relocations and object sections. Connect the previously supported Linux
-   i686, Windows x86 and Linux AArch64 machine-code backends in Tick.
+1. **Next implementation step after reboot:** Rebuild the Tick compiler with
+   Stage 0 and emit a fresh Windows x86-64 COFF object from
+   `examples/hello.tk` with
+   `emit-object examples/hello.tk hello-win64.o --target x86_64-pc-windows-gnu`
+   into a fresh scratch directory. Link it with a Windows GNU CRT driver
+   and inspect the linked PE64 unwind table. Verify execution when a Windows
+   runner is available, then begin i686 instruction selection against the
+   existing ELF32 and COFF writers. Port AArch64 instruction selection
+   against the ELF64 writer after i686.
 2. Finish CLI and diagnostic parity, including canonical filesystem paths,
    platform-specific linker selection and host-only defaults.
 3. Re-run integrated native and target-matrix validation before calling
@@ -65,6 +71,14 @@ or solver was integrated into Tick. The proposed
 approval of the unresolved-case policy before integration.
 
 ## Validation
+
+Before the reboot checkpoint, Stage 0 built the compiler with the Windows
+x86-64 changes. The Tick compiler emitted an AMD64 COFF object for
+`examples/hello.tk`, and `objdump` showed `.pdata`, `.xdata`, and
+the expected CRT and function relocations. The subsequent cross-link
+command was interrupted without a confirmed result. No additional tests
+were started for the reboot checkpoint.
+
 
 A Stage 0 build of `bootstrap/compiler.tk --release` produced the Tick
 object compiler. It emitted `examples/hello.tk`, and `readelf` validated

@@ -21,6 +21,7 @@ struct Settings {
     passes: u16
     explain: bool
     cpu: x86_cpu::Cpu
+    windows: bool
 }
 
 fn report(error: diag::Diag, modules: loader::Module[]): i32 {
@@ -72,7 +73,7 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings): i32
         return 1
     }
     let mut bytes: u8[] = array_new()
-    let emitted = emit_object(lowered.program, settings.passes, settings.cpu, layouts, slots, contracts, blocks,
+    let emitted = emit_object(lowered.program, settings.windows, settings.passes, settings.cpu, layouts, slots, contracts, blocks,
         ops, exprs, args, functions, report_counts, bytes)
     if semantic::has_error(emitted) {
         let error = emitted else { return 1 }
@@ -83,26 +84,30 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings): i32
     return 0
 }
 
-fn emit_object(program: ir::Program, passes: u16, cpu: x86_cpu::Cpu, layouts: semantic::Layout[], slots: u16[],
+fn emit_object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cpu, layouts: semantic::Layout[], slots: u16[],
     contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: mut ir::IrExpr[],
     args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): diag::Diag? {
     if (passes & 16) == 0 {
-        return x86_native::object(program, passes, cpu, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, report_counts)
+        return x86_native::object(program, windows, passes, cpu, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, report_counts)
     }
     let mut selected: ir::IrFunction[] = array_new()
     let pruned = optimize::prune(program, functions, blocks, ops, exprs, args, selected, report_counts) else {
         return some(diag::make(0, "E_INTERNAL", 0, 0, "failed to remap called functions"))
     }
-    return x86_native::object(pruned, passes, cpu, layouts, slots, contracts, blocks, ops, exprs, args, selected, bytes, report_counts)
+    return x86_native::object(pruned, windows, passes, cpu, layouts, slots, contracts, blocks, ops, exprs, args, selected, bytes, report_counts)
 }
 
-fn link(object: text, executable: text): bool {
+fn link(object: text, executable: text, settings: Settings): bool {
     let mut args: text[] = array_new()
     let sysroot = host_io::environment("TICK_SYSROOT")
     if !linker_sysroot(sysroot, args) { return false }
-    if !array_push(args, object) || !array_push(args, "-Wl,-z,noexecstack") ||
-        !array_push(args, "-o") || !array_push(args, executable) { return false }
-    let driver = with_default(host_io::environment("TICK_LINKER"), "cc")
+    if !array_push(args, object) { return false }
+    if settings.windows {
+        if !array_push(args, "-Wl,--nxcompat,--dynamicbase") || !array_push(args, "-static-libgcc") { return false }
+    } else if !array_push(args, "-Wl,-z,noexecstack") { return false }
+    if !array_push(args, "-o") || !array_push(args, executable) { return false }
+    let fallback = if settings.windows { "x86_64-w64-mingw32-gcc" } else { "cc" }
+    let driver = with_default(host_io::environment("TICK_LINKER"), fallback)
     let status = process_run(driver, args) else { return false }
     return status == 0
 }
@@ -137,12 +142,12 @@ fn build_in(input: text, output: text?, parent: text, run: bool, program_args: t
     let prefix = if keep { "tick-build-" } else { ".tick-link-" }
     let directory = host_io::reserve_directory(parent, prefix) else { return 1 }
     let result = compile_and_link(input, directory, output, run, program_args, settings)
-    let marked = !keep || result != 0 || artifacts::mark(directory)
+    let marked = !keep || result != 0 || artifacts::mark(directory, program_name(settings))
     let status = if marked { result } else { 1 }
     let object = text_util::path_join(directory, "program.o") else { return 1 }
     let object_removed = host_io::remove_file(object)
     if !keep || status != 0 {
-        let program = text_util::path_join(directory, "program") else { return 1 }
+        let program = text_util::path_join(directory, program_name(settings)) else { return 1 }
         let program_removed = host_io::remove_file(program)
         let marker = text_util::path_join(directory, ".tick-build") else { return 1 }
         let marker_removed = host_io::remove_file(marker)
@@ -157,14 +162,16 @@ fn has_text(value: text?): bool {
     return true
 }
 
+fn program_name(settings: Settings): text = if settings.windows { "program.exe" } else { "program" }
+
 fn compile_and_link(input: text, directory: text, output: text?, run: bool, program_args: text[], settings: Settings): i32 {
     let object_path = text_util::path_join(directory, "program.o") else { return 1 }
-    let program_path = text_util::path_join(directory, "program") else { return 1 }
+    let program_path = text_util::path_join(directory, program_name(settings)) else { return 1 }
     let object = explicit_path(object_path) else { return 1 }
     let program = explicit_path(program_path) else { return 1 }
     let compiled = compile(input, object, false, settings)
     if compiled != 0 { return compiled }
-    if !link(object, program) {
+    if !link(object, program, settings) {
         print("error: Linux x86-64 linker driver failed")
         return 1
     }
@@ -294,15 +301,20 @@ fn command(name: text, count: usize): i32 {
     if level == 2 || (level == 0 && release) { passes = passes | optimize::legacy() }
     let architecture_name = with_default(architecture, located.settings.cpu)
     let target_name = with_default(target_override, located.settings.target)
-    if !linux_target(target_name) {
+    let windows = windows_target(target_name)
+    if !windows && !linux_target(target_name) {
         print("error: unsupported native target {target_name}")
+        return 1
+    }
+    if windows && (run || test) {
+        print("error: cannot execute {target_name} on this host")
         return 1
     }
     let cpu = x86_cpu::select(architecture_name, run || test) else {
         print("error: unsupported CPU or host features for {architecture_name}")
         return 1
     }
-    let settings = Settings(passes | located.settings.passes, explain || located.settings.explain, cpu)
+    let settings = Settings(passes | located.settings.passes, explain || located.settings.explain, cpu, windows)
     if check {
         let status = compile(source, "", true, settings)
         if status == 0 { print("checked {source}") }
@@ -318,6 +330,11 @@ fn command(name: text, count: usize): i32 {
 fn with_default(value: text?, fallback: text): text {
     let chosen = value else { return fallback }
     return chosen
+}
+
+fn windows_target(target: text): bool {
+    return text_util::text_eq(target, "x86_64-pc-windows-gnu") ||
+        text_util::text_eq(target, "x86_64-w64-mingw32") || text_util::text_eq(target, "x86_64-windows-gnu")
 }
 
 fn linux_target(triple: text): bool {
@@ -443,7 +460,7 @@ fn doctor(): i32 {
     let content = text_util::bytes_push_text(bytes, "fn main() {{}}\n")
     let written = content && host_io::write_file(source, bytes)
     let arguments: text[] = array_new()
-    let settings = Settings(0, false, x86_cpu::Cpu(0, false))
+    let settings = Settings(0, false, x86_cpu::Cpu(0, false), false)
     let result = if written { build(source, directory, none, true, arguments, settings) } else { 1 }
     let removed = host_io::remove_file(source)
     let closed = host_io::remove_directory(directory)
@@ -476,11 +493,19 @@ fn main(): i32 {
     if text_util::text_eq(name, "init") || text_util::text_eq(name, "new") { return scaffold(name, count) }
     if text_util::text_eq(name, "fmt") { return format_config(count) }
     if text_util::text_eq(name, "emit-object") {
-        if count != 3 { return usage() }
+        if count != 3 && count != 5 { return usage() }
         let input = arg_at(1) else { return 2 }
         let output = arg_at(2) else { return 2 }
         if text_util::text_eq(input, output) { return 2 }
-        return compile(input, output, false, Settings(0, false, x86_cpu::Cpu(0, false)))
+        let mut windows = false
+        if count == 5 {
+            let flag = arg_at(3) else { return usage() }
+            let target = arg_at(4) else { return usage() }
+            if !text_util::text_eq(flag, "--target") { return usage() }
+            windows = windows_target(target)
+            if !windows && !linux_target(target) { return usage() }
+        }
+        return compile(input, output, false, Settings(0, false, x86_cpu::Cpu(0, false), windows))
     }
     return command(name, count)
 }

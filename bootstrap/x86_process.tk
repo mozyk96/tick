@@ -1,6 +1,6 @@
 // Linux shell-free process_run lowering. The close-on-exec pipe distinguishes
 // exec failure from an executable whose normal exit status happens to be 127.
-use module(elf64_object)
+use module(elf_object)
 use module(ir)
 use module(semantic)
 use module(x86_array)
@@ -23,7 +23,7 @@ fn test(code: mut u8[], slot: i32): bool {
 }
 
 // Convert one immutable text view into a C string. Empty arguments are valid.
-fn cstring(code: mut u8[], relocs: mut elf64_object::Reloc[], failures: mut usize[],
+fn cstring(code: mut u8[], relocs: mut elf_object::Reloc[], failures: mut usize[],
     bytes: i32, len: i32, out: i32): bool {
     if !test(code, len) { return false }
     let empty = x86_code::jump(code, some(u8(4))) else { return false }
@@ -45,7 +45,7 @@ fn cstring(code: mut u8[], relocs: mut elf64_object::Reloc[], failures: mut usiz
 }
 
 fn argv_fill(buf: ir::Buffer, place: i32, argc: i32, argv: i32, executable: i32,
-    frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf64_object::Reloc[],
+    frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf_object::Reloc[],
     failures: mut usize[]): bool {
     let data = x86_frame::slot(frame, 8) else { return false }
     let index = x86_frame::slot(frame, 8) else { return false }
@@ -80,12 +80,12 @@ fn argv_fill(buf: ir::Buffer, place: i32, argc: i32, argv: i32, executable: i32,
     return x86_code::patch_jump(code, back, loop_head) && x86_code::patch_jump(code, loop_done, array_len(code))
 }
 
-fn close(code: mut u8[], relocs: mut elf64_object::Reloc[], fd: i32): bool {
+fn close(code: mut u8[], relocs: mut elf_object::Reloc[], fd: i32): bool {
     return x86_code::load(code, 7, 5, fd) && x86_runtime::call(code, relocs, "close")
 }
 
 fn execute(executable: i32, argv: i32, dest: i32, frame: mut x86_frame::Frame[],
-    code: mut u8[], relocs: mut elf64_object::Reloc[], failures: mut usize[]): bool {
+    code: mut u8[], relocs: mut elf_object::Reloc[], failures: mut usize[]): bool {
     let pipe = x86_frame::slot(frame, 8) else { return false }
     let write_end = checked_add(pipe, 4) else { return false }
     let parent_fd = x86_frame::slot(frame, 8) else { return false }
@@ -135,7 +135,7 @@ fn execute(executable: i32, argv: i32, dest: i32, frame: mut x86_frame::Frame[],
 }
 
 fn cleanup(argc: i32, argv: i32, executable: i32, frame: mut x86_frame::Frame[],
-    code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let index = x86_frame::slot(frame, 8) else { return false }
     if !test(code, argv) { return false }
     let no_array = x86_code::jump(code, some(u8(4))) else { return false }
@@ -158,7 +158,7 @@ fn cleanup(argc: i32, argv: i32, executable: i32, frame: mut x86_frame::Frame[],
 
 pub fn run(text_slot: i32, buf: ir::Buffer, place: i32, dest: i32, heap: bool,
     layouts: semantic::Layout[], slots: u16[], frame: mut x86_frame::Frame[],
-    code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let length = x86_frame::part(text_slot, 1) else { return false }
     let executable = x86_frame::slot(frame, 8) else { return false }
     let argc = x86_frame::slot(frame, 8) else { return false }
@@ -175,5 +175,5 @@ pub fn run(text_slot: i32, buf: ir::Buffer, place: i32, dest: i32, heap: bool,
         if !x86_code::patch_jump(code, field, end) { return false }
     }
     return cleanup(argc, argv, executable, frame, code, relocs) &&
-        x86_text::visit(ir::ty_text(), text_slot, heap, false, 2, layouts, slots, code, relocs)
+        x86_text::visit(ir::ty_text(), text_slot, heap, false, false, 2, layouts, slots, code, relocs)
 }

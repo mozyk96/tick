@@ -1,31 +1,31 @@
 // Baseline Linux x86-64 output using the same CRT calls as Stage 0.
-use module(elf64_object)
+use module(elf_object)
 use module(ir)
 use module(object_bytes)
 use module(x86_code)
 use module(x86_frame)
 
-pub fn call(code: mut u8[], relocs: mut elf64_object::Reloc[], name: text): bool {
+pub fn call(code: mut u8[], relocs: mut elf_object::Reloc[], name: text): bool {
     let field = x86_code::call(code) else { return false }
-    return array_push(relocs, elf64_object::external_call(field, name))
+    return array_push(relocs, elf_object::external_call(field, name))
 }
 
-pub fn address(code: mut u8[], data: mut u8[], relocs: mut elf64_object::Reloc[],
+pub fn address(code: mut u8[], data: mut u8[], relocs: mut elf_object::Reloc[],
     reg: u8[0..15], value: text): bool {
     let offset = array_len(data)
     if !object_bytes::append_text(data, value) { return false }
     let field = x86_code::rip(code, reg, false) else { return false }
-    return array_push(relocs, elf64_object::data_reloc(field, offset))
+    return array_push(relocs, elf_object::data_reloc(field, offset))
 }
 
-pub fn fwrite_stdout(code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+pub fn fwrite_stdout(code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if !x86_code::imm(code, 6, 1) { return false }
     let field = x86_code::rip(code, 1, true) else { return false }
-    return array_push(relocs, elf64_object::external_got(field, "stdout")) &&
+    return array_push(relocs, elf_object::external_got(field, "stdout")) &&
         x86_code::load(code, 1, 1, 0) && call(code, relocs, "fwrite")
 }
 
-fn integer(code: mut u8[], signed: bool, value: i32, scratch: i32): bool {
+fn integer(code: mut u8[], signed: bool, value: i32, scratch: i32, bytes: u8[0..15]): bool {
     if !x86_code::load(code, 0, 5, value) { return false }
     if signed {
         if !x86_code::mov(code, 8, 0) || !x86_code::alu(code, 133, 0, 0) { return false }
@@ -35,59 +35,76 @@ fn integer(code: mut u8[], signed: bool, value: i32, scratch: i32): bool {
         }
     }
     let end = checked_add(scratch, 21) else { return false }
-    if !x86_code::lea(code, 7, 5, end) || !x86_code::imm(code, 1, 10) { return false }
+    if !x86_code::lea(code, bytes, 5, end) || !x86_code::imm(code, 1, 10) { return false }
     let digit = array_len(code)
     if !x86_code::alu(code, 49, 2, 2) || !x86_code::group(code, 247, 1, 6) ||
         !x86_code::group(code, 131, 2, 0) || !array_push(code, 48) ||
-        !x86_code::group(code, 255, 7, 1) || !x86_code::store_byte(code, 7, 0, 2) ||
+        !x86_code::group(code, 255, bytes, 1) || !x86_code::store_byte(code, bytes, 0, 2) ||
         !x86_code::alu(code, 133, 0, 0) { return false }
     let more = x86_code::jump(code, some(u8(5))) else { return false }
     if !x86_code::patch_jump(code, more, digit) { return false }
     if signed {
         if !x86_code::alu(code, 133, 8, 8) { return false }
         let nonnegative = x86_code::jump(code, some(u8(9))) else { return false }
-        if !x86_code::group(code, 255, 7, 1) || !x86_code::imm(code, 2, 45) ||
-            !x86_code::store_byte(code, 7, 0, 2) ||
+        if !x86_code::group(code, 255, bytes, 1) || !x86_code::imm(code, 2, 45) ||
+            !x86_code::store_byte(code, bytes, 0, 2) ||
             !x86_code::patch_jump(code, nonnegative, array_len(code)) { return false }
     }
-    return x86_code::lea(code, 2, 5, end) && x86_code::alu(code, 41, 2, 7)
+    return x86_code::lea(code, 2, 5, end) && x86_code::alu(code, 41, 2, bytes)
 }
 
-fn float(ty: ir::Ty, value: i32, scratch: i32, code: mut u8[], data: mut u8[],
-    relocs: mut elf64_object::Reloc[]): bool {
+fn float(ty: ir::Ty, value: i32, scratch: i32, windows: bool, code: mut u8[], data: mut u8[],
+    relocs: mut elf_object::Reloc[]): bool {
     let double = ty.kind == ir::ty_kind_f64()
     let format = if double { "%.17g" } else { "%.9g" }
-    let routine = if double { "strfromd" } else { "strfromf" }
-    if !x86_code::lea(code, 7, 5, scratch) || !x86_code::imm(code, 6, 64) ||
-        !address(code, data, relocs, 2, format) || !array_push(data, 0) ||
-        !x86_code::xmm_load(code, 0, 5, value, double) || !call(code, relocs, routine) ||
-        !x86_code::alu(code, 49, 2, 2) || !array_push(code, 131) || !array_push(code, 248) ||
+    if windows {
+        if !x86_code::lea(code, 1, 5, scratch) || !x86_code::imm(code, 2, 64) ||
+            !address(code, data, relocs, 8, format) || !array_push(data, 0) ||
+            !x86_code::xmm_load(code, 3, 5, value, double) { return false }
+        if !double && !x86_code::fp(code, 90, 3, 3, false) { return false }
+        if !x86_code::xmm_to_reg(code, 9, 3, true) || !call(code, relocs, "__mingw_snprintf") { return false }
+    } else {
+        let routine = if double { "strfromd" } else { "strfromf" }
+        if !x86_code::lea(code, 7, 5, scratch) || !x86_code::imm(code, 6, 64) ||
+            !address(code, data, relocs, 2, format) || !array_push(data, 0) ||
+            !x86_code::xmm_load(code, 0, 5, value, double) || !call(code, relocs, routine) { return false }
+    }
+    if !x86_code::alu(code, 49, 2, 2) || !array_push(code, 131) || !array_push(code, 248) ||
         !array_push(code, 64) || !array_push(code, 15) || !array_push(code, 66) ||
         !array_push(code, 208) { return false }
-    return x86_code::lea(code, 7, 5, scratch)
+    return x86_code::lea(code, print_register(windows), 5, scratch)
 }
 
-pub fn print_part(ty: ir::Ty, value: i32, scratch: i32, code: mut u8[], data: mut u8[],
-    relocs: mut elf64_object::Reloc[]): bool {
+pub fn print_register(windows: bool): u8[0..15] = if windows { 9 } else { 7 }
+
+pub fn write_stdout(code: mut u8[], relocs: mut elf_object::Reloc[], windows: bool): bool {
+    if !windows { return fwrite_stdout(code, relocs) }
+    return x86_code::mov(code, 8, 2) && x86_code::mov(code, 2, 9) &&
+        x86_code::imm(code, 1, 1) && call(code, relocs, "_write")
+}
+
+pub fn print_part(ty: ir::Ty, value: i32, scratch: i32, windows: bool, code: mut u8[], data: mut u8[],
+    relocs: mut elf_object::Reloc[]): bool {
+    let bytes = print_register(windows)
     if ty.kind == ir::ty_kind_text() {
         let length = x86_frame::part(value, 1) else { return false }
-        if !x86_code::load(code, 7, 5, value) || !x86_code::load(code, 2, 5, length) { return false }
+        if !x86_code::load(code, bytes, 5, value) || !x86_code::load(code, 2, 5, length) { return false }
     } else if ty.kind == ir::ty_kind_bool() {
         if !x86_code::load(code, 0, 5, value) || !x86_code::alu(code, 133, 0, 0) { return false }
         let is_false = x86_code::jump(code, some(u8(4))) else { return false }
-        if !address(code, data, relocs, 7, "true") || !x86_code::imm(code, 2, 4) { return false }
+        if !address(code, data, relocs, bytes, "true") || !x86_code::imm(code, 2, 4) { return false }
         let done = x86_code::jump(code, none) else { return false }
         if !x86_code::patch_jump(code, is_false, array_len(code)) ||
-            !address(code, data, relocs, 7, "false") || !x86_code::imm(code, 2, 5) ||
+            !address(code, data, relocs, bytes, "false") || !x86_code::imm(code, 2, 5) ||
             !x86_code::patch_jump(code, done, array_len(code)) { return false }
     } else if ty.kind == ir::ty_kind_int() {
-        if !integer(code, ty.signed, value, scratch) { return false }
+        if !integer(code, ty.signed, value, scratch, bytes) { return false }
     } else if ty.kind == ir::ty_kind_f32() || ty.kind == ir::ty_kind_f64() {
-        if !float(ty, value, scratch, code, data, relocs) { return false }
+        if !float(ty, value, scratch, windows, code, data, relocs) { return false }
     } else { return false }
-    return fwrite_stdout(code, relocs)
+    return write_stdout(code, relocs, windows)
 }
 
-pub fn newline(code: mut u8[], data: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
-    return address(code, data, relocs, 7, "\n") && x86_code::imm(code, 2, 1) && fwrite_stdout(code, relocs)
+pub fn newline(windows: bool, code: mut u8[], data: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    return address(code, data, relocs, print_register(windows), "\n") && x86_code::imm(code, 2, 1) && write_stdout(code, relocs, windows)
 }

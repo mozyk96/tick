@@ -1,0 +1,197 @@
+// Deterministic AMD64 and i386 COFF object serialization.
+use module(elf_object)
+use module(object_bytes)
+use module(text_util)
+
+pub struct Unwind {
+    frame: u32
+    prologue: u8
+}
+
+struct External {
+    name: text
+    symbol: u32
+}
+
+fn word(out: mut u8[], value: usize): bool {
+    return value <= 4294967295 && object_bytes::le(out, u64(value), 4)
+}
+
+fn padded_name(out: mut u8[], name: text): bool {
+    let size = text_len(name)
+    if size > 8 { return false }
+    return object_bytes::append_text(out, name) && object_bytes::zeros(out, 8 - size)
+}
+
+fn symbol(out: mut u8[], strings: mut u8[], name: text, value: usize,
+    section: u16, external: bool, function: bool): bool {
+    if text_len(name) <= 8 {
+        if !padded_name(out, name) { return false }
+    } else if !object_bytes::zeros(out, 4) || !word(out, array_len(strings)) ||
+        !object_bytes::append_text(strings, name) || !array_push(strings, 0) { return false }
+    let ty: u64 = if function { 32 } else { 0 }
+    return word(out, value) && object_bytes::le(out, u64(section), 2) &&
+        object_bytes::le(out, ty, 2) && array_push(out, if external { 2 } else { 3 }) && array_push(out, 0)
+}
+
+fn external_symbol(name: text, small: bool, external: mut External[], symbols: mut u8[],
+    strings: mut u8[]): u32? {
+    for i in 0..array_len(external) {
+        let info = array_get(external, i) else { return none }
+        if text_util::text_eq(name, info.name) { return some(info.symbol) }
+    }
+    let mut label = name
+    if small {
+        let decorated = text_util::text_cat("_", name) else { return none }
+        label = decorated
+    }
+    let index = array_len(symbols) / 18
+    if index > 4294967295 || !symbol(symbols, strings, label, 0, 0, true, true) { return none }
+    let id = u32(index)
+    if !array_push(external, External(name, id)) { return none }
+    return some(id)
+}
+
+fn reloc(out: mut u8[], offset: usize, target: u32, kind: u16): bool {
+    return word(out, offset) && object_bytes::le(out, u64(target), 4) && object_bytes::le(out, u64(kind), 2)
+}
+
+fn unwind_info(out: mut u8[], unwind: Unwind): bool {
+    let frame = unwind.frame
+    if frame < 8 || frame % 8 != 0 { return false }
+    let mut op: u8 = 2
+    let mut extra: u8 = 0
+    if frame <= 128 {
+        let steps = frame / 8
+        if steps == 0 { return false }
+        op = 2 | ((u8(steps) - 1) << 4)
+    } else if frame / 8 <= 65535 {
+        op = 1
+        extra = 1
+    } else {
+        op = 17
+        extra = 2
+    }
+    let count = extra + 2
+    if !array_push(out, 1) || !array_push(out, unwind.prologue) || !array_push(out, count) ||
+        !array_push(out, 0) || !array_push(out, unwind.prologue) || !array_push(out, op) { return false }
+    if extra == 1 && !object_bytes::le(out, u64(frame / 8), 2) { return false }
+    if extra == 2 && !object_bytes::le(out, u64(frame), 4) { return false }
+    return array_push(out, 1) && array_push(out, 80) && (count % 2 == 0 || object_bytes::zeros(out, 2))
+}
+
+fn unwind_record(pdata: mut u8[], xdata: mut u8[], unwind_relocs: mut u8[],
+    extent: elf_object::SymbolRange, unwind: Unwind, index: u32): bool {
+    let offset = array_len(pdata)
+    let end = checked_add(offset, 4) else { return false }
+    let info = checked_add(offset, 8) else { return false }
+    return reloc(unwind_relocs, offset, index, 3) && reloc(unwind_relocs, end, index, 3) &&
+        reloc(unwind_relocs, info, 1, 3) && object_bytes::zeros(pdata, 4) &&
+        word(pdata, extent.size) && word(pdata, array_len(xdata)) && unwind_info(xdata, unwind)
+}
+
+fn code_relocs(small: bool, code: mut u8[], refs: elf_object::Reloc[], count: usize,
+    relocs: mut u8[], symbols: mut u8[], strings: mut u8[]): bool {
+    let mut external: External[] = array_new()
+    for i in 0..array_len(refs) {
+        let r = array_get(refs, i) else { return false }
+        let end = checked_add(r.offset, 4) else { return false }
+        if end > array_len(code) { return false }
+        let mut target: u32 = 0
+        let mut ty: u16 = if small { 20 } else { 4 }
+        if r.kind == 1 {
+            if r.target >= count { return false }
+            let base: usize = if small { 1 } else { 2 }
+            let id = checked_add(base, r.target) else { return false }
+            if id > 4294967295 { return false }
+            target = u32(id)
+        } else if r.kind == 2 {
+            if r.target > 4294967295 || !object_bytes::patch(code, r.offset, u64(r.target), 4) { return false }
+            if small { ty = 6 }
+        } else if r.kind == 3 {
+            let id = external_symbol(r.name, small, external, symbols, strings) else { return false }
+            target = id
+        } else { return false }
+        if !reloc(relocs, r.offset, target, ty) { return false }
+    }
+    return true
+}
+
+fn patch(out: mut u8[], base: usize, offset: usize, value: usize, width: usize): bool {
+    let index = checked_add(base, offset) else { return false }
+    return object_bytes::patch(out, index, u64(value), width)
+}
+
+fn section(out: mut u8[], index: usize, name: text, flags: u32,
+    bytes: u8[], relocs: u8[]): bool {
+    let offset = checked_mul(index, 40) else { return false }
+    let header = checked_add(offset, 20) else { return false }
+    let size = array_len(bytes)
+    let raw = array_len(out)
+    if !object_bytes::append(out, bytes) { return false }
+    let reloc_start = array_len(out)
+    let count = array_len(relocs) / 10
+    if raw > 4294967295 || size > 4294967295 || reloc_start > 4294967295 || count > 65535 ||
+        !object_bytes::append(out, relocs) { return false }
+    for i in 0..text_len(name) {
+        let ch = text_byte(name, i) else { return false }
+        if !patch(out, header, i, usize(ch), 1) { return false }
+    }
+    return patch(out, header, 16, size, 4) && patch(out, header, 20, if size != 0 { raw } else { 0 }, 4) &&
+        patch(out, header, 24, if count != 0 { reloc_start } else { 0 }, 4) &&
+        patch(out, header, 32, count, 2) && patch(out, header, 36, usize(flags), 4)
+}
+
+pub fn object(small: bool, out: mut u8[], code: mut u8[], data: u8[],
+    functions: elf_object::SymbolRange[], unwind: Unwind[], main: elf_object::SymbolRange,
+    main_unwind: Unwind, refs: elf_object::Reloc[]): bool {
+    if array_len(out) != 0 { return false }
+    let mut strings: u8[] = array_new()
+    let mut symbols: u8[] = array_new()
+    let mut pdata: u8[] = array_new()
+    let mut xdata: u8[] = array_new()
+    let mut text_relocs: u8[] = array_new()
+    let mut unwind_relocs: u8[] = array_new()
+    let empty: u8[] = array_new()
+    if !object_bytes::zeros(strings, 4) || !symbol(symbols, strings, ".rdata", 0, 2, false, false) { return false }
+    if !small && !symbol(symbols, strings, ".xdata", 0, 4, false, false) { return false }
+    let count = array_len(functions)
+    for i in 0..count {
+        let extent = array_get(functions, i) else { return false }
+        let end = checked_add(extent.start, extent.size) else { return false }
+        if extent.size == 0 || end > array_len(code) { return false }
+        let suffix = text_util::u64_to_text(u64(i)) else { return false }
+        let name = text_util::text_cat(".Ltick", suffix) else { return false }
+        let id = array_len(symbols) / 18
+        if id > 4294967295 || !symbol(symbols, strings, name, extent.start, 1, false, true) { return false }
+        if !small {
+            let frame = array_get(unwind, i) else { return false }
+            if !unwind_record(pdata, xdata, unwind_relocs, extent, frame, u32(id)) { return false }
+        }
+    }
+    let main_name = if small { "_main" } else { "main" }
+    let main_id = array_len(symbols) / 18
+    let main_end = checked_add(main.start, main.size) else { return false }
+    if main_id > 4294967295 || main.size == 0 || main_end > array_len(code) ||
+        !symbol(symbols, strings, main_name, main.start, 1, true, true) { return false }
+    if !small && !unwind_record(pdata, xdata, unwind_relocs, main, main_unwind, u32(main_id)) { return false }
+    if !code_relocs(small, code, refs, count, text_relocs, symbols, strings) { return false }
+
+    let size: usize = if small { 100 } else { 180 }
+    let num_sections: u64 = if small { 2 } else { 4 }
+    let machine: u64 = if small { 332 } else { 34404 }
+    if !object_bytes::zeros(out, size) || !object_bytes::patch(out, 0, machine, 2) ||
+        !object_bytes::patch(out, 2, num_sections, 2) ||
+        !section(out, 0, ".text", 1615855648, code, text_relocs) ||
+        !section(out, 1, ".rdata", 1076887616, data, empty) { return false }
+    if !small && (!section(out, 2, ".pdata", 1076887616, pdata, unwind_relocs) ||
+        !section(out, 3, ".xdata", 1076887616, xdata, empty)) { return false }
+    let symtab = array_len(out)
+    let symbol_count = array_len(symbols) / 18
+    let string_size = array_len(strings)
+    if symtab > 4294967295 || symbol_count > 4294967295 || string_size > 4294967295 { return false }
+    return object_bytes::patch(out, 8, u64(symtab), 4) &&
+        object_bytes::patch(out, 12, u64(symbol_count), 4) &&
+        object_bytes::patch(strings, 0, u64(string_size), 4) &&
+        object_bytes::append(out, symbols) && object_bytes::append(out, strings)
+}

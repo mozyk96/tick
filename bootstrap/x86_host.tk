@@ -1,6 +1,6 @@
 // Linux file and argv runtime lowering. Each bounds failure produces the
 // absent or false value specified by the corresponding Tick intrinsic.
-use module(elf64_object)
+use module(elf_object)
 use module(ir)
 use module(x86_array)
 use module(x86_code)
@@ -19,17 +19,24 @@ fn from_signed(code: mut u8[], dest: i32): bool {
         x86_code::store(code, 5, dest, 0)
 }
 
-pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32,
-    code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool,
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let length = buf.len
     if length == 0 || length > 4096 { return false }
-    if !x86_array::address(code, 7, place, buf.indirect) ||
-        !x86_code::load_byte(code, 0, 7, i32(length) - 1) || !x86_code::alu(code, 133, 0, 0) { return false }
+    let first = x86_frame::a0(windows)
+    let second = x86_frame::a1(windows)
+    let third = x86_frame::a2(windows)
+    let delta: u64 = if windows { 769 } else { 577 }
+    let mode: u64 = if windows { 384 } else { 420 }
+    let name = if windows { "_open" } else { "open" }
+    if !x86_array::address(code, first, place, buf.indirect) ||
+        !x86_code::load_byte(code, 0, first, i32(length) - 1) || !x86_code::alu(code, 133, 0, 0) { return false }
     let invalid = x86_code::jump(code, some(u8(5))) else { return false }
     if !x86_code::load(code, 0, 5, create) || !x86_code::alu(code, 133, 0, 0) ||
-        !x86_code::set(code, 5, 0) || !x86_code::imm(code, 6, 577) ||
-        !x86_code::imul(code, 6, 0) || !x86_code::imm(code, 2, 420) ||
-        !x86_code::alu(code, 49, 0, 0) || !x86_runtime::call(code, relocs, "open") ||
+        !x86_code::set(code, 5, 0) || !x86_code::imm(code, second, delta) ||
+        !x86_code::imul(code, second, 0) || !x86_code::imm(code, third, mode) { return false }
+    if windows && !x86_code::lea(code, second, second, 32768) { return false }
+    if !x86_code::alu(code, 49, 0, 0) || !x86_runtime::call(code, relocs, name) ||
         !x86_code::norm(code, 0, 32, true) { return false }
     let done = x86_code::jump(code, none) else { return false }
     return x86_code::patch_jump(code, invalid, array_len(code)) &&
@@ -38,16 +45,20 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32,
 }
 
 pub fn transfer(buf: ir::Buffer, place: i32, write: bool, fd: i32, offset: i32, count: i32,
-    dest: i32, code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+    dest: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if !x86_code::load(code, 1, 5, offset) || !x86_code::imm(code, 2, u64(buf.len)) ||
         !x86_code::alu(code, 57, 2, 1) { return false }
     let outside = x86_code::jump(code, some(u8(2))) else { return false }
     if !x86_code::alu(code, 41, 2, 1) || !x86_code::load(code, 0, 5, count) ||
         !x86_code::alu(code, 57, 2, 0) { return false }
     let too_many = x86_code::jump(code, some(u8(2))) else { return false }
-    let name = if write { "write" } else { "read" }
-    if !x86_code::mov(code, 2, 0) || !x86_code::load(code, 7, 5, fd) ||
-        !x86_array::address(code, 6, place, buf.indirect) || !x86_code::alu(code, 1, 6, 1) ||
+    let name = if windows { if write { "_write" } else { "_read" } }
+        else { if write { "write" } else { "read" } }
+    let first = x86_frame::a0(windows)
+    let second = x86_frame::a1(windows)
+    let third = x86_frame::a2(windows)
+    if !x86_code::mov(code, third, 0) || !x86_array::address(code, second, place, buf.indirect) ||
+        !x86_code::alu(code, 1, second, 1) || !x86_code::load(code, first, 5, fd) ||
         !x86_runtime::call(code, relocs, name) || !x86_code::norm(code, 0, 32, true) { return false }
     let done = x86_code::jump(code, none) else { return false }
     let invalid = array_len(code)
@@ -56,27 +67,42 @@ pub fn transfer(buf: ir::Buffer, place: i32, write: bool, fd: i32, offset: i32, 
         x86_code::patch_jump(code, done, array_len(code)) && from_signed(code, dest)
 }
 
-pub fn file_close(fd: i32, dest: i32, code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
-    return x86_code::load(code, 7, 5, fd) && x86_runtime::call(code, relocs, "close") &&
+pub fn file_close(fd: i32, dest: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let name = if windows { "_close" } else { "close" }
+    return x86_code::load(code, x86_frame::a0(windows), 5, fd) && x86_runtime::call(code, relocs, name) &&
         x86_code::norm(code, 0, 32, true) && x86_code::alu(code, 133, 0, 0) &&
         x86_code::set(code, 4, 0) && x86_code::store(code, 5, dest, 0)
 }
 
-pub fn stdio(buf: ir::Buffer, place: i32, write: bool, dest: i32,
-    code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+pub fn stdio(buf: ir::Buffer, place: i32, write: bool, dest: i32, windows: bool,
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if write {
-        return x86_array::address(code, 7, place, buf.indirect) && x86_code::imm(code, 2, u64(buf.len)) &&
-            x86_runtime::fwrite_stdout(code, relocs) && x86_code::imm(code, 1, u64(buf.len)) &&
+        return x86_array::address(code, x86_runtime::print_register(windows), place, buf.indirect) && x86_code::imm(code, 2, u64(buf.len)) &&
+            x86_runtime::write_stdout(code, relocs, windows) && x86_code::imm(code, 1, u64(buf.len)) &&
             x86_code::alu(code, 57, 0, 1) && x86_code::set(code, 4, 0) && x86_code::store(code, 5, dest, 0)
     }
-    if !x86_code::imm(code, 7, 0) || !x86_array::address(code, 6, place, buf.indirect) ||
-        !x86_code::imm(code, 2, u64(buf.len)) || !x86_runtime::call(code, relocs, "read") ||
-        !x86_code::norm(code, 0, 32, true) { return false }
+    if windows {
+        if !x86_code::imm(code, 1, 0) || !x86_code::imm(code, 2, 32768) ||
+            !x86_runtime::call(code, relocs, "_setmode") || !x86_code::norm(code, 0, 32, true) ||
+            !x86_code::alu(code, 133, 0, 0) { return false }
+        let failed = x86_code::jump(code, some(u8(8))) else { return false }
+        if !read_stdin(buf, place, windows, code, relocs) ||
+            !x86_code::patch_jump(code, failed, array_len(code)) { return false }
+    } else if !read_stdin(buf, place, windows, code, relocs) { return false }
     return from_signed(code, dest)
 }
 
-pub fn text_from_utf8(buf: ir::Buffer, place: i32, validate: usize, dest: i32,
-    frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+fn read_stdin(buf: ir::Buffer, place: i32, windows: bool, code: mut u8[],
+    relocs: mut elf_object::Reloc[]): bool {
+    let name = if windows { "_read" } else { "read" }
+    return x86_code::imm(code, x86_frame::a0(windows), 0) &&
+        x86_array::address(code, x86_frame::a1(windows), place, buf.indirect) &&
+        x86_code::imm(code, x86_frame::a2(windows), u64(buf.len)) && x86_runtime::call(code, relocs, name) &&
+        x86_code::norm(code, 0, 32, true)
+}
+
+pub fn text_from_utf8(buf: ir::Buffer, place: i32, validate: usize, dest: i32, windows: bool,
+    frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let descriptor = x86_frame::slot(frame, 24) else { return false }
     let length = x86_frame::part(descriptor, 1) else { return false }
     if !x86_frame::clear(code, dest, 3) || !x86_array::address(code, 1, place, buf.indirect) { return false }
@@ -86,22 +112,23 @@ pub fn text_from_utf8(buf: ir::Buffer, place: i32, validate: usize, dest: i32,
     let capacity = x86_frame::part(descriptor, 2) else { return false }
     return x86_code::store(code, 5, descriptor, 0) && x86_code::store(code, 5, length, 2) &&
         x86_code::store(code, 5, capacity, 2) &&
-        x86_text::copy_utf8(descriptor, descriptor, length, validate, dest, code, relocs)
+        x86_text::copy_utf8(descriptor, descriptor, length, validate, dest, windows, code, relocs)
 }
 
-pub fn argument(index: i32, argc: i32, argv: i32, validate: usize, dest: i32,
-    frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+pub fn argument(index: i32, argc: i32, argv: i32, validate: usize, dest: i32, windows: bool,
+    frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let descriptor = x86_frame::slot(frame, 24) else { return false }
     let length = x86_frame::part(descriptor, 1) else { return false }
     let capacity = x86_frame::part(descriptor, 2) else { return false }
     if !x86_frame::clear(code, dest, 3) || !x86_code::load(code, 0, 5, index) ||
         !x86_code::load(code, 1, 5, argc) || !x86_code::alu(code, 57, 1, 0) { return false }
     let outside = x86_code::jump(code, some(u8(6))) else { return false }
+    let first = x86_frame::a0(windows)
     return x86_code::imm(code, 1, 8) && x86_code::imul(code, 0, 1) &&
         x86_code::load(code, 1, 5, argv) && x86_code::alu(code, 1, 1, 0) &&
-        x86_code::load(code, 7, 1, 0) && x86_code::store(code, 5, descriptor, 7) &&
+        x86_code::load(code, first, 1, 0) && x86_code::store(code, 5, descriptor, first) &&
         x86_runtime::call(code, relocs, "strlen") && x86_code::store(code, 5, length, 0) &&
         x86_code::store(code, 5, capacity, 0) &&
-        x86_text::copy_utf8(descriptor, descriptor, length, validate, dest, code, relocs) &&
+        x86_text::copy_utf8(descriptor, descriptor, length, validate, dest, windows, code, relocs) &&
         x86_code::patch_jump(code, outside, array_len(code))
 }

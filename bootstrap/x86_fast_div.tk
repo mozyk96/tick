@@ -48,11 +48,11 @@ pub fn magic(divisor: u64): Magic? {
 
 pub fn emit(code: mut u8[], op: u8, divisor: u64, rule: Magic): bool {
     let remainder = op == ir::bin_rem()
-    if remainder && !x86_code::mov(code, 6, 0) { return false }
+    if remainder && !x86_code::reg_to_xmm(code, 5, 0, true) { return false }
     if !x86_code::imm(code, 1, rule.multiplier) || !x86_code::group(code, 247, 1, 4) ||
         !x86_code::mov(code, 0, 2) || !x86_code::group(code, 193, 0, 5) ||
         !array_push(code, rule.shift) { return false }
     if !remainder { return true }
     return x86_code::imm(code, 1, divisor) && x86_code::imul(code, 0, 1) &&
-        x86_code::alu(code, 41, 6, 0) && x86_code::mov(code, 0, 6)
+        x86_code::xmm_to_reg(code, 1, 5, true) && x86_code::alu(code, 41, 1, 0) && x86_code::mov(code, 0, 1)
 }

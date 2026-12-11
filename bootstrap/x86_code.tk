@@ -218,3 +218,10 @@ pub fn packed_mul(code: mut u8[], wide: bool): bool {
     return array_push(code, 102) && array_push(code, 15) && array_push(code, 56) &&
         array_push(code, 64) && array_push(code, 193)
 }
+
+pub fn windows_epilogue(code: mut u8[]): usize? {
+    if !group(code, 129, 4, 0) { return none }
+    let field = displacement_field(code) else { return none }
+    if !array_push(code, 93) || !array_push(code, 195) { return none }
+    return some(field)
+}

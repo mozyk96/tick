@@ -11,6 +11,8 @@ pub struct Frame {
     passes: u16
     cpu: x86_cpu::Cpu
     fast_divisions: usize
+    windows: bool
+    outgoing: i32
 }
 
 pub fn slot(frame: mut Frame[], bytes: i32): i32? {
@@ -18,24 +20,44 @@ pub fn slot(frame: mut Frame[], bytes: i32): i32? {
     let used = checked_add(current.used, bytes) else { return none }
     if used < 0 || used > 2147483632 { return none }
     let high = if used > current.high { used } else { current.high }
-    if !array_set(frame, 0, Frame(used, high, current.heap_text, current.passes, current.cpu, current.fast_divisions)) { return none }
+    if !array_set(frame, 0, Frame(used, high, current.heap_text, current.passes, current.cpu, current.fast_divisions, current.windows, current.outgoing)) { return none }
     return some(-used)
 }
 
 pub fn reset(frame: mut Frame[], mark: Frame): bool {
     let current = array_get(frame, 0) else { return false }
-    return array_set(frame, 0, Frame(mark.used, current.high, current.heap_text, current.passes, current.cpu, current.fast_divisions))
+    return array_set(frame, 0, Frame(mark.used, current.high, current.heap_text, current.passes, current.cpu, current.fast_divisions, current.windows, current.outgoing))
 }
 
 pub fn count_division(frame: mut Frame[]): bool {
     let state = array_get(frame, 0) else { return false }
     let count = checked_add(state.fast_divisions, 1) else { return false }
-    return array_set(frame, 0, Frame(state.used, state.high, state.heap_text, state.passes, state.cpu, count))
+    return array_set(frame, 0, Frame(state.used, state.high, state.heap_text, state.passes, state.cpu, count, state.windows, state.outgoing))
 }
 
-pub fn finish(code: mut u8[], header: usize, frame: Frame): bool {
-    let padded = checked_add(frame.high, 15) else { return false }
-    return object_bytes::patch(code, header, x86_code::signed32(padded & -16), 4)
+pub fn reserve_outgoing(frame: mut Frame[], bytes: i32): bool {
+    let state = array_get(frame, 0) else { return false }
+    if bytes <= state.outgoing { return true }
+    return array_set(frame, 0, Frame(state.used, state.high, state.heap_text, state.passes,
+        state.cpu, state.fast_divisions, state.windows, bytes))
+}
+
+pub fn stack_size(frame: Frame): i32? {
+    let full = checked_add(frame.high, frame.outgoing) else { return none }
+    let padded = checked_add(full, 15) else { return none }
+    return some(padded & -16)
+}
+
+pub fn patch_frame(code: mut u8[], header: usize, size: i32): bool {
+    return object_bytes::patch(code, header, x86_code::signed32(size), 4)
+}
+
+pub fn a0(windows: bool): u8[0..15] = if windows { 1 } else { 7 }
+pub fn a1(windows: bool): u8[0..15] = if windows { 2 } else { 6 }
+pub fn a2(windows: bool): u8[0..15] = if windows { 8 } else { 2 }
+
+pub fn hidden(ty: ir::Ty, windows: bool): bool {
+    return part_count(ty) > (if windows { 1 } else { 2 })
 }
 
 pub fn part(slot: i32, word: u16): i32? {
@@ -106,9 +128,21 @@ pub struct Argument {
     displacement: i32
 }
 
-pub fn next_argument(cursor: Cursor, class: u8): Argument? {
+pub fn next_argument(cursor: Cursor, class: u8, windows: bool): Argument? {
     let integer = cursor.integer
     let sse = cursor.sse
+    if windows {
+        if integer < 4 {
+            let mut reg = u8(integer)
+            let kind: u8 = if class == 0 { 0 } else { 1 }
+            if class == 0 {
+                reg = if integer == 0 { 1 } else if integer == 1 { 2 } else if integer == 2 { 8 } else { 9 }
+            }
+            return some(Argument(Cursor(integer + 1, sse, cursor.stack_bytes), kind, reg, 0))
+        }
+        let next = checked_add(cursor.stack_bytes, 8) else { return none }
+        return some(Argument(Cursor(integer, sse, next), 2, 0, cursor.stack_bytes))
+    }
     if class == 0 && integer < 6 {
         return some(Argument(Cursor(integer + 1, cursor.sse, cursor.stack_bytes),
             0, argument_register(integer), 0))

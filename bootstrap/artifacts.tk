@@ -109,8 +109,8 @@ fn stamp(program: text): text? {
     return text_from_utf8(output)
 }
 
-pub fn mark(directory: text): bool {
-    let program = text_util::path_join(directory, "program") else { return false }
+pub fn mark(directory: text, name: text): bool {
+    let program = text_util::path_join(directory, name) else { return false }
     let marker = text_util::path_join(directory, ".tick-build") else { return false }
     let identity = stamp(program) else { return false }
     return host_io::write_new_text(marker, identity)
