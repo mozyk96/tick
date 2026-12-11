@@ -1,0 +1,161 @@
+// Text and path utilities for the self-hosted Tick compiler.
+
+pub fn text_eq(a: text, b: text): bool {
+    let la = text_len(a)
+    let lb = text_len(b)
+    if la != lb { return false }
+    for i in 0..la {
+        let ba = text_byte(a, i) else { return false }
+        let bb = text_byte(b, i) else { return false }
+        if ba != bb { return false }
+    }
+    return true
+}
+
+pub fn text_starts_with(s: text, prefix: text): bool {
+    let ls = text_len(s)
+    let lp = text_len(prefix)
+    if lp > ls { return false }
+    for i in 0..lp {
+        let bs = text_byte(s, i) else { return false }
+        let bp = text_byte(prefix, i) else { return false }
+        if bs != bp { return false }
+    }
+    return true
+}
+
+pub fn text_ends_with(s: text, suffix: text): bool {
+    let ls = text_len(s)
+    let lf = text_len(suffix)
+    if lf > ls { return false }
+    let off = checked_sub(ls, lf) else { return false }
+    for i in 0..lf {
+        let idx = checked_add(off, i) else { return false }
+        let bs = text_byte(s, idx) else { return false }
+        let bf = text_byte(suffix, i) else { return false }
+        if bs != bf { return false }
+    }
+    return true
+}
+
+pub fn bytes_push_text(buf: mut u8[], s: text): bool {
+    let n = text_len(s)
+    for i in 0..n {
+        let b = text_byte(s, i) else { return false }
+        if !array_push(buf, b) { return false }
+    }
+    return true
+}
+
+pub fn text_slice(s: text, start: usize, end: usize): text? {
+    let n = text_len(s)
+    if start > end || end > n { return none }
+    let mut buf: u8[] = array_new()
+    for i in start..end {
+        let b = text_byte(s, i) else { return none }
+        if !array_push(buf, b) { return none }
+    }
+    return text_from_utf8(buf)
+}
+
+pub fn text_cat(a: text, b: text): text? {
+    let mut buf: u8[] = array_new()
+    if !bytes_push_text(buf, a) { return none }
+    if !bytes_push_text(buf, b) { return none }
+    return text_from_utf8(buf)
+}
+
+pub fn text_cat3(a: text, b: text, c: text): text? {
+    let mut buf: u8[] = array_new()
+    if !bytes_push_text(buf, a) { return none }
+    if !bytes_push_text(buf, b) { return none }
+    if !bytes_push_text(buf, c) { return none }
+    return text_from_utf8(buf)
+}
+
+pub fn bytes_push_u64(buf: mut u8[], value: u64): bool {
+    if value == 0 {
+        return array_push(buf, 48)
+    }
+    let mut digits: u8[] = array_new()
+    let mut v = value
+    while v > 0 {
+        let rem = v % 10
+        let d = u8(48 + rem)
+        if !array_push(digits, d) { return false }
+        v = v / 10
+    }
+    let count = array_len(digits)
+    let mut i = count
+    while i > 0 {
+        let idx = checked_sub(i, 1) else { return false }
+        i = idx
+        let d = array_get(digits, i) else { return false }
+        if !array_push(buf, d) { return false }
+    }
+    return true
+}
+
+pub fn bytes_push_i64(buf: mut u8[], value: i64): bool {
+    if value < 0 {
+        if !array_push(buf, 45) { return false }
+        let neg = checked_sub(0, value) else {
+            return bytes_push_text(buf, "9223372036854775808")
+        }
+        let pos = u64(neg)
+        return bytes_push_u64(buf, pos)
+    }
+    let pos = u64(value)
+    return bytes_push_u64(buf, pos)
+}
+
+pub fn u64_to_text(value: u64): text? {
+    let mut buf: u8[] = array_new()
+    if !bytes_push_u64(buf, value) { return none }
+    return text_from_utf8(buf)
+}
+
+pub fn i64_to_text(value: i64): text? {
+    let mut buf: u8[] = array_new()
+    if !bytes_push_i64(buf, value) { return none }
+    return text_from_utf8(buf)
+}
+
+pub fn path_dir(path: text): text {
+    let n = text_len(path)
+    let mut i = n
+    while i > 0 {
+        let idx = checked_sub(i, 1) else { return "." }
+        i = idx
+        let b = text_byte(path, i) else { return "." }
+        if b == 47 {
+            if i == 0 { return "/" }
+            let d = text_slice(path, 0, i) else { return "." }
+            return d
+        }
+    }
+    return "."
+}
+
+pub fn path_base(path: text): text {
+    let n = text_len(path)
+    let mut i = n
+    while i > 0 {
+        let idx = checked_sub(i, 1) else { return path }
+        i = idx
+        let b = text_byte(path, i) else { return path }
+        if b == 47 {
+            let f = text_slice(path, i + 1, n) else { return path }
+            return f
+        }
+    }
+    return path
+}
+
+pub fn path_join(dir: text, file: text): text? {
+    let ld = text_len(dir)
+    if ld == 0 || text_eq(dir, ".") { return some(file) }
+    let last = text_byte(dir, ld - 1) else { return none }
+    if last == 47 { return text_cat(dir, file) }
+    return text_cat3(dir, "/", file)
+}

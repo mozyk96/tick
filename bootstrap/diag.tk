@@ -1,0 +1,106 @@
+// Diagnostic representation and source-span rendering.
+use module(text_util)
+
+pub struct Diag {
+    module_id: usize
+    code: text
+    start: usize
+    end: usize
+    message: text
+}
+
+pub fn make(module_id: usize, code: text, start: usize, end: usize, message: text): Diag {
+    return Diag(module_id, code, start, end, message)
+}
+
+fn is_cont_byte(b: u8): bool {
+    return (b & 0xc0) == 0x80
+}
+
+pub fn render(diag: Diag, path: text, source: text): text? {
+    let slen = text_len(source)
+    let mut start = diag.start
+    if start > slen { start = slen }
+    while start > 0 {
+        let b = text_byte(source, start) else { break }
+        if !is_cont_byte(b) { break }
+        let prev_start = checked_sub(start, 1) else { break }
+        start = prev_start
+    }
+
+    let mut line: usize = 1
+    let mut line_base: usize = 0
+    for i in 0..start {
+        let b = text_byte(source, i) else { break }
+        if b == 13 {
+            let next_line = checked_add(line, 1) else { break }
+            line = next_line
+            let next_base = checked_add(i, 1) else { break }
+            line_base = next_base
+        } else if b == 10 {
+            let mut prev_cr = false
+            if i > 0 {
+                let prev = checked_sub(i, 1) else { break }
+                let pb = text_byte(source, prev) else { break }
+                if pb == 13 { prev_cr = true }
+            }
+            if !prev_cr {
+                let next_line = checked_add(line, 1) else { break }
+                line = next_line
+            }
+            let next_base = checked_add(i, 1) else { break }
+            line_base = next_base
+        }
+    }
+
+    let mut col: usize = 1
+    for i in line_base..start {
+        let b = text_byte(source, i) else { break }
+        if !is_cont_byte(b) {
+            let next_col = checked_add(col, 1) else { break }
+            col = next_col
+        }
+    }
+
+    let mut line_end = start
+    while line_end < slen {
+        let b = text_byte(source, line_end) else { break }
+        if b == 13 || b == 10 { break }
+        let next_end = checked_add(line_end, 1) else { break }
+        line_end = next_end
+    }
+
+    let mut underline: usize = 0
+    for i in start..line_end {
+        if i >= diag.end { break }
+        let b = text_byte(source, i) else { break }
+        if !is_cont_byte(b) {
+            let next_ul = checked_add(underline, 1) else { break }
+            underline = next_ul
+        }
+    }
+    if underline == 0 { underline = 1 }
+
+    let mut out: u8[] = array_new()
+    if !text_util::bytes_push_text(out, path) { return none }
+    if !array_push(out, 58) { return none }
+    if !text_util::bytes_push_u64(out, line) { return none }
+    if !array_push(out, 58) { return none }
+    if !text_util::bytes_push_u64(out, col) { return none }
+    if !text_util::bytes_push_text(out, ": error[") { return none }
+    if !text_util::bytes_push_text(out, diag.code) { return none }
+    if !text_util::bytes_push_text(out, "]: ") { return none }
+    if !text_util::bytes_push_text(out, diag.message) { return none }
+    if !text_util::bytes_push_text(out, "\n  ") { return none }
+    let line_text = text_util::text_slice(source, line_base, line_end) else { return none }
+    if !text_util::bytes_push_text(out, line_text) { return none }
+    if !text_util::bytes_push_text(out, "\n  ") { return none }
+    let spaces = checked_sub(col, 1) else { return none }
+    for _i in 0..spaces {
+        if !array_push(out, 32) { return none }
+    }
+    for _i in 0..underline {
+        if !array_push(out, 94) { return none }
+    }
+    return text_from_utf8(out)
+}

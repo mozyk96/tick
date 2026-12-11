@@ -1,0 +1,65 @@
+// Host file and process I/O helpers using approved Stage 0 builtins.
+use module(binary_stream)
+
+pub fn fill_path_buffer(path: text, name: mut u8[4096]): bool {
+    let length = text_len(path)
+    if length == 0 || length >= 4096 { return false }
+    let limit: usize = 4096
+    for i in 0..limit {
+        if !buffer_set(name, i, 0) { return false }
+    }
+    for i in 0..length {
+        let byte = text_byte(path, i) else { return false }
+        if byte == 0 || !buffer_set(name, i, byte) { return false }
+    }
+    return true
+}
+
+fn open_write_fd(path: text): usize? {
+    let mut name = zero_bytes(4096)
+    if !fill_path_buffer(path, name) { return none }
+    return file_open(name, true)
+}
+
+fn write_fd_all(fd: usize, bytes: u8[]): bool {
+    let total = array_len(bytes)
+    let mut offset: usize = 0
+    while offset < total {
+        let mut page = zero_bytes(4096)
+        let mut count: usize = 0
+        while count < 4096 {
+            let idx = checked_add(offset, count) else { return false }
+            if idx >= total { break }
+            let b = array_get(bytes, idx) else { return false }
+            if !buffer_set(page, count, b) { return false }
+            count = count + 1
+        }
+        if !binary_stream::write_all(fd, page, count) { return false }
+        let next = checked_add(offset, count) else { return false }
+        offset = next
+    }
+    return true
+}
+
+pub fn write_file(path: text, bytes: u8[]): bool {
+    let fd = open_write_fd(path) else { return false }
+    let ok = write_fd_all(fd, bytes)
+    if !file_close(fd) { return false }
+    return ok
+}
+
+pub fn mkdir_p(path: text): bool {
+    let mut args: text[] = array_new()
+    if !array_push(args, "-p") { return false }
+    if !array_push(args, path) { return false }
+    let code = process_run("/bin/mkdir", args) else { return false }
+    return code == 0
+}
+
+pub fn remove_file(path: text): bool {
+    let mut args: text[] = array_new()
+    if !array_push(args, "-f") { return false }
+    if !array_push(args, path) { return false }
+    let code = process_run("/bin/rm", args) else { return false }
+    return code == 0
+}

@@ -1,0 +1,301 @@
+// Module loader, import resolver, and source map.
+use module(diag)
+use module(lexer)
+use module(source_loader)
+use module(syntax_expr)
+use module(syntax_program)
+use module(text_util)
+
+pub struct Module {
+    id: usize
+    name: text
+    path: text
+    source: text
+    tok_start: usize
+    tok_count: usize
+    node_start: usize
+    node_count: usize
+    prog_node: usize
+}
+
+pub struct ImportEdge {
+    from_mod: usize
+    name: text
+    to_mod: usize
+}
+
+pub fn mod_token(m: Module, tokens: lexer::Lexeme[], idx: usize): lexer::Lexeme {
+    let pos = checked_add(m.tok_start, idx) else { return lexer::next_lexeme("", 0) }
+    let t = array_get(tokens, pos) else { return lexer::next_lexeme("", 0) }
+    return t
+}
+
+pub fn mod_node(m: Module, nodes: syntax_expr::Node[], id: usize): syntax_expr::Node? {
+    if id == 0 { return none }
+    let pos = checked_add(m.node_start, id) else { return none }
+    return array_get(nodes, pos)
+}
+
+pub fn token_text(m: Module, tokens: lexer::Lexeme[], idx: usize): text? {
+    let tok = mod_token(m, tokens, idx)
+    return text_util::text_slice(m.source, tok.start, tok.token.end)
+}
+
+pub fn find_import(imports: ImportEdge[], from_mod: usize, name: text): usize? {
+    let n = array_len(imports)
+    for i in 0..n {
+        let edge = array_get(imports, i) else { return none }
+        if edge.from_mod == from_mod && text_util::text_eq(edge.name, name) {
+            return some(edge.to_mod)
+        }
+    }
+    return none
+}
+
+pub fn render_diag(d: diag::Diag, modules: Module[]): text? {
+    let m = array_get(modules, d.module_id) else {
+        return diag::render(d, "<source>", "")
+    }
+    return diag::render(d, m.path, m.source)
+}
+
+fn find_module_by_name(modules: Module[], name: text): usize? {
+    let n = array_len(modules)
+    for i in 0..n {
+        let m = array_get(modules, i) else { return none }
+        if m.id != 0 && text_util::text_eq(m.name, name) {
+            return some(m.id)
+        }
+    }
+    return none
+}
+
+fn stack_contains(stack: usize[], depth: usize, mod_id: usize): bool {
+    for i in 0..depth {
+        let id = array_get(stack, i) else { return false }
+        if id == mod_id { return true }
+    }
+    return false
+}
+
+fn valid_module_name(name: text): bool {
+    let n = text_len(name)
+    if n == 0 { return false }
+    for i in 0..n {
+        let b = text_byte(name, i) else { return false }
+        let is_alpha = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+        let is_digit = b >= 48 && b <= 57
+        if i == 0 && !is_alpha { return false }
+        if !is_alpha && !is_digit { return false }
+    }
+    return true
+}
+
+fn syntax_diag(mod_id: usize, parsed: syntax_expr::Parsed): diag::Diag {
+    let code_text = text_util::u64_to_text(u64(parsed.error)) else {
+        return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "syntax error")
+    }
+    let msg = text_util::text_cat("syntax error ", code_text) else {
+        return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "syntax error")
+    }
+    return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, msg)
+}
+
+fn load_module_recursive(
+    mod_id: usize,
+    is_entry: bool,
+    dir: text,
+    depth: usize,
+    total_bytes: usize,
+    modules: mut Module[],
+    imports: mut ImportEdge[],
+    tokens: mut lexer::Lexeme[],
+    nodes: mut syntax_expr::Node[],
+    stack: mut usize[]
+): diag::Diag? {
+    if depth > 32 {
+        return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "module import depth exceeds 32"))
+    }
+    let m = array_get(modules, mod_id) else {
+        return some(diag::make(mod_id, "E_MODULE_IO", 0, 0, "internal module index error"))
+    }
+    let prog = mod_node(m, nodes, m.prog_node) else {
+        return some(diag::make(mod_id, "E_SYNTAX", 0, 0, "missing program node"))
+    }
+
+    let mut import_names: text[] = array_new()
+    let mut import_starts: usize[] = array_new()
+    let mut import_ends: usize[] = array_new()
+    let mut link_id = prog.a
+    let mut count: usize = 0
+    while link_id != 0 && count < prog.b {
+        let link = mod_node(m, nodes, link_id) else { break }
+        let item = mod_node(m, nodes, link.a) else { break }
+        if item.tag == 41 {
+            let iname = token_text(m, tokens, item.label) else {
+                return some(diag::make(mod_id, "E_MODULE_NAME", item.start, item.end, "invalid module name"))
+            }
+            let existing = array_len(import_names)
+            for j in 0..existing {
+                let prev = array_get(import_names, j) else { break }
+                if text_util::text_eq(prev, iname) {
+                    let msg = text_util::text_cat3("module `", iname, "` is already imported in this file") else {
+                        return some(diag::make(mod_id, "E_MODULE_DUPLICATE", item.start, item.end, "duplicate module import"))
+                    }
+                    return some(diag::make(mod_id, "E_MODULE_DUPLICATE", item.start, item.end, msg))
+                }
+            }
+            if !array_push(import_names, iname) { return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory")) }
+            if !array_push(import_starts, item.start) { return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory")) }
+            if !array_push(import_ends, item.end) { return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory")) }
+        } else if !is_entry {
+            if item.tag == 42 {
+                let fname = token_text(m, tokens, item.label) else {
+                    return some(diag::make(mod_id, "E_MODULE_BODY", item.start, item.end, "invalid function name"))
+                }
+                if text_util::text_eq(fname, "main") {
+                    return some(diag::make(mod_id, "E_MODULE_BODY", item.start, item.end, "only the entry file can declare `main`"))
+                }
+            } else if item.tag != 43 {
+                return some(diag::make(mod_id, "E_MODULE_BODY", item.start, item.end, "imported modules cannot contain executable top-level statements"))
+            }
+        }
+        link_id = link.b
+        let next_count = checked_add(count, 1) else { break }
+        count = next_count
+    }
+
+    if depth < array_len(stack) {
+        if !array_set(stack, depth, mod_id) {
+            return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
+        }
+    } else {
+        if !array_push(stack, mod_id) {
+            return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
+        }
+    }
+    let active_depth = checked_add(depth, 1) else {
+        return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "depth overflow"))
+    }
+
+    let n_imports = array_len(import_names)
+    for i in 0..n_imports {
+        let iname = array_get(import_names, i) else { break }
+        let istart = array_get(import_starts, i) else { break }
+        let iend = array_get(import_ends, i) else { break }
+        if !valid_module_name(iname) {
+            return some(diag::make(mod_id, "E_MODULE_NAME", istart, iend, "a module name must be a single identifier"))
+        }
+        let dep_id = find_module_by_name(modules, iname) else {
+            if array_len(modules) >= 64 {
+                return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project exceeds 64 modules"))
+            }
+            let file_name = text_util::text_cat(iname, ".tk") else {
+                return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
+            }
+            let dep_path = text_util::path_join(dir, file_name) else {
+                return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
+            }
+            let dep_source = source_loader::read_path(dep_path) else {
+                let msg = text_util::text_cat3("cannot read module `", dep_path, "`") else {
+                    return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "cannot read module"))
+                }
+                return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, msg))
+            }
+            let slen = text_len(dep_source)
+            let new_total = checked_add(total_bytes, slen) else {
+                return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project size overflow"))
+            }
+            if new_total > 4194304 {
+                return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project source exceeds 4 MiB"))
+            }
+            let new_id = array_len(modules)
+            let err = parse_into(new_id, iname, dep_path, dep_source, modules, tokens, nodes)
+            let _has_err = err else {
+                if !array_push(imports, ImportEdge(mod_id, iname, new_id)) {
+                    return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
+                }
+                let next_depth = checked_add(depth, 1) else {
+                    return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "depth overflow"))
+                }
+                let rec_err = load_module_recursive(new_id, false, dir, next_depth, new_total, modules, imports, tokens, nodes, stack)
+                let _has_rec = rec_err else { continue }
+                return rec_err
+            }
+            return err
+        }
+        if stack_contains(stack, active_depth, dep_id) {
+            return some(diag::make(mod_id, "E_MODULE_CYCLE", istart, iend, "module import cycle"))
+        }
+        if !array_push(imports, ImportEdge(mod_id, iname, dep_id)) {
+            return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
+        }
+    }
+
+    return none
+}
+
+fn parse_into(
+    mod_id: usize,
+    name: text,
+    path: text,
+    source: text,
+    modules: mut Module[],
+    tokens: mut lexer::Lexeme[],
+    nodes: mut syntax_expr::Node[]
+): diag::Diag? {
+    let mut local_tokens: lexer::Lexeme[] = array_new()
+    if !lexer::collect(source, local_tokens) {
+        return some(diag::make(mod_id, "E_SYNTAX", 0, 0, "lexical analysis failed"))
+    }
+    let mut local_nodes: syntax_expr::Node[] = array_new()
+    let parsed = syntax_program::parse(source, local_tokens, local_nodes)
+    if parsed.error != 0 {
+        let mut m_tmp = Module(mod_id, name, path, source, 0, 0, 0, 0, 0)
+        // Temporarily push module so render_diag can display the syntax error
+        let _ = array_push(modules, m_tmp)
+        return some(syntax_diag(mod_id, parsed))
+    }
+    let tok_start = array_len(tokens)
+    let tok_count = array_len(local_tokens)
+    for i in 0..tok_count {
+        let t = array_get(local_tokens, i) else { break }
+        if !array_push(tokens, t) {
+            return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "token allocation failed"))
+        }
+    }
+    let node_start = array_len(nodes)
+    let node_count = array_len(local_nodes)
+    for i in 0..node_count {
+        let nd = array_get(local_nodes, i) else { break }
+        if !array_push(nodes, nd) {
+            return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "node allocation failed"))
+        }
+    }
+    let m = Module(mod_id, name, path, source, tok_start, tok_count, node_start, node_count, parsed.node)
+    if !array_push(modules, m) {
+        return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "module allocation failed"))
+    }
+    return none
+}
+
+pub fn load_project(
+    entry_path: text,
+    entry_source: text,
+    modules: mut Module[],
+    imports: mut ImportEdge[],
+    tokens: mut lexer::Lexeme[],
+    nodes: mut syntax_expr::Node[]
+): diag::Diag? {
+    let slen = text_len(entry_source)
+    if slen > 1048576 {
+        return some(diag::make(0, "E_MODULE_LIMIT", 0, 0, "entry source exceeds 1 MiB"))
+    }
+    let err = parse_into(0, "", entry_path, entry_source, modules, tokens, nodes)
+    let _has_err = err else {
+        let dir = text_util::path_dir(entry_path)
+        let mut stack: usize[] = array_new()
+        return load_module_recursive(0, true, dir, 0, slen, modules, imports, tokens, nodes, stack)
+    }
+    return err
+}
