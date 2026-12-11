@@ -38,15 +38,9 @@ duplicate parameters, and entry-point diagnostics.
 
 ### Remaining work, in dependency order
 
-1. **Next implementation step after reboot:** Rebuild the Tick compiler with
-   Stage 0 and emit a fresh Windows x86-64 COFF object from
-   `examples/hello.tk` with
-   `emit-object examples/hello.tk hello-win64.o --target x86_64-pc-windows-gnu`
-   into a fresh scratch directory. Link it with a Windows GNU CRT driver
-   and inspect the linked PE64 unwind table. Verify execution when a Windows
-   runner is available, then begin i686 instruction selection against the
-   existing ELF32 and COFF writers. Port AArch64 instruction selection
-   against the ELF64 writer after i686.
+1. Port i686 instruction selection against the ELF32 and COFF writers,
+   then port AArch64 instruction selection against the ELF64 writer.
+   Expand Windows x86-64 validation beyond the hello program.
 2. Finish CLI and diagnostic parity, including canonical filesystem paths,
    platform-specific linker selection and host-only defaults.
 3. Re-run integrated native and target-matrix validation before calling
@@ -72,13 +66,11 @@ approval of the unresolved-case policy before integration.
 
 ## Validation
 
-Before the reboot checkpoint, Stage 0 built the compiler with the Windows
-x86-64 changes. The Tick compiler emitted an AMD64 COFF object for
-`examples/hello.tk`, and `objdump` showed `.pdata`, `.xdata`, and
-the expected CRT and function relocations. The subsequent cross-link
-command was interrupted without a confirmed result. No additional tests
-were started for the reboot checkpoint.
-
+A fresh Stage 1 emitted Windows x86-64 COFF for `examples/hello.tk`.
+MinGW GCC linked it and `objdump -p` decoded the PE unwind records and
+reported NX and dynamic base. Wine 10 ran both that executable and the
+executable linked by Stage 1's `build --target x86_64-pc-windows-gnu`
+command. Both printed `Hello, Tick!` and `42` and exited successfully.
 
 A Stage 0 build of `bootstrap/compiler.tk --release` produced the Tick
 object compiler. It emitted `examples/hello.tk`, and `readelf` validated
