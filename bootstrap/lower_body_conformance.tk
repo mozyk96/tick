@@ -73,6 +73,7 @@ fn main(): i32 {
     if !check("fn main() {{\n let a: i32[] = array_new()\n}}", "void_cleanup", false) { return 9 }
     if !check("fn f(): text {{\n let a = \"hello\"\n return a\n}}\nfn main(): i32 {{ return 0 }}", "cleanup", true) { return 10 }
     if !check("fn f(a: text[]): i32 {{ return 0 }}\nfn main(): i32 {{ return 0 }}", "borrowed", true) { return 11 }
+    if !check("struct Box {{ value: text }}\nfn f(): i32 {{\n let a = Box(\"hello\")\n return 1\n}}\nfn main(): i32 {{ return 0 }}", "cleanup", true) { return 12 }
     print("body lowering conformance passed")
     return 0
 }
