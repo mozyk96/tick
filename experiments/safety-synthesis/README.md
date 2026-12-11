@@ -5,6 +5,9 @@ that an always-reject rule misses without admitting any unsafe access **in the
 declared model**. Counterexamples and task-specific ordering might reduce search
 effort. This experiment is not linked into Tick; no rules are shipped in the
 production checker. [DESIGN](DESIGN.md) describes the larger research agenda.
+The [source-derived evaluation](real/README.md) records the subsequent
+bounded workload, proof replay, labels, holdout, and limitations. This
+page describes the earlier synthetic pilot.
 
 ## Model and verification boundary
 

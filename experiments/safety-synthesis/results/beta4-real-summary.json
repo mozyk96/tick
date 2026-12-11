@@ -1,0 +1,20 @@
+{
+  "scope": "one source-derived ordinary-memory access contract",
+  "solver": "Z3 5.5.0",
+  "proof_queries": ["unsat", "unsat"],
+  "guard": ["span_inside", "offset_aligned", "live", "provenance", "permission", "initialized"],
+  "cegis_checks": 12,
+  "discovery": {"safe": 70, "unsafe": 88, "unknown": 9, "false_safe": 0, "false_unsafe": 0},
+  "holdout": {"safe": 30, "unsafe": 38, "unknown": 4, "false_safe": 0, "false_unsafe": 0},
+  "snapshots": {
+    "coreboot": ["24.12", "8dd3cafc91454fc8081d4a39ec2ce299abc5a614a9ad466d38193fb87c88656f"],
+    "freebsd": ["releng/14.2", "2fa62a97da10435c772ce5ae4faf861fc622a4182f524eb2b7147de47a47297c"],
+    "linux": ["v6.12", "c148131ddf77ec5252eb1067cad8ed62b498c4bee79cc46b44659f2348cbd494"],
+    "musl": ["1.2.5", "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"],
+    "openbsd": ["master", "52fe3f1d7147646713b174eed60e7f577566b8947feea000d5710481be352825"],
+    "sel4": ["15.0.0", "d20205f294e593f21e28c7758f0fbc7059c0b772780904f8cfc139eeec0d3db8"],
+    "tock": ["release-2.2", "fff177896ecaf82469dce04e1d9126832a5e3e84ab5adb1c2f8d5fecf03097cc"],
+    "uboot": ["v2025.01", "2c238311e1f61e4baf8e63da8a84dd382cfc3a38872081ea3fba10a13df293e2"],
+    "zephyr": ["v4.0.0", "d470c61fb41783e7b3a637de58c39995922d27379bdfb31559e16515cbba0440"]
+  }
+}
