@@ -421,12 +421,73 @@ fn cross_run(
     assert_eq!(result.stdout, expected, "{result:?}");
 }
 
+const TEXT_BYTES: &str = r#"
+fn source(): text {
+    print("source")
+    return "é\0"
+}
+fn index(): usize {
+    print("index")
+    return 1
+}
+fn show(byte: u8?) {
+    let value = byte else {
+        print("none")
+        return
+    }
+    print(value)
+}
+fn lookup(input: text, i: usize): u8? = text_byte(input, i)
+fn main() {
+    print(text_len("é\0") | 0)
+    show(text_byte(source(), index()))
+    show(lookup("é\0", 0))
+    show(lookup("é\0", 2))
+    show(lookup("é\0", 3))
+    show(lookup("", 0))
+    let mut biggest: usize = 0
+    biggest = ~biggest
+    show(lookup("é\0", biggest))
+    let unused = text_byte(source(), index())
+}
+"#;
+const TEXT_BYTES_OUTPUT: &[u8] =
+    b"3\nsource\nindex\n169\n195\n0\nnone\nnone\nnone\nsource\nindex\n";
+
+#[test]
+fn beta4_checked_text_and_lexer_fragment() {
+    let scratch = Scratch::new(TEXT_BYTES);
+    for profile in ["debug", "release"] {
+        let exe = scratch.build(profile, &["--profile", profile]);
+        assert_run(&exe, 0, TEXT_BYTES_OUTPUT);
+    }
+    #[cfg(feature = "cranelift-reference")]
+    {
+        let exe = scratch.build("reference", &["--backend", "cranelift"]);
+        assert_run(&exe, 0, TEXT_BYTES_OUTPUT);
+    }
+
+    let probe = include_str!("../bootstrap/lexer_probe.tk").replace(
+        "fn main() {",
+        "fn text_len(): i32 = 42\nfn main() {\n    print(text_len())",
+    );
+    let scratch = Scratch::new(&probe);
+    fs::write(
+        scratch.0.join("numeric_digits.tk"),
+        include_str!("../bootstrap/numeric_digits.tk"),
+    )
+    .unwrap();
+    let exe = scratch.build("probe", &["--release"]);
+    assert_run(&exe, 0, b"42\n6\n5\n2\n-\n-\n-\n1\n");
+}
+
 fn verify_cross(target: &str, env_prefix: &str) {
     let Some(linker) = std::env::var_os(format!("{env_prefix}_LINKER")) else {
         return;
     };
     let runner = std::env::var_os(format!("{env_prefix}_RUNNER"))
         .expect("set the runner for cross execution");
+    cross_run(target, &linker, &runner, TEXT_BYTES, 0, TEXT_BYTES_OUTPUT);
     if target.starts_with("i686") {
         cross_run(target, &linker, &runner, NARROW, 37, NARROW_OUTPUT);
     } else {

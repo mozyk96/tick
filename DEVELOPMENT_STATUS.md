@@ -1,4 +1,4 @@
-# Development status — 1.0.0-beta.3
+# Development status — 1.0.0-beta.4
 
 Tick remains a Rust bootstrap with an independent, dependency-free default
 machine-code path. Existing syntax and mandatory safety checks are retained.
@@ -16,25 +16,39 @@ See [target support](docs/TARGETS.md) for the matrix, ABI and CPU limitations.
 No LTO, PGO, general loop vectorization, Cortex-specific profiles, or general
 ownership features are claimed. Unsupported targets and options are errors.
 
-## Bootstrapping and measurements
+## Bootstrap status
 
-Stage 0 builds the [encoding probe](bootstrap/x86_probe.tk); it is not a
-self-hosted compiler. Stages 1–3 remain future work; see the
-[roadmap](docs/ROADMAP.md). The
-[safety synthesis design](experiments/safety-synthesis/DESIGN.md) remains
-research only and was not run or implemented in this release.
+The Rust Stage 0 tool now supports `text_len` and bounds-checked
+`text_byte` on the existing targets. It builds the beta.3 x86 encoding probe
+and a new Tick port of the lexer's digit-and-separator loop. It does not
+build a complete compiler written in Tick. Stages 1 and 2 have not begun;
+the canonical compiler still lives in Rust. See the
+[bootstrap notes](bootstrap/README.md) for the exact blockers and
+[roadmap](docs/ROADMAP.md) for the gates. The usual system linker and
+platform C runtime dependencies are unchanged.
 
 See [beta.2 versus beta.3 measurements](experiments/backend-perf/README.md#beta3-comparison)
-for build/run latency, executable size and peak build memory on Ryzen 5
-5600H, including neutral or negative outcomes.
+for historical compiler measurements. No compiler performance comparison
+was run for beta.4.
+
+## Experimental Tick Safety Synthesis
+
+The [isolated pilot](experiments/safety-synthesis/README.md) ran to completion
+as detached PID 45175. It verified exact ordinary-memory access guards in
+86 of 100 synthetic finite domains; 14 domains contained no safe state.
+The run recorded 425 oracle-validated mutations. There is no real-source
+corpus or holdout evaluation yet, and these results are not a general
+safety proof. No rule or experiment dependency was integrated into Tick.
+The local run lives at `build/tss-beta4-pilot/`; checkpoints, logs, actual
+configuration and results are also retained in the research archive.
 
 ## Validation
 
 `cargo fmt --check`, `cargo check --locked --all-targets`, and
 `cargo clippy --locked --all-targets -- -D warnings` passed. `cargo test
---locked` ran 61 tests with all four cross-runner pairs enabled (QEMU
-AArch64/i386 and Wine x86-64/WoW64). The optional reference comparison
-also passed via `cargo test --locked --features cranelift-reference --test
-beta2_native reference`. Binary inspection confirmed EVEX `vpmullq`, ELF
-non-executable stack permissions, PE32/PE32+ NX and dynamic base flags,
-and the PE32+ exception directory.
+--locked` passed 62 tests with all four cross-runner pairs enabled (QEMU
+AArch64/i386 and Wine x86-64/WoW64). Both `cargo test --locked --features
+cranelift-reference --test beta2_native reference` and the
+feature-enabled `beta4_checked_text_and_lexer_fragment` test passed.
+The research pilot's three tests passed via `python3 -B -m unittest -v`
+from `experiments/safety-synthesis/`.

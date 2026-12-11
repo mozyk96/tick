@@ -165,6 +165,8 @@ pub enum Kind {
     Float(f64),
     Bool(bool),
     Text(String),
+    TextLen(Box<Expr>),
+    TextByte(Box<Expr>, Box<Expr>),
     Local(usize),
     Call(usize, Vec<Expr>),
     Print(Vec<Expr>),

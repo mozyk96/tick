@@ -32,10 +32,18 @@ console writes. The 64-bit Linux backends use glibc `strfromf`/`strfromd`
 for floating output; 32-bit Linux uses `snprintf` with an exactly promoted
 `f32`. Windows uses MinGW formatting and CRT `_write` in binary mode.
 There are no user-level pointers, heap operations, or foreign declarations.
+`text_len` projects the length from the internal UTF-8 view. `text_byte`
+evaluates its operands left to right, compares the native-width unsigned
+index against the length, and loads one byte only on the in-bounds path.
+Its optional result uses the ordinary Tick representation. The internal
+view is not exposed as a source-level pointer or aggregate.
 
 The optional `cranelift-reference` Cargo feature provides the beta.1 backend
 for explicit differential testing on x86-64 GNU/Linux; the default compiler
 never depends on or falls back to it.
+
+See the [bootstrap notes](../bootstrap/README.md) for the Tick source
+fragments and what still runs in Rust.
 
 ## Design references
 

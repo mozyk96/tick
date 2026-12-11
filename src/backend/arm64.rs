@@ -395,6 +395,28 @@ impl Lower<'_> {
                 self.code.imm(A, text.len() as u64);
                 self.store(dest + 8, A);
             }
+            Kind::TextLen(text) => {
+                let slot = self.value_slot(Ty::Text)?;
+                self.value(text, slot)?;
+                self.copy(slot + 8, dest, 1);
+            }
+            Kind::TextByte(text, index) => {
+                let slot = self.value_slot(Ty::Text)?;
+                self.value(text, slot)?;
+                self.scalar(index)?;
+                self.load(B, slot + 8);
+                self.store(dest, ZR);
+                self.store(dest + 8, ZR);
+                self.code.cmp(A, B);
+                let outside = self.code.jump(Some(2)); // HS: unsigned index >= length
+                self.load(B, slot);
+                self.code.rrr(0x8b00_0000, A, B, A); // add
+                self.code.rr(0x3940_0000, A, A); // ldrb wA, [xA]
+                self.store(dest + 8, A);
+                self.code.imm(A, 1);
+                self.store(dest, A);
+                self.here(outside)?;
+            }
             Kind::Local(i) => self.copy(self.locals[*i], dest, abi::parts(e.ty).len()),
             Kind::None => {
                 for i in 0..abi::parts(e.ty).len() as i32 {
@@ -609,7 +631,11 @@ impl Lower<'_> {
                     self.integer(*op, matches!(lhs.ty, Ty::Int { signed: true, .. }))?;
                 }
             }
-            Kind::Call(..) | Kind::Select(..) | Kind::IsSome(_) | Kind::Payload(_) => {
+            Kind::Call(..)
+            | Kind::Select(..)
+            | Kind::IsSome(_)
+            | Kind::Payload(_)
+            | Kind::TextLen(_) => {
                 let saved = self.used;
                 let slot = self.value_slot(e.ty)?;
                 self.value(e, slot)?;

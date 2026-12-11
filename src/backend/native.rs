@@ -404,6 +404,29 @@ impl Lower<'_> {
                 self.code.imm(RAX, text.len() as u64);
                 self.store(dest + word, RAX);
             }
+            Kind::TextLen(text) => {
+                let slot = self.value_slot(Ty::Text)?;
+                self.expr(text, slot)?;
+                self.copy(slot + word, dest, 1);
+            }
+            Kind::TextByte(text, index) => {
+                let slot = self.value_slot(Ty::Text)?;
+                self.expr(text, slot)?;
+                self.scalar(index)?;
+                self.load(RCX, slot + word);
+                self.code.alu(0x31, RDX, RDX);
+                self.store(dest, RDX);
+                self.store(dest + word, RDX);
+                self.code.alu(0x39, RCX, RAX); // cmp length, index
+                let outside = self.code.jump(Some(BE));
+                self.load(RCX, slot);
+                self.code.alu(0x01, RAX, RCX);
+                self.code.load_byte(RAX, RAX);
+                self.store(dest + word, RAX);
+                self.code.imm(RAX, 1);
+                self.store(dest, RAX);
+                self.here(outside)?;
+            }
             Kind::Local(index) => self.copy(self.locals[*index], dest, count),
             Kind::None => {
                 self.code.alu(0x31, RAX, RAX);
@@ -676,7 +699,11 @@ impl Lower<'_> {
                     self.normalize(RAX, expr.ty);
                 }
             }
-            Kind::Call(..) | Kind::Select(..) | Kind::IsSome(_) | Kind::Payload(_) => {
+            Kind::Call(..)
+            | Kind::Select(..)
+            | Kind::IsSome(_)
+            | Kind::Payload(_)
+            | Kind::TextLen(_) => {
                 let slot = self.value_slot(expr.ty)?;
                 self.expr(expr, slot)?;
                 self.load(RAX, slot);

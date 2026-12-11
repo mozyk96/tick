@@ -244,12 +244,13 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
                     expr(part, visit);
                 }
             }
-            Kind::Convert(a)
+            Kind::TextLen(a)
+            | Kind::Convert(a)
             | Kind::Some(a)
             | Kind::IsSome(a)
             | Kind::Payload(a)
             | Kind::Unary(_, a) => expr(a, visit),
-            Kind::Checked(_, a, b) | Kind::Binary(_, a, b) => {
+            Kind::Checked(_, a, b) | Kind::Binary(_, a, b) | Kind::TextByte(a, b) => {
                 expr(a, visit);
                 expr(b, visit);
             }
@@ -373,12 +374,13 @@ fn has_effect(expr: &Expr) -> bool {
     // A call can print or fail to return, even when its result is unused.
     match &expr.kind {
         Kind::Call(..) | Kind::Print(_) => true,
-        Kind::Convert(arg)
+        Kind::TextLen(arg)
+        | Kind::Convert(arg)
         | Kind::Some(arg)
         | Kind::IsSome(arg)
         | Kind::Payload(arg)
         | Kind::Unary(_, arg) => has_effect(arg),
-        Kind::Checked(_, lhs, rhs) | Kind::Binary(_, lhs, rhs) => {
+        Kind::Checked(_, lhs, rhs) | Kind::Binary(_, lhs, rhs) | Kind::TextByte(lhs, rhs) => {
             has_effect(lhs) || has_effect(rhs)
         }
         Kind::Select(cond, yes, no) => has_effect(cond) || has_effect(yes) || has_effect(no),
@@ -399,12 +401,13 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
                 mark_reads(arg, live);
             }
         }
-        Kind::Convert(arg)
+        Kind::TextLen(arg)
+        | Kind::Convert(arg)
         | Kind::Some(arg)
         | Kind::IsSome(arg)
         | Kind::Payload(arg)
         | Kind::Unary(_, arg) => mark_reads(arg, live),
-        Kind::Checked(_, lhs, rhs) | Kind::Binary(_, lhs, rhs) => {
+        Kind::Checked(_, lhs, rhs) | Kind::Binary(_, lhs, rhs) | Kind::TextByte(lhs, rhs) => {
             mark_reads(lhs, live);
             mark_reads(rhs, live);
         }
@@ -465,11 +468,11 @@ impl Folder<'_> {
                 }
                 None
             }
-            Kind::Some(a) | Kind::IsSome(a) | Kind::Payload(a) => {
+            Kind::Some(a) | Kind::IsSome(a) | Kind::Payload(a) | Kind::TextLen(a) => {
                 self.fold(a, known);
                 None
             }
-            Kind::Checked(_, a, b) => {
+            Kind::Checked(_, a, b) | Kind::TextByte(a, b) => {
                 self.fold(a, known);
                 self.fold(b, known);
                 None

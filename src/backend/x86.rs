@@ -101,6 +101,12 @@ impl Code {
         self.memory(0x8b, dst, base, disp);
     }
 
+    pub(super) fn load_byte(&mut self, dst: u8, base: u8) {
+        self.rex(false, dst, base, false);
+        self.raw(&[0x0f, 0xb6]); // movzx r32, r/m8
+        self.address(dst, base, 0);
+    }
+
     pub(super) fn store(&mut self, base: u8, disp: i32, src: u8) {
         self.memory(0x89, src, base, disp);
     }

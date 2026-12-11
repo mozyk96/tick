@@ -1,0 +1,36 @@
+# Reproduce the beta.4 bootstrap probes
+
+Run from the repository root on x86-64 GNU/Linux with the Rust toolchain
+and the SDK's ordinary GCC-compatible system driver:
+
+```sh
+cargo build --locked
+mkdir -p build
+target/debug/tick build bootstrap/x86_probe.tk --release -o build/x86-probe
+target/debug/tick build bootstrap/lexer_probe.tk --release -o build/lexer-probe
+./build/x86-probe
+./build/lexer-probe
+```
+
+`x86_fields.tk` contains the existing beta.3 leaf instruction-field port.
+`numeric_digits.tk` ports the digit-and-separator loop from
+`src/syntax.rs`, using the new native checked UTF-8 byte access. It returns
+a byte offset or `none`; the lexer probe covers base 2, 10 and 16, malformed
+separators, UTF-8 boundaries, and EOF. It does not tokenize source or
+replace the Rust scanner in the production compiler.
+
+The Stage 0 **tool** builds these fragments into native executables, but
+does not build a complete Tick compiler. There are no Stage 1 or Stage 2
+compiler binaries. The canonical lexer/parser, AST, semantic and safety
+passes, IR, optimizers, CPU selection, instruction selection and encoding,
+ABI/register handling, object generation, SDK/TKC/TKS and runtime lowering
+still live in `src/`. Rust and Cargo are required to build Tick. The default
+backend emits native ELF or COFF objects directly; the system driver and
+platform C runtime still participate in normal linking and executable
+startup/formatting. Cranelift is only an opt-in reference backend.
+
+The immediate blockers to a full compiler in Tick are mutable collections
+and byte buffers, records for tokens/IR, text construction, file and
+process interfaces, and explicit ownership/allocation/cleanup semantics
+for those facilities. No raw-pointer escape hatch, syscall API or
+freestanding platform runtime has been added.

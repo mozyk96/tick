@@ -1,6 +1,6 @@
 # Tick SDK
 
-Tick 1.0.0-beta.3 ships one Rust bootstrap compiler. Use a stable Rust
+Tick 1.0.0-beta.4 ships one Rust bootstrap compiler. Use a stable Rust
 toolchain compatible with `Cargo.lock` and a system linker driver for the
 selected target. See [target support](TARGETS.md) for drivers, runtime
 requirements and validation status.

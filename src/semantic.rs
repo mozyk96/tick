@@ -142,6 +142,16 @@ pub(crate) fn builtin(name: &str) -> bool {
         || matches!(name, "print" | "some")
 }
 
+pub(crate) fn text_intrinsic(name: &str) -> Option<&str> {
+    let name = name.strip_prefix('@').unwrap_or(name);
+    matches!(name, "text_len" | "text_byte").then_some(name)
+}
+
+const U8: Ty = Ty::Int {
+    signed: false,
+    bits: 8,
+};
+
 fn checked_operator(name: &str) -> Option<Bin> {
     Some(match name {
         "checked_add" => Bin::Add,
@@ -586,11 +596,17 @@ impl<'a> Lower<'a> {
                         .unwrap_or(ir::I32)
                         .optional()
                 } else {
-                    integer_type(name, self.pointer_bits).or_else(|| {
-                        self.names
-                            .get(name.as_str())
-                            .map(|&i| self.signatures[i].ret.ty)
-                    })
+                    integer_type(name, self.pointer_bits)
+                        .or_else(|| {
+                            self.names
+                                .get(name.as_str())
+                                .map(|&i| self.signatures[i].ret.ty)
+                        })
+                        .or_else(|| match text_intrinsic(name) {
+                            Some("text_len") => integer_type("usize", self.pointer_bits),
+                            Some("text_byte") => U8.optional(),
+                            _ => None,
+                        })
                 }
             }
             ExprKind::Text(_) => Some(Ty::Text),
@@ -697,6 +713,40 @@ impl<'a> Lower<'a> {
                     )
                 })?;
                 node(ty, Kind::Some(Box::new(arg)), span)
+            }
+            ExprKind::Call(name, args)
+                if text_intrinsic(name).is_some() && !self.names.contains_key(name.as_str()) =>
+            {
+                let index_ty = Ty::Int {
+                    signed: false,
+                    bits: self.pointer_bits,
+                };
+                let name = text_intrinsic(name).expect("text intrinsic");
+                match (name, args.as_slice()) {
+                    ("text_len", [text]) => node(
+                        index_ty,
+                        Kind::TextLen(Box::new(self.expr(text, Some(Ty::Text))?)),
+                        span,
+                    ),
+                    ("text_byte", [text, index]) => node(
+                        U8.optional().expect("u8 is optional"),
+                        Kind::TextByte(
+                            Box::new(self.expr(text, Some(Ty::Text))?),
+                            Box::new(self.expr(index, Some(index_ty))?),
+                        ),
+                        span,
+                    ),
+                    _ => {
+                        return Err(Diag::new(
+                            "E213",
+                            span.clone(),
+                            format!(
+                                "`{name}` requires {} argument(s)",
+                                if name == "text_len" { 1 } else { 2 }
+                            ),
+                        ));
+                    }
+                }
             }
             ExprKind::Call(name, args) if checked_operator(name).is_some() => {
                 if args.len() != 2 {

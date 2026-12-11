@@ -319,6 +319,31 @@ impl Lowering<'_, '_> {
                 let (ptr, len) = self.text(text.as_bytes())?;
                 return Ok(vec![ptr, len]);
             }
+            Kind::TextLen(text) => self.expr(text, locals)?[1],
+            Kind::TextByte(text, index) => {
+                let text = self.expr(text, locals)?;
+                let index = self.expr(index, locals)?[0];
+                let valid = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::UnsignedLessThan, index, text[1]);
+                let read = self.builder.create_block();
+                let merge = self.builder.create_block();
+                let byte = self.builder.append_block_param(merge, types::I8);
+                let zero = self.builder.ins().iconst(types::I8, 0);
+                self.builder
+                    .ins()
+                    .brif(valid, read, &[], merge, &[zero.into()]);
+                self.builder.switch_to_block(read);
+                let addr = self.builder.ins().iadd(text[0], index);
+                let loaded = self
+                    .builder
+                    .ins()
+                    .load(types::I8, MemFlagsData::new(), addr, 0);
+                self.builder.ins().jump(merge, &[loaded.into()]);
+                self.builder.switch_to_block(merge);
+                return Ok(vec![valid, byte]);
+            }
             Kind::None => {
                 if expr.ty.inner().is_none() {
                     return Err("none requires an optional type".into());

@@ -3,7 +3,7 @@
 Goals below are not compiler switches. See [development status](../DEVELOPMENT_STATUS.md)
 for what runs today.
 
-## Beta.3: prerequisites for a compiler written in Tick
+## Beta.4: prerequisites for a compiler written in Tick
 
 1. **Places, ownership and cleanup:** represent initialized, moved and
    borrowed places in the CFG. Start with lexical, non-escaping shared and
@@ -28,12 +28,12 @@ for what runs today.
 
 | Stage | Gate |
 |---|---|
-| 0 | Retained Rust compiler, native backend, no Cranelift required. Complete for the beta.2 subset. |
-| 1 | Stage 0 compiles the full Tick compiler source; Stage 1 independently emits native code and matches diagnostics and runtime behavior. |
-| 2 | Stage 1 compiles that same Tick compiler, with no Rust compiler or backend delegation. |
-| 3 | Stage 2 builds the compiler and a representative suite in an isolated directory. Compare diagnostics, exit codes, output, normalized artifacts and exact bytes where linker/toolchain inputs permit. Keep Stage 0 until independent rebuilds are verified. |
+| 0 | Retained Rust bootstrap with native code generation and no Cranelift requirement. It builds the probes, not a complete Tick compiler. |
+| 1 | The full compiler built by Stage 0 runs and compiles its complete Tick sources itself. |
+| 2 | The self-compiled compiler builds itself again and emits and runs representative programs. Compare diagnostics, exit codes, output, normalized artifacts and exact bytes where linker inputs permit. |
 
-Stage 1 is not the [leaf encoding probe](../bootstrap/x86_probe.tk).
+The [bootstrap notes](../bootstrap/README.md) explain why the probes do not
+constitute Stage 1.
 The higher bootstrap stages must run without Rust, LLVM or Cranelift at
 runtime; an external system linker is still allowed.
 

@@ -1,0 +1,19 @@
+use module(numeric_digits)
+
+fn show(result: usize?) {
+    let end = result else {
+        print("-")
+        return
+    }
+    print(end)
+}
+
+fn main() {
+    show(numeric_digits::scan_digits("0x4_aF!", 2, 16, false))
+    show(numeric_digits::scan_digits("0b1012", 2, 2, false))
+    show(numeric_digits::scan_digits("42é", 1, 10, true))
+    show(numeric_digits::scan_digits("3__4", 1, 10, true))
+    show(numeric_digits::scan_digits("0x", 2, 16, false))
+    show(numeric_digits::scan_digits("1_", 1, 10, true))
+    show(numeric_digits::scan_digits("9", 1, 10, true))
+}

@@ -246,6 +246,15 @@ impl Eval<'_> {
             Kind::Int(n) => Value::Int(Interval::one(*n as i128)),
             Kind::Bool(b) => Value::Bool(if *b { TRUE } else { FALSE }),
             Kind::Float(_) | Kind::Text(_) => Value::Other,
+            Kind::TextLen(text) => {
+                self.expr(text, state)?;
+                Value::from_ty(e.ty)
+            }
+            Kind::TextByte(text, index) => {
+                self.expr(text, state)?;
+                self.expr(index, state)?;
+                Value::from_ty(e.ty)
+            }
             Kind::Local(i) => match state[*i] {
                 Value::Uninit if self.strict => {
                     return Err(Diag::new(

@@ -1,5 +1,8 @@
 # Safety synthesis research design
 
+This is the research agenda, not an implementation checklist marked complete.
+See the [beta.4 pilot](README.md) for what was implemented and measured.
+
 **Status:** Design for beta.3. Beta.2 collects no corpus, trains no model, and runs no research experiments.
 
 ## Research question

@@ -1,4 +1,4 @@
-# Tick 1.0.0-beta.3
+# Tick 1.0.0-beta.4
 
 Tick is a native systems-language project. This repository contains the Rust
 bootstrap compiler and a standalone implementation of the TKC configuration

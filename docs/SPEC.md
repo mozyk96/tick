@@ -1,4 +1,4 @@
-# Tick language — implemented grammar (1.0.0-beta.3)
+# Tick language — implemented grammar (1.0.0-beta.4)
 
 Tick files are UTF-8 and use `.tk`. Keywords are case sensitive. Identifiers
 start with `_` or an alphabetic Unicode scalar and continue with `_` or
@@ -103,6 +103,13 @@ Double braces `{{` and `}}` produce literal braces. A literal passed directly
 to `print` can contain `{name}` for a scalar local or parameter; this writes
 the pieces in order without building a new text value. Interpolation in
 other contexts or with arbitrary expressions is not implemented.
+`text_len(value: text): usize` returns the number of UTF-8 bytes, not
+Unicode scalar values. `text_byte(value: text, index: usize): u8?` returns
+the byte at the zero-based index, including any embedded NUL or UTF-8
+continuation byte. It returns `none` if the index is at or beyond the
+length, without reading memory. These names are resolved as intrinsic
+calls only when no local function of the same name exists. They do not
+create references, change text or expose raw pointers.
 `print(value)` writes one scalar value followed by a newline, printing
 decimal integers, `true`/`false`, UTF-8 bytes, or a formatted float.
 It returns `void`. A print attempt is not a recoverable I/O operation.
