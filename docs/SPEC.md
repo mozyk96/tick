@@ -122,8 +122,15 @@ site and the same buffer cannot be passed to two exclusive parameters.
 `file_open(path, create)` accepts a `u8[N]` whose last byte is NUL, opens
 the path read-only or creates/truncates it for writing, and returns
 `usize?`. `file_read(fd, buffer)` and `file_write(fd, buffer)` require a
-valid descriptor and return the transferred count as `usize?`;
-`file_close(fd)` returns `bool`. Descriptors are plain integers at this
+valid descriptor and return the transferred count as `usize?`. The four-
+argument forms `file_read(fd, buffer, offset, count)` and
+`file_write(fd, buffer, offset, count)` operate on a checked byte span
+within the buffer, not a position in the file. Offsets and counts are
+`usize`. Out-of-bounds spans return `none` without calling the file
+runtime. The offset may equal the buffer length for a zero-byte transfer.
+The two-argument forms use the whole buffer. Transfers can be short;
+zero from a nonempty read denotes EOF. `file_close(fd)` returns `bool`.
+Descriptors are plain integers at this
 boundary; there is no ownership type, seek, or process interface.
 `print(value)` writes one scalar value followed by a newline, printing
 decimal integers, `true`/`false`, UTF-8 bytes, or a formatted float.
@@ -199,3 +206,5 @@ reference creation, raw pointers, user-written `unsafe`, async, or FFI.
 The bootstrap does not parse these constructs as successful stand-ins.
 See [SAFETY](SAFETY.md) for proof limits and
 [development status](../DEVELOPMENT_STATUS.md) for the remaining work.
+See [future language directions](FUTURE_LANGUAGE.md) for requirements that
+are not part of this implemented grammar.

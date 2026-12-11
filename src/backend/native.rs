@@ -533,52 +533,40 @@ impl Lower<'_> {
                 self.here(done)?;
                 self.optional_result(expr, dest)?;
             }
-            Kind::FileRead(fd, buffer) | Kind::FileWrite(fd, buffer) => {
-                let write = matches!(expr.kind, Kind::FileWrite(..));
-                if buffer.indirect {
-                    let slot = self.locals[buffer.local];
-                    self.scalar(fd)?;
-                    if write {
-                        runtime::file_write_call(
-                            self.code,
-                            self.calls.abi,
-                            slot,
-                            buffer.indirect,
-                            buffer.len,
-                            self.relocs,
-                        );
-                    } else {
-                        runtime::file_read_call(
-                            self.code,
-                            self.calls.abi,
-                            slot,
-                            buffer.indirect,
-                            buffer.len,
-                            self.relocs,
-                        );
-                    }
-                } else {
-                    self.scalar(fd)?;
-                    if write {
-                        runtime::file_write_call(
-                            self.code,
-                            self.calls.abi,
-                            self.locals[buffer.local],
-                            false,
-                            buffer.len,
-                            self.relocs,
-                        );
-                    } else {
-                        runtime::file_read_call(
-                            self.code,
-                            self.calls.abi,
-                            self.locals[buffer.local],
-                            false,
-                            buffer.len,
-                            self.relocs,
-                        );
-                    }
-                }
+            Kind::FileTransfer {
+                write,
+                fd,
+                buffer,
+                offset,
+                count,
+            } => {
+                let fd_slot = self.value_slot(fd.ty)?;
+                let offset_slot = self.value_slot(offset.ty)?;
+                self.expr(fd, fd_slot)?;
+                self.expr(offset, offset_slot)?;
+                self.scalar(count)?;
+                self.load(RCX, offset_slot);
+                self.code.imm(RDX, buffer.len.into());
+                self.code.alu(0x39, RDX, RCX); // len - offset, without using a wrapped result
+                let bad_offset = self.code.jump(Some(B));
+                self.code.alu(0x29, RDX, RCX);
+                self.code.alu(0x39, RDX, RAX);
+                let bad_count = self.code.jump(Some(B));
+                self.code.mov(RDX, RAX);
+                self.load(RAX, fd_slot);
+                runtime::file_transfer_call(
+                    self.code,
+                    self.calls.abi,
+                    self.locals[buffer.local],
+                    buffer.indirect,
+                    *write,
+                    self.relocs,
+                );
+                let done = self.code.jump(None);
+                self.here(bad_offset)?;
+                self.here(bad_count)?;
+                self.code.imm(RAX, u64::MAX);
+                self.here(done)?;
                 self.optional_result(expr, dest)?;
             }
             Kind::FileClose(fd) => {
@@ -889,8 +877,7 @@ impl Lower<'_> {
             | Kind::Payload(_)
             | Kind::TextLen(_)
             | Kind::FileOpen(..)
-            | Kind::FileRead(..)
-            | Kind::FileWrite(..)
+            | Kind::FileTransfer { .. }
             | Kind::FileClose(_) => {
                 let slot = self.value_slot(expr.ty)?;
                 self.expr(expr, slot)?;

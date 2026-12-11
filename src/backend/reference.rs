@@ -416,17 +416,47 @@ impl Lowering<'_, '_> {
                     .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, fd, 0);
                 return Ok(vec![valid, fd]);
             }
-            Kind::FileRead(fd, buffer) | Kind::FileWrite(fd, buffer) => {
-                let write = matches!(expr.kind, Kind::FileWrite(..));
+            Kind::FileTransfer {
+                write,
+                fd,
+                buffer,
+                offset,
+                count,
+            } => {
                 let fd = self.expr(fd, locals)?[0];
-                let ptr = self.buffer_address(*buffer, locals)?;
+                let offset = self.expr(offset, locals)?[0];
+                let count = self.expr(count, locals)?[0];
                 let len = self.builder.ins().iconst(PTR, i64::from(buffer.len));
+                let offset_ok =
+                    self.builder
+                        .ins()
+                        .icmp(IntCC::UnsignedLessThanOrEqual, offset, len);
+                let remaining = self.builder.ins().isub(len, offset);
+                let count_ok =
+                    self.builder
+                        .ins()
+                        .icmp(IntCC::UnsignedLessThanOrEqual, count, remaining);
+                let in_bounds = self.builder.ins().band(offset_ok, count_ok);
+                let transfer = self.builder.create_block();
+                let merge = self.builder.create_block();
+                self.builder.append_block_param(merge, PTR);
+                let invalid = self.builder.ins().iconst(PTR, -1);
+                self.builder
+                    .ins()
+                    .brif(in_bounds, transfer, &[], merge, &[invalid.into()]);
+                self.builder.switch_to_block(transfer);
+                let ptr = self.buffer_address(*buffer, locals)?;
+                let ptr = self.builder.ins().iadd(ptr, offset);
                 let fd32 = self.builder.ins().ireduce(types::I32, fd);
-                let count = if write {
-                    self.call(self.runtime.write, &[fd32, ptr, len])[0]
+                let callee = if *write {
+                    self.runtime.write
                 } else {
-                    self.call(self.runtime.read, &[fd32, ptr, len])[0]
+                    self.runtime.read
                 };
+                let count = self.call(callee, &[fd32, ptr, count])[0];
+                self.builder.ins().jump(merge, &[count.into()]);
+                self.builder.switch_to_block(merge);
+                let count = self.builder.block_params(merge)[0];
                 let valid =
                     self.builder
                         .ins()

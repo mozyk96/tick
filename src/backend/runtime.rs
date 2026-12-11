@@ -219,57 +219,35 @@ pub(super) fn file_open_call(code: &mut Code, abi: Convention, relocs: &mut Vec<
     code.norm(RAX, 32, true);
 }
 
-pub(super) fn file_read_call(
+// Descriptor in RAX, checked offset in RCX and checked byte count in RDX.
+pub(super) fn file_transfer_call(
     code: &mut Code,
     abi: Convention,
     slot: i32,
     indirect: bool,
-    len: u32,
+    write: bool,
     relocs: &mut Vec<Reloc>,
 ) {
-    let target = syscall_name(abi, "read", "_read");
+    let target = if write {
+        syscall_name(abi, "write", "_write")
+    } else {
+        syscall_name(abi, "read", "_read")
+    };
     if abi.is_32() {
         code.store(RSP, 0, RAX);
         buffer_address(code, RAX, slot, indirect);
+        code.alu(0x01, RAX, RCX);
         code.store(RSP, 4, RAX);
-        code.imm(RAX, len.into());
-        code.store(RSP, 8, RAX);
+        code.store(RSP, 8, RDX);
     } else if abi == Convention::Win64 {
-        code.mov(RCX, RAX);
+        code.mov(R8, RDX);
         buffer_address(code, RDX, slot, indirect);
-        code.imm(R8, len.into());
+        code.alu(0x01, RDX, RCX);
+        code.mov(RCX, RAX);
     } else {
         code.mov(RDI, RAX);
         buffer_address(code, RSI, slot, indirect);
-        code.imm(RDX, len.into());
-    }
-    raw_call(code, target, relocs);
-    code.norm(RAX, 32, true);
-}
-
-pub(super) fn file_write_call(
-    code: &mut Code,
-    abi: Convention,
-    slot: i32,
-    indirect: bool,
-    len: u32,
-    relocs: &mut Vec<Reloc>,
-) {
-    let target = syscall_name(abi, "write", "_write");
-    if abi.is_32() {
-        code.store(RSP, 0, RAX);
-        buffer_address(code, RAX, slot, indirect);
-        code.store(RSP, 4, RAX);
-        code.imm(RAX, len.into());
-        code.store(RSP, 8, RAX);
-    } else if abi == Convention::Win64 {
-        code.mov(RCX, RAX);
-        buffer_address(code, RDX, slot, indirect);
-        code.imm(R8, len.into());
-    } else {
-        code.mov(RDI, RAX);
-        buffer_address(code, RSI, slot, indirect);
-        code.imm(RDX, len.into());
+        code.alu(0x01, RSI, RCX);
     }
     raw_call(code, target, relocs);
     code.norm(RAX, 32, true);

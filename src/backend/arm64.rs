@@ -514,13 +514,35 @@ impl Lower<'_> {
                 self.here(done)?;
                 self.optional(0, dest)?;
             }
-            Kind::FileRead(fd, buffer) | Kind::FileWrite(fd, buffer) => {
-                let write = matches!(e.kind, Kind::FileWrite(..));
-                self.scalar(fd)?;
-                self.code.mov(0, A);
+            Kind::FileTransfer {
+                write,
+                fd,
+                buffer,
+                offset,
+                count,
+            } => {
+                let fd_slot = self.value_slot(fd.ty)?;
+                let offset_slot = self.value_slot(offset.ty)?;
+                self.value(fd, fd_slot)?;
+                self.value(offset, offset_slot)?;
+                self.scalar(count)?;
+                self.load(B, offset_slot);
+                self.code.imm(C, u64::from(buffer.len));
+                self.code.cmp(C, B);
+                let bad_offset = self.code.jump(Some(3)); // LO
+                self.code.rrr(0xcb00_0000, C, C, B); // sub x11, x11, x10
+                self.code.cmp(C, A);
+                let bad_count = self.code.jump(Some(3));
+                self.code.mov(2, A);
                 self.buffer_address(1, *buffer);
-                self.code.imm(2, u64::from(buffer.len));
-                self.call(Target::Call(if write { "write" } else { "read" }));
+                self.code.rrr(0x8b00_0000, 1, 1, B);
+                self.load(0, fd_slot);
+                self.call(Target::Call(if *write { "write" } else { "read" }));
+                let done = self.code.jump(None);
+                self.here(bad_offset)?;
+                self.here(bad_count)?;
+                self.code.imm(0, u64::MAX);
+                self.here(done)?;
                 self.optional(0, dest)?;
             }
             Kind::FileClose(fd) => {
@@ -777,8 +799,7 @@ impl Lower<'_> {
             | Kind::Payload(_)
             | Kind::TextLen(_)
             | Kind::FileOpen(..)
-            | Kind::FileRead(..)
-            | Kind::FileWrite(..)
+            | Kind::FileTransfer { .. }
             | Kind::FileClose(_) => {
                 let saved = self.used;
                 let slot = self.value_slot(e.ty)?;

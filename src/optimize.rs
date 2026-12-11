@@ -258,7 +258,14 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
                 expr(a, visit);
                 expr(b, visit);
             }
-            Kind::FileOpen(_, a) | Kind::FileRead(a, _) | Kind::FileWrite(a, _) => expr(a, visit),
+            Kind::FileOpen(_, a) => expr(a, visit),
+            Kind::FileTransfer {
+                fd, offset, count, ..
+            } => {
+                expr(fd, visit);
+                expr(offset, visit);
+                expr(count, visit);
+            }
             Kind::Select(c, a, b) => {
                 expr(c, visit);
                 expr(a, visit);
@@ -389,8 +396,7 @@ fn has_effect(expr: &Expr) -> bool {
         | Kind::WriteBytes(_)
         | Kind::ReadBytes(_)
         | Kind::FileOpen(..)
-        | Kind::FileRead(..)
-        | Kind::FileWrite(..)
+        | Kind::FileTransfer { .. }
         | Kind::FileClose(_) => true,
         Kind::TextLen(arg)
         | Kind::Convert(arg)
@@ -423,9 +429,17 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
             live[buffer.local] = true;
             mark_reads(create, live);
         }
-        Kind::FileRead(fd, buffer) | Kind::FileWrite(fd, buffer) => {
+        Kind::FileTransfer {
+            fd,
+            buffer,
+            offset,
+            count,
+            ..
+        } => {
             live[buffer.local] = true;
             mark_reads(fd, live);
+            mark_reads(offset, live);
+            mark_reads(count, live);
         }
         Kind::FileClose(fd) => mark_reads(fd, live),
         Kind::BufferByte(buffer, index) | Kind::BufferSet(buffer, index, _) => {

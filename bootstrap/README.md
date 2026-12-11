@@ -23,6 +23,16 @@ header writers and are checked byte-for-byte against `backend/elf` and
 `backend/coff` for the x86-64, AArch64, i686, Win64 and Win32 targets.
 Checked frame byte buffers and the `file_open`/`file_read`/`file_write`/
 `file_close` intrinsics are exercised by the native and cross-runner tests.
+`binary_stream.tk` uses checked ranged file transfers for byte-exact chunked
+reads and writes, including short-write retries. The module does not own its
+descriptors or provide a compiler entry point. Reproduce the object-header
+comparison, file I/O and stream tests from the repository root:
+
+```sh
+cargo test --locked --test beta2_native tick_object_headers_match_native_writers
+cargo test --locked --test beta2_native checked_file_io
+cargo test --locked --test beta2_native bootstrap_binary_stream
+```
 
 The Stage 0 **tool** builds these fragments into native executables, but
 does not build a complete Tick compiler. There are no Stage 1 or Stage 2
@@ -40,4 +50,5 @@ process interfaces, and explicit ownership/allocation/cleanup semantics for
 those facilities. The file interface is deliberately narrow: frame-buffer
 paths, no seek/stat/rename, and no user-level descriptor ownership type.
 No raw-pointer escape hatch, direct syscall API or freestanding platform
-runtime has been added.
+runtime has been added. File transfers use the system `open`, `read`,
+`write`, `close` interfaces on Linux and their CRT counterparts on Windows.

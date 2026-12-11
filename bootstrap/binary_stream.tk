@@ -1,0 +1,24 @@
+// Bootstrap object/source transport. The caller owns both descriptors.
+pub fn write_all(fd: usize, data: u8[4096], count: usize): bool {
+    if count > buffer_len(data) { return false }
+    let mut offset: usize = 0
+    while offset < count {
+        let remaining = checked_sub(count, offset) else { return false }
+        let written = file_write(fd, data, offset, remaining) else { return false }
+        if written == 0 || written > remaining { return false }
+        let next = checked_add(offset, written) else { return false }
+        offset = next
+    }
+    return true
+}
+
+// The input and output must not refer to the same file. An I/O failure
+// leaves the output partial; its owner must handle closing and removal.
+pub fn copy(input: usize, output: usize): bool {
+    let mut page = zero_bytes(4096)
+    loop {
+        let count = file_read(input, page) else { return false }
+        if count == 0 { return true }
+        if !write_all(output, page, count) { return false }
+    }
+}

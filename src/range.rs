@@ -273,15 +273,23 @@ impl Eval<'_> {
                     }),
                 }
             }
-            Kind::FileRead(fd, buffer) | Kind::FileWrite(fd, buffer) => {
+            Kind::FileTransfer {
+                fd,
+                buffer,
+                offset,
+                count,
+                ..
+            } => {
                 self.expr(fd, state)?;
                 self.check_buffer(state, *buffer, &e.span)?;
+                self.expr(offset, state)?;
+                let hi = match self.expr(count, state)? {
+                    Value::Int(count) => count.hi.min(i128::from(buffer.len)),
+                    _ => i128::from(buffer.len),
+                };
                 Value::Optional {
                     presence: BOTH,
-                    payload: Some(Interval {
-                        lo: 0,
-                        hi: i128::from(buffer.len),
-                    }),
+                    payload: Some(Interval { lo: 0, hi }),
                 }
             }
             Kind::FileClose(fd) => {

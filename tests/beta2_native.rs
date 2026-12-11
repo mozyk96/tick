@@ -510,6 +510,16 @@ fn open_absent(path: u8[160]): bool {
     if !file_close(fd) { return false }
     return false
 }
+fn write_tail(fd: usize, data: u8[3], start: usize, count: usize): usize? {
+    return file_write(fd, data, start, count)
+}
+fn read_tail(fd: usize, mut data: u8[4]): usize? {
+    return file_read(fd, data, 1, 3)
+}
+fn rejects_write(fd: usize, data: u8[3], start: usize, count: usize): bool {
+    let wrote = file_write(fd, data, start, count) else { return true }
+    return false
+}
 fn main(): i32 {
     let mut path = zero_bytes(160)
     let length = copy_text(path, "PATH_PLACEHOLDER")
@@ -521,12 +531,31 @@ fn main(): i32 {
     if !buffer_set(out, 2, 67) { return 4 }
     let written = file_write(fd, out) else { return 5 }
     if written != 3 { return 6 }
+    let mut huge: usize = 0
+    huge = ~huge
+    if !rejects_write(fd, out, huge, 2) { return 19 }
+    if !rejects_write(fd, out, 1, huge) { return 20 }
+    if !rejects_write(fd, out, 4, 0) { return 21 }
+    if !rejects_write(fd, out, 2, 2) { return 22 }
+    let empty = write_tail(fd, out, 3, 0) else { return 23 }
+    if empty != 0 { return 24 }
+    let tail = write_tail(fd, out, 1, 2) else { return 25 }
+    if tail != 2 { return 26 }
     if !file_close(fd) { return 7 }
     let reader = file_open(path, false) else { return 8 }
     let mut back = zero_bytes(3)
     let got = file_read(reader, back) else { return 9 }
     if got != 3 { return 10 }
-    let eof = file_read(reader, back) else { return 11 }
+    let mut partial = zero_bytes(4)
+    if !buffer_set(partial, 0, 111) || !buffer_set(partial, 3, 112) { return 27 }
+    let short = read_tail(reader, partial) else { return 28 }
+    if short != 2 { return 29 }
+    let first = buffer_byte(partial, 0) else { return 30 }
+    let second = buffer_byte(partial, 1) else { return 31 }
+    let third = buffer_byte(partial, 2) else { return 32 }
+    let fourth = buffer_byte(partial, 3) else { return 33 }
+    if first != 111 || second != 66 || third != 67 || fourth != 112 { return 34 }
+    let eof: usize[0..1] = file_read(reader, back, 1, 1) else { return 11 }
     if eof != 0 { return 12 }
     if !file_close(reader) { return 13 }
     if !write_bytes(back) { return 14 }
@@ -564,19 +593,21 @@ fn checked_file_io() {
     for profile in ["debug", "release"] {
         let exe = scratch.build(profile, &["--profile", profile]);
         assert_run(&exe, 0, b"ABC");
-        assert_eq!(fs::read(&path).unwrap(), b"ABC");
+        assert_eq!(fs::read(&path).unwrap(), b"ABCBC");
     }
     #[cfg(feature = "cranelift-reference")]
     {
         let exe = scratch.build("reference", &["--backend", "cranelift"]);
         assert_run(&exe, 0, b"ABC");
-        assert_eq!(fs::read(&path).unwrap(), b"ABC");
+        assert_eq!(fs::read(&path).unwrap(), b"ABCBC");
     }
     let _ = fs::remove_file(&path);
     for source in [
         "fn main() { let b = zero_bytes(8)\n let fd = file_open(b, false) else { return }\n let n = file_read(fd, b) }",
         "fn main() { let b = zero_bytes(8)\n let fd = file_open(1, true) }",
         "fn main() { let b = zero_bytes(8)\n let n = file_write(1, 7) }",
+        "fn main() { let b = zero_bytes(8)\n let n = file_write(1, b, 1) }",
+        "fn main() { let mut b = zero_bytes(8)\n let n = file_read(1, b, true, 1) }",
         "fn main() { let ok = file_close(\"x\") }",
         "fn main() { let b = zero_bytes(8)\n let fd = file_open(b, 1) }",
     ] {
@@ -587,6 +618,40 @@ fn checked_file_io() {
             String::from_utf8_lossy(&error.stderr).contains("error[E"),
             "{error:?}"
         );
+    }
+}
+
+#[test]
+fn bootstrap_binary_stream() {
+    let scratch = Scratch::new(
+        r#"use module(binary_stream)
+fn main(): i32 {
+    let mut path = zero_bytes(2)
+    if !buffer_set(path, 0, 105) { return 1 }
+    let input = file_open(path, false) else { return 2 }
+    if !buffer_set(path, 0, 111) { return 3 }
+    let output = file_open(path, true) else { return 4 }
+    let copied = binary_stream::copy(input, output)
+    let closed_input = file_close(input)
+    let closed_output = file_close(output)
+    return if copied && closed_input && closed_output { 0 } else { 5 }
+}
+"#,
+    );
+    fs::write(
+        scratch.0.join("binary_stream.tk"),
+        include_str!("../bootstrap/binary_stream.tk"),
+    )
+    .unwrap();
+    let exe = scratch.build("copy", &["--release"]);
+    for bytes in [
+        Vec::new(),
+        (0u8..=255).cycle().take(8193).collect::<Vec<_>>(),
+    ] {
+        fs::write(scratch.0.join("i"), &bytes).unwrap();
+        let out = Command::new(&exe).current_dir(&scratch.0).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(fs::read(scratch.0.join("o")).unwrap(), bytes);
     }
 }
 
@@ -706,7 +771,13 @@ fn tick_object_headers_match_native_writers() {
         ("x86_64-pc-windows-gnu", false, false),
         ("i686-pc-windows-gnu", false, true),
     ] {
-        fs::write(scratch.0.join("main.tk"), "fn main(): i32 = 0").unwrap();
+        fs::write(
+            scratch.0.join("main.tk"),
+            FILE_IO
+                .replace("PATH_PLACEHOLDER", "fixture.bin")
+                .replace("MISSING_PLACEHOLDER", "fixture.bin.missing"),
+        )
+        .unwrap();
         let fixture = format!("{target}.o");
         let result = scratch
             .build_command(&fixture)

@@ -911,22 +911,42 @@ impl<'a> Lower<'a> {
                         ),
                         span,
                     ),
-                    ("file_read", [fd, buffer]) => node(
-                        index_ty.optional().expect("usize is optional"),
-                        Kind::FileRead(
-                            Box::new(self.expr(fd, Some(index_ty))?),
-                            self.buffer_operand(buffer, true)?,
-                        ),
-                        span,
-                    ),
-                    ("file_write", [fd, buffer]) => node(
-                        index_ty.optional().expect("usize is optional"),
-                        Kind::FileWrite(
-                            Box::new(self.expr(fd, Some(index_ty))?),
-                            self.buffer_operand(buffer, false)?,
-                        ),
-                        span,
-                    ),
+                    ("file_read" | "file_write", [fd, buffer, extent @ ..])
+                        if matches!(extent.len(), 0 | 2) =>
+                    {
+                        let write = name == "file_write";
+                        let fd = Box::new(self.expr(fd, Some(index_ty))?);
+                        let buffer = self.buffer_operand(buffer, !write)?;
+                        let (offset, count) = if let [offset, count] = extent {
+                            (
+                                self.expr(offset, Some(index_ty))?,
+                                self.expr(count, Some(index_ty))?,
+                            )
+                        } else {
+                            (
+                                node(index_ty, Kind::Int(0), span),
+                                node(index_ty, Kind::Int(buffer.len.into()), span),
+                            )
+                        };
+                        node(
+                            index_ty.optional().expect("usize is optional"),
+                            Kind::FileTransfer {
+                                write,
+                                fd,
+                                buffer,
+                                offset: Box::new(offset),
+                                count: Box::new(count),
+                            },
+                            span,
+                        )
+                    }
+                    ("file_read" | "file_write", _) => {
+                        return Err(Diag::new(
+                            "E223",
+                            span.clone(),
+                            format!("`{name}` expects 2 or 4 arguments, found {}", args.len()),
+                        ));
+                    }
                     ("file_close", [fd]) => node(
                         Ty::Bool,
                         Kind::FileClose(Box::new(self.expr(fd, Some(index_ty))?)),
@@ -950,7 +970,7 @@ impl<'a> Lower<'a> {
                             match name {
                                 "text_len" | "buffer_len" | "write_bytes" | "read_bytes" => 1,
                                 "file_close" => 1,
-                                "file_open" | "file_read" | "file_write" => 2,
+                                "file_open" => 2,
                                 "buffer_set" => 3,
                                 _ => 2,
                             },
