@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tick::tkc::{self, Value};
-use tick::{check_source_at, compile_source_at, validate_target};
+use tick::{
+    Backend, check_source_at, compile_source_at, compile_source_at_with_backend, validate_target,
+};
 
 const MANIFEST: &str = "project.tkc";
 const DEFAULT_ENTRY: &str = "src/main.tk";
@@ -34,7 +36,8 @@ Usage: tick <command> [options]
   clean [path]                        Remove Tick-generated build artifacts
   doctor                              Verify that native compilation works
 
-Build, run, and test accept --target <triple>, --cpu <generic|native>,
+Build, run, and test accept --target <triple>,
+--cpu <generic|native|x86-64-v1|x86-64-v2|x86-64-v3>, --backend <native|cranelift>,
 --release or --profile <debug|release>, and --opt <0|3>.
 Build also accepts -o, --output <file> (must not already exist).
 Omit the path to find project.tkc in the current directory or its ancestors.";
@@ -103,6 +106,7 @@ struct Options {
     output: Option<PathBuf>,
     target: Option<String>,
     cpu: Option<String>,
+    backend: Option<Backend>,
     profile: Option<Profile>,
     optimization: Option<bool>,
     program_args: Vec<OsString>,
@@ -169,6 +173,16 @@ impl Options {
                 }
                 "--cpu" if build_options => {
                     set_once(&mut options.cpu, string_value(value()?)?, flag)?;
+                }
+                "--backend" if build_options => {
+                    let backend = match string_value(value()?)?.as_str() {
+                        "native" => Backend::Native,
+                        "cranelift" => Backend::Cranelift,
+                        _ => {
+                            return Err("error: supported backends are native and cranelift".into());
+                        }
+                    };
+                    set_once(&mut options.backend, backend, flag)?;
                 }
                 "-o" | "--output" if command == "build" => {
                     set_once(&mut options.output, PathBuf::from(value()?), "--output")?;
@@ -382,6 +396,7 @@ fn work(command: &str, arguments: &[OsString]) -> CliResult<i32> {
     let settings = Settings::load(&mut input)?;
     let target = options.target.as_deref().unwrap_or(&settings.target);
     let cpu = options.cpu.as_deref().unwrap_or(&settings.cpu);
+    let backend = options.backend.unwrap_or_default();
     validate_target(target, cpu).map_err(|error| format!("error: {error}"))?;
     let optimize = options
         .optimization
@@ -390,7 +405,7 @@ fn work(command: &str, arguments: &[OsString]) -> CliResult<i32> {
             Profile::Release => settings.release,
         });
     if command == "test" {
-        return test_project(&input, cpu, optimize);
+        return test_project(&input, cpu, optimize, backend);
     }
     let entry = io_at(&input.entry, input.entry.canonicalize())?;
     if input.manifest.is_some() && !entry.starts_with(&input.root) {
@@ -408,7 +423,7 @@ fn work(command: &str, arguments: &[OsString]) -> CliResult<i32> {
     if command == "run" {
         let directory = ArtifactDirectory::create(&env::temp_dir())?;
         let program = directory.path.join(PROGRAM);
-        compile_source_at(&entry, &source, &program, cpu, optimize)?;
+        compile_source_at_with_backend(&entry, &source, &program, cpu, optimize, backend)?;
         return run_program(&program, &options.program_args);
     }
     if let Some(output) = &options.output {
@@ -418,7 +433,7 @@ fn work(command: &str, arguments: &[OsString]) -> CliResult<i32> {
         };
         let directory = ArtifactDirectory::create(destination)?;
         let program = directory.path.join(PROGRAM);
-        compile_source_at(&entry, &source, &program, cpu, optimize)?;
+        compile_source_at_with_backend(&entry, &source, &program, cpu, optimize, backend)?;
         io_at(output, fs::hard_link(program, output))?;
         println!("built {}", output.display());
     } else {
@@ -426,7 +441,7 @@ fn work(command: &str, arguments: &[OsString]) -> CliResult<i32> {
         ensure_directory(&build)?;
         let mut directory = ArtifactDirectory::create(&build)?;
         let program = directory.path.join(PROGRAM);
-        compile_source_at(&entry, &source, &program, cpu, optimize)?;
+        compile_source_at_with_backend(&entry, &source, &program, cpu, optimize, backend)?;
         directory.keep()?;
         println!("built {}", program.display());
     }
@@ -449,7 +464,7 @@ fn exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
-fn test_project(input: &Input, cpu: &str, optimize: bool) -> CliResult<i32> {
+fn test_project(input: &Input, cpu: &str, optimize: bool, backend: Backend) -> CliResult<i32> {
     if input.manifest.is_none() {
         return Err("error: tick test expects a project directory".into());
     }
@@ -473,7 +488,7 @@ fn test_project(input: &Input, cpu: &str, optimize: bool) -> CliResult<i32> {
             let source = read_text(entry)?;
             let directory = ArtifactDirectory::create(&env::temp_dir())?;
             let program = directory.path.join(PROGRAM);
-            compile_source_at(entry, &source, &program, cpu, optimize)?;
+            compile_source_at_with_backend(entry, &source, &program, cpu, optimize, backend)?;
             match run_program(&program, &[])? {
                 0 => Ok(()),
                 code => Err(format!(

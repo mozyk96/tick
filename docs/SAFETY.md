@@ -24,7 +24,9 @@ errors; speculative intervals from an invalid edge do not authorize that edge.
 
 Comparisons of locals with constants or other locals can refine branch
 intervals. `&&`, `||`, and conditional expressions use lazy evaluation and
-refine their taken branches. Bounds are conservative, not relational or
+refine their taken branches. Nonnegative `|` and `^` cannot introduce a bit
+above the highest possible set bit of either operand; `|` is also bounded
+below by the larger lower endpoint. Bounds are conservative, not relational or
 disjunctive in general. For a signed interval that straddles zero, `x != 0`
 cannot represent the hole; split into `x < 0` and `x > 0` cases or use a
 more precise contract. Exhausting the analysis budget is an error, not

@@ -1,4 +1,4 @@
-# Tick language — implemented grammar
+# Tick language — implemented grammar (1.0.0-beta.2)
 
 Tick files are UTF-8 and use `.tk`. Keywords are case sensitive. Identifiers
 start with `_` or an alphabetic Unicode scalar and continue with `_` or
@@ -162,6 +162,11 @@ rejected. Typed errors, an error binding after `else`, and postfix propagation
 with `?` are not implemented.
 
 ## Implementation boundary
+
+Both build profiles and both backends implement the same source-level
+semantics. The original backend is the default; CPU selection does not
+change the grammar, integer proofs, or floating-point comparisons. A NaN
+compares unordered (`!=` is true; `==`, `<`, `<=`, `>`, and `>=` are false).
 
 There are no structures, user-defined methods, enums, generics, interfaces,
 arrays, vectors, complex numbers, lists, `char`, `i128`/`u128`, `f16`/`f128`,

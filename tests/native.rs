@@ -301,7 +301,10 @@ fn local_modules_link_and_preserve_diagnostic_paths() {
 fn cli_scaffolds_checks_builds_and_runs() {
     let tmp = Scratch::new();
     let version = tick(&tmp.0).arg("--version").output().unwrap();
-    assert_eq!(version.stdout, b"tick 1.0.0-beta.1\n");
+    assert_eq!(
+        version.stdout,
+        concat!("tick ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+    );
     let create = tick(&tmp.0).args(["new", "hello"]).output().unwrap();
     assert!(
         create.status.success(),

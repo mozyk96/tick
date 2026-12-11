@@ -548,6 +548,18 @@ pub fn integer_op(op: Bin, a: Interval, b: Interval, ty: Ty) -> Result<Interval,
                 .min()
                 .expect("nonnegative operand"),
         }),
+        BitOr | BitXor if a == Interval::one(0) => Ok(b),
+        BitOr | BitXor if b == Interval::one(0) => Ok(a),
+        BitOr | BitXor if a.lo >= 0 && b.lo >= 0 => {
+            // Neither operation can introduce a bit above the highest bit
+            // either operand can set; neither changes a clear sign bit.
+            let top = a.hi.max(b.hi) as u64;
+            let hi = (1i128 << (u64::BITS - top.leading_zeros())) - 1;
+            Ok(Interval {
+                lo: if op == BitOr { a.lo.max(b.lo) } else { 0 },
+                hi,
+            })
+        }
         BitAnd | BitOr | BitXor => Ok(bounds),
         _ => Err("unsupported integer operation".into()),
     }

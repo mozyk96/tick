@@ -1,4 +1,4 @@
-# Tick 1.0.0-beta.1
+# Tick 1.0.0-beta.2
 
 Tick is a native systems-language project. This repository contains the Rust
 bootstrap compiler and a standalone implementation of the TKC configuration
@@ -42,7 +42,10 @@ fn main() {
 ```
 
 Tick verifies integer arithmetic before native code generation. The backend
-emits a relocatable object directly; `cc` links it into an ELF executable.
+emits x86-64 bytes and a relocatable ELF object directly; `cc` links it into
+an executable. The default build has no Cargo dependencies. To compare with
+the beta.1 backend, build with `--features cranelift-reference` and select
+`tick build --backend cranelift`.
 There is no source transpilation, interpreter, VM, or garbage collector.
 
 For development:

@@ -1,0 +1,34 @@
+use module(x86_fields)
+
+fn emit(value: u8?) {
+    let byte = value else {
+        print("-")
+        return
+    }
+    print(byte)
+}
+
+fn main() {
+    for reg in 0..16 {
+        if reg < 0 || reg >= 16 { return }
+        let r: u8[0..15] = u8(reg)
+        for rm in 0..16 {
+            if rm < 0 || rm >= 16 { return }
+            let m: u8[0..15] = u8(rm)
+            emit(x86_fields::rex(false, r, m, false))
+            emit(x86_fields::rex(false, r, m, true))
+            emit(x86_fields::rex(true, r, m, false))
+            emit(x86_fields::rex(true, r, m, true))
+            for mode in 0..4 {
+                if mode < 0 || mode >= 4 { return }
+                print(x86_fields::modrm(u8(mode), r, m))
+            }
+        }
+        emit(x86_fields::no_index_sib(r))
+        print(x86_fields::address_mode(r, -129))
+        print(x86_fields::address_mode(r, -128))
+        print(x86_fields::address_mode(r, 0))
+        print(x86_fields::address_mode(r, 127))
+        print(x86_fields::address_mode(r, 128))
+    }
+}

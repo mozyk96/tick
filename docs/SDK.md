@@ -1,6 +1,6 @@
 # Tick SDK
 
-Tick 1.0.0-beta.1 ships one `tick` executable. Native builds require an
+Tick 1.0.0-beta.2 ships one `tick` executable. Native builds require an
 x86-64 Linux GNU host, a stable Rust toolchain compatible with the
 dependencies in `Cargo.lock`, and a system `cc` driver that can link host
 executables. Put `cc` on `PATH` before building Tick programs.
@@ -110,7 +110,8 @@ do not require or use the manifest's `dependencies` section.
 | Flag | Effect |
 | --- | --- |
 | `--target <triple>` | Override the manifest target. The supported target is `x86_64-unknown-linux-gnu` (alias `x86_64-linux-gnu`); cross-compilation is unavailable. |
-| `--cpu generic\|native` | Override the CPU setting. `generic` is the portable baseline and the default; `native` selects host CPU features. |
+| `--cpu generic\|native\|x86-64-v1\|x86-64-v2\|x86-64-v3` | Override the CPU setting. The original backend emits baseline instructions for all five spellings in beta.2; `generic` is the default. |
+| `--backend native\|cranelift` | Select the backend. `native` is the default; `cranelift` requires a compiler built with Cargo feature `cranelift-reference` and supports `generic`, `x86-64-v1`, or host-detected `native`. |
 | `--release` or `--profile debug\|release` | Select a named profile. `debug` is the default. |
 | `--opt 0\|3` | Override the selected profile's optimization level. Level 0 is the default for `debug`; level 3 is the default for `release`. Static checks apply at both levels. |
 
