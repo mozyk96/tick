@@ -11,6 +11,7 @@ pub struct Program {
 #[derive(Debug, Clone)]
 pub struct Record {
     pub name: String,
+    pub public: bool,
     pub fields: Vec<(String, TypeAst, Span)>,
     pub span: Span,
 }
@@ -29,7 +30,7 @@ pub struct Function {
 pub struct TypeAst {
     pub name: String,
     pub range: Option<(String, String)>,
-    pub buffer: Option<(String, bool)>,
+    pub buffer: Option<(Option<String>, bool)>,
     pub span: Span,
 }
 
@@ -597,12 +598,7 @@ impl Parser {
         while !self.at(&Kind::Eof) {
             if self.at(&Kind::Use) {
                 program.imports.push(self.module_import()?);
-            } else if matches!(&self.current().kind, Kind::Ident(name) if name == "struct")
-                && matches!(
-                    self.tokens.get(self.pos + 1).map(|token| &token.kind),
-                    Some(Kind::Ident(_))
-                )
-            {
+            } else if self.at_record() {
                 program.records.push(self.record()?);
             } else if matches!(self.current().kind, Kind::Fn | Kind::Pub) {
                 program.functions.push(self.function()?);
@@ -614,8 +610,19 @@ impl Parser {
         Ok(program)
     }
 
+    fn at_record(&self) -> bool {
+        let pos = self.pos + usize::from(self.at(&Kind::Pub));
+        matches!(self.tokens.get(pos).map(|token| &token.kind), Some(Kind::Ident(s)) if s == "struct")
+            && matches!(
+                self.tokens.get(pos + 1).map(|token| &token.kind),
+                Some(Kind::Ident(_))
+            )
+    }
+
     fn record(&mut self) -> Result<Record, Diag> {
-        let start = self.bump().start;
+        let start = self.current().span.start;
+        let public = self.eat(&Kind::Pub).is_some();
+        self.bump(); // contextual `struct`
         let (name, _) = self.ident()?;
         self.expect(&Kind::LeftBrace, "'{' after structure name")?;
         self.newlines();
@@ -631,6 +638,7 @@ impl Parser {
         let end = self.bump().end;
         Ok(Record {
             name,
+            public,
             fields,
             span: start..end,
         })
@@ -720,22 +728,34 @@ impl Parser {
             None
         };
         let (mut name, mut span) = self.ident()?;
+        if self.eat(&Kind::PathSeparator).is_some() {
+            let (member, member_span) = self.ident()?;
+            name.push_str("::");
+            name.push_str(&member);
+            span.end = member_span.end;
+        }
         let mut buffer = None;
         let range = if self.eat(&Kind::LeftBracket).is_some() {
             self.newlines();
-            let low = self.range_bound()?;
-            self.newlines();
             if self.at(&Kind::RightBracket) {
                 span.end = self.bump().end;
-                buffer = Some((low, mutable.is_some()));
+                buffer = Some((None, mutable.is_some()));
                 None
             } else {
-                self.expect(&Kind::Range, "'..' between range bounds")?;
+                let low = self.range_bound()?;
                 self.newlines();
-                let high = self.range_bound()?;
-                self.newlines();
-                span.end = self.expect(&Kind::RightBracket, "']'")?.end;
-                Some((low, high))
+                if self.at(&Kind::RightBracket) {
+                    span.end = self.bump().end;
+                    buffer = Some((Some(low), mutable.is_some()));
+                    None
+                } else {
+                    self.expect(&Kind::Range, "'..' between range bounds")?;
+                    self.newlines();
+                    let high = self.range_bound()?;
+                    self.newlines();
+                    span.end = self.expect(&Kind::RightBracket, "']'")?.end;
+                    Some((low, high))
+                }
             }
         } else {
             None

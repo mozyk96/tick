@@ -98,7 +98,20 @@ fn main(): i32 {
     if !operators() { return 4 }
     if !strings() { return 5 }
     if !window() { return 6 }
+    if !collection() { return 7 }
     return 0
+}
+
+fn collection(): bool {
+    let mut tokens: lexer::Lexeme[] = array_new()
+    if !lexer::collect("fn f(): i32 {{ return 1 + 2 + 3 + 4 + 5 }}", tokens) { return false }
+    let first = array_get(tokens, 0) else { return false }
+    let eof = array_get(tokens, 18) else { return false }
+    if first.token.kind != 128 || eof.token.kind != 0 || array_len(tokens) != 19 { return false }
+    let mut malformed: lexer::Lexeme[] = array_new()
+    if lexer::collect("let value = 1e+", malformed) { return false }
+    let error = array_get(malformed, 3) else { return false }
+    return error.token.kind == 225 && error.start == 12 && error.token.end == 15
 }
 
 fn window(): bool {

@@ -1,16 +1,18 @@
 # Memory and ownership
 
-The implemented subset has only initialized scalar values and immutable text
-backed by static object data. Text assignments, parameters and returns copy a
+The implemented subset uses initialized values and immutable text backed
+by static object data. Text assignments, parameters and returns copy a
 view (pointer and byte count), not the bytes. These views can outlive a
 function because their backing storage lasts for the process. Mutable
 bindings can replace a view but cannot mutate the backing bytes.
 
-There are no user-visible heap allocations, references, pointers, movable
-resources, or manual deallocation. Thus there are no destructor obligations
-for values in this subset. This is **not** a general ownership checker.
-`&`, `&mut`, explicit `unsafe` blocks, and ownership-requiring compound
-types are not supported.
+Growable arrays own heap storage, but their descriptors stay in the
+declaring frame and cannot move or escape. Call parameters borrow arrays
+for the duration of the call, exclusively for `mut` parameters. The
+compiler releases owned arrays at every lexical exit, including loop
+control and returns. This is **not** a general ownership checker:
+`&`, `&mut`, raw pointers, manual deallocation, and explicit `unsafe`
+blocks are not supported.
 
 The planned ownership model starts with lexical shared and exclusive loans,
 initialized/moved state per place, and non-escaping loans. A move of an owned
@@ -18,7 +20,7 @@ value invalidates its source; a move of a copyable scalar does not. Owned
 values should be dropped in reverse declaration order on every exiting edge,
 including return, break and future error propagation. Those rules must be
 specified and implemented together with alias checks before exposing
-heap-managed values or user-level references.
+movable resources or user-level references.
 
 For the next design, the useful precedent from
 [Rust MIR borrow checking](https://rustc-dev-guide.rust-lang.org/borrow-check.html)

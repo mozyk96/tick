@@ -23,6 +23,7 @@ pub enum Ty {
     },
     Array {
         element: OptionalTy,
+        // Zero denotes a growable array; a fixed array is never empty.
         len: u32,
         access: ArrayAccess,
     },
@@ -66,13 +67,18 @@ impl fmt::Display for Ty {
                 access,
             } => write!(
                 f,
-                "{}{}[{len}]",
+                "{}{}[{}]",
                 if *access == ArrayAccess::Write {
                     "mut "
                 } else {
                     ""
                 },
                 element.value(),
+                if *len == 0 {
+                    String::new()
+                } else {
+                    len.to_string()
+                },
             ),
             Self::Optional(_) => write!(f, "{}?", self.inner().expect("optional type")),
             Self::Void => f.write_str("void"),
@@ -125,6 +131,19 @@ impl fmt::Display for Interval {
 }
 
 impl Ty {
+    pub fn array_stride(self, word: i32) -> u64 {
+        if self
+            == (Self::Int {
+                signed: false,
+                bits: 8,
+            })
+        {
+            1
+        } else {
+            u64::from(self.words()) * word as u64
+        }
+    }
+
     pub fn words(self) -> u16 {
         match self {
             Self::Void
@@ -170,7 +189,11 @@ impl Ty {
                 element,
                 len,
                 access: ArrayAccess::Local,
-            } => Some(len * u32::from(element.value().words()) * word),
+            } => Some(if len == 0 {
+                3 * word
+            } else {
+                len * u32::from(element.value().words()) * word
+            }),
             _ => None,
         }
     }
@@ -272,6 +295,10 @@ pub enum Kind {
     TextByte(Box<Expr>, Box<Expr>),
     ZeroBytes,
     ArrayFill(Box<Expr>, u32),
+    ArrayNew,
+    ArrayLen(Buffer),
+    ArrayPush(Buffer, Box<Expr>),
+    ArrayDrop(Buffer),
     ArrayGet(Buffer, Box<Expr>),
     ArraySet(Buffer, Box<Expr>, Box<Expr>),
     BorrowBytes(Buffer),

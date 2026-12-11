@@ -403,16 +403,125 @@ impl Lower<'_> {
 
     // Check the unsigned index before forming the address of a typed element.
     // The successful path puts the address in RCX.
-    fn array_address(&mut self, array: crate::ir::Buffer, words: u16) -> usize {
-        self.code.imm(RCX, array.len.into());
-        self.code.alu(0x39, RCX, RAX);
+    fn array_address(&mut self, array: crate::ir::Buffer, element: Ty) -> usize {
+        let word = self.calls.abi.word();
+        if array.len == 0 {
+            runtime::buffer_address(self.code, RCX, self.locals[array.local], array.indirect);
+            self.code.load(RDX, RCX, word);
+        } else {
+            self.code.imm(RDX, array.len.into());
+        }
+        self.code.alu(0x39, RDX, RAX);
         let outside = self.code.jump(Some(BE));
-        self.code
-            .imm(RCX, u64::from(words) * self.calls.abi.word() as u64);
-        self.code.imul(RAX, RCX);
-        runtime::buffer_address(self.code, RCX, self.locals[array.local], array.indirect);
+        self.code.imm(RDX, element.array_stride(word));
+        self.code.imul(RAX, RDX);
+        if array.len == 0 {
+            self.code.load(RCX, RCX, 0);
+        } else {
+            runtime::buffer_address(self.code, RCX, self.locals[array.local], array.indirect);
+        }
         self.code.alu(0x01, RCX, RAX);
         outside
+    }
+
+    fn heap(
+        &mut self,
+        name: &'static str,
+        args: &[(abi::Class, i32)],
+        ret: Ty,
+        dest: i32,
+    ) -> Result<(), String> {
+        abi::call(
+            self.code,
+            &mut self.calls,
+            args,
+            ret,
+            abi::Destination::Frame(dest),
+            Target::Call(name),
+            self.relocs,
+        )
+    }
+
+    fn array_push(
+        &mut self,
+        array: crate::ir::Buffer,
+        value: &Expr,
+        dest: i32,
+    ) -> Result<(), String> {
+        let word = self.calls.abi.word();
+        let stride = value.ty.array_stride(word);
+        let bound = (if word == 4 {
+            i32::MAX as u64
+        } else {
+            i64::MAX as u64
+        }) / stride
+            / 2;
+        let value_slot = self.value_slot(value.ty)?;
+        self.expr(value, value_slot)?;
+        runtime::buffer_address(self.code, RCX, self.locals[array.local], array.indirect);
+        self.code.load(RAX, RCX, word);
+        self.code.load(RDX, RCX, 2 * word);
+        self.code.alu(0x39, RAX, RDX);
+        let room = self.code.jump(Some(B));
+        self.code.imm(RAX, bound);
+        self.code.alu(0x39, RDX, RAX);
+        let too_large = self.code.jump(Some(A));
+        self.code.alu(0x01, RDX, RDX);
+        let nonzero = self.code.jump(Some(NE));
+        self.code.imm(RDX, 1);
+        self.here(nonzero)?;
+        let new_cap = self.slots(word)?;
+        let bytes = self.slots(word)?;
+        let pointer = self.slots(word)?;
+        self.store(new_cap, RDX);
+        self.code.imm(RAX, stride);
+        self.code.imul(RDX, RAX);
+        self.store(bytes, RDX);
+        self.code.load(RAX, RCX, 0);
+        self.store(pointer, RAX);
+        self.heap(
+            "realloc",
+            &[(abi::Class::Int, pointer), (abi::Class::Int, bytes)],
+            Ty::Int {
+                signed: false,
+                bits: word as u8 * 8,
+            },
+            pointer,
+        )?;
+        self.load(RAX, pointer);
+        self.code.alu(0x85, RAX, RAX);
+        let failed = self.code.jump(Some(E));
+        runtime::buffer_address(self.code, RCX, self.locals[array.local], array.indirect);
+        self.code.store(RCX, 0, RAX);
+        self.load(RDX, new_cap);
+        self.code.store(RCX, 2 * word, RDX);
+        self.here(room)?;
+        self.code.load(RAX, RCX, word);
+        self.code.imm(RDX, stride);
+        self.code.imul(RAX, RDX);
+        self.code.load(RDX, RCX, 0);
+        self.code.alu(0x01, RDX, RAX);
+        if stride == 1 {
+            self.load(RAX, value_slot);
+            self.code.store_byte(RDX, RAX);
+        } else {
+            for part in 0..i32::from(value.ty.words()) {
+                self.load(RAX, value_slot + part * word);
+                self.code.store(RDX, part * word, RAX);
+            }
+        }
+        self.code.load(RAX, RCX, word);
+        self.code.imm(RDX, 1);
+        self.code.alu(0x01, RAX, RDX);
+        self.code.store(RCX, word, RAX);
+        self.code.imm(RAX, 1);
+        let done = self.code.jump(None);
+        self.here(too_large)?;
+        self.here(failed)?;
+        self.code.alu(0x31, RAX, RAX);
+        self.here(done)?;
+        self.store(dest, RAX);
+        Ok(())
     }
 
     fn expr(&mut self, expr: &Expr, dest: i32) -> Result<(), String> {
@@ -495,16 +604,41 @@ impl Lower<'_> {
                     }
                 }
             }
+            Kind::ArrayNew => {
+                self.code.alu(0x31, RAX, RAX);
+                for index in 0..3 {
+                    self.store(dest + index * word, RAX);
+                }
+            }
+            Kind::ArrayLen(array) => {
+                runtime::buffer_address(self.code, RCX, self.locals[array.local], array.indirect);
+                self.code.load(RAX, RCX, word);
+                self.store(dest, RAX);
+            }
+            Kind::ArrayPush(array, value) => self.array_push(*array, value, dest)?,
+            Kind::ArrayDrop(array) => {
+                self.heap(
+                    "free",
+                    &[(abi::Class::Int, self.locals[array.local])],
+                    Ty::Void,
+                    dest,
+                )?;
+            }
             Kind::ArrayGet(array, index) => {
                 self.scalar(index)?;
                 self.code.alu(0x31, RDX, RDX);
                 for offset in 0..count as i32 {
                     self.store(dest + offset * word, RDX);
                 }
-                let words = expr.ty.inner().expect("array option").words();
-                let outside = self.array_address(*array, words);
+                let element = expr.ty.inner().expect("array option");
+                let words = element.words();
+                let outside = self.array_address(*array, element);
                 for part in 0..i32::from(words) {
-                    self.code.load(RAX, RCX, part * word);
+                    if element.array_stride(word) == 1 {
+                        self.code.load_byte(RAX, RCX);
+                    } else {
+                        self.code.load(RAX, RCX, part * word);
+                    }
                     self.store(dest + (part + 1) * word, RAX);
                 }
                 self.code.imm(RAX, 1);
@@ -519,10 +653,14 @@ impl Lower<'_> {
                 self.expr(value, slot)?;
                 self.load(RAX, index_slot);
                 let words = value.ty.words();
-                let outside = self.array_address(*array, words);
+                let outside = self.array_address(*array, value.ty);
                 for part in 0..i32::from(words) {
                     self.load(RAX, slot + part * word);
-                    self.code.store(RCX, part * word, RAX);
+                    if value.ty.array_stride(word) == 1 {
+                        self.code.store_byte(RCX, RAX);
+                    } else {
+                        self.code.store(RCX, part * word, RAX);
+                    }
                 }
                 self.code.imm(RAX, 1);
                 let done = self.code.jump(None);
@@ -965,6 +1103,8 @@ impl Lower<'_> {
             | Kind::Record(_)
             | Kind::Field(..)
             | Kind::ArraySet(..)
+            | Kind::ArrayLen(_)
+            | Kind::ArrayPush(..)
             | Kind::IsSome(_)
             | Kind::Payload(_)
             | Kind::TextLen(_)

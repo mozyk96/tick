@@ -15,14 +15,15 @@ use module(lexer_unicode)
 //   182 &, 183 |, 184 ^, 185 <<, 186 >> (compound assignments)
 //   224 unexpected character, 225 expected digit, 226 bad numeric suffix,
 //   227 unterminated text, 228 bad escape, 229 unterminated comment,
-//   230 comment depth limit, 231 invalid cursor or source size
+//   230 comment depth limit, 231 invalid cursor or source size,
+//   232 token count limit
 
 struct Token {
     kind: u8
     end: usize
 }
 
-struct Lexeme {
+pub struct Lexeme {
     start: usize
     token: Token
 }
@@ -33,6 +34,29 @@ pub fn next_lexeme(source: text, start: usize): Lexeme {
         let token = next(source, pos)
         if token.kind != 1 { return Lexeme(pos, token) }
         pos = token.end
+    }
+}
+
+// Collect a complete token stream for the parser. A lexical error is stored
+// as the final entry when allocation succeeds; false with no final error
+// token indicates an allocation failure (or a nonempty destination).
+pub fn collect(source: text, tokens: mut Lexeme[]): bool {
+    if array_len(tokens) != 0 { return false }
+    let mut pos: usize = 0
+    loop {
+        let lexeme = next_lexeme(source, pos)
+        let kind = lexeme.token.kind
+        if kind == 0 { return array_push(tokens, lexeme) }
+        if kind >= 224 {
+            let _stored = array_push(tokens, lexeme)
+            return false
+        }
+        if array_len(tokens) == 100000 {
+            let _stored = array_push(tokens, Lexeme(lexeme.start, Token(232, lexeme.token.end)))
+            return false
+        }
+        if !array_push(tokens, lexeme) { return false }
+        pos = lexeme.token.end
     }
 }
 

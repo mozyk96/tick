@@ -1,0 +1,19 @@
+use module(source_utf8)
+
+// Read at most Stage 0's source-file limit. A false result can leave an
+// incomplete byte sequence in the caller-owned array; it must not be parsed.
+pub fn read_source(fd: usize, bytes: mut u8[]): bool {
+    if array_len(bytes) != 0 { return false }
+    let mut chunk = zero_bytes(4096)
+    loop {
+        let count = file_read(fd, chunk) else { return false }
+        if count == 0 { return source_utf8::valid_utf8(bytes) }
+        let size = array_len(bytes)
+        if size > 1048576 { return false }
+        if count > 1048576 - size { return false }
+        for i in 0..count {
+            let byte = buffer_byte(chunk, i) else { return false }
+            if !array_push(bytes, byte) { return false }
+        }
+    }
+}

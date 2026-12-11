@@ -32,7 +32,10 @@ keywords, identifiers, and numeric and quoted literals. It does not yet
 load a compilation unit from disk, build a token collection, or feed a
 Tick parser. Stage 0 now supports simple by-value structures, which the
 Tick lexer uses for token and digit-run results. It also supports checked
-fixed arrays, which the lexer uses to fill a bounded token window.
+fixed arrays for a token window and frame-owned growable arrays for a
+complete token stream. `bootstrap/source_loader.tk` reads bounded chunks
+into a growable byte array and validates UTF-8, but cannot yet turn those
+bytes into an immutable Tick `text` value.
 
 The lexer conformance executable passes on x86-64 GNU/Linux. Stage 0
 also emits relocatable objects for i686 Linux, AArch64 Linux, and both
@@ -48,10 +51,10 @@ checkpoint.
 The Rust lexer/parser, AST and semantic analysis, type and safety checks,
 IR, optimizer, register allocation and CPU selection, native x86 and
 AArch64 emission, full object writing, linking, CLI, TKC/TKS and runtime
-lowering remain canonical. The immediate blockers are owned growable
-collections and text, compiler records and fixed arrays beyond frame byte
-buffers, loans/cleanup, arguments, and process/linker invocation. There
-are no user-level heap allocations, pointers, or descriptor ownership.
+lowering remain canonical. The immediate blockers are owned text
+construction and its cleanup, arguments, and process/linker invocation.
+Growable arrays have lexical ownership; there are no raw pointers,
+user-level references, or file-descriptor ownership types.
 Rust/Cargo are still needed to build the compiler; normal linking and
 startup still use a system linker/driver and the platform CRT. See the
 [bootstrap instructions](bootstrap/README.md) and [roadmap](docs/ROADMAP.md).
@@ -59,11 +62,12 @@ startup still use a system linker/driver and the platform CRT. See the
 ### Self-hosting migration checkpoint
 
 1. Done: the lexer uses structures and a checked fixed-array token window.
-2. Next: specify the public surface for growable storage and text
-   construction, including the minimal ownership, allocation failure and
-   cleanup rules. Use it for source loading, token collection, decoded text
-   and the AST. `T[N]` is frame-local and cannot replace growable storage
-   for a whole compilation unit.
+2. Done: growable arrays own their allocations and are used by the lexer
+   and source loader. Next implement the approved `text_from_utf8(bytes):
+   text?` on fixed and growable byte arrays. Reuse the Tick UTF-8 rules in
+   `bootstrap/source_utf8.tk`; constructed text must outlive its input and
+   be reclaimed when the last owner drops it. Then connect source loading
+   to token collection and use growable arrays for the AST.
 3. Add the required arguments/status and linker process boundary. Port the
    module loader, parser, semantic/type/safety passes and IR; then optimization,
    registers/CPU profiles, native emitters, object writers, linking and

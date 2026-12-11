@@ -329,15 +329,87 @@ impl Lower<'_> {
     }
 
     // Check the unsigned index in A before forming the address in C.
-    fn array_address(&mut self, array: crate::ir::Buffer, words: u16) -> usize {
-        self.code.imm(C, array.len.into());
-        self.code.cmp(A, C);
+    fn array_address(&mut self, array: crate::ir::Buffer, element: Ty) -> usize {
+        if array.len == 0 {
+            self.buffer_address(C, array);
+            self.code.load(B, C, 8);
+        } else {
+            self.code.imm(B, array.len.into());
+        }
+        self.code.cmp(A, B);
         let outside = self.code.jump(Some(2)); // unsigned >=
-        self.code.imm(B, u64::from(words) * 8);
+        self.code.imm(B, element.array_stride(8));
         self.code.rrr(0x9b00_7c00, A, A, B); // mul
-        self.buffer_address(C, array);
+        if array.len == 0 {
+            self.code.load(C, C, 0);
+        } else {
+            self.buffer_address(C, array);
+        }
         self.code.rrr(0x8b00_0000, C, C, A);
         outside
+    }
+
+    fn array_push(
+        &mut self,
+        array: crate::ir::Buffer,
+        value: &Expr,
+        dest: i32,
+    ) -> Result<(), String> {
+        let stride = value.ty.array_stride(8);
+        let slot = self.value_slot(value.ty)?;
+        self.value(value, slot)?;
+        self.buffer_address(C, array);
+        self.code.load(A, C, 8);
+        self.code.load(B, C, 16);
+        self.code.cmp(A, B);
+        let room = self.code.jump(Some(3)); // unsigned <
+        self.code.imm(A, i64::MAX as u64 / stride / 2);
+        self.code.cmp(B, A);
+        let too_large = self.code.jump(Some(8)); // unsigned >
+        self.code.rrr(0x8b00_0000, B, B, B);
+        self.code.cmp(B, ZR);
+        let nonzero = self.code.jump(Some(NE));
+        self.code.imm(B, 1);
+        self.here(nonzero)?;
+        let capacity = self.slot(8)?;
+        self.store(capacity, B);
+        self.code.imm(A, stride);
+        self.code.rrr(0x9b00_7c00, 1, B, A);
+        self.code.load(0, C, 0);
+        self.call(Target::Call("realloc"));
+        self.code.cmp(0, ZR);
+        let failed = self.code.jump(Some(EQ));
+        self.buffer_address(C, array);
+        self.code.store(C, 0, 0);
+        self.load(B, capacity);
+        self.code.store(C, 16, B);
+        self.here(room)?;
+        self.code.load(A, C, 8);
+        self.code.imm(B, stride);
+        self.code.rrr(0x9b00_7c00, A, A, B);
+        self.code.load(B, C, 0);
+        self.code.rrr(0x8b00_0000, B, B, A);
+        if stride == 1 {
+            self.load(A, slot);
+            self.code.rr(0x3900_0000, A, B);
+        } else {
+            for part in 0..i32::from(value.ty.words()) {
+                self.load(A, slot + part * 8);
+                self.code.store(B, part * 8, A);
+            }
+        }
+        self.code.load(A, C, 8);
+        self.code.imm(B, 1);
+        self.code.rrr(0x8b00_0000, A, A, B);
+        self.code.store(C, 8, A);
+        self.code.imm(A, 1);
+        let done = self.code.jump(None);
+        self.here(too_large)?;
+        self.here(failed)?;
+        self.code.imm(A, 0);
+        self.here(done)?;
+        self.store(dest, A);
+        Ok(())
     }
 
     fn stage(&mut self, args: &[Expr]) -> Result<Vec<i32>, String> {
@@ -587,15 +659,35 @@ impl Lower<'_> {
                     }
                 }
             }
+            Kind::ArrayNew => {
+                for index in 0..3 {
+                    self.store(dest + 8 * index, ZR);
+                }
+            }
+            Kind::ArrayLen(array) => {
+                self.buffer_address(C, *array);
+                self.code.load(A, C, 8);
+                self.store(dest, A);
+            }
+            Kind::ArrayPush(array, value) => self.array_push(*array, value, dest)?,
+            Kind::ArrayDrop(array) => {
+                self.load(0, self.locals[array.local]);
+                self.call(Target::Call("free"));
+            }
             Kind::ArrayGet(array, index) => {
                 self.scalar(index)?;
-                let words = e.ty.inner().expect("array option").words();
+                let element = e.ty.inner().expect("array option");
+                let words = element.words();
                 for offset in 0..i32::from(e.ty.words()) {
                     self.store(dest + offset * 8, ZR);
                 }
-                let outside = self.array_address(*array, words);
+                let outside = self.array_address(*array, element);
                 for part in 0..i32::from(words) {
-                    self.code.load(A, C, part * 8);
+                    if element.array_stride(8) == 1 {
+                        self.code.rr(0x3940_0000, A, C);
+                    } else {
+                        self.code.load(A, C, part * 8);
+                    }
                     self.store(dest + (part + 1) * 8, A);
                 }
                 self.code.imm(A, 1);
@@ -610,10 +702,14 @@ impl Lower<'_> {
                 self.value(value, slot)?;
                 self.load(A, index_slot);
                 let words = value.ty.words();
-                let outside = self.array_address(*array, words);
+                let outside = self.array_address(*array, value.ty);
                 for part in 0..i32::from(words) {
                     self.load(A, slot + part * 8);
-                    self.code.store(C, part * 8, A);
+                    if value.ty.array_stride(8) == 1 {
+                        self.code.rr(0x3900_0000, A, C);
+                    } else {
+                        self.code.store(C, part * 8, A);
+                    }
                 }
                 self.code.imm(A, 1);
                 let done = self.code.jump(None);
@@ -888,6 +984,8 @@ impl Lower<'_> {
             | Kind::Record(_)
             | Kind::Field(..)
             | Kind::ArraySet(..)
+            | Kind::ArrayLen(_)
+            | Kind::ArrayPush(..)
             | Kind::Select(..)
             | Kind::IsSome(_)
             | Kind::Payload(_)

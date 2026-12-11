@@ -257,7 +257,16 @@ impl Eval<'_> {
             Kind::Int(n) => Value::Int(Interval::one(*n as i128)),
             Kind::Bool(b) => Value::Bool(if *b { TRUE } else { FALSE }),
             Kind::Float(_) | Kind::Text(_) => Value::Other,
-            Kind::ZeroBytes => Value::Other,
+            Kind::ZeroBytes | Kind::ArrayNew => Value::Other,
+            Kind::ArrayLen(array) | Kind::ArrayDrop(array) => {
+                self.check_buffer(state, *array, &e.span)?;
+                Value::from_ty(e.ty)
+            }
+            Kind::ArrayPush(array, value) => {
+                self.check_buffer(state, *array, &e.span)?;
+                self.expr(value, state)?;
+                Value::Bool(BOTH)
+            }
             Kind::ArrayFill(element, _) => {
                 self.expr(element, state)?;
                 Value::Other

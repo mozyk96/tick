@@ -175,6 +175,8 @@ struct Runtime {
     open: FuncId,
     write: FuncId,
     close: FuncId,
+    realloc: FuncId,
+    free: FuncId,
     putchar: FuncId,
     strfromf: FuncId,
     strfromd: FuncId,
@@ -185,6 +187,11 @@ impl Runtime {
         let stdout = module
             .declare_data("stdout", Linkage::Import, true, false)
             .map_err(|err| err.to_string())?;
+        let mut free_sig = module.make_signature();
+        free_sig.params.push(AbiParam::new(PTR));
+        let free = module
+            .declare_function("free", Linkage::Import, &free_sig)
+            .map_err(|err| err.to_string())?;
         Ok(Self {
             stdout,
             fwrite: import(module, "fwrite", &[PTR, PTR, PTR, PTR], PTR)?,
@@ -192,6 +199,8 @@ impl Runtime {
             open: import(module, "open", &[PTR, types::I32, types::I32], types::I32)?,
             write: import(module, "write", &[types::I32, PTR, PTR], PTR)?,
             close: import(module, "close", &[types::I32], types::I32)?,
+            realloc: import(module, "realloc", &[PTR, PTR], PTR)?,
+            free,
             putchar: import(module, "putchar", &[types::I32], types::I32)?,
             strfromf: import(module, "strfromf", &[PTR, PTR, PTR, types::F32], types::I32)?,
             strfromd: import(module, "strfromd", &[PTR, PTR, PTR, types::F64], types::I32)?,
@@ -312,6 +321,15 @@ impl Lowering<'_, '_> {
                         let addr = self.buffers[*index].ok_or("expected buffer slot")?;
                         let zero = self.builder.ins().iconst(types::I64, 0);
                         for offset in (0..len as i32).step_by(8) {
+                            self.builder
+                                .ins()
+                                .store(MemFlagsData::new(), zero, addr, offset);
+                        }
+                    }
+                    Op::Set(index, expr) if matches!(expr.kind, Kind::ArrayNew) => {
+                        let addr = self.buffers[*index].ok_or("expected array slot")?;
+                        let zero = self.builder.ins().iconst(PTR, 0);
+                        for offset in [0, 8, 16] {
                             self.builder
                                 .ins()
                                 .store(MemFlagsData::new(), zero, addr, offset);
@@ -582,7 +600,20 @@ impl Lowering<'_, '_> {
                     .map(|&ty| self.zero(ty))
                     .collect());
             }
-            Kind::ArrayFill(..) => return Err("array initialization must target a local".into()),
+            Kind::ArrayFill(..) | Kind::ArrayNew => {
+                return Err("array initialization must target a local".into());
+            }
+            Kind::ArrayLen(array) => {
+                let base = self.buffer_address(*array, locals)?;
+                self.builder.ins().load(PTR, MemFlagsData::new(), base, 8)
+            }
+            Kind::ArrayPush(array, value) => self.array_push(*array, value, locals)?,
+            Kind::ArrayDrop(array) => {
+                let base = self.buffer_address(*array, locals)?;
+                let pointer = self.builder.ins().load(PTR, MemFlagsData::new(), base, 0);
+                self.call(self.runtime.free, &[pointer]);
+                return Ok(Vec::new());
+            }
             Kind::ArrayGet(array, index) | Kind::ArraySet(array, index, _) => {
                 let index = self.expr(index, locals)?[0];
                 let (element, stored) = if let Kind::ArraySet(_, _, value) = &expr.kind {
@@ -590,12 +621,17 @@ impl Lowering<'_, '_> {
                 } else {
                     (expr.ty.inner().expect("array option"), None)
                 };
-                let valid = self.builder.ins().icmp_imm_u(
-                    IntCC::UnsignedLessThan,
-                    index,
-                    i64::from(array.len),
-                );
                 let base = self.buffer_address(*array, locals)?;
+                let valid = if array.len == 0 {
+                    let len = self.builder.ins().load(PTR, MemFlagsData::new(), base, 8);
+                    self.builder.ins().icmp(IntCC::UnsignedLessThan, index, len)
+                } else {
+                    self.builder.ins().icmp_imm_u(
+                        IntCC::UnsignedLessThan,
+                        index,
+                        i64::from(array.len),
+                    )
+                };
                 let access = self.builder.create_block();
                 let merge = self.builder.create_block();
                 let mut results = vec![valid];
@@ -608,10 +644,15 @@ impl Lowering<'_, '_> {
                 }
                 self.builder.ins().brif(valid, access, &[], merge, &absent);
                 self.builder.switch_to_block(access);
+                let base = if array.len == 0 {
+                    self.builder.ins().load(PTR, MemFlagsData::new(), base, 0)
+                } else {
+                    base
+                };
                 let stride = self
                     .builder
                     .ins()
-                    .iconst(PTR, i64::from(element.words()) * 8);
+                    .iconst(PTR, element.array_stride(8) as i64);
                 let offset = self.builder.ins().imul(index, stride);
                 let addr = self.builder.ins().iadd(base, offset);
                 let mut loaded = Vec::new();
@@ -797,6 +838,77 @@ impl Lowering<'_, '_> {
             }
         };
         Ok(vec![value])
+    }
+
+    fn array_push(
+        &mut self,
+        array: crate::ir::Buffer,
+        value: &Expr,
+        locals: &Locals,
+    ) -> Result<Value, String> {
+        let values = self.expr(value, locals)?;
+        let bytes = value.ty.array_stride(8) as i64;
+        let header = self.buffer_address(array, locals)?;
+        let len = self.builder.ins().load(PTR, MemFlagsData::new(), header, 8);
+        let cap = self
+            .builder
+            .ins()
+            .load(PTR, MemFlagsData::new(), header, 16);
+        let room = self.builder.ins().icmp(IntCC::UnsignedLessThan, len, cap);
+        let check = self.builder.create_block();
+        let grow = self.builder.create_block();
+        let resized = self.builder.create_block();
+        let append = self.builder.create_block();
+        let done = self.builder.create_block();
+        let result = self.builder.append_block_param(done, types::I8);
+        let no = self.builder.ins().iconst(types::I8, 0);
+        let yes = self.builder.ins().iconst(types::I8, 1);
+        self.builder.ins().brif(room, append, &[], check, &[]);
+        self.builder.switch_to_block(check);
+        let fits = self.builder.ins().icmp_imm_u(
+            IntCC::UnsignedLessThanOrEqual,
+            cap,
+            i64::MAX / bytes / 2,
+        );
+        self.builder.ins().brif(fits, grow, &[], done, &[no.into()]);
+        self.builder.switch_to_block(grow);
+        let one = self.builder.ins().iconst(PTR, 1);
+        let empty = self.builder.ins().icmp_imm_u(IntCC::Equal, cap, 0);
+        let twice = self.builder.ins().iadd(cap, cap);
+        let next = self.builder.ins().select(empty, one, twice);
+        let stride = self.builder.ins().iconst(PTR, bytes);
+        let size = self.builder.ins().imul(next, stride);
+        let old = self.builder.ins().load(PTR, MemFlagsData::new(), header, 0);
+        let ptr = self.call(self.runtime.realloc, &[old, size])[0];
+        self.builder
+            .ins()
+            .brif(ptr, resized, &[], done, &[no.into()]);
+        self.builder.switch_to_block(resized);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), ptr, header, 0);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), next, header, 16);
+        self.builder.ins().jump(append, &[]);
+        self.builder.switch_to_block(append);
+        let base = self.builder.ins().load(PTR, MemFlagsData::new(), header, 0);
+        let stride = self.builder.ins().iconst(PTR, bytes);
+        let offset = self.builder.ins().imul(len, stride);
+        let address = self.builder.ins().iadd(base, offset);
+        for (part, value) in values.into_iter().enumerate() {
+            self.builder
+                .ins()
+                .store(MemFlagsData::new(), value, address, part as i32 * 8);
+        }
+        let one = self.builder.ins().iconst(PTR, 1);
+        let length = self.builder.ins().iadd(len, one);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), length, header, 8);
+        self.builder.ins().jump(done, &[yes.into()]);
+        self.builder.switch_to_block(done);
+        Ok(result)
     }
 
     fn select_arm(

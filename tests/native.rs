@@ -221,6 +221,72 @@ fn main(): i32 {
 }
 
 #[test]
+fn growable_arrays_preserve_values_and_scope_boundaries() {
+    let tmp = Scratch::new();
+    let source = r#"
+struct Entry { key: usize }
+fn get_first(entries: Entry[]): usize {
+    let first = array_get(entries, 0) else { return 0 }
+    return first.key
+}
+fn early(): usize {
+    let mut owned: Entry[] = array_new()
+    if !array_push(owned, Entry(9)) { return 0 }
+    return get_first(owned)
+}
+fn populate(entries: mut Entry[]): bool {
+    let count: usize = 120
+    for index in 0..count {
+        if !array_push(entries, Entry(index)) { return false }
+    }
+    return true
+}
+fn main(): i32 {
+    let mut bytes: u8[] = array_new()
+    if array_len(bytes) != 0 { return 1 }
+    if !array_push(bytes, 255) { return 2 }
+    if !array_push(bytes, 17) { return 3 }
+    if !array_set(bytes, 1, 18) { return 4 }
+    if array_set(bytes, 2, 90) { return 5 }
+    let first = array_get(bytes, 0) else { return 6 }
+    let last = array_get(bytes, 1) else { return 7 }
+    if first != 255 || last != 18 || array_len(bytes) != 2 { return 8 }
+    for i in 0..20 {
+        let mut entries: Entry[] = array_new()
+        if !populate(entries) || array_len(entries) != 120 { return 9 }
+        let entry = array_get(entries, 119) else { return 10 }
+        if entry.key != 119 { return 11 }
+        if i == 11 { break }
+        if i < 5 { continue }
+    }
+    if early() != 9 { return 12 }
+    let _ = array_get(bytes, 2) else { return 0 }
+    return 13
+}
+"#;
+    for (name, release) in [("debug", false), ("release", true)] {
+        let exe = tmp.join(name);
+        tick::compile(source, &exe, "generic", release).unwrap();
+        let output = Command::new(exe).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+    }
+    for (source, code) in [
+        ("let a: i32[] = array_new()\narray_push(a, 4)", "E210"),
+        ("let mut a = array_fill(1, 2)\narray_push(a, 4)", "E223"),
+        ("let a = array_new()", "E223"),
+        (
+            "fn f(a: mut i32[], b: i32[]) {}\nlet mut a: i32[] = array_new()\nf(a, a)",
+            "E223",
+        ),
+        ("fn f(): i32[] {}", "E223"),
+        ("let a: i32[] = array_new()\nlet b = a", "E223"),
+    ] {
+        let error = tick::check(source).expect_err("expected a diagnostic");
+        assert_eq!(error.code, code, "{error:?}");
+    }
+}
+
+#[test]
 fn static_failures_are_diagnostic() {
     let cases = [
         (

@@ -1,0 +1,8 @@
+use module(source_loader)
+
+fn main(): i32 {
+    let mut bytes: u8[] = array_new()
+    if !source_loader::read_source(0, bytes) { return 1 }
+    print(array_len(bytes))
+    return 0
+}

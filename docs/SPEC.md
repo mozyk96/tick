@@ -21,12 +21,12 @@ The following notation omits optional whitespace and comment productions.
 ```text
 file       := (import | record | declaration | stmt) separated by NL+
 import     := "use" "module" "(" name ")"
-record     := "struct" name "{" (name ":" type) separated by NL+ "}"
+record     := ["pub"] "struct" name "{" (name ":" type) separated by NL+ "}"
 declaration:= ["pub"] "fn" name "(" parameters? ")" [":" type]
               (block | "=" expr)
 parameters := parameter ("," parameter)* ","?
 parameter  := ["mut"] name ":" ["mut"] type
-type       := name ["[" integer "]" | "?"]
+type       := [name "::"] name ["[" integer? "]" | "?"]
             | scalar "[" signed-integer ".." signed-integer "]"
 block      := "{" (stmt separated by NL+)? "}"
 stmt       := "let" ["mut"] name [":" type] "=" expr ["else" block]
@@ -87,9 +87,11 @@ fn stop(token: Token): usize {
 print(stop(Token(3, 7)))
 ```
 
-Structure names and constructors are local to their file. A public function
-may accept or return its file's structure values; callers can use an
-inferred value and read its fields. The constructor takes one argument per
+Structure names and constructors are local to their file unless marked
+`pub struct`. A directly importing module names a public structure
+`module::Name`. A public function may also accept or return private
+structure values; callers can use an inferred value and read its fields.
+The constructor takes one argument per
 field in declaration order, evaluating left to right. Field access binds
 more tightly than infix operators. Structures are copied by value. Fields
 are read-only; a mutable binding may be assigned a whole replacement
@@ -183,6 +185,22 @@ binding, or an exclusive parameter `dst: mut T[N]`. The existing prefix
 length must match a borrowed parameter exactly. An exclusive argument
 cannot overlap another array borrow in the same call.
 
+### Growable arrays
+
+`T[]` is a frame-owned growable array. `let mut a: T[] = array_new()`
+creates an empty array; the type annotation is required. `array_len(a)`
+returns the current element count as `usize` (the fixed length for `T[N]`).
+`array_push(a, value): bool` appends on success and leaves the array unchanged
+if capacity arithmetic or allocation fails. `array_get` and `array_set`
+check the current length. A growable `u8[]` is not a fixed byte buffer and
+cannot be passed to the fixed-buffer file primitives.
+
+The owner is the declaring binding. Growable arrays cannot be copied,
+returned, or used as structure fields. A function parameter `T[]` borrows
+the value for that call; `mut T[]` borrows it exclusively. The allocation
+is released in reverse declaration order when its scope exits normally
+or via `return`, `break`, or `continue`.
+
 ### Operators
 
 
@@ -251,7 +269,7 @@ change the grammar, integer proofs, or floating-point comparisons. A NaN
 compares unordered (`!=` is true; `==`, `<`, `<=`, `>`, and `>=` are false).
 
 There are no user-defined methods, enums, generics, interfaces,
-growable collections, complex numbers, `char`, `i128`/`u128`, `f16`/`f128`,
+complex numbers, `char`, `i128`/`u128`, `f16`/`f128`,
 reference creation, raw pointers, user-written `unsafe`, async, or FFI.
 The bootstrap does not parse these constructs as successful stand-ins.
 See [SAFETY](SAFETY.md) for proof limits and

@@ -252,6 +252,7 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
             | Kind::BufferByte(_, a)
             | Kind::ArrayGet(_, a)
             | Kind::ArrayFill(a, _)
+            | Kind::ArrayPush(_, a)
             | Kind::Field(a, _)
             | Kind::Unary(_, a) => expr(a, visit),
             Kind::Checked(_, a, b)
@@ -282,6 +283,9 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
             | Kind::Local(_)
             | Kind::None
             | Kind::ZeroBytes
+            | Kind::ArrayNew
+            | Kind::ArrayLen(_)
+            | Kind::ArrayDrop(_)
             | Kind::WriteBytes(_)
             | Kind::BorrowBytes(_)
             | Kind::ReadBytes(_)
@@ -398,6 +402,8 @@ fn has_effect(expr: &Expr) -> bool {
         | Kind::Print(_)
         | Kind::BufferSet(..)
         | Kind::ArraySet(..)
+        | Kind::ArrayPush(..)
+        | Kind::ArrayDrop(_)
         | Kind::WriteBytes(_)
         | Kind::ReadBytes(_)
         | Kind::FileOpen(..)
@@ -425,15 +431,19 @@ fn has_effect(expr: &Expr) -> bool {
         | Kind::Local(_)
         | Kind::None
         | Kind::ZeroBytes
+        | Kind::ArrayNew
+        | Kind::ArrayLen(_)
         | Kind::BorrowBytes(_) => false,
     }
 }
 
 fn mark_reads(expr: &Expr, live: &mut [bool]) {
     match &expr.kind {
-        Kind::WriteBytes(buffer) | Kind::ReadBytes(buffer) | Kind::BorrowBytes(buffer) => {
-            live[buffer.local] = true
-        }
+        Kind::WriteBytes(buffer)
+        | Kind::ReadBytes(buffer)
+        | Kind::BorrowBytes(buffer)
+        | Kind::ArrayLen(buffer)
+        | Kind::ArrayDrop(buffer) => live[buffer.local] = true,
         Kind::FileOpen(buffer, create) => {
             live[buffer.local] = true;
             mark_reads(create, live);
@@ -451,6 +461,10 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
             mark_reads(count, live);
         }
         Kind::FileClose(fd) => mark_reads(fd, live),
+        Kind::ArrayPush(buffer, value) => {
+            live[buffer.local] = true;
+            mark_reads(value, live);
+        }
         Kind::BufferByte(buffer, index)
         | Kind::BufferSet(buffer, index, _)
         | Kind::ArrayGet(buffer, index)
@@ -489,7 +503,8 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
         | Kind::Bool(_)
         | Kind::Text(_)
         | Kind::None
-        | Kind::ZeroBytes => {}
+        | Kind::ZeroBytes
+        | Kind::ArrayNew => {}
     }
 }
 

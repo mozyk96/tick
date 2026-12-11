@@ -9,9 +9,11 @@ mkdir -p build
 target/debug/tick build bootstrap/x86_probe.tk --release -o build/x86-probe
 target/debug/tick build bootstrap/lexer_probe.tk --release -o build/lexer-probe
 target/debug/tick build bootstrap/lexer_conformance.tk --release -o build/lexer-conformance
+target/debug/tick build bootstrap/source_probe.tk --release -o build/source-probe
 ./build/x86-probe
 ./build/lexer-probe
 ./build/lexer-conformance
+./build/source-probe < examples/hello.tk
 ```
 
 `x86_fields.tk` contains the existing beta.3 leaf instruction-field port.
@@ -26,7 +28,10 @@ scans comments, newlines, keywords, Unicode identifiers, punctuation,
 operators, and quoted literals. The conformance executable checks kind
 codes and byte spans, including diagnostics for malformed input, and reads
 tokens through a checked fixed-array window. This is an in-memory token
-cursor, not a source loader or parser.
+cursor backed by a complete growable token collection, not a parser.
+`source_loader.tk` reads a bounded source file into a growable `u8[]` and
+validates UTF-8. An immutable `text` constructor is still needed to connect
+the loader to the lexer.
 
 The Tick lexer uses the committed `lexer_unicode_data.tk` at build time and
 does not call Rust for Unicode classification. The table is pinned to the

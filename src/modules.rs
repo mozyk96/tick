@@ -341,7 +341,9 @@ impl Loader {
                 symbols: &symbols,
             };
             for record in &mut module.program.records {
-                resolver.record(record);
+                resolver
+                    .record(record)
+                    .map_err(|diag| sources.error(diag))?;
             }
             for function in &mut module.program.functions {
                 resolver
@@ -395,7 +397,7 @@ impl Module {
                     .alias
                     .as_ref()
                     .map_or_else(|| name.clone(), |alias| format!("{alias}::{name}")),
-                public: false,
+                public: record.public,
                 record: true,
             };
             if crate::semantic::reserved_record_name(name)
@@ -438,35 +440,50 @@ struct Resolver<'a> {
 }
 
 impl Resolver<'_> {
-    fn type_ast(&self, ty: &mut crate::syntax::TypeAst) {
+    fn type_ast(&self, ty: &mut crate::syntax::TypeAst) -> Result<(), Diag> {
         shift(&mut ty.span, self.base);
         let optional = ty.name.ends_with('?');
         let name = ty.name.strip_suffix('?').unwrap_or(&ty.name);
-        if let Some(symbol) = self.symbols[self.index].get(name).filter(|s| s.record) {
+        let symbol = if name.contains("::") {
+            let symbol = self.resolve_call(name, &ty.span)?;
+            if !symbol.is_some_and(|symbol| symbol.record) {
+                return Err(Diag::new(
+                    "E225",
+                    ty.span.clone(),
+                    format!("`{name}` is not a structure"),
+                ));
+            }
+            symbol
+        } else {
+            self.symbols[self.index].get(name).filter(|s| s.record)
+        };
+        if let Some(symbol) = symbol {
             ty.name.clone_from(&symbol.flat_name);
             if optional {
                 ty.name.push('?');
             }
         }
+        Ok(())
     }
 
-    fn record(&self, record: &mut crate::syntax::Record) {
+    fn record(&self, record: &mut crate::syntax::Record) -> Result<(), Diag> {
         shift(&mut record.span, self.base);
         for (_, ty, span) in &mut record.fields {
-            self.type_ast(ty);
+            self.type_ast(ty)?;
             shift(span, self.base);
         }
         record.name = self.symbols[self.index][&record.name].flat_name.clone();
+        Ok(())
     }
 
     fn function(&self, function: &mut Function) -> Result<(), Diag> {
         shift(&mut function.span, self.base);
         for (_, ty, span) in &mut function.params {
-            self.type_ast(ty);
+            self.type_ast(ty)?;
             shift(span, self.base);
         }
         if let Some(ty) = &mut function.ret {
-            self.type_ast(ty);
+            self.type_ast(ty)?;
         }
         function.name = self.symbols[self.index][&function.name].flat_name.clone();
         self.block(&mut function.body)
@@ -478,7 +495,7 @@ impl Resolver<'_> {
             match &mut statement.kind {
                 StmtKind::Let { ty, value, .. } => {
                     if let Some(ty) = ty {
-                        self.type_ast(ty);
+                        self.type_ast(ty)?;
                     }
                     self.expression(value)?;
                 }
@@ -489,7 +506,7 @@ impl Resolver<'_> {
                     ..
                 } => {
                     if let Some(ty) = ty {
-                        self.type_ast(ty);
+                        self.type_ast(ty)?;
                     }
                     self.expression(value)?;
                     self.block(otherwise)?;
@@ -577,10 +594,15 @@ impl Resolver<'_> {
                 ));
             };
             if !symbol.public {
+                let category = if symbol.record {
+                    "structure"
+                } else {
+                    "function"
+                };
                 return Err(Diag::new(
                     "E_MODULE_PRIVATE",
                     span.clone(),
-                    format!("function `{name}` is private"),
+                    format!("{category} `{name}` is private"),
                 ));
             }
             return Ok(Some(symbol));

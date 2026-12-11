@@ -163,7 +163,10 @@ impl<'a> Records<'a> {
         let mut element = ast.clone();
         element.buffer = None;
         let element = self.contract(&element, false, pointer_bits)?.ty;
-        let len = integer(len, &ast.span)?;
+        let len = len
+            .as_ref()
+            .map(|len| integer(len, &ast.span))
+            .transpose()?;
         array_type(element, len, parameter, pointer_bits, &ast.span).map(Contract::from)
     }
 
@@ -341,6 +344,9 @@ pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
             | "text_byte"
             | "zero_bytes"
             | "array_fill"
+            | "array_new"
+            | "array_len"
+            | "array_push"
             | "array_get"
             | "array_set"
             | "buffer_len"
@@ -364,7 +370,7 @@ const BUFFER_BUDGET: u32 = 4096;
 
 fn array_type(
     element: Ty,
-    len: i128,
+    len: Option<i128>,
     parameter: Option<bool>,
     pointer_bits: u8,
     span: &Span,
@@ -378,13 +384,17 @@ fn array_type(
     } else {
         u32::from(element.words()) * u32::from(pointer_bits / 8)
     };
-    if !(1..=i128::from(BUFFER_BUDGET / stride)).contains(&len) {
-        return Err(invalid(
-            "array length must be positive and fit the 4096-byte storage limit",
-        ));
-    }
-    let len = len as u32;
-    Ok(if element == U8 {
+    let len = if let Some(len) = len {
+        if !(1..=i128::from(BUFFER_BUDGET / stride)).contains(&len) {
+            return Err(invalid(
+                "array length must be positive and fit the 4096-byte storage limit",
+            ));
+        }
+        len as u32
+    } else {
+        0
+    };
+    Ok(if element == U8 && len != 0 {
         parameter.map_or(Ty::Bytes(len), |writable| Ty::ByteRef { len, writable })
     } else {
         Ty::Array {
@@ -447,14 +457,20 @@ struct Binding {
     mutable: bool,
 }
 
+#[derive(Default)]
+struct Scope<'a> {
+    bindings: HashMap<&'a str, Binding>,
+    owned_arrays: Vec<usize>,
+}
+
 struct Lower<'a> {
     names: &'a HashMap<&'a str, usize>,
     signatures: &'a [Signature],
     records: &'a Records<'a>,
     blocks: Vec<Block>,
     contracts: Vec<Contract>,
-    scope: Vec<HashMap<&'a str, Binding>>,
-    loop_targets: Vec<(usize, usize)>,
+    scope: Vec<Scope<'a>>,
+    loop_targets: Vec<(usize, usize, usize)>,
     current: Option<usize>,
     ret: Contract,
     pointer_bits: u8,
@@ -475,7 +491,7 @@ impl<'a> Lower<'a> {
             records,
             blocks: Vec::new(),
             contracts: Vec::new(),
-            scope: vec![HashMap::new()],
+            scope: vec![Scope::default()],
             loop_targets: vec![],
             current: Some(0),
             ret: sig.ret,
@@ -518,6 +534,7 @@ impl<'a> Lower<'a> {
         }
         let missing_return = if sig.ret.ty == Ty::Void {
             if let Some(b) = this.current {
+                this.drop_arrays_from(0, &f.span);
                 this.blocks[b].end = Term::Return(None);
             }
             None
@@ -560,7 +577,7 @@ impl<'a> Lower<'a> {
         c: Contract,
         span: &Span,
     ) -> Result<usize, Diag> {
-        let scope = self.scope.last_mut().expect("function scope");
+        let scope = &mut self.scope.last_mut().expect("function scope").bindings;
         if scope.contains_key(name) {
             return Err(Diag::new(
                 "E207",
@@ -575,14 +592,39 @@ impl<'a> Lower<'a> {
     }
 
     fn lookup(&self, name: &str) -> Option<&Binding> {
-        self.scope.iter().rev().find_map(|scope| scope.get(name))
+        self.scope
+            .iter()
+            .rev()
+            .find_map(|scope| scope.bindings.get(name))
     }
 
     fn scoped(&mut self, body: &'a [syntax::Stmt]) -> Result<(), Diag> {
-        self.scope.push(HashMap::new());
+        let depth = self.scope.len();
+        self.scope.push(Scope::default());
         let result = self.stmts(body);
+        if result.is_ok()
+            && let Some(last) = body.last()
+        {
+            self.drop_arrays_from(depth, &last.span);
+        }
         self.scope.pop();
         result
+    }
+
+    fn drop_arrays_from(&mut self, depth: usize, span: &Span) {
+        let Some(block) = self.current else { return };
+        for scope in self.scope[depth..].iter().rev() {
+            for &local in scope.owned_arrays.iter().rev() {
+                let array = ir::Buffer {
+                    local,
+                    len: 0,
+                    indirect: false,
+                };
+                self.blocks[block]
+                    .ops
+                    .push(Op::Eval(node(Ty::Void, Kind::ArrayDrop(array), span)));
+            }
+        }
     }
 
     fn stmts(&mut self, body: &'a [syntax::Stmt]) -> Result<(), Diag> {
@@ -648,7 +690,13 @@ impl<'a> Lower<'a> {
                         });
                         let element = self.expr(element, expected)?;
                         let len = integer(n, &len.span)?;
-                        let ty = array_type(element.ty, len, None, self.pointer_bits, &value.span)?;
+                        let ty = array_type(
+                            element.ty,
+                            Some(len),
+                            None,
+                            self.pointer_bits,
+                            &value.span,
+                        )?;
                         if let Some(c) = annotation
                             && c.ty != ty
                         {
@@ -659,6 +707,29 @@ impl<'a> Lower<'a> {
                             Kind::ArrayFill(Box::new(element), len as u32),
                             &value.span,
                         )
+                    } else if let ExprKind::Call(callee, args) = &value.kind
+                        && self.intrinsic(callee) == Some("array_new")
+                    {
+                        if !args.is_empty() {
+                            return Err(arity("array_new", 0, args.len(), &value.span));
+                        }
+                        let Some(Contract {
+                            ty:
+                                ty @ Ty::Array {
+                                    len: 0,
+                                    access: ArrayAccess::Local,
+                                    ..
+                                },
+                            ..
+                        }) = annotation
+                        else {
+                            return Err(Diag::new(
+                                "E223",
+                                value.span.clone(),
+                                "`array_new` needs an explicit `T[]` binding type",
+                            ));
+                        };
+                        node(ty, Kind::ArrayNew, &value.span)
                     } else {
                         self.expr(value, annotation.map(|c| c.ty))?
                     };
@@ -671,6 +742,13 @@ impl<'a> Lower<'a> {
                         annotation.unwrap_or_else(|| value.ty.into()),
                         span,
                     )?;
+                    if matches!(value.kind, Kind::ArrayNew) {
+                        self.scope
+                            .last_mut()
+                            .expect("function scope")
+                            .owned_arrays
+                            .push(i);
+                    }
                     self.blocks[b].ops.push(Op::Set(i, value));
                 }
                 StmtKind::Assign { name, op, value } => {
@@ -790,8 +868,24 @@ impl<'a> Lower<'a> {
                         if let Some(e) = result {
                             self.blocks[b].ops.push(Op::Eval(e));
                         }
+                        self.drop_arrays_from(0, span);
                         self.end(Term::Return(None));
                     } else {
+                        let result = if self
+                            .scope
+                            .iter()
+                            .any(|scope| !scope.owned_arrays.is_empty())
+                        {
+                            let value = result.expect("checked return");
+                            let ty = value.ty;
+                            let local = self.contracts.len();
+                            self.contracts.push(ty.into());
+                            self.blocks[b].ops.push(Op::Set(local, value));
+                            self.drop_arrays_from(0, span);
+                            Some(node(ty, Kind::Local(local), span))
+                        } else {
+                            result
+                        };
                         self.end(Term::Return(result));
                     }
                 }
@@ -829,7 +923,7 @@ impl<'a> Lower<'a> {
                     self.end(Term::Jump(header));
                     self.blocks[header].end =
                         cond.map_or(Term::Jump(inside), |c| Term::Branch(c, inside, exit));
-                    self.loop_targets.push((exit, header));
+                    self.loop_targets.push((exit, header, self.scope.len()));
                     self.current = Some(inside);
                     self.scoped(body)?;
                     self.end(Term::Jump(header));
@@ -847,9 +941,11 @@ impl<'a> Lower<'a> {
                     self.for_range(b, name, start, end, test, body)?;
                 }
                 StmtKind::Break | StmtKind::Continue => {
-                    let &(exit, continue_at) = self.loop_targets.last().ok_or_else(|| {
-                        Diag::new("E212", span.clone(), "loop control used outside a loop")
-                    })?;
+                    let &(exit, continue_at, depth) =
+                        self.loop_targets.last().ok_or_else(|| {
+                            Diag::new("E212", span.clone(), "loop control used outside a loop")
+                        })?;
+                    self.drop_arrays_from(depth, span);
                     self.end(Term::Jump(if matches!(stmt.kind, StmtKind::Break) {
                         exit
                     } else {
@@ -883,7 +979,8 @@ impl<'a> Lower<'a> {
         }
         let end = self.expr(end, Some(ty))?;
 
-        self.scope.push(HashMap::new());
+        let depth = self.scope.len();
+        self.scope.push(Scope::default());
         let index = self.bind(name, false, ty.into(), &span)?;
         let limit = self.contracts.len();
         self.contracts.push(ty.into());
@@ -913,9 +1010,10 @@ impl<'a> Lower<'a> {
         self.blocks[increment].ops.push(Op::Set(index, next));
         self.blocks[increment].end = Term::Jump(header);
 
-        self.loop_targets.push((exit, latch));
+        self.loop_targets.push((exit, latch, depth));
         self.current = Some(inside);
         self.stmts(body)?;
+        self.drop_arrays_from(depth, &span);
         self.end(Term::Jump(latch));
         self.loop_targets.pop();
         self.scope.pop();
@@ -1019,14 +1117,20 @@ impl<'a> Lower<'a> {
                                 .map(|&i| self.signatures[i].ret.ty)
                         })
                         .or_else(|| match self.intrinsic(name) {
-                            Some("text_len" | "buffer_len") => {
+                            Some("text_len" | "buffer_len" | "array_len") => {
                                 integer_type("usize", self.pointer_bits)
                             }
                             Some("text_byte" | "buffer_byte") => U8.optional(),
                             Some("read_bytes") => {
                                 integer_type("usize", self.pointer_bits).and_then(Ty::optional)
                             }
-                            Some("buffer_set" | "write_bytes") => Some(Ty::Bool),
+                            Some("buffer_set" | "write_bytes" | "array_set" | "array_push") => {
+                                Some(Ty::Bool)
+                            }
+                            Some("array_get") => args
+                                .first()
+                                .and_then(|array| self.array_operand(array, false).ok())
+                                .and_then(|(_, element)| element.optional()),
                             _ => None,
                         })
                 }
@@ -1179,17 +1283,38 @@ impl<'a> Lower<'a> {
                 };
                 let name = self.intrinsic(name).expect("local intrinsic");
                 match (name, args.as_slice()) {
-                    ("array_fill", _) => {
+                    ("array_fill" | "array_new", _) => {
                         return Err(Diag::new(
                             "E223",
                             span.clone(),
-                            "`array_fill` is only allowed as a direct let initializer",
+                            format!("`{name}` is only allowed as a direct let initializer"),
                         ));
+                    }
+                    ("array_len", [array]) => {
+                        let (array, _) = self.array_operand(array, false)?;
+                        let kind = if array.len == 0 {
+                            Kind::ArrayLen(array)
+                        } else {
+                            Kind::Int(array.len.into())
+                        };
+                        node(index_ty, kind, span)
+                    }
+                    ("array_push", [array, value]) => {
+                        let (array, element) = self.array_operand(array, true)?;
+                        if array.len != 0 {
+                            return Err(Diag::new(
+                                "E223",
+                                span.clone(),
+                                "`array_push` requires a growable array",
+                            ));
+                        }
+                        let value = Box::new(self.expr(value, Some(element))?);
+                        node(Ty::Bool, Kind::ArrayPush(array, value), span)
                     }
                     ("array_get", [array, index]) => {
                         let (array, element) = self.array_operand(array, false)?;
                         let index = Box::new(self.expr(index, Some(index_ty))?);
-                        let kind = if element == U8 {
+                        let kind = if element == U8 && array.len != 0 {
                             Kind::BufferByte(array, index)
                         } else {
                             Kind::ArrayGet(array, index)
@@ -1200,17 +1325,21 @@ impl<'a> Lower<'a> {
                         let (array, element) = self.array_operand(array, true)?;
                         let index = Box::new(self.expr(index, Some(index_ty))?);
                         let value = Box::new(self.expr(value, Some(element))?);
-                        let kind = if element == U8 {
+                        let kind = if element == U8 && array.len != 0 {
                             Kind::BufferSet(array, index, value)
                         } else {
                             Kind::ArraySet(array, index, value)
                         };
                         node(Ty::Bool, kind, span)
                     }
-                    ("array_get" | "array_set", _) => {
+                    ("array_get" | "array_set" | "array_len" | "array_push", _) => {
                         return Err(arity(
                             name,
-                            if name == "array_get" { 2 } else { 3 },
+                            match name {
+                                "array_len" => 1,
+                                "array_set" => 3,
+                                _ => 2,
+                            },
                             args.len(),
                             span,
                         ));
@@ -1393,7 +1522,7 @@ impl<'a> Lower<'a> {
                         _ => None,
                     };
                     if let Some((len, writable, expected)) = region {
-                        let (buffer, element) = if expected == U8 {
+                        let (buffer, element) = if expected == U8 && len != 0 {
                             (self.buffer_operand(arg, writable)?, U8)
                         } else {
                             self.array_operand(arg, writable)?
