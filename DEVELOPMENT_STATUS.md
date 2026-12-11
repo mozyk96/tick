@@ -28,15 +28,16 @@ buffer offsets and lengths. Tick code has a chunked binary transport module,
 the ELF64, ELF32 and COFF header writers, the beta.3 x86 encoding fragment,
 and a cursor-based lexer for existing Tick syntax. The lexer scans
 immutable UTF-8 text into byte spans, including comments, operators,
-keywords, identifiers, and numeric and quoted literals. It does not yet
-load a compilation unit from disk, build a token collection, or feed a
-Tick parser. Stage 0 now supports simple by-value structures, which the
+keywords, identifiers, and numeric and quoted literals. Stage 0 supports
+simple by-value structures, which the
 Tick lexer uses for token and digit-run results. It also supports checked
 fixed arrays for a token window and frame-owned growable arrays for a
 complete token stream. `bootstrap/source_loader.tk` reads bounded chunks
 into a growable byte array, and `text_from_utf8` creates independent
-immutable text for the lexer. The source probe reads and lexes complete
-files, including the Tick lexer itself. It is not a compiler.
+immutable text for the lexer. The Tick parser builds an arena AST from
+whole token streams, including declarations, statements, and Pratt
+expressions. The source probe has parsed all tracked Tick source files.
+This path does not resolve modules or analyze or lower the AST.
 
 The lexer conformance executable passes on x86-64 GNU/Linux. Stage 0
 also emits relocatable objects for i686 Linux, AArch64 Linux, and both
@@ -49,12 +50,12 @@ checkpoint.
 | Stage 1 compiles itself | Not available. |
 | Stage 2 recompiles itself and builds programs without Rust | Not available. |
 
-The Rust lexer/parser, AST and semantic analysis, type and safety checks,
+The Rust compiler (including its reference lexer/parser), semantic analysis, type and safety checks,
 IR, optimizer, register allocation and CPU selection, native x86 and
 AArch64 emission, full object writing, linking, CLI, TKC/TKS and runtime
-lowering remain canonical. The next compiler work is the parser and AST,
-and the remaining runtime prerequisites include arguments and linker
-invocation. Growable arrays and constructed text are reclaimed automatically;
+lowering remain canonical. The next compiler work is module resolution
+and semantic lowering. The remaining runtime prerequisites include
+arguments and linker invocation. Growable arrays and constructed text are reclaimed automatically;
 there are no raw pointers,
 user-level references, or file-descriptor ownership types.
 Rust/Cargo are still needed to build the compiler; normal linking and
@@ -64,12 +65,12 @@ startup still use a system linker/driver and the platform CRT. See the
 ### Self-hosting migration checkpoint
 
 1. Done: the lexer uses structures and a checked fixed-array token window.
-2. Done: growable arrays and owned text connect source loading to token
-   collection. The next frontend implementation step is porting the Pratt
-   expression parser from `src/syntax.rs` to a Tick module, building AST
-   nodes in a growable array and preserving byte spans and depth limits.
-3. Add the required arguments/status and linker process boundary. Port the
-   module loader, parser, semantic/type/safety passes and IR; then optimization,
+2. Done: source loading, token collection, and parsing build a byte-spanned
+   arena AST using growable arrays. Stage 0 remains the diagnostic and
+   behavior reference.
+3. Implement the approved `arg_count`, `arg_at`, and shell-free
+   `process_run` interfaces. Next port module loading, semantic/type/safety
+   passes and IR; then optimization,
    registers/CPU profiles, native emitters, object writers, linking and
    CLI/project/TKC/TKS. Keep Rust Stage 0 as the behavioral reference.
 4. Build Stage 1, then isolate it and Stage 2 from Rust, Cargo, and Stage 0.

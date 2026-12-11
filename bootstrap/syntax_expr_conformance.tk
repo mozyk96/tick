@@ -1,0 +1,80 @@
+use module(lexer)
+use module(syntax_expr)
+
+fn precedence(): bool {
+    let source = "-(2 ** 3 ** 4) + 5 *\n6.foo"
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    if !lexer::collect(source, tokens) { return false }
+    let parsed = syntax_expr::parse(tokens, nodes, 0, 1, false)
+    if parsed.error != 0 || parsed.start != 0 || parsed.end != text_len(source) { return false }
+    let add = array_get(nodes, parsed.node) else { return false }
+    let negation = array_get(nodes, add.a) else { return false }
+    let multiply = array_get(nodes, add.b) else { return false }
+    let outer_power = array_get(nodes, negation.a) else { return false }
+    let inner_power = array_get(nodes, outer_power.b) else { return false }
+    let field = array_get(nodes, multiply.b) else { return false }
+    return add.tag == 9 && add.op == 43 && negation.tag == 8 && negation.op == 45 &&
+        multiply.tag == 9 && multiply.op == 42 && outer_power.op == 163 &&
+        inner_power.op == 163 && field.tag == 7 && outer_power.start == 1
+}
+
+fn arguments(): bool {
+    let source = "space::evaluate(\n name,\n if true {{ none }} else if false {{ 1 }} else {{ 2 }},\n)"
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    if !lexer::collect(source, tokens) { return false }
+    let parsed = syntax_expr::parse(tokens, nodes, 0, 1, false)
+    if parsed.error != 0 { return false }
+    let call = array_get(nodes, parsed.node) else { return false }
+    let head = array_get(nodes, call.a) else { return false }
+    let tail = array_get(nodes, head.b) else { return false }
+    let name = array_get(nodes, head.a) else { return false }
+    let conditional = array_get(nodes, tail.a) else { return false }
+    let alternate = array_get(nodes, conditional.c) else { return false }
+    let eof = array_get(tokens, parsed.next) else { return false }
+    return call.tag == 6 && call.label == 0 && call.c == 2 && call.b == 2 &&
+        head.tag == 11 && tail.tag == 11 && name.tag == 2 &&
+        conditional.tag == 10 && alternate.tag == 10 && eof.token.kind == 0
+}
+
+fn line_breaks(): bool {
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    if !lexer::collect("1\n+2", tokens) { return false }
+    let hard = syntax_expr::parse(tokens, nodes, 0, 1, false)
+    let soft = syntax_expr::parse(tokens, nodes, 0, 1, true)
+    let addition = array_get(nodes, soft.node) else { return false }
+    return hard.error == 0 && hard.next == 1 && hard.end == 1 &&
+        soft.error == 0 && soft.next == 4 && addition.tag == 9 && addition.op == 43
+}
+
+fn fails(source: text, code: u8, start: usize, end: usize): bool {
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    if !lexer::collect(source, tokens) { return false }
+    let parsed = syntax_expr::parse(tokens, nodes, 0, 1, false)
+    return parsed.error == code && parsed.start == start && parsed.end == end
+}
+
+fn depth_limit(): bool {
+    let mut bytes: u8[] = array_new()
+    for i in 0..65 {
+        if !array_push(bytes, 45) { return false }
+    }
+    if !array_push(bytes, 49) { return false }
+    let source = text_from_utf8(bytes) else { return false }
+    return fails(source, 9, 64, 65)
+}
+
+fn main(): i32 {
+    if !precedence() { return 1 }
+    if !arguments() { return 2 }
+    if !line_breaks() { return 3 }
+    if !fails("f(1+)", 1, 4, 5) { return 4 }
+    if !fails("f(1 2)", 2, 4, 5) { return 5 }
+    if !fails("a.?", 3, 2, 3) { return 6 }
+    if !fails("1?", 8, 1, 2) { return 7 }
+    if !depth_limit() { return 8 }
+    return 0
+}

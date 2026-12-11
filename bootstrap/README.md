@@ -10,10 +10,14 @@ target/debug/tick build bootstrap/x86_probe.tk --release -o build/x86-probe
 target/debug/tick build bootstrap/lexer_probe.tk --release -o build/lexer-probe
 target/debug/tick build bootstrap/lexer_conformance.tk --release -o build/lexer-conformance
 target/debug/tick build bootstrap/source_probe.tk --release -o build/source-probe
+target/debug/tick build bootstrap/syntax_expr_conformance.tk --release -o build/syntax-expr-conformance
+target/debug/tick build bootstrap/syntax_program_conformance.tk --release -o build/syntax-program-conformance
 ./build/x86-probe
 ./build/lexer-probe
 ./build/lexer-conformance
 ./build/source-probe < examples/hello.tk
+./build/syntax-expr-conformance
+./build/syntax-program-conformance
 ```
 
 `x86_fields.tk` contains the existing beta.3 leaf instruction-field port.
@@ -32,8 +36,10 @@ cursor backed by a complete growable token collection, not a parser.
 `source_loader.tk` reads a bounded source file into a growable `u8[]`.
 `text_from_utf8` validates and copies those bytes to an independently
 owned text value. Its validator is written in Tick in `source_utf8.tk`.
-The source probe connects the loader to the lexer, including for
-`./build/source-probe < bootstrap/lexer.tk`.
+The source probe connects the loader to the lexer and parser. The
+`syntax_*.tk` modules build a source-spanned arena AST, which is exercised
+on entire Tick files, for example `./build/source-probe < bootstrap/lexer.tk`.
+The probe stops after parsing; it does not resolve imports or emit code.
 
 The Tick lexer uses the committed `lexer_unicode_data.tk` at build time and
 does not call Rust for Unicode classification. The table is pinned to the

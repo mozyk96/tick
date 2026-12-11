@@ -1,0 +1,179 @@
+use module(lexer)
+use module(syntax_expr)
+use module(syntax_stmt)
+use module(syntax_type)
+
+// Declaration nodes: 40 program (a=head, b=count); 41 import (label=name);
+// 42 function (label=name, a=parameter-list head, b=return type or 0,
+// c=body, op=public); 43 record (label=name, a=field-list head, b=count,
+// op=public); 44 field or parameter (label=name, a=type). Function
+// a=0 denotes no parameters; nonempty lists terminate with a link to 0.
+// Errors 48..51: fn, module, colon, required expression-body result type.
+
+fn imported(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], start: usize): syntax_expr::Parsed {
+    let first = syntax_expr::token_at(tokens, start)
+    let keyword = syntax_expr::advance(start)
+    let module_word = syntax_expr::token_at(tokens, keyword)
+    if module_word.token.kind != 131 { return syntax_expr::diagnostic(49, module_word) }
+    let open = syntax_expr::advance(keyword)
+    let paren = syntax_expr::token_at(tokens, open)
+    if paren.token.kind != 40 { return syntax_expr::diagnostic(4, paren) }
+    let label = syntax_expr::advance(open)
+    let name = syntax_expr::token_at(tokens, label)
+    if name.token.kind != 2 { return syntax_expr::diagnostic(32, name) }
+    let close = syntax_expr::advance(label)
+    let last = syntax_expr::token_at(tokens, close)
+    if last.token.kind != 41 { return syntax_expr::diagnostic(2, last) }
+    return syntax_expr::append(nodes, syntax_expr::Node(41, 0, first.start, last.token.end, 0, 0, 0, label),
+        syntax_expr::advance(close), 0)
+}
+
+fn named_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, parameter: bool): syntax_expr::Parsed {
+    let mut pos = first
+    let mut mutable = false
+    if parameter && syntax_expr::token_at(tokens, pos).token.kind == 134 {
+        mutable = true
+        pos = syntax_expr::advance(pos)
+    }
+    let label = pos
+    let name = syntax_expr::token_at(tokens, label)
+    if name.token.kind != 2 { return syntax_expr::diagnostic(32, name) }
+    pos = syntax_expr::advance(pos)
+    if parameter { pos = syntax_expr::skip_newlines(tokens, pos) }
+    let separator = syntax_expr::token_at(tokens, pos)
+    if separator.token.kind != 58 { return syntax_expr::diagnostic(50, separator) }
+    pos = syntax_expr::advance(pos)
+    if parameter { pos = syntax_expr::skip_newlines(tokens, pos) }
+    let ty = syntax_type::parse(tokens, nodes, pos, parameter, mutable)
+    if ty.error != 0 { return ty }
+    return syntax_expr::append(nodes, syntax_expr::Node(44, 0, name.start, ty.end, ty.node, 0, 0, label), ty.next, 0)
+}
+
+fn record(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, start: usize, visibility: u8): syntax_expr::Parsed {
+    let label = syntax_expr::advance(first)
+    let open = syntax_expr::advance(label)
+    let paren = syntax_expr::token_at(tokens, open)
+    if paren.token.kind != 123 { return syntax_expr::diagnostic(5, paren) }
+    let mut pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(open))
+    let mut fields = syntax_expr::Chain(0, 0, 0)
+    loop {
+        let current = syntax_expr::token_at(tokens, pos)
+        if current.token.kind == 125 {
+            return syntax_expr::append(nodes, syntax_expr::Node(43, visibility, start, current.token.end,
+                fields.head, fields.count, 0, label), syntax_expr::advance(pos), 0)
+        }
+        let field = named_type(tokens, nodes, pos, false)
+        if field.error != 0 { return field }
+        let linked = syntax_expr::link(nodes, fields, field) else { return syntax_expr::diagnostic(10, current) }
+        fields = linked
+        let separator = syntax_expr::token_at(tokens, field.next)
+        if !syntax_stmt::end_statement(separator.token.kind) { return syntax_expr::diagnostic(37, separator) }
+        pos = syntax_expr::skip_newlines(tokens, field.next)
+    }
+}
+
+fn expression_body(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], equals: usize): syntax_expr::Parsed {
+    let pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(equals))
+    let value = syntax_expr::parse(tokens, nodes, pos, 1, false)
+    if value.error != 0 { return value }
+    let statement = syntax_expr::append(nodes, syntax_expr::Node(23, 0, value.start, value.end, value.node, 0, 0, 0),
+        value.next, 0)
+    if statement.error != 0 { return statement }
+    let items = syntax_expr::link(nodes, syntax_expr::Chain(0, 0, 0), statement) else {
+        return syntax_expr::diagnostic(10, syntax_expr::token_at(tokens, pos))
+    }
+    return syntax_expr::append(nodes, syntax_expr::Node(20, 0, value.start, value.end, items.head, 1, 0, 0),
+        value.next, 0)
+}
+
+fn function(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, start: usize, visibility: u8): syntax_expr::Parsed {
+    let keyword = syntax_expr::token_at(tokens, first)
+    if keyword.token.kind != 128 { return syntax_expr::diagnostic(48, keyword) }
+    let label = syntax_expr::advance(first)
+    let name = syntax_expr::token_at(tokens, label)
+    if name.token.kind != 2 { return syntax_expr::diagnostic(32, name) }
+    let open = syntax_expr::advance(label)
+    let paren = syntax_expr::token_at(tokens, open)
+    if paren.token.kind != 40 { return syntax_expr::diagnostic(4, paren) }
+    let mut pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(open))
+    let mut parameters = syntax_expr::Chain(0, 0, 0)
+    while syntax_expr::token_at(tokens, pos).token.kind != 41 {
+        let value = named_type(tokens, nodes, pos, true)
+        if value.error != 0 { return value }
+        let linked = syntax_expr::link(nodes, parameters, value) else {
+            return syntax_expr::diagnostic(10, syntax_expr::token_at(tokens, pos))
+        }
+        parameters = linked
+        pos = syntax_expr::skip_newlines(tokens, value.next)
+        if syntax_expr::token_at(tokens, pos).token.kind != 44 { break }
+        pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos))
+    }
+    let close = syntax_expr::token_at(tokens, pos)
+    if close.token.kind != 41 { return syntax_expr::diagnostic(2, close) }
+    pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos))
+    let mut result: usize = 0
+    if syntax_expr::token_at(tokens, pos).token.kind == 58 {
+        let ty = syntax_type::parse(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos)), false, false)
+        if ty.error != 0 { return ty }
+        result = ty.node
+        pos = syntax_expr::skip_newlines(tokens, ty.next)
+    }
+    let tail = syntax_expr::token_at(tokens, pos)
+    if tail.token.kind == 61 && result == 0 { return syntax_expr::diagnostic(51, tail) }
+    let body = if tail.token.kind == 61 {
+        expression_body(tokens, nodes, pos)
+    } else {
+        syntax_stmt::block(tokens, nodes, pos, 0)
+    }
+    if body.error != 0 { return body }
+    return syntax_expr::append(nodes, syntax_expr::Node(42, visibility, start, body.end,
+        parameters.head, result, body.node, label), body.next, 0)
+}
+
+fn item(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], pos: usize): syntax_expr::Parsed {
+    let first = syntax_expr::token_at(tokens, pos)
+    if first.token.kind == 130 { return imported(tokens, nodes, pos) }
+    let mut start = pos
+    let mut visibility: u8 = 0
+    if first.token.kind == 129 {
+        start = syntax_expr::advance(start)
+        visibility = 1
+    }
+    let keyword = syntax_expr::token_at(tokens, start)
+    if keyword.token.kind == 2 && lexer::spelling(source, keyword, "struct") &&
+        syntax_expr::token_at(tokens, syntax_expr::advance(start)).token.kind == 2 {
+        return record(tokens, nodes, start, first.start, visibility)
+    }
+    if visibility != 0 || keyword.token.kind == 128 {
+        return function(tokens, nodes, start, first.start, visibility)
+    }
+    return syntax_stmt::statement(tokens, nodes, pos, 0)
+}
+
+// Expects a complete EOF-terminated lexer stream and an empty arena.
+pub fn parse(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[]): syntax_expr::Parsed {
+    let initial = syntax_expr::token_at(tokens, 0)
+    if array_len(tokens) == 0 || array_len(tokens) > 100001 || array_len(nodes) != 0 {
+        return syntax_expr::diagnostic(11, initial)
+    }
+    if !array_push(nodes, syntax_expr::Node(0, 0, 0, 0, 0, 0, 0, 0)) {
+        return syntax_expr::diagnostic(10, initial)
+    }
+    let mut pos = syntax_expr::skip_newlines(tokens, 0)
+    let mut items = syntax_expr::Chain(0, 0, 0)
+    loop {
+        let first = syntax_expr::token_at(tokens, pos)
+        if first.token.kind == 0 {
+            return syntax_expr::append(nodes, syntax_expr::Node(40, 0, 0, first.token.end,
+                items.head, items.count, 0, 0), pos, 0)
+        }
+        if first.token.kind >= 224 { return syntax_expr::diagnostic(first.token.kind, first) }
+        let parsed = item(source, tokens, nodes, pos)
+        if parsed.error != 0 { return parsed }
+        let linked = syntax_expr::link(nodes, items, parsed) else { return syntax_expr::diagnostic(10, first) }
+        items = linked
+        let separator = syntax_expr::token_at(tokens, parsed.next)
+        if !syntax_stmt::end_statement(separator.token.kind) { return syntax_expr::diagnostic(37, separator) }
+        pos = syntax_expr::skip_newlines(tokens, parsed.next)
+    }
+}

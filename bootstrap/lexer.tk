@@ -158,6 +158,10 @@ fn matches(source: text, start: usize, stop: usize, word: text): bool {
     return true
 }
 
+pub fn spelling(source: text, token: Lexeme, word: text): bool {
+    return matches(source, token.start, token.token.end, word)
+}
+
 fn ident_kind(source: text, start: usize, stop: usize): u8 {
     if matches(source, start, stop, "fn") { return 128 }
     if matches(source, start, stop, "pub") { return 129 }

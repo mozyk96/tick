@@ -1,10 +1,21 @@
 use module(source_loader)
 use module(lexer)
+use module(syntax_expr)
+use module(syntax_program)
 
 fn main(): i32 {
     let source = source_loader::read_text(0) else { return 1 }
     let mut tokens: lexer::Lexeme[] = array_new()
     if !lexer::collect(source, tokens) { return 2 }
+    let mut nodes: syntax_expr::Node[] = array_new()
+    let program = syntax_program::parse(source, tokens, nodes)
+    if program.error != 0 {
+        let code = program.error
+        let start = program.start
+        let end = program.end
+        print("syntax error {code} at bytes {start}..{end}")
+        return 3
+    }
     print(text_len(source))
     return 0
 }

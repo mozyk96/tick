@@ -1,0 +1,252 @@
+use module(lexer)
+
+// Node indices refer to the caller-owned arena. Leaves (2..5, 144..146)
+// retain the original token index in label. Compound node layouts:
+//  6 Call: a=argument-list head, b=count, c=member token, label=first name
+//  7 Field: a=base, label=field-name token
+//  8 Unary: a=operand, op=operator token kind
+//  9 Binary: a=left, b=right, op=operator token kind
+// 10 If: a=condition, b=true branch, c=false branch
+// 11 List link: a=item, b=next link (count bounds traversal)
+pub struct Node {
+    tag: u8
+    op: u8
+    start: usize
+    end: usize
+    a: usize
+    b: usize
+    c: usize
+    label: usize
+}
+
+// Error codes: 1 expression, 2 right paren, 3 member name, 4 left paren,
+// 5 left brace, 6 right brace, 7 else, 8 postfix ?, 9 depth, 10 allocation,
+// 11 invalid arena. In both success and failure start/end are byte spans.
+pub struct Parsed {
+    next: usize
+    node: usize
+    depth: u8
+    error: u8
+    start: usize
+    end: usize
+}
+
+pub struct Chain {
+    head: usize
+    tail: usize
+    count: usize
+}
+
+pub fn diagnostic(code: u8, token: lexer::Lexeme): Parsed {
+    return Parsed(0, 0, 0, code, token.start, token.token.end)
+}
+
+pub fn token_at(tokens: lexer::Lexeme[], index: usize): lexer::Lexeme {
+    let token = array_get(tokens, index) else {
+        let count = array_len(tokens)
+        if count == 0 { return lexer::next_lexeme("", 0) }
+        let last = array_get(tokens, count - 1) else { return lexer::next_lexeme("", 0) }
+        return last
+    }
+    return token
+}
+
+pub fn advance(index: usize): usize {
+    // The lexer can return at most 100,000 ordinary tokens and one final
+    // token. The extra slot is used for the cursor after a delimiter.
+    if index >= 100002 { return index }
+    return index + 1
+}
+
+pub fn skip_newlines(tokens: lexer::Lexeme[], start: usize): usize {
+    let mut pos = start
+    while pos < array_len(tokens) {
+        if token_at(tokens, pos).token.kind != 10 { break }
+        pos = advance(pos)
+    }
+    return pos
+}
+
+fn after(tokens: lexer::Lexeme[], pos: usize, soft: bool): usize {
+    if soft { return skip_newlines(tokens, pos) }
+    return pos
+}
+
+fn larger(left: u8, right: u8): u8 {
+    if left > right { return left }
+    return right
+}
+
+pub fn append(nodes: mut Node[], value: Node, next: usize, children: u8): Parsed {
+    if children >= 64 { return Parsed(0, 0, 0, 9, value.start, value.end) }
+    let index = array_len(nodes)
+    if !array_push(nodes, value) { return Parsed(0, 0, 0, 10, value.start, value.end) }
+    return Parsed(next, index, children + 1, 0, value.start, value.end)
+}
+
+pub fn link(nodes: mut Node[], chain: Chain, item: Parsed): Chain? {
+    let added = array_len(nodes)
+    if !array_push(nodes, Node(11, 0, item.start, item.end, item.node, 0, 0, 0)) {
+        return none
+    }
+    if chain.count == 0 { return some(Chain(added, added, 1)) }
+    let previous = array_get(nodes, chain.tail) else { return none }
+    if !array_set(nodes, chain.tail, Node(11, 0, previous.start, previous.end, previous.a, added, 0, 0)) {
+        return none
+    }
+    return some(Chain(chain.head, added, advance(chain.count)))
+}
+
+fn power(op: u8): u8 {
+    if op == 169 { return 1 }
+    if op == 168 { return 3 }
+    if op == 124 { return 5 }
+    if op == 94 { return 7 }
+    if op == 38 { return 9 }
+    if op == 164 || op == 165 { return 11 }
+    if op == 60 || op == 62 || op == 166 || op == 167 { return 13 }
+    if op == 170 || op == 171 { return 15 }
+    if op == 43 || op == 45 { return 17 }
+    if op == 42 || op == 47 || op == 37 { return 19 }
+    if op == 163 { return 23 }
+    return 0
+}
+
+pub fn parse(tokens: lexer::Lexeme[], nodes: mut Node[], start: usize, depth: u8, soft: bool): Parsed {
+    if array_len(tokens) > 100001 { return diagnostic(9, token_at(tokens, start)) }
+    return expression(tokens, nodes, start, 0, depth, soft)
+}
+
+fn expression(tokens: lexer::Lexeme[], nodes: mut Node[], start: usize, minimum: u8, depth: u8, soft: bool): Parsed {
+    if depth > 64 { return diagnostic(9, token_at(tokens, start)) }
+    let mut left = prefix(tokens, nodes, start, depth, soft)
+    if left.error != 0 { return left }
+    loop {
+        let pos = after(tokens, left.next, soft)
+        let token = token_at(tokens, pos)
+        let op = token.token.kind
+        if op == 46 {
+            let member = skip_newlines(tokens, advance(pos))
+            let field = token_at(tokens, member)
+            if field.token.kind != 2 { return diagnostic(3, field) }
+            left = append(nodes, Node(7, 0, left.start, field.token.end, left.node, 0, 0, member),
+                advance(member), left.depth)
+            if left.error != 0 { return left }
+            continue
+        }
+        if op == 63 { return diagnostic(8, token) }
+        let binding = power(op)
+        if binding == 0 || binding < minimum {
+            return Parsed(pos, left.node, left.depth, 0, left.start, left.end)
+        }
+        if binding > 23 { return diagnostic(11, token) }
+        let right_power = if op == 163 { binding } else { binding + 1 }
+        let right = expression(tokens, nodes, skip_newlines(tokens, advance(pos)), right_power, depth + 1, soft)
+        if right.error != 0 { return right }
+        left = append(nodes, Node(9, op, left.start, right.end, left.node, right.node, 0, 0),
+            right.next, larger(left.depth, right.depth))
+        if left.error != 0 { return left }
+    }
+}
+
+fn prefix(tokens: lexer::Lexeme[], nodes: mut Node[], pos: usize, depth: u8, soft: bool): Parsed {
+    let token = token_at(tokens, pos)
+    let kind = token.token.kind
+    if depth > 64 { return diagnostic(9, token) }
+    if kind == 2 {
+        let next = after(tokens, advance(pos), soft)
+        if token_at(tokens, next).token.kind == 160 {
+            let member = after(tokens, advance(next), soft)
+            let label = token_at(tokens, member)
+            if label.token.kind != 2 { return diagnostic(3, label) }
+            let paren = after(tokens, advance(member), soft)
+            let open = token_at(tokens, paren)
+            if open.token.kind != 40 { return diagnostic(4, open) }
+            return call(tokens, nodes, pos, member, advance(paren), depth)
+        }
+        if token_at(tokens, next).token.kind == 40 {
+            return call(tokens, nodes, pos, pos, advance(next), depth)
+        }
+        return append(nodes, Node(2, 0, token.start, token.token.end, 0, 0, 0, pos), next, 0)
+    }
+    if kind == 40 {
+        let inside = expression(tokens, nodes, skip_newlines(tokens, advance(pos)), 0, depth + 1, true)
+        if inside.error != 0 { return inside }
+        let close = token_at(tokens, inside.next)
+        if close.token.kind != 41 { return diagnostic(2, close) }
+        let previous = array_get(nodes, inside.node) else { return diagnostic(11, token) }
+        let value = Node(previous.tag, previous.op, token.start, close.token.end, previous.a,
+            previous.b, previous.c, previous.label)
+        if !array_set(nodes, inside.node, value) { return diagnostic(11, token) }
+        return Parsed(advance(inside.next), inside.node, inside.depth, 0, token.start, close.token.end)
+    }
+    if kind == 33 || kind == 45 || kind == 126 {
+        let inner = expression(tokens, nodes, skip_newlines(tokens, advance(pos)), 21, depth + 1, soft)
+        if inner.error != 0 { return inner }
+        return append(nodes, Node(8, kind, token.start, inner.end, inner.node, 0, 0, 0),
+            inner.next, inner.depth)
+    }
+    if kind == 136 {
+        return conditional(tokens, nodes, pos, depth)
+    }
+    if kind == 3 || kind == 4 || kind == 5 || (kind >= 144 && kind <= 146) {
+        return append(nodes, Node(kind, 0, token.start, token.token.end, 0, 0, 0, pos), advance(pos), 0)
+    }
+    return diagnostic(1, token)
+}
+
+fn call(tokens: lexer::Lexeme[], nodes: mut Node[], name: usize, member: usize, first: usize, depth: u8): Parsed {
+    let mut pos = skip_newlines(tokens, first)
+    let mut args = Chain(0, 0, 0)
+    let mut children: u8 = 0
+    if depth > 64 { return diagnostic(9, token_at(tokens, pos)) }
+    while token_at(tokens, pos).token.kind != 41 {
+        let arg = expression(tokens, nodes, pos, 0, depth + 1, true)
+        if arg.error != 0 { return arg }
+        children = larger(children, arg.depth)
+        let next = link(nodes, args, arg) else {
+            return Parsed(0, 0, 0, 10, arg.start, arg.end)
+        }
+        args = next
+        pos = arg.next
+        if token_at(tokens, pos).token.kind != 44 { break }
+        pos = skip_newlines(tokens, advance(pos))
+    }
+    let close = token_at(tokens, pos)
+    if close.token.kind != 41 { return diagnostic(2, close) }
+    return append(nodes, Node(6, 0, token_at(tokens, name).start, close.token.end, args.head, args.count, member, name),
+        advance(pos), children)
+}
+
+fn value_block(tokens: lexer::Lexeme[], nodes: mut Node[], start: usize, depth: u8): Parsed {
+    let open = skip_newlines(tokens, start)
+    let token = token_at(tokens, open)
+    if token.token.kind != 123 { return diagnostic(5, token) }
+    if depth > 64 { return diagnostic(9, token) }
+    let branch = expression(tokens, nodes, skip_newlines(tokens, advance(open)), 0, depth + 1, true)
+    if branch.error != 0 { return branch }
+    let close = token_at(tokens, branch.next)
+    if close.token.kind != 125 { return diagnostic(6, close) }
+    return Parsed(advance(branch.next), branch.node, branch.depth, 0, branch.start, close.token.end)
+}
+
+fn conditional(tokens: lexer::Lexeme[], nodes: mut Node[], first: usize, depth: u8): Parsed {
+    let token = token_at(tokens, first)
+    if depth > 64 { return diagnostic(9, token) }
+    let test = expression(tokens, nodes, skip_newlines(tokens, advance(first)), 0, depth + 1, false)
+    if test.error != 0 { return test }
+    let yes = value_block(tokens, nodes, test.next, depth)
+    if yes.error != 0 { return yes }
+    let otherwise = skip_newlines(tokens, yes.next)
+    let branch = token_at(tokens, otherwise)
+    if branch.token.kind != 137 { return diagnostic(7, branch) }
+    let last = skip_newlines(tokens, advance(otherwise))
+    let no = if token_at(tokens, last).token.kind == 136 {
+        conditional(tokens, nodes, last, depth + 1)
+    } else {
+        value_block(tokens, nodes, last, depth)
+    }
+    if no.error != 0 { return no }
+    return append(nodes, Node(10, 0, token.start, no.end, test.node, yes.node, no.node, 0),
+        no.next, larger(test.depth, larger(yes.depth, no.depth)))
+}

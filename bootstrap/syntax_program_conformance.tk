@@ -1,0 +1,71 @@
+use module(lexer)
+use module(syntax_expr)
+use module(syntax_program)
+
+fn declarations(): bool {
+    let source = "use module(other)\n"
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    if !lexer::collect(source, tokens) { return false }
+    let parsed = syntax_program::parse(source, tokens, nodes)
+    if parsed.error != 0 { return false }
+    let root = array_get(nodes, parsed.node) else { return false }
+    let first = array_get(nodes, root.a) else { return false }
+    let imported = array_get(nodes, first.a) else { return false }
+    return root.tag == 40 && root.b == 1 && imported.tag == 41 && imported.label == 3
+}
+
+fn function_and_body(): bool {
+    let source = "pub struct Slot {{ key: u32 }}\npub fn work(mut dst: Slot[], count: usize[0..2]): i32 {{\nlet value: i32 = pick() else {{ return 0 }}\nfor item in 0..=count {{\n if item == 0 {{ continue }} else if item == 1 {{ break }}\n}}\nreturn value\n}}\nfn short(): bool = true\n"
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    if !lexer::collect(source, tokens) { return false }
+    let parsed = syntax_program::parse(source, tokens, nodes)
+    if parsed.error != 0 { return false }
+    let root = array_get(nodes, parsed.node) else { return false }
+    if root.tag != 40 || root.b != 3 { return false }
+    let first = array_get(nodes, root.a) else { return false }
+    let second = array_get(nodes, first.b) else { return false }
+    let third = array_get(nodes, second.b) else { return false }
+    let record = array_get(nodes, first.a) else { return false }
+    let function = array_get(nodes, second.a) else { return false }
+    let expression_body = array_get(nodes, third.a) else { return false }
+    if record.tag != 43 || record.op != 1 || record.b != 1 ||
+        function.tag != 42 || function.op != 1 || expression_body.tag != 42 { return false }
+    let param_link = array_get(nodes, function.a) else { return false }
+    let param = array_get(nodes, param_link.a) else { return false }
+    let array = array_get(nodes, param.a) else { return false }
+    let limit_link = array_get(nodes, param_link.b) else { return false }
+    let limit = array_get(nodes, limit_link.a) else { return false }
+    let range = array_get(nodes, limit.a) else { return false }
+    if array.tag != 12 || array.op != 6 || range.tag != 12 || range.op != 16 { return false }
+    let block = array_get(nodes, function.c) else { return false }
+    let binding_link = array_get(nodes, block.a) else { return false }
+    let binding = array_get(nodes, binding_link.a) else { return false }
+    let fallback = array_get(nodes, binding.c) else { return false }
+    let loop_link = array_get(nodes, binding_link.b) else { return false }
+    let iteration = array_get(nodes, loop_link.a) else { return false }
+    let returned = array_get(nodes, expression_body.c) else { return false }
+    return block.tag == 20 && block.b == 3 && binding.tag == 21 &&
+        fallback.tag == 20 && fallback.b == 1 && iteration.tag == 26 &&
+        iteration.op == 1 && returned.tag == 20 && returned.b == 1
+}
+
+fn fails(source: text, error: u8): bool {
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    if !lexer::collect(source, tokens) { return false }
+    return syntax_program::parse(source, tokens, nodes).error == error
+}
+
+fn main(): i32 {
+    if !declarations() { return 1 }
+    if !function_and_body() { return 2 }
+    if !fails("fn main() {{", 6) { return 3 }
+    if !fails("const value = call()", 34) { return 4 }
+    if !fails("fn f() = 1", 51) { return 5 }
+    if !fails("for i in 0 {{}}", 36) { return 6 }
+    if !fails("let x = 1 2", 37) { return 7 }
+    if !fails("fn f(mut x: i32) {{}}", 20) { return 8 }
+    return 0
+}
