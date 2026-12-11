@@ -151,6 +151,16 @@ pub struct IrExpr {
     extra_ty: Ty
 }
 
+pub fn expression(ty: Ty, kind: u8, op: u8, mod_id: usize, start: usize, end: usize,
+    a: usize, b: usize, c: usize, uval: u64, text_val: text): IrExpr {
+    return IrExpr(ty, kind, op, false, mod_id, start, end, a, b, c, 0, uval, 0.0,
+        text_val, Buffer(0, 0, false), ty_void())
+}
+
+pub fn ty_is_region(t: Ty): bool {
+    return t.kind == ty_kind_bytes() || t.kind == ty_kind_byte_ref() || t.kind == ty_kind_array()
+}
+
 pub struct IrOp {
     kind: u8
     local: usize

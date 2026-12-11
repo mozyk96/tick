@@ -52,15 +52,15 @@ pub fn type_parameter(): u8 = 1
 pub fn type_result_context(): u8 = 2
 pub fn type_field(): u8 = 3
 
-fn report(mod_id: usize, node: syntax_expr::Node, code: text, message: text): diag::Diag {
+pub fn report(mod_id: usize, node: syntax_expr::Node, code: text, message: text): diag::Diag {
     return diag::make(mod_id, code, node.start, node.end, message)
 }
 
-fn allocation(mod_id: usize, node: syntax_expr::Node): diag::Diag {
+pub fn allocation(mod_id: usize, node: syntax_expr::Node): diag::Diag {
     return report(mod_id, node, "E_MODULE_LIMIT", "semantic arena allocation failed")
 }
 
-fn named_message(prefix: text, name: text, suffix: text): text {
+pub fn named_message(prefix: text, name: text, suffix: text): text {
     let msg = text_util::text_cat3(prefix, name, suffix) else { return prefix }
     return msg
 }
@@ -134,9 +134,20 @@ fn has_symbol(symbol: Declaration?): bool {
     return true
 }
 
-fn has_error(error: diag::Diag?): bool {
+pub fn has_error(error: diag::Diag?): bool {
     let _error = error else { return false }
     return true
+}
+
+pub fn find_field(ty: ir::Ty, name: text, layouts: Layout[], fields: Field[]): Field? {
+    if ty.kind != ir::ty_kind_record() { return none }
+    let layout = array_get(layouts, ty.id) else { return none }
+    for i in 0..layout.field_count {
+        let index = checked_add(layout.field_start, i) else { return none }
+        let field = array_get(fields, index) else { return none }
+        if text_util::text_eq(field.name, name) { return some(field) }
+    }
+    return none
 }
 
 pub fn resolve(m: loader::Module, node: syntax_expr::Node, member: usize, tokens: lexer::Lexeme[],

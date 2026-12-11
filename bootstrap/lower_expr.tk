@@ -1,0 +1,1057 @@
+use module(diag)
+use module(float_bits)
+use module(ir)
+use module(lexer)
+use module(lexer_unicode)
+use module(loader)
+use module(semantic)
+use module(syntax_expr)
+use module(text_util)
+
+pub struct Binding {
+    name: text
+    local: usize
+    previous: usize
+    mutable: bool
+    contract: ir::Contract
+}
+
+pub struct ExprContext {
+    source: loader::Module
+    binding: usize
+    pointer_bits: u8
+    process_args: bool
+    argc: usize
+    argv: usize
+    has_validator: bool
+    validator: usize
+}
+
+pub struct Value {
+    id: usize
+    ty: ir::Ty
+}
+
+pub struct Result {
+    value: Value
+    error: diag::Diag?
+}
+
+pub fn lookup(bindings: Binding[], head: usize, name: text): Binding? {
+    let mut cursor = head
+    while cursor != 0 {
+        let index = checked_sub(cursor, 1) else { return none }
+        let binding = array_get(bindings, index) else { return none }
+        if text_util::text_eq(binding.name, name) { return some(binding) }
+        cursor = binding.previous
+    }
+    return none
+}
+
+pub fn failed(error: diag::Diag): Result {
+    return Result(Value(0, ir::ty_void()), some(error))
+}
+
+fn error(ctx: ExprContext, node: syntax_expr::Node, code: text, message: text): Result {
+    return failed(semantic::report(ctx.source.id, node, code, message))
+}
+
+fn oom(ctx: ExprContext, node: syntax_expr::Node): Result {
+    return failed(semantic::allocation(ctx.source.id, node))
+}
+
+pub fn emit(exprs: mut ir::IrExpr[], value: ir::IrExpr): Result {
+    let id = array_len(exprs)
+    if !array_push(exprs, value) {
+        return failed(diag::make(value.mod_id, "E_MODULE_LIMIT", value.start, value.end, "expression arena allocation failed"))
+    }
+    return Result(Value(id, value.ty), none)
+}
+
+fn emit_node(ctx: ExprContext, node: syntax_expr::Node, exprs: mut ir::IrExpr[],
+    ty: ir::Ty, kind: u8, op: u8, a: usize, b: usize, c: usize, value: u64): Result {
+    return emit(exprs, ir::expression(ty, kind, op, ctx.source.id, node.start, node.end, a, b, c, value, ""))
+}
+
+fn int_context(expected: ir::Ty?): ir::Ty {
+    let ty = expected else { return ir::ty_i32() }
+    if ty.kind == ir::ty_kind_int() { return ty }
+    return ir::ty_i32()
+}
+
+fn payload_type(expected: ir::Ty?): ir::Ty? {
+    let ty = expected else { return none }
+    if ty.kind != ir::ty_kind_opt() { return none }
+    return ir::ty_inner(ty)
+}
+
+fn numeric(ty: ir::Ty): bool {
+    return ty.kind == ir::ty_kind_int() || ty.kind == ir::ty_kind_f32() || ty.kind == ir::ty_kind_f64()
+}
+
+pub fn binary_operator(token: u8): u8 {
+    if token == 43 || token == 176 { return ir::bin_add() }
+    if token == 45 || token == 177 { return ir::bin_sub() }
+    if token == 42 || token == 178 { return ir::bin_mul() }
+    if token == 47 || token == 179 { return ir::bin_div() }
+    if token == 37 || token == 180 { return ir::bin_rem() }
+    if token == 38 || token == 182 { return ir::bin_bit_and() }
+    if token == 124 || token == 183 { return ir::bin_bit_or() }
+    if token == 94 || token == 184 { return ir::bin_bit_xor() }
+    if token == 170 || token == 185 { return ir::bin_shl() }
+    if token == 171 || token == 186 { return ir::bin_shr() }
+    if token == 164 { return ir::bin_eq() }
+    if token == 165 { return ir::bin_ne() }
+    if token == 60 { return ir::bin_lt() }
+    if token == 166 { return ir::bin_le() }
+    if token == 62 { return ir::bin_gt() }
+    if token == 167 { return ir::bin_ge() }
+    if token == 168 { return ir::bin_and() }
+    if token == 169 { return ir::bin_or() }
+    return 0
+}
+
+fn comparison(op: u8): bool {
+    return op >= ir::bin_eq() && op <= ir::bin_ge()
+}
+
+fn boolean_op(op: u8): bool {
+    return op == ir::bin_and() || op == ir::bin_or()
+}
+
+pub fn binary(ctx: ExprContext, node: syntax_expr::Node, exprs: mut ir::IrExpr[],
+    op: u8, lhs: Value, rhs: Value): Result {
+    let ty = lhs.ty
+    let boolean = ty.kind == ir::ty_kind_bool()
+    let mut valid = false
+    if boolean_op(op) {
+        valid = boolean
+    } else if op == ir::bin_eq() || op == ir::bin_ne() {
+        valid = boolean || numeric(ty)
+    } else if comparison(op) || op == ir::bin_add() || op == ir::bin_sub() ||
+        op == ir::bin_mul() || op == ir::bin_div() {
+        valid = numeric(ty)
+    } else if op != 0 {
+        valid = ty.kind == ir::ty_kind_int()
+    }
+    if !valid { return error(ctx, node, "E216", "operator is not supported for operand type") }
+    let result = if comparison(op) { ir::ty_bool() } else { ty }
+    return emit_node(ctx, node, exprs, result, ir::k_binary(), op, lhs.id, rhs.id, 0, 0)
+}
+
+fn literal(ctx: ExprContext, node: syntax_expr::Node, exprs: mut ir::IrExpr[],
+    ty: ir::Ty, value: ir::IntValue): Result {
+    if !ir::interval_contains(ir::ty_bounds(ty), value) {
+        return error(ctx, node, "E305", "integer literal exceeds the expected type range")
+    }
+    let mut bits = value.magnitude
+    if value.negative && bits != 0 {
+        let neg = checked_add(~bits, 1) else { return oom(ctx, node) }
+        bits = neg
+    }
+    return emit_node(ctx, node, exprs, ty, ir::k_int(), 0, 0, 0, 0, bits)
+}
+
+fn lowered_integer(ctx: ExprContext, node: syntax_expr::Node, tokens: lexer::Lexeme[],
+    exprs: mut ir::IrExpr[], label: usize, negative: bool, expected: ir::Ty?): Result {
+    let n = semantic::integer_token(ctx.source, tokens, label) else {
+        return error(ctx, node, "E206", "invalid integer literal or magnitude exceeds the compiler's supported range")
+    }
+    let value = ir::IntValue(negative && n.magnitude != 0, n.magnitude)
+    return literal(ctx, node, exprs, int_context(expected), value)
+}
+
+fn name_value(ctx: ExprContext, node: syntax_expr::Node, bindings: Binding[],
+    exprs: mut ir::IrExpr[], name: text): Result {
+    let binding = lookup(bindings, ctx.binding, name) else {
+        return error(ctx, node, "E218", semantic::named_message("unknown name `", name, "`"))
+    }
+    if ir::ty_is_region(binding.contract.ty) {
+        return error(ctx, node, "E223", "byte buffers cannot be copied or returned; pass them to a buffer parameter")
+    }
+    return emit_node(ctx, node, exprs, binding.contract.ty, ir::k_local(), 0, binding.local, 0, 0, 0)
+}
+
+struct TextPart {
+    next: usize
+    value: text
+    name: bool
+}
+
+fn text_part(source: text, first: usize, end: usize): TextPart? {
+    let mut pos = first
+    let mut bytes: u8[] = array_new()
+    while pos < end {
+        let start = pos
+        let byte = text_byte(source, start) else { return none }
+        let following = checked_add(pos, 1) else { return none }
+        pos = following
+        if byte == 123 || byte == 125 {
+            let second = text_byte(source, pos) else { return none }
+            if second == byte {
+                let doubled = checked_add(pos, 1) else { return none }
+                pos = doubled
+            } else {
+                if byte == 125 { return none }
+                if start != first {
+                    let value = text_from_utf8(bytes) else { return none }
+                    return some(TextPart(start, value, false))
+                }
+                return text_name(source, pos, end)
+            }
+        }
+        if byte == 92 {
+            let decoded = lexer::text_scalar(source, start) else { return none }
+            if decoded > 127 { return none }
+            if !array_push(bytes, u8(decoded)) { return none }
+            let escaped = checked_add(pos, 1) else { return none }
+            pos = escaped
+        } else {
+            if !array_push(bytes, byte) { return none }
+        }
+    }
+    let value = text_from_utf8(bytes) else { return none }
+    return some(TextPart(pos, value, false))
+}
+
+fn text_name(source: text, first: usize, end: usize): TextPart? {
+    let mut pos = first
+    while pos < end {
+        let b = text_byte(source, pos) else { return none }
+        if b == 125 {
+            if pos == first { return none }
+            let name = text_util::text_slice(source, first, pos) else { return none }
+            let next = checked_add(pos, 1) else { return none }
+            return some(TextPart(next, name, true))
+        }
+        if b == 92 { return none }
+        let scalar = lexer::text_scalar(source, pos) else { return none }
+        let valid = if pos == first { lexer_unicode::ident_start(scalar) } else { lexer_unicode::ident_continue(scalar) }
+        if !valid { return none }
+        let next = lexer::text_scalar_end(source, pos) else { return none }
+        pos = next
+    }
+    return none
+}
+
+fn template_error(ctx: ExprContext, node: syntax_expr::Node): Result {
+    return error(ctx, node, "E220", "expected `{{name}}` or doubled literal braces `{{{{` and `}}}}`")
+}
+
+fn lower_text(ctx: ExprContext, node: syntax_expr::Node, tokens: lexer::Lexeme[],
+    exprs: mut ir::IrExpr[]): Result {
+    let token = loader::mod_token(ctx.source, tokens, node.label)
+    let first = checked_add(token.start, 1) else { return oom(ctx, node) }
+    let end = checked_sub(token.token.end, 1) else { return oom(ctx, node) }
+    let source = ctx.source.source
+    let initial = text_part(source, first, end) else { return template_error(ctx, node) }
+    if initial.name || initial.next != end {
+        let mut pos = initial.next
+        while pos < end {
+            let part = text_part(source, pos, end) else { return template_error(ctx, node) }
+            pos = part.next
+        }
+        return error(ctx, node, "E220", "interpolation is only supported in a literal directly passed to `print`")
+    }
+    return emit_text(ctx, node, exprs, initial.value)
+}
+
+fn emit_text(ctx: ExprContext, node: syntax_expr::Node, exprs: mut ir::IrExpr[], text_val: text): Result {
+    return emit(exprs, ir::expression(ir::ty_text(), ir::k_text(), 0, ctx.source.id,
+        node.start, node.end, 0, 0, 0, 0, text_val))
+}
+
+fn child(m: loader::Module, nodes: syntax_expr::Node[], id: usize): syntax_expr::Node? {
+    return loader::mod_node(m, nodes, id)
+}
+
+fn first_hint(a: ir::Ty?, b: ir::Ty?): ir::Ty? {
+    let ty = a else { return b }
+    return some(ty)
+}
+
+fn hint(ctx: ExprContext, id: usize, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[],
+    imports: loader::ImportEdge[], declarations: semantic::Declaration[],
+    layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
+    bindings: Binding[]): ir::Ty? {
+    let node = child(ctx.source, nodes, id) else { return none }
+    if node.tag == 2 {
+        let name = loader::token_text(ctx.source, tokens, node.label) else { return none }
+        let binding = lookup(bindings, ctx.binding, name) else { return none }
+        return some(binding.contract.ty)
+    }
+    if node.tag == 5 { return some(ir::ty_text()) }
+    if node.tag == 144 || node.tag == 145 { return some(ir::ty_bool()) }
+    if node.tag == 7 {
+        let base = hint(ctx, node.a, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
+            else { return none }
+        let name = loader::token_text(ctx.source, tokens, node.label) else { return none }
+        let field = semantic::find_field(base, name, layouts, fields) else { return none }
+        return some(field.ty)
+    }
+    if node.tag == 8 {
+        if node.op == 33 { return some(ir::ty_bool()) }
+        return hint(ctx, node.a, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
+    }
+    if node.tag == 9 || node.tag == 10 {
+        let op = binary_operator(node.op)
+        if comparison(op) || boolean_op(op) { return some(ir::ty_bool()) }
+        let a = if node.tag == 10 { node.b } else { node.a }
+        let b = if node.tag == 10 { node.c } else { node.b }
+        let lhs = hint(ctx, a, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings) else {
+            return hint(ctx, b, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
+        }
+        return some(lhs)
+    }
+    if node.tag == 6 {
+        let name = loader::token_text(ctx.source, tokens, node.label) else { return none }
+        let resolved = semantic::resolve(ctx.source, node, node.c, tokens, imports, declarations)
+        let symbol = resolved.declaration else {
+            if node.label != node.c { return none }
+            if text_util::text_eq(name, "some") || semantic::checked_operator(name) != 0 {
+                let link = child(ctx.source, nodes, node.a) else { return none }
+                let a = hint(ctx, link.a, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
+                let ty = a else { return ir::ty_optional(ir::ty_i32()) }
+                return ir::ty_optional(ty)
+            }
+            let intrinsic = intrinsic_kind(name)
+            if intrinsic != 0 {
+                return intrinsic_hint(ctx, node, intrinsic, tokens, nodes, bindings)
+            }
+            return semantic::integer_type(name, ctx.pointer_bits)
+        }
+        if symbol.node.tag == 43 {
+            let layout = array_get(layouts, symbol.id) else { return none }
+            return some(ir::ty_record(symbol.id, layout.meta.words))
+        }
+        let sig = array_get(signatures, symbol.id) else { return none }
+        return some(sig.result.ty)
+    }
+    return none
+}
+
+pub fn expression(ctx: ExprContext, id: usize, expected: ir::Ty?, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
+    layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
+    params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    let node = child(ctx.source, nodes, id) else {
+        return failed(diag::make(ctx.source.id, "E_INTERNAL", 0, 0, "missing expression node"))
+    }
+    let result = lower(ctx, node, expected, tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+    if semantic::has_error(result.error) { return result }
+    let ty = expected else { return result }
+    if !ir::ty_eq(ty, result.value.ty) {
+        return error(ctx, node, "E215", "type mismatch; implicit numeric conversions are not supported")
+    }
+    return result
+}
+
+fn lower(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
+    layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
+    params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    if node.tag == 2 {
+        let name = loader::token_text(ctx.source, tokens, node.label) else { return oom(ctx, node) }
+        return name_value(ctx, node, bindings, exprs, name)
+    }
+    if node.tag == 3 { return lowered_integer(ctx, node, tokens, exprs, node.label, false, expected) }
+    if node.tag == 4 {
+        let ty = expected else { return lower_float(ctx, node, tokens, exprs, false) }
+        return lower_float(ctx, node, tokens, exprs, ty.kind == ir::ty_kind_f32())
+    }
+    if node.tag == 5 { return lower_text(ctx, node, tokens, exprs) }
+    if node.tag == 144 || node.tag == 145 {
+        let value: u64 = if node.tag == 144 { 1 } else { 0 }
+        return emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, value)
+    }
+    if node.tag == 146 {
+        let ty = expected else { return error(ctx, node, "E221", "`none` needs an expected optional type, such as `text?`") }
+        if ty.kind != ir::ty_kind_opt() {
+            return error(ctx, node, "E221", "`none` needs an expected optional type, such as `text?`")
+        }
+        return emit_node(ctx, node, exprs, ty, ir::k_none(), 0, 0, 0, 0, 0)
+    }
+    if node.tag == 6 {
+        return call(ctx, node, expected, tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+    }
+    if node.tag == 7 {
+        let base = expression(ctx, node.a, none, tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+        if semantic::has_error(base.error) { return base }
+        let name = loader::token_text(ctx.source, tokens, node.label) else { return oom(ctx, node) }
+        let field = semantic::find_field(base.value.ty, name, layouts, fields) else {
+            return error(ctx, node, "E225", semantic::named_message("no field `", name, "` on this type"))
+        }
+        return emit_node(ctx, node, exprs, field.ty, ir::k_field(), 0, base.value.id, usize(field.offset), 0, 0)
+    }
+    if node.tag == 8 {
+        let operand = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
+        if node.op == 45 && operand.tag == 3 {
+            return lowered_integer(ctx, node, tokens, exprs, operand.label, true, expected)
+        }
+        let mut context = expected
+        if node.op == 33 { context = some(ir::ty_bool()) }
+        let value = expression(ctx, node.a, context, tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+        if semantic::has_error(value.error) { return value }
+        let ty = value.value.ty
+        let mut op: u8 = 0
+        if node.op == 33 && ty.kind == ir::ty_kind_bool() { op = ir::un_not() }
+        if node.op == 45 && numeric(ty) { op = ir::un_neg() }
+        if node.op == 126 && ty.kind == ir::ty_kind_int() { op = ir::un_bit_not() }
+        if op == 0 { return error(ctx, node, "E216", "operator is not supported for operand type") }
+        return emit_node(ctx, node, exprs, ty, ir::k_unary(), op, value.value.id, 0, 0, 0)
+    }
+    if node.tag == 9 || node.tag == 10 {
+        return compound(ctx, node, expected, tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+    }
+    return error(ctx, node, "E_INTERNAL", "expression kind is not lowered")
+}
+
+fn compound(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
+    layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
+    params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    let select = node.tag == 10
+    let mut condition: usize = 0
+    if select {
+        let test = expression(ctx, node.a, some(ir::ty_bool()), tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+        if semantic::has_error(test.error) { return test }
+        condition = test.value.id
+    }
+    let a = if select { node.b } else { node.a }
+    let b = if select { node.c } else { node.b }
+    let op = binary_operator(node.op)
+    let mut context = expected
+    if comparison(op) { context = none }
+    if boolean_op(op) { context = some(ir::ty_bool()) }
+    if !boolean_op(op) {
+        let lhs = hint(ctx, a, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
+        let rhs = hint(ctx, b, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
+        context = first_hint(context, first_hint(lhs, rhs))
+    }
+    let left = expression(ctx, a, context, tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+    if semantic::has_error(left.error) { return left }
+    if select && left.value.ty.kind == ir::ty_kind_void() {
+        return error(ctx, node, "E209", "if expression must produce a value")
+    }
+    let right = expression(ctx, b, some(left.value.ty), tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+    if semantic::has_error(right.error) { return right }
+    if select {
+        return emit_node(ctx, node, exprs, left.value.ty, ir::k_select(), 0, condition, left.value.id, right.value.id, 0)
+    }
+    if node.op == 163 { return power(ctx, node, exprs, left.value, right.value) }
+    return binary(ctx, node, exprs, op, left.value, right.value)
+}
+
+fn lower_float(ctx: ExprContext, node: syntax_expr::Node, tokens: lexer::Lexeme[],
+    exprs: mut ir::IrExpr[], narrow: bool): Result {
+    let token = loader::mod_token(ctx.source, tokens, node.label)
+    let bits = float_bits::bits(ctx.source.source, token, narrow) else {
+        let name = if narrow { "f32" } else { "f64" }
+        return error(ctx, node, "E213", semantic::named_message("non-finite or malformed `", name, "` literal"))
+    }
+    let ty = if narrow { ir::ty_f32() } else { ir::ty_f64() }
+    return emit_node(ctx, node, exprs, ty, ir::k_float(), 0, 0, 0, 0, bits)
+}
+
+fn power(ctx: ExprContext, node: syntax_expr::Node, exprs: mut ir::IrExpr[], lhs: Value, rhs: Value): Result {
+    let a = array_get(exprs, lhs.id) else { return oom(ctx, node) }
+    let b = array_get(exprs, rhs.id) else { return oom(ctx, node) }
+    if a.kind != ir::k_int() || b.kind != ir::k_int() {
+        return error(ctx, node, "E217", "only literal integer exponentiation is supported")
+    }
+    if b.uval > 4294967295 {
+        return error(ctx, node, "E217", "exponent must be a nonnegative integer literal fitting u32")
+    }
+    let negative = a.ty.signed && (a.uval >> 63) != 0
+    let invalid = error(ctx, node, "E217", "exponentiation result exceeds supported integer ranges")
+    let mut base = a.uval
+    if negative {
+        let magnitude = checked_add(~base, 1) else { return invalid }
+        base = magnitude
+    }
+    let mut result: u64 = 1
+    let mut exponent = b.uval
+    while exponent != 0 {
+        if (exponent & 1) != 0 {
+            let product = checked_mul(result, base) else { return invalid }
+            result = product
+        }
+        exponent = exponent >> 1
+        if exponent != 0 {
+            let square = checked_mul(base, base) else { return invalid }
+            base = square
+        }
+    }
+    return literal(ctx, node, exprs, a.ty, ir::IntValue(negative && (b.uval & 1) != 0, result))
+}
+
+fn arity(ctx: ExprContext, node: syntax_expr::Node, name: text, count: usize): Result {
+    let mut bytes: u8[] = array_new()
+    if !text_util::bytes_push_text(bytes, "`") ||
+        !text_util::bytes_push_text(bytes, name) ||
+        !text_util::bytes_push_text(bytes, "` expects ") ||
+        !text_util::bytes_push_u64(bytes, count) ||
+        !text_util::bytes_push_text(bytes, " argument(s), found ") ||
+        !text_util::bytes_push_u64(bytes, node.b) { return oom(ctx, node) }
+    let message = text_from_utf8(bytes) else { return oom(ctx, node) }
+    return error(ctx, node, "E214", message)
+}
+
+pub struct Region {
+    buffer: ir::Buffer
+    element: ir::Ty
+    error: diag::Diag?
+}
+
+fn bad_region(ctx: ExprContext, node: syntax_expr::Node, code: text, message: text): Region {
+    let report = semantic::report(ctx.source.id, node, code, message)
+    return Region(ir::Buffer(0, 0, false), ir::ty_void(), some(report))
+}
+
+fn region(ctx: ExprContext, node: syntax_expr::Node, tokens: lexer::Lexeme[], bindings: Binding[],
+    write: bool, bytes_only: bool): Region {
+    let invalid = bad_region(ctx, node, "E223", "expected a local byte buffer")
+    if node.tag != 2 { return invalid }
+    let name = loader::token_text(ctx.source, tokens, node.label) else { return invalid }
+    let binding = lookup(bindings, ctx.binding, name) else { return invalid }
+    let ty = binding.contract.ty
+    if ty.kind == ir::ty_kind_array() && !bytes_only {
+        if write && !binding.mutable { return bad_region(ctx, node, "E210", "array is not writable") }
+        let element = ir::ty_inner(ty) else { return invalid }
+        return Region(ir::Buffer(binding.local, ty.len, ty.access != ir::access_local()), element, none)
+    }
+    if ty.kind != ir::ty_kind_bytes() && ty.kind != ir::ty_kind_byte_ref() { return invalid }
+    if write && !binding.mutable {
+        let message = semantic::named_message("`", name, "` is immutable; declare it with `let mut` to write to it")
+        return bad_region(ctx, node, "E210", message)
+    }
+    return Region(ir::Buffer(binding.local, ty.len, ty.kind == ir::ty_kind_byte_ref()), ir::ty_u8(), none)
+}
+
+fn buffer_value(ctx: ExprContext, node: syntax_expr::Node, exprs: mut ir::IrExpr[],
+    ty: ir::Ty, kind: u8, buf: ir::Buffer, a: usize, b: usize, c: usize, flag: bool): Result {
+    return emit(exprs, ir::IrExpr(ty, kind, 0, flag, ctx.source.id, node.start, node.end,
+        a, b, c, 0, 0, 0.0, "", buf, ir::ty_void()))
+}
+
+struct Borrow {
+    local: usize
+    writable: bool
+}
+
+fn borrow_allowed(borrows: Borrow[], buf: ir::Buffer, write: bool): bool {
+    for i in 0..array_len(borrows) {
+        let known = array_get(borrows, i) else { return false }
+        if known.local == buf.local && (known.writable || write) { return false }
+    }
+    return true
+}
+
+fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::Declaration,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
+    declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
+    signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    let record = symbol.node.tag == 43
+    let mut first: usize = 0
+    let mut count: usize = 0
+    let mut result = ir::ty_void()
+    if record {
+        let layout = array_get(layouts, symbol.id) else { return oom(ctx, node) }
+        first = layout.field_start
+        count = layout.field_count
+        result = ir::ty_record(symbol.id, layout.meta.words)
+    } else {
+        let sig = array_get(signatures, symbol.id) else { return oom(ctx, node) }
+        first = sig.start
+        count = sig.count
+        result = sig.result.ty
+    }
+    if node.b != count { return arity(ctx, node, symbol.name, count) }
+    let mut lowered: usize[] = array_new()
+    let mut borrowed: Borrow[] = array_new()
+    let mut next = node.a
+    for i in 0..count {
+        let index = checked_add(first, i) else { return oom(ctx, node) }
+        let link = child(ctx.source, nodes, next) else { return oom(ctx, node) }
+        next = link.b
+        let mut ty = ir::ty_void()
+        if record {
+            let field = array_get(fields, index) else { return oom(ctx, node) }
+            ty = field.ty
+        } else {
+            let param = array_get(params, index) else { return oom(ctx, node) }
+            ty = param.contract.ty
+        }
+        let mut value = Result(Value(0, ty), none)
+        if ir::ty_is_region(ty) {
+            let arg = child(ctx.source, nodes, link.a) else { return oom(ctx, node) }
+            let write = ty.access == ir::access_write()
+            let bytes_only = ty.kind == ir::ty_kind_byte_ref()
+            let buf = region(ctx, arg, tokens, bindings, write, bytes_only)
+            let e = buf.error else {
+                let expected = if bytes_only { some(ir::ty_u8()) } else { ir::ty_inner(ty) }
+                let elem = expected else { return oom(ctx, arg) }
+                if !ir::ty_eq(buf.element, elem) {
+                    return error(ctx, arg, "E215", "buffer element type mismatch")
+                }
+                if buf.buffer.len != ty.len { return error(ctx, arg, "E223", "buffer length mismatch") }
+                if !borrow_allowed(borrowed, buf.buffer, write) {
+                    return error(ctx, arg, "E223", "exclusive buffer parameter overlaps another argument in this call")
+                }
+                if !array_push(borrowed, Borrow(buf.buffer.local, write)) { return oom(ctx, arg) }
+                let borrow = buffer_value(ctx, arg, exprs, ty, ir::k_borrow_bytes(), buf.buffer, 0, 0, 0, false)
+                if semantic::has_error(borrow.error) { return borrow }
+                if !array_push(lowered, borrow.value.id) { return oom(ctx, arg) }
+                continue
+            }
+            return failed(e)
+        } else {
+            value = expression(ctx, link.a, some(ty), tokens, nodes, imports, declarations,
+                layouts, fields, signatures, params, bindings, exprs, args)
+        }
+        if semantic::has_error(value.error) { return value }
+        if !array_push(lowered, value.value.id) { return oom(ctx, node) }
+    }
+    if !record && ctx.process_args {
+        let index_ty = ir::ty_usize(ctx.pointer_bits)
+        let argc = emit_node(ctx, node, exprs, index_ty, ir::k_local(), 0, ctx.argc, 0, 0, 0)
+        if semantic::has_error(argc.error) { return argc }
+        let argv = emit_node(ctx, node, exprs, index_ty, ir::k_local(), 0, ctx.argv, 0, 0, 0)
+        if semantic::has_error(argv.error) { return argv }
+        if !array_push(lowered, argc.value.id) || !array_push(lowered, argv.value.id) { return oom(ctx, node) }
+    }
+    let start = array_len(args)
+    let length = array_len(lowered)
+    for i in 0..length {
+        let arg = array_get(lowered, i) else { return oom(ctx, node) }
+        if !array_push(args, arg) { return oom(ctx, node) }
+    }
+    let kind = if record { ir::k_record() } else { ir::k_call() }
+    return emit_node(ctx, node, exprs, result, kind, 0, start, length, symbol.id, 0)
+}
+
+fn call(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
+    layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
+    params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    let name = loader::token_text(ctx.source, tokens, node.label) else { return oom(ctx, node) }
+    let resolved = semantic::resolve(ctx.source, node, node.c, tokens, imports, declarations)
+    if semantic::has_error(resolved.error) { return Result(Value(0, ir::ty_void()), resolved.error) }
+    let symbol = resolved.declaration else {
+        return builtin(ctx, node, name, expected, tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+    }
+    return call_arguments(ctx, node, symbol, tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+}
+
+fn printable(ty: ir::Ty): bool {
+    return numeric(ty) || ty.kind == ir::ty_kind_text() || ty.kind == ir::ty_kind_bool()
+}
+
+fn print_template(ctx: ExprContext, node: syntax_expr::Node, arg: syntax_expr::Node,
+    tokens: lexer::Lexeme[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    let token = loader::mod_token(ctx.source, tokens, arg.label)
+    let first = checked_add(token.start, 1) else { return oom(ctx, node) }
+    let end = checked_sub(token.token.end, 1) else { return oom(ctx, node) }
+    let start = array_len(args)
+    let mut pos = first
+    let mut count: usize = 0
+    while pos < end {
+        let part = text_part(ctx.source.source, pos, end) else { return template_error(ctx, arg) }
+        let value = if part.name {
+            name_value(ctx, arg, bindings, exprs, part.value)
+        } else {
+            emit_text(ctx, arg, exprs, part.value)
+        }
+        if semantic::has_error(value.error) { return value }
+        if !printable(value.value.ty) { return error(ctx, arg, "E209", "cannot print this type directly") }
+        if count >= 256 && part.name {
+            return error(ctx, arg, "E220", "print interpolation contains too many parts")
+        }
+        if !array_push(args, value.value.id) { return oom(ctx, node) }
+        let next = checked_add(count, 1) else { return oom(ctx, node) }
+        count = next
+        pos = part.next
+    }
+    return emit_node(ctx, node, exprs, ir::ty_void(), ir::k_print(), 0, start, count, 0, 0)
+}
+
+fn builtin(ctx: ExprContext, node: syntax_expr::Node, name: text, expected: ir::Ty?,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
+    declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
+    signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    let checked = semantic::checked_operator(name)
+    if checked != 0 {
+        if node.b != 2 { return arity(ctx, node, name, 2) }
+        let first = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
+        let second = child(ctx.source, nodes, first.b) else { return oom(ctx, node) }
+        let a_hint = hint(ctx, first.a, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
+        let b_hint = hint(ctx, second.a, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
+        let context = first_hint(payload_type(expected), first_hint(a_hint, b_hint))
+        let lhs = expression(ctx, first.a, context, tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+        if semantic::has_error(lhs.error) { return lhs }
+        if lhs.value.ty.kind != ir::ty_kind_int() {
+            return error(ctx, node, "E223", semantic::named_message("`", name, "` requires integer operands"))
+        }
+        let rhs = expression(ctx, second.a, some(lhs.value.ty), tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+        if semantic::has_error(rhs.error) { return rhs }
+        let ty = ir::ty_optional(lhs.value.ty) else { return oom(ctx, node) }
+        return emit_node(ctx, node, exprs, ty, ir::k_checked(), checked, lhs.value.id, rhs.value.id, 0, 0)
+    }
+    let wrap = text_util::text_eq(name, "some")
+    let print_call = text_util::text_eq(name, "print")
+    let conversion = semantic::integer_type(name, ctx.pointer_bits)
+    let target = conversion else {
+        if wrap || print_call {
+            if node.b != 1 { return arity(ctx, node, name, 1) }
+            let first = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
+            if print_call {
+                let arg = child(ctx.source, nodes, first.a) else { return oom(ctx, node) }
+                if arg.tag == 5 { return print_template(ctx, node, arg, tokens, bindings, exprs, args) }
+            }
+            let current = expression(ctx, first.a, payload_type(expected), tokens, nodes, imports, declarations,
+                layouts, fields, signatures, params, bindings, exprs, args)
+            if semantic::has_error(current.error) { return current }
+            if wrap {
+                let ty = ir::ty_optional(current.value.ty) else {
+                    return error(ctx, node, "E221", "value cannot be wrapped in an option")
+                }
+                return emit_node(ctx, node, exprs, ty, ir::k_some(), 0, current.value.id, 0, 0, 0)
+            }
+            if !printable(current.value.ty) { return error(ctx, node, "E209", "cannot print this type directly") }
+            let start = array_len(args)
+            if !array_push(args, current.value.id) { return oom(ctx, node) }
+            return emit_node(ctx, node, exprs, ir::ty_void(), ir::k_print(), 0, start, 1, 0, 0)
+        }
+        let intrinsic = intrinsic_kind(name)
+        if intrinsic == 0 {
+            return error(ctx, node, "E218", semantic::named_message("unknown name `", name, "`"))
+        }
+        return lower_intrinsic(ctx, node, name, intrinsic, tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+    }
+    if node.b != 1 { return arity(ctx, node, name, 1) }
+    let first = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
+    let current = expression(ctx, first.a, none, tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+    if semantic::has_error(current.error) { return current }
+    if current.value.ty.kind != ir::ty_kind_int() {
+        return error(ctx, node, "E224", "integer conversions require an integer operand")
+    }
+    return emit_node(ctx, node, exprs, target, ir::k_convert(), 0, current.value.id, 0, 0, 0)
+}
+
+fn intrinsic_arg_count(): u8 = 42
+fn intrinsic_buffer_len(): u8 = 43
+
+pub fn intrinsic_kind(name: text): u8 {
+    if text_util::text_eq(name, "arg_count") { return intrinsic_arg_count() }
+    if text_util::text_eq(name, "arg_at") { return ir::k_arg_at() }
+    if text_util::text_eq(name, "array_fill") { return ir::k_array_fill() }
+    if text_util::text_eq(name, "array_new") { return ir::k_array_new() }
+    if text_util::text_eq(name, "array_len") { return ir::k_array_len() }
+    if text_util::text_eq(name, "array_get") { return ir::k_array_get() }
+    if text_util::text_eq(name, "array_set") { return ir::k_array_set() }
+    if text_util::text_eq(name, "array_push") { return ir::k_array_push() }
+    if text_util::text_eq(name, "text_len") { return ir::k_text_len() }
+    if text_util::text_eq(name, "text_from_utf8") { return ir::k_text_from_utf8() }
+    if text_util::text_eq(name, "text_byte") { return ir::k_text_byte() }
+    if text_util::text_eq(name, "buffer_len") { return intrinsic_buffer_len() }
+    if text_util::text_eq(name, "buffer_byte") { return ir::k_buffer_byte() }
+    if text_util::text_eq(name, "buffer_set") { return ir::k_buffer_set() }
+    if text_util::text_eq(name, "write_bytes") { return ir::k_write_bytes() }
+    if text_util::text_eq(name, "read_bytes") { return ir::k_read_bytes() }
+    if text_util::text_eq(name, "file_open") { return ir::k_file_open() }
+    if text_util::text_eq(name, "file_read") || text_util::text_eq(name, "file_write") {
+        return ir::k_file_transfer()
+    }
+    if text_util::text_eq(name, "file_close") { return ir::k_file_close() }
+    if text_util::text_eq(name, "process_run") { return ir::k_process_run() }
+    if text_util::text_eq(name, "zero_bytes") { return ir::k_zero_bytes() }
+    return 0
+}
+
+fn intrinsic_hint(ctx: ExprContext, node: syntax_expr::Node, kind: u8, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], bindings: Binding[]): ir::Ty? {
+    let index_ty = ir::ty_usize(ctx.pointer_bits)
+    if kind == intrinsic_arg_count() || kind == intrinsic_buffer_len() ||
+        kind == ir::k_text_len() || kind == ir::k_array_len() { return some(index_ty) }
+    if kind == ir::k_read_bytes() || kind == ir::k_file_open() || kind == ir::k_file_transfer() {
+        return ir::ty_optional(index_ty)
+    }
+    if kind == ir::k_buffer_byte() || kind == ir::k_text_byte() { return ir::ty_optional(ir::ty_u8()) }
+    if kind == ir::k_arg_at() || kind == ir::k_text_from_utf8() { return ir::ty_optional(ir::ty_text()) }
+    if kind == ir::k_process_run() { return ir::ty_optional(ir::ty_i32()) }
+    if kind == ir::k_buffer_set() || kind == ir::k_array_push() || kind == ir::k_array_set() ||
+        kind == ir::k_write_bytes() || kind == ir::k_file_close() { return some(ir::ty_bool()) }
+    if kind == ir::k_array_get() {
+        let first = child(ctx.source, nodes, node.a) else { return none }
+        let arg = child(ctx.source, nodes, first.a) else { return none }
+        let buf = region(ctx, arg, tokens, bindings, false, false)
+        if semantic::has_error(buf.error) { return none }
+        return ir::ty_optional(buf.element)
+    }
+    return none
+}
+
+fn intrinsic_arity(kind: u8): usize {
+    if kind == ir::k_array_set() || kind == ir::k_buffer_set() { return 3 }
+    if kind == ir::k_text_byte() || kind == ir::k_array_push() || kind == ir::k_array_get() ||
+        kind == ir::k_buffer_byte() || kind == ir::k_file_open() || kind == ir::k_process_run() { return 2 }
+    if kind == intrinsic_arg_count() { return 0 }
+    return 1
+}
+
+fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: u8, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
+    layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
+    params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    if kind == ir::k_array_new() || kind == ir::k_array_fill() || kind == ir::k_zero_bytes() {
+        let msg = semantic::named_message("`", name, "` is only allowed as a direct let initializer")
+        return error(ctx, node, "E223", msg)
+    }
+    if kind == ir::k_file_transfer() {
+        if node.b != 2 && node.b != 4 {
+            return error(ctx, node, "E223", "`file_read` and `file_write` expect 2 or 4 arguments")
+        }
+    } else {
+        let count = intrinsic_arity(kind)
+        if node.b != count { return arity(ctx, node, name, count) }
+    }
+    let index_ty = ir::ty_usize(ctx.pointer_bits)
+    if kind == intrinsic_arg_count() {
+        if !ctx.process_args { return error(ctx, node, "E_INTERNAL", "argument slots were not reserved") }
+        return emit_node(ctx, node, exprs, index_ty, ir::k_local(), 0, ctx.argc, 0, 0, 0)
+    }
+    let first = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
+    if kind == ir::k_text_len() || kind == ir::k_text_byte() || kind == ir::k_file_close() ||
+        kind == ir::k_arg_at() || kind == ir::k_file_transfer() || kind == ir::k_process_run() {
+        return scalar_intrinsic(ctx, node, name, kind, first, tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+    }
+    let array = kind == ir::k_array_len() || kind == ir::k_array_get() ||
+        kind == ir::k_array_set() || kind == ir::k_array_push()
+    let write = kind == ir::k_array_set() || kind == ir::k_array_push() ||
+        kind == ir::k_buffer_set() || kind == ir::k_read_bytes()
+    let buffer_node = child(ctx.source, nodes, first.a) else { return oom(ctx, node) }
+    let buf = region(ctx, buffer_node, tokens, bindings, write, !array && kind != ir::k_text_from_utf8())
+    if semantic::has_error(buf.error) { return Result(Value(0, ir::ty_void()), buf.error) }
+    if kind == intrinsic_buffer_len() || (kind == ir::k_array_len() && buf.buffer.len != 0) {
+        return emit_node(ctx, node, exprs, index_ty, ir::k_int(), 0, 0, 0, 0, u64(buf.buffer.len))
+    }
+    if kind == ir::k_array_len() {
+        return buffer_value(ctx, node, exprs, index_ty, kind, buf.buffer, 0, 0, 0, false)
+    }
+    if kind == ir::k_write_bytes() {
+        return buffer_value(ctx, node, exprs, ir::ty_bool(), kind, buf.buffer, 0, 0, 0, false)
+    }
+    if kind == ir::k_read_bytes() {
+        let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
+        return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, 0, 0, 0, false)
+    }
+    if kind == ir::k_text_from_utf8() {
+        if !ir::ty_eq(buf.element, ir::ty_u8()) {
+            return error(ctx, node, "E223", "`text_from_utf8` requires a byte array")
+        }
+        if !ctx.has_validator { return error(ctx, node, "E_INTERNAL", "missing UTF-8 runtime validator") }
+        let ty = ir::ty_optional(ir::ty_text()) else { return oom(ctx, node) }
+        return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, ctx.validator, 0, 0, false)
+    }
+    let second = child(ctx.source, nodes, first.b) else { return oom(ctx, node) }
+    let mut expected = index_ty
+    if kind == ir::k_file_open() { expected = ir::ty_bool() }
+    if kind == ir::k_array_push() {
+        if buf.buffer.len != 0 { return error(ctx, node, "E223", "`array_push` requires a growable array") }
+        expected = buf.element
+    }
+    let arg = expression(ctx, second.a, some(expected), tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+    if semantic::has_error(arg.error) { return arg }
+    if kind == ir::k_file_open() {
+        let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
+        return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, arg.value.id, 0, 0, false)
+    }
+    if kind == ir::k_array_push() {
+        return buffer_value(ctx, node, exprs, ir::ty_bool(), kind, buf.buffer, arg.value.id, 0, 0, false)
+    }
+    let packed = buf.buffer.len != 0 && ir::ty_eq(buf.element, ir::ty_u8())
+    if kind == ir::k_buffer_byte() || kind == ir::k_array_get() {
+        let ty = ir::ty_optional(buf.element) else { return oom(ctx, node) }
+        let load = if packed { ir::k_buffer_byte() } else { ir::k_array_get() }
+        return buffer_value(ctx, node, exprs, ty, load, buf.buffer, arg.value.id, 0, 0, false)
+    }
+    let third = child(ctx.source, nodes, second.b) else { return oom(ctx, node) }
+    let rhs = expression(ctx, third.a, some(buf.element), tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+    if semantic::has_error(rhs.error) { return rhs }
+    let store = if packed { ir::k_buffer_set() } else { ir::k_array_set() }
+    return buffer_value(ctx, node, exprs, ir::ty_bool(), store, buf.buffer, arg.value.id, rhs.value.id, 0, false)
+}
+
+fn scalar_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: u8, first: syntax_expr::Node,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
+    declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
+    signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    let index_ty = ir::ty_usize(ctx.pointer_bits)
+    let is_text = kind == ir::k_text_len() || kind == ir::k_text_byte() || kind == ir::k_process_run()
+    let expected = if is_text { ir::ty_text() } else { index_ty }
+    let lhs = expression(ctx, first.a, some(expected), tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+    if semantic::has_error(lhs.error) { return lhs }
+    if kind == ir::k_text_len() {
+        return emit_node(ctx, node, exprs, index_ty, kind, 0, lhs.value.id, 0, 0, 0)
+    }
+    if kind == ir::k_file_close() {
+        return emit_node(ctx, node, exprs, ir::ty_bool(), kind, 0, lhs.value.id, 0, 0, 0)
+    }
+    if kind == ir::k_arg_at() {
+        if !ctx.process_args || !ctx.has_validator { return error(ctx, node, "E_INTERNAL", "missing argument runtime support") }
+        let ty = ir::ty_optional(ir::ty_text()) else { return oom(ctx, node) }
+        return emit(exprs, ir::IrExpr(ty, kind, 0, false, ctx.source.id, node.start, node.end,
+            lhs.value.id, ctx.argc, ctx.argv, ctx.validator, 0, 0.0, "", ir::Buffer(0, 0, false), ir::ty_void()))
+    }
+    let second = child(ctx.source, nodes, first.b) else { return oom(ctx, node) }
+    if kind == ir::k_text_byte() {
+        let index = expression(ctx, second.a, some(index_ty), tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+        if semantic::has_error(index.error) { return index }
+        let ty = ir::ty_optional(ir::ty_u8()) else { return oom(ctx, node) }
+        return emit_node(ctx, node, exprs, ty, kind, 0, lhs.value.id, index.value.id, 0, 0)
+    }
+    let buffer_node = child(ctx.source, nodes, second.a) else { return oom(ctx, node) }
+    if kind == ir::k_process_run() {
+        let buf = region(ctx, buffer_node, tokens, bindings, false, false)
+        if semantic::has_error(buf.error) { return Result(Value(0, ir::ty_void()), buf.error) }
+        if !ir::ty_eq(buf.element, ir::ty_text()) {
+            return error(ctx, buffer_node, "E223", "`process_run` expects a `text` array for arguments")
+        }
+        let ty = ir::ty_optional(ir::ty_i32()) else { return oom(ctx, node) }
+        return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, lhs.value.id, 0, 0, false)
+    }
+    let write = text_util::text_eq(name, "file_write")
+    let buf = region(ctx, buffer_node, tokens, bindings, !write, true)
+    if semantic::has_error(buf.error) { return Result(Value(0, ir::ty_void()), buf.error) }
+    let mut offset = Result(Value(0, index_ty), none)
+    let mut count = Result(Value(0, index_ty), none)
+    if node.b == 2 {
+        offset = emit_node(ctx, node, exprs, index_ty, ir::k_int(), 0, 0, 0, 0, 0)
+        count = emit_node(ctx, node, exprs, index_ty, ir::k_int(), 0, 0, 0, 0, u64(buf.buffer.len))
+    } else {
+        let third = child(ctx.source, nodes, second.b) else { return oom(ctx, node) }
+        let fourth = child(ctx.source, nodes, third.b) else { return oom(ctx, node) }
+        offset = expression(ctx, third.a, some(index_ty), tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+        if semantic::has_error(offset.error) { return offset }
+        count = expression(ctx, fourth.a, some(index_ty), tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+    }
+    if semantic::has_error(offset.error) { return offset }
+    if semantic::has_error(count.error) { return count }
+    let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
+    return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, lhs.value.id, offset.value.id, count.value.id, write)
+}
+
+fn array_element(expected: ir::Ty?): ir::Ty? {
+    let ty = expected else { return none }
+    if ty.kind == ir::ty_kind_bytes() { return some(ir::ty_u8()) }
+    if ty.kind == ir::ty_kind_array() { return ir::ty_inner(ty) }
+    return none
+}
+
+pub fn initializer(ctx: ExprContext, id: usize, expected: ir::Ty?, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
+    layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
+    params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    let node = child(ctx.source, nodes, id) else {
+        return failed(diag::make(ctx.source.id, "E_INTERNAL", 0, 0, "missing initializer"))
+    }
+    if node.tag == 6 && node.c == node.label {
+        let name = loader::token_text(ctx.source, tokens, node.label) else { return oom(ctx, node) }
+        let kind = intrinsic_kind(name)
+        if kind == ir::k_array_new() || kind == ir::k_array_fill() || kind == ir::k_zero_bytes() {
+            let resolved = semantic::resolve(ctx.source, node, node.c, tokens, imports, declarations)
+            if semantic::has_error(resolved.error) { return Result(Value(0, ir::ty_void()), resolved.error) }
+            let _shadow = resolved.declaration else {
+                return array_initializer(ctx, node, name, kind, expected, tokens, nodes, imports,
+                    declarations, layouts, fields, signatures, params, bindings, exprs, args)
+            }
+        }
+    }
+    return expression(ctx, id, expected, tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+}
+
+fn array_initializer(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: u8, expected: ir::Ty?,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
+    declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
+    signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    if kind == ir::k_array_new() {
+        if node.b != 0 { return arity(ctx, node, name, 0) }
+        let invalid = error(ctx, node, "E223", "`array_new` needs an explicit `T[]` binding type")
+        let ty = expected else { return invalid }
+        if ty.kind != ir::ty_kind_array() || ty.len != 0 || ty.access != ir::access_local() { return invalid }
+        return emit_node(ctx, node, exprs, ty, kind, 0, 0, 0, 0, 0)
+    }
+    let count: usize = if kind == ir::k_array_fill() { 2 } else { 1 }
+    if node.b != count { return arity(ctx, node, name, count) }
+    let first = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
+    let len_link = if count == 1 { node.a } else { first.b }
+    let link = child(ctx.source, nodes, len_link) else { return oom(ctx, node) }
+    let len_node = child(ctx.source, nodes, link.a) else { return oom(ctx, node) }
+    if len_node.tag != 3 {
+        let message = if count == 1 { "buffer length must be an integer literal" } else { "array length must be an integer literal" }
+        return error(ctx, len_node, "E223", message)
+    }
+    let n = semantic::integer_token(ctx.source, tokens, len_node.label) else {
+        return error(ctx, len_node, "E206", "invalid integer literal or magnitude exceeds the compiler's supported range")
+    }
+    let magnitude = n.magnitude
+    if count == 1 {
+        let invalid = error(ctx, node, "E223", "`zero_bytes` requires an unannotated binding and a length in 1..4096")
+        if n.negative || magnitude == 0 || magnitude > 4096 { return invalid }
+        let _ty = expected else {
+            return emit_node(ctx, node, exprs, ir::ty_bytes(u32(magnitude)), kind, 0, 0, 0, 0, 0)
+        }
+        return invalid
+    }
+    let value = expression(ctx, first.a, array_element(expected), tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+    if semantic::has_error(value.error) { return value }
+    let element = value.value.ty
+    let stride = ir::ty_array_stride(element, u32(ctx.pointer_bits / 8))
+    if stride == 0 { return error(ctx, node, "E223", "array needs a scalar or structure element type") }
+    if n.negative || magnitude == 0 || magnitude > 4096 {
+        return error(ctx, len_node, "E223", "array length must be positive and fit the 4096-byte storage limit")
+    }
+    if magnitude > 4096 / stride {
+        return error(ctx, len_node, "E223", "array length must be positive and fit the 4096-byte storage limit")
+    }
+    let len = u32(magnitude)
+    let mut ty = ir::ty_bytes(len)
+    if !ir::ty_eq(element, ir::ty_u8()) {
+        let array_ty = ir::ty_array(element, len, ir::access_local()) else {
+            return error(ctx, node, "E223", "array needs a scalar or structure element type")
+        }
+        ty = array_ty
+    }
+    let annotation = expected else { return emit_node(ctx, node, exprs, ty, kind, 0, value.value.id, 0, 0, magnitude) }
+    if !ir::ty_eq(annotation, ty) {
+        return error(ctx, node, "E215", "array initializer does not match the declared type")
+    }
+    return emit_node(ctx, node, exprs, ty, kind, 0, value.value.id, 0, 0, magnitude)
+}

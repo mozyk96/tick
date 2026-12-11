@@ -26,6 +26,8 @@ executables. Linux x86-64 is the first self-hosting target.
 | Source, lexer, parser | Bounded source loading, owned UTF-8 text, Unicode lexer and spanned AST arena. The earlier lexer and parser probes passed. |
 | Module loader and diagnostics | Tick ports are present and Stage 0 checks them. Filesystem identity and complete diagnostic parity remain open. |
 | Declarations and IR types | Module-local and qualified symbol lookup, public visibility, by-value record layouts and text slots, function signatures, entry rules, integer and array contracts. The flattened IR type definitions build with Stage 0. |
+| Expression lowering | Stage 0 checks `bootstrap/lower_expr.tk`. It contains binding lookup, contextual typing, literal and operator lowering, record construction and field access, calls and region borrows, print templates, optional expressions, intrinsics, and array initializers. It emits typed nodes and argument indices into caller-owned arenas. Function-body integration and end-to-end expression behavior remain unverified. |
+| Float literals | Tick decimal-to-IEEE conversion emits binary32 and binary64 bit patterns. A native Stage 0 probe passed cases for normal values, subnormal values, midpoint rounding, overflow, and underflow. |
 | Native host interfaces | Stage 0 implements `arg_count` and `arg_at` and supports shell-free `process_run` on Linux x86-64. |
 | Encoding and object formats | Partial x86 field and ELF32/ELF64/COFF header ports. |
 
@@ -36,10 +38,16 @@ duplicate parameters, and entry-point diagnostics.
 
 ### Remaining work, in dependency order
 
-1. **Next:** Connect the declaration arenas from `bootstrap/semantic.tk`
-   to body lowering. Port lexical bindings and the `hint` and `expr`
-   methods from `src/semantic.rs`, then statements, scoped cleanup,
-   borrow checks, control-flow IR, and mandatory range analysis.
+1. **Next implementation step:** Add the function-body driver in
+   `bootstrap/`. Walk each signature from `semantic::declarations`,
+   seed the function's binding chain and local contracts from its
+   parameters, then lower its AST body using `lower_expr::initializer`
+   and `lower_expr::expression`. Allocate the first IR block and wire
+   straight-line lets, expression statements, and returns before adding
+   branches, loops, optional destructuring, and scoped cleanup. Connect
+   the existing argument ABI and UTF-8 validation function when assembling
+   the program. Port mandatory range analysis before enabling emission.
+   Expression borrow checks and diagnostics still need parity validation.
 2. Port the optimization passes, CPU profiles, ABI lowering and register
    allocation. Finish Linux x86-64 instruction generation, ELF writing,
    linker orchestration, and runtime lowering.

@@ -1,0 +1,227 @@
+// Convert a validated decimal token to IEEE 754 bits using integer
+// arithmetic. A discarded nonzero digit participates in tie breaking.
+use module(lexer)
+
+fn scale(limbs: mut u32[], factor: u64[2..10], addend: u64[0..9]): bool {
+    let mut carry = addend
+    for i in 0..array_len(limbs) {
+        let limb = array_get(limbs, i) else { return false }
+        if carry > 9 { return false }
+        let product = u64(limb) * factor + carry
+        if !array_set(limbs, i, u32(product & 0xffff_ffff)) { return false }
+        carry = product >> 32
+    }
+    if carry == 0 { return true }
+    if carry > 9 { return false }
+    return array_push(limbs, u32(carry))
+}
+
+fn limb_at(limbs: u32[], index: usize): u32 {
+    let limb = array_get(limbs, index) else { return 0 }
+    return limb
+}
+
+fn compare(a: u32[], b: u32[]): i32 {
+    let a_len = array_len(a)
+    let b_len = array_len(b)
+    let mut left = if a_len > b_len { a_len } else { b_len }
+    while left != 0 {
+        let i = checked_sub(left, 1) else { return 0 }
+        let x = limb_at(a, i)
+        let y = limb_at(b, i)
+        if x != y { return if x < y { -1 } else { 1 } }
+        left = i
+    }
+    return 0
+}
+
+fn subtract(a: mut u32[], b: u32[]): bool {
+    let mut borrow: u64 = 0
+    for i in 0..array_len(a) {
+        let lo = u64(limb_at(a, i))
+        let sub = u64(limb_at(b, i)) + borrow
+        if lo < sub {
+            let high = checked_add(lo, 4294967296) else { return false }
+            let digit = checked_sub(high, sub) else { return false }
+            if digit > 4294967295 { return false }
+            if !array_set(a, i, u32(digit)) { return false }
+            borrow = 1
+        } else {
+            let digit = checked_sub(lo, sub) else { return false }
+            if digit > 4294967295 { return false }
+            if !array_set(a, i, u32(digit)) { return false }
+            borrow = 0
+        }
+    }
+    return borrow == 0
+}
+
+struct Decimal {
+    // Decimal exponent of the most significant digit.
+    exponent: i32
+    digits: i32
+    sticky: bool
+}
+
+fn exponent_value(src: text, first: usize, end: usize): i32? {
+    let sign = text_byte(src, first) else { return none }
+    let mut pos = first
+    if sign == 43 || sign == 45 {
+        let next = checked_add(pos, 1) else { return none }
+        pos = next
+    }
+    let mut value: i32 = 0
+    for i in pos..end {
+        let byte = text_byte(src, i) else { return none }
+        if byte == 95 { continue }
+        if byte < 48 || byte > 57 { return none }
+        // The source length is at most 1 MiB, so a point displacement
+        // cannot bring a saturated exponent back into a finite range.
+        if value <= 2000000 { value = value * 10 + i32(byte - 48) }
+    }
+    if sign == 45 { return some(-value) }
+    return some(value)
+}
+
+fn parse(src: text, token: lexer::Lexeme, limbs: mut u32[]): Decimal? {
+    let mut point = false
+    let mut pos = token.start
+    let mut place: i32 = 0
+    let mut count: i32 = 0
+    let mut leading = true
+    let mut sticky = false
+    let mut exponent: i32 = 0
+    while pos < token.token.end {
+        let byte = text_byte(src, pos) else { return none }
+        let next = checked_add(pos, 1) else { return none }
+        pos = next
+        if byte == 95 { continue }
+        if byte == 46 {
+            point = true
+            continue
+        }
+        if byte == 101 || byte == 69 {
+            let explicit = exponent_value(src, pos, token.token.end) else { return none }
+            exponent = explicit
+            break
+        }
+        if byte < 48 || byte > 57 { return none }
+        let digit = byte - 48
+        if leading && digit == 0 {
+            if point {
+                let after = checked_sub(place, 1) else { return none }
+                place = after
+            }
+            continue
+        }
+        leading = false
+        if !point {
+            let after = checked_add(place, 1) else { return none }
+            place = after
+        }
+        // The longest exact midpoint between adjacent binary64 values has
+        // fewer than 1100 significant decimal digits.
+        if count >= 1100 {
+            sticky = sticky || digit != 0
+            continue
+        }
+        if !scale(limbs, 10, u64(digit)) { return none }
+        count += 1
+    }
+    let combined = checked_add(place, exponent) else { return none }
+    let scientific = checked_sub(combined, 1) else { return none }
+    return some(Decimal(scientific, count, sticky))
+}
+
+fn power10(limbs: mut u32[], exponent: i32): bool {
+    for _i in 0..exponent {
+        if !scale(limbs, 10, 0) { return false }
+    }
+    return true
+}
+
+// Normalize numerator/denominator to [1, 2). Return its binary exponent.
+fn normalize(numerator: mut u32[], denominator: mut u32[]): i32? {
+    let mut exponent: i32 = 0
+    if compare(numerator, denominator) < 0 {
+        while compare(numerator, denominator) < 0 {
+            if !scale(numerator, 2, 0) { return none }
+            let next = checked_sub(exponent, 1) else { return none }
+            exponent = next
+        }
+        return some(exponent)
+    }
+    while compare(numerator, denominator) >= 0 {
+        if !scale(denominator, 2, 0) { return none }
+        let next = checked_add(exponent, 1) else { return none }
+        exponent = next
+    }
+    if !scale(numerator, 2, 0) { return none }
+    return checked_sub(exponent, 1)
+}
+
+pub fn bits(src: text, token: lexer::Lexeme, narrow: bool): u64? {
+    let mut numerator: u32[] = array_new()
+    let mut denominator: u32[] = array_new()
+    if !array_push(denominator, 1) { return none }
+    let decimal = parse(src, token, numerator) else { return none }
+    if decimal.digits == 0 { return some(0) }
+    let max_decimal: i32 = if narrow { 38 } else { 308 }
+    let min_decimal: i32 = if narrow { -46 } else { -324 }
+    if decimal.exponent > max_decimal { return none }
+    if decimal.exponent < min_decimal { return some(0) }
+    let place = checked_add(decimal.exponent, 1) else { return none }
+    let adjustment = checked_sub(place, decimal.digits) else { return none }
+    if adjustment >= 0 {
+        if !power10(numerator, adjustment) { return none }
+    } else {
+        let inverse = checked_sub(i32(0), adjustment) else { return none }
+        if !power10(denominator, inverse) { return none }
+    }
+    let exponent = normalize(numerator, denominator) else { return none }
+    let bias: i32 = if narrow { 127 } else { 1023 }
+    let min_normal: i32 = if narrow { -126 } else { -1022 }
+    let min_subnormal: i32 = if narrow { -149 } else { -1074 }
+    let half_subnormal: i32 = if narrow { -150 } else { -1075 }
+    let implicit_bit: u64 = if narrow { 8388608 } else { 4503599627370496 }
+    if exponent > bias { return none }
+    if exponent < half_subnormal { return some(0) }
+    if exponent == half_subnormal {
+        if decimal.sticky || compare(numerator, denominator) > 0 { return some(1) }
+        return some(0)
+    }
+    let mut precision: i32 = if narrow { 24 } else { 53 }
+    if exponent < min_normal {
+        let width = checked_sub(exponent, min_subnormal) else { return none }
+        let adjusted = checked_add(width, 1) else { return none }
+        precision = adjusted
+    }
+    let mut mantissa: u64 = 0
+    for _i in 0..precision {
+        let shifted = checked_mul(mantissa, u64(2)) else { return none }
+        mantissa = shifted
+        if compare(numerator, denominator) >= 0 {
+            if !subtract(numerator, denominator) { return none }
+            let next = checked_add(mantissa, 1) else { return none }
+            mantissa = next
+        }
+        if !scale(numerator, 2, 0) { return none }
+    }
+    let half = compare(numerator, denominator)
+    if half > 0 || (half == 0 && (decimal.sticky || (mantissa & 1) == 1)) {
+        let rounded = checked_add(mantissa, 1) else { return none }
+        mantissa = rounded
+    }
+    // A rounded subnormal can become the smallest normal. Its bit
+    // representation already has the correct biased exponent of one.
+    if exponent < min_normal { return some(mantissa) }
+    let biased = checked_add(exponent, bias) else { return none }
+    if biased < 0 { return none }
+    let base = u64(biased)
+    let leading = checked_mul(base, implicit_bit) else { return none }
+    let fraction = checked_sub(mantissa, implicit_bit) else { return none }
+    let result = checked_add(leading, fraction) else { return none }
+    let infinity: u64 = if narrow { 2139095040 } else { 9218868437227405312 }
+    if result >= infinity { return none }
+    return some(result)
+}
