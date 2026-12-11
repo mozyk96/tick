@@ -604,3 +604,86 @@ fn cli_scaffolds_checks_builds_and_runs() {
     );
     assert!(project.join("src/main.tk").is_file());
 }
+
+#[test]
+fn process_run_and_args_work() {
+    let tmp = Scratch::new();
+    let child_src = tmp.join("child.tk");
+    fs::write(
+        &child_src,
+        "fn main(): i32 {\n\
+         \tlet n = arg_count()\n\
+         \tif n == 0 { return 10 }\n\
+         \tlet s = arg_at(0) else { return 12 }\n\
+         \tif text_len(s) != 5 { return 11 }\n\
+         \tlet b0 = text_byte(s, 0) else { return 13 }\n\
+         \tlet b4 = text_byte(s, 4) else { return 14 }\n\
+         \tif b0 == 104 && b4 == 111 { return 42 }\n\
+         \treturn 15\n\
+         }\n",
+    )
+    .unwrap();
+    let child_bin = tmp.join("child");
+    let build_child = tick(&tmp.0)
+        .args(["build", "child.tk", "--backend", "native", "-o", "child"])
+        .output()
+        .unwrap();
+    assert!(
+        build_child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build_child.stderr)
+    );
+    assert!(child_bin.is_file());
+
+    let runner_src = tmp.join("runner.tk");
+    let child_path_str = child_bin.to_str().unwrap();
+    fs::write(
+        &runner_src,
+        format!(
+            "fn is_none_i32(x: i32?): bool {{\n\
+             \tlet _ = x else {{ return true }}\n\
+             \treturn false\n\
+             }}\n\
+             fn main(): i32 {{\n\
+             \tlet mut args: text[] = array_new()\n\
+             \tif !array_push(args, \"hello\") {{ return 1 }}\n\
+             \tlet r1 = process_run(\"{child_path_str}\", args) else {{ return 3 }}\n\
+             \tif r1 != 42 {{ return 2 }}\n\
+             \tlet empty: text[] = array_new()\n\
+             \tlet r2 = process_run(\"{child_path_str}\", empty) else {{ return 5 }}\n\
+             \tif r2 != 10 {{ return 4 }}\n\
+             \tif !is_none_i32(process_run(\"/nonexistent_tick_binary_xyz\", empty)) {{ return 6 }}\n\
+             \tif !is_none_i32(process_run(\"\", empty)) {{ return 7 }}\n\
+             \tlet mut nul_bytes = zero_bytes(4)\n\
+             \tbuffer_set(nul_bytes, 0, 97)\n\
+             \tbuffer_set(nul_bytes, 1, 0)\n\
+             \tbuffer_set(nul_bytes, 2, 98)\n\
+             \tbuffer_set(nul_bytes, 3, 99)\n\
+             \tlet bad = text_from_utf8(nul_bytes) else {{ return 10 }}\n\
+             \tif !is_none_i32(process_run(bad, empty)) {{ return 8 }}\n\
+             \tlet mut bad_args: text[] = array_new()\n\
+             \tif !array_push(bad_args, bad) {{ return 11 }}\n\
+             \tif !is_none_i32(process_run(\"/bin/true\", bad_args)) {{ return 9 }}\n\
+             \treturn 0\n\
+             }}\n"
+        ),
+    )
+    .unwrap();
+    let runner_bin = tmp.join("runner");
+    let build_runner = tick(&tmp.0)
+        .args(["build", "runner.tk", "--backend", "native", "-o", "runner"])
+        .output()
+        .unwrap();
+    assert!(
+        build_runner.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build_runner.stderr)
+    );
+    let out = Command::new(&runner_bin).output().unwrap();
+    assert!(
+        out.status.success(),
+        "runner exited with {:?}, stderr: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

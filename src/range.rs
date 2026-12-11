@@ -298,6 +298,11 @@ impl Eval<'_> {
                     }),
                 }
             }
+            Kind::ProcessRun { executable, args } => {
+                self.expr(executable, state)?;
+                self.check_buffer(state, *args, &e.span)?;
+                Value::from_ty(e.ty)
+            }
             Kind::FileTransfer {
                 fd,
                 buffer,

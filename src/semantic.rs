@@ -411,6 +411,7 @@ pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
             | "file_read"
             | "file_write"
             | "file_close"
+            | "process_run"
     )
     .then_some(name)
 }
@@ -1233,6 +1234,7 @@ impl<'a> Lower<'a> {
                             Some("buffer_set" | "write_bytes" | "array_set" | "array_push") => {
                                 Some(Ty::Bool)
                             }
+                            Some("process_run") => crate::ir::I32.optional(),
                             Some("array_get") => args
                                 .first()
                                 .and_then(|array| self.array_operand(array, false).ok())
@@ -1576,6 +1578,25 @@ impl<'a> Lower<'a> {
                         Kind::FileClose(Box::new(self.expr(fd, Some(index_ty))?)),
                         span,
                     ),
+                    ("process_run", [executable, args_expr]) => {
+                        let executable = Box::new(self.expr(executable, Some(Ty::Text))?);
+                        let (args_buf, element_ty) = self.array_operand(args_expr, false)?;
+                        if element_ty != Ty::Text {
+                            return Err(Diag::new(
+                                "E223",
+                                args_expr.span.clone(),
+                                "`process_run` expects a `text` array for arguments",
+                            ));
+                        }
+                        node(
+                            crate::ir::I32.optional().expect("i32 is optional"),
+                            Kind::ProcessRun {
+                                executable,
+                                args: args_buf,
+                            },
+                            span,
+                        )
+                    }
                     ("read_bytes", [buffer]) => node(
                         index_ty.optional().expect("usize is optional"),
                         Kind::ReadBytes(self.buffer_operand(buffer, true)?),
@@ -1594,7 +1615,7 @@ impl<'a> Lower<'a> {
                             match name {
                                 "text_len" | "buffer_len" | "write_bytes" | "read_bytes" => 1,
                                 "file_close" => 1,
-                                "file_open" => 2,
+                                "file_open" | "process_run" => 2,
                                 "buffer_set" => 3,
                                 _ => 2,
                             },

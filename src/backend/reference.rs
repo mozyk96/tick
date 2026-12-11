@@ -588,6 +588,9 @@ impl Lowering<'_, '_> {
                 let count = self.builder.ins().select(valid, count, zero);
                 return Ok(vec![valid, count]);
             }
+            Kind::ProcessRun { .. } => {
+                return Err("process_run is only implemented in the native backend".into());
+            }
             Kind::FileClose(fd) => {
                 let fd = self.expr(fd, locals)?[0];
                 let fd = self.builder.ins().ireduce(types::I32, fd);

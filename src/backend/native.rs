@@ -628,6 +628,427 @@ impl Lower<'_> {
         self.here(outside)
     }
 
+    fn process_run(
+        &mut self,
+        executable: &Expr,
+        args: crate::ir::Buffer,
+        dest: i32,
+    ) -> Result<(), String> {
+        if self.calls.abi != Convention::SysV {
+            return Err("process_run is only implemented for Linux x86-64".into());
+        }
+        let word = self.calls.abi.word();
+        let ptr_ty = Ty::Int {
+            signed: false,
+            bits: word as u8 * 8,
+        };
+        let i32_ty = crate::ir::I32;
+
+        // Initialize result to None (0, 0).
+        self.code.alu(0x31, RAX, RAX);
+        self.store(dest, RAX);
+        self.store(dest + word, RAX);
+
+        let exec_slot = self.value_slot(Ty::Text)?;
+        self.expr(executable, exec_slot)?;
+
+        let argc_slot = self.slots(word)?;
+        let data_ptr_slot = self.slots(word)?;
+        let argv_slot = self.slots(word)?;
+        let exec_cstr_slot = self.slots(word)?;
+        let idx_slot = self.slots(word)?;
+        let elem_ptr_slot = self.slots(word)?;
+        let elem_len_slot = self.slots(word)?;
+        let alloc_size_slot = self.slots(word)?;
+        let elem_size_slot = self.slots(word)?;
+        let cstr_slot = self.slots(word)?;
+        let zero_slot = self.slots(word)?;
+        let res_slot = self.slots(word)?;
+        let pipe_slot = self.slots(word)?;
+        let flags_slot = self.slots(word)?;
+        let pid_slot = self.slots(word)?;
+        let fd0_slot = self.slots(word)?;
+        let fd1_slot = self.slots(word)?;
+        let status_slot = self.slots(word)?;
+        let one_slot = self.slots(word)?;
+        let buf_addr_slot = self.slots(word)?;
+        let wait_res_slot = self.slots(word)?;
+
+        self.code.alu(0x31, RAX, RAX);
+        self.store(argv_slot, RAX);
+        self.store(exec_cstr_slot, RAX);
+        self.store(zero_slot, RAX);
+
+        let mut fail_jumps = Vec::new();
+
+        // Reject empty executable.
+        self.load(RAX, exec_slot + word);
+        self.code.alu(0x85, RAX, RAX);
+        fail_jumps.push(self.code.jump(Some(E)));
+
+        // Reject embedded NUL in executable.
+        self.heap(
+            "memchr",
+            &[
+                (abi::Class::Int, exec_slot),
+                (abi::Class::Int, zero_slot),
+                (abi::Class::Int, exec_slot + word),
+            ],
+            ptr_ty,
+            res_slot,
+        )?;
+        self.load(RAX, res_slot);
+        self.code.alu(0x85, RAX, RAX);
+        fail_jumps.push(self.code.jump(Some(NE)));
+
+        // Allocate NUL-terminated executable string.
+        self.load(RAX, exec_slot + word);
+        self.code.imm(RCX, 1);
+        self.code.alu(0x01, RAX, RCX);
+        self.store(alloc_size_slot, RAX);
+        self.heap(
+            "malloc",
+            &[(abi::Class::Int, alloc_size_slot)],
+            ptr_ty,
+            exec_cstr_slot,
+        )?;
+        self.load(RAX, exec_cstr_slot);
+        self.code.alu(0x85, RAX, RAX);
+        fail_jumps.push(self.code.jump(Some(E)));
+
+        self.heap(
+            "memcpy",
+            &[
+                (abi::Class::Int, exec_cstr_slot),
+                (abi::Class::Int, exec_slot),
+                (abi::Class::Int, exec_slot + word),
+            ],
+            ptr_ty,
+            res_slot,
+        )?;
+        self.load(RCX, exec_cstr_slot);
+        self.load(RDX, exec_slot + word);
+        self.code.alu(0x01, RCX, RDX);
+        self.code.alu(0x31, RAX, RAX);
+        self.code.store_byte(RCX, RAX);
+
+        // Load args length and data pointer.
+        if args.len == 0 {
+            runtime::buffer_address(self.code, RCX, self.locals[args.local], args.indirect);
+            self.code.load(RAX, RCX, word);
+            self.store(argc_slot, RAX);
+            self.code.load(RCX, RCX, 0);
+            self.store(data_ptr_slot, RCX);
+        } else {
+            runtime::buffer_address(self.code, RCX, self.locals[args.local], args.indirect);
+            self.store(data_ptr_slot, RCX);
+            self.code.imm(RAX, args.len.into());
+            self.store(argc_slot, RAX);
+        }
+
+        // Allocate argv = calloc(argc + 2, 8).
+        self.load(RAX, argc_slot);
+        self.code.imm(RCX, 2);
+        self.code.alu(0x01, RAX, RCX);
+        self.store(alloc_size_slot, RAX);
+        self.code.imm(RAX, word as u64);
+        self.store(elem_size_slot, RAX);
+        self.heap(
+            "calloc",
+            &[
+                (abi::Class::Int, alloc_size_slot),
+                (abi::Class::Int, elem_size_slot),
+            ],
+            ptr_ty,
+            argv_slot,
+        )?;
+        self.load(RAX, argv_slot);
+        self.code.alu(0x85, RAX, RAX);
+        fail_jumps.push(self.code.jump(Some(E)));
+
+        // argv[0] = exec_cstr
+        self.load(RCX, argv_slot);
+        self.load(RAX, exec_cstr_slot);
+        self.code.store(RCX, 0, RAX);
+
+        // Copy each argument into a NUL-terminated C string.
+        self.code.alu(0x31, RAX, RAX);
+        self.store(idx_slot, RAX);
+        let loop_head = self.code.pos();
+        self.load(RAX, idx_slot);
+        self.load(RCX, argc_slot);
+        self.code.alu(0x39, RCX, RAX);
+        let loop_done = self.code.jump(Some(BE));
+
+        self.code.imm(RCX, (word * 2) as u64);
+        self.code.imul(RAX, RCX);
+        self.load(RCX, data_ptr_slot);
+        self.code.alu(0x01, RCX, RAX);
+        self.code.load(RAX, RCX, 0);
+        self.store(elem_ptr_slot, RAX);
+        self.code.load(RAX, RCX, word);
+        self.store(elem_len_slot, RAX);
+
+        self.code.alu(0x85, RAX, RAX);
+        let skip_memchr = self.code.jump(Some(E));
+        self.heap(
+            "memchr",
+            &[
+                (abi::Class::Int, elem_ptr_slot),
+                (abi::Class::Int, zero_slot),
+                (abi::Class::Int, elem_len_slot),
+            ],
+            ptr_ty,
+            res_slot,
+        )?;
+        self.load(RAX, res_slot);
+        self.code.alu(0x85, RAX, RAX);
+        fail_jumps.push(self.code.jump(Some(NE)));
+        self.here(skip_memchr)?;
+
+        self.load(RAX, elem_len_slot);
+        self.code.imm(RCX, 1);
+        self.code.alu(0x01, RAX, RCX);
+        self.store(alloc_size_slot, RAX);
+        self.heap(
+            "malloc",
+            &[(abi::Class::Int, alloc_size_slot)],
+            ptr_ty,
+            cstr_slot,
+        )?;
+        self.load(RAX, cstr_slot);
+        self.code.alu(0x85, RAX, RAX);
+        fail_jumps.push(self.code.jump(Some(E)));
+
+        self.load(RAX, elem_len_slot);
+        self.code.alu(0x85, RAX, RAX);
+        let skip_memcpy = self.code.jump(Some(E));
+        self.heap(
+            "memcpy",
+            &[
+                (abi::Class::Int, cstr_slot),
+                (abi::Class::Int, elem_ptr_slot),
+                (abi::Class::Int, elem_len_slot),
+            ],
+            ptr_ty,
+            res_slot,
+        )?;
+        self.here(skip_memcpy)?;
+
+        self.load(RCX, cstr_slot);
+        self.load(RDX, elem_len_slot);
+        self.code.alu(0x01, RCX, RDX);
+        self.code.alu(0x31, RAX, RAX);
+        self.code.store_byte(RCX, RAX);
+
+        self.load(RAX, idx_slot);
+        self.code.imm(RCX, 1);
+        self.code.alu(0x01, RAX, RCX);
+        self.code.imm(RCX, word as u64);
+        self.code.imul(RAX, RCX);
+        self.load(RCX, argv_slot);
+        self.code.alu(0x01, RCX, RAX);
+        self.load(RAX, cstr_slot);
+        self.code.store(RCX, 0, RAX);
+
+        self.load(RAX, idx_slot);
+        self.code.imm(RCX, 1);
+        self.code.alu(0x01, RAX, RCX);
+        self.store(idx_slot, RAX);
+        let loop_back = self.code.jump(None);
+        self.code.patch(loop_back, loop_head)?;
+
+        self.here(loop_done)?;
+
+        // pipe2(&fds, O_CLOEXEC)
+        self.code.lea(RAX, RBP, pipe_slot);
+        self.store(buf_addr_slot, RAX);
+        self.code.imm(RAX, 0x80000);
+        self.store(flags_slot, RAX);
+        self.heap(
+            "pipe2",
+            &[
+                (abi::Class::Int, buf_addr_slot),
+                (abi::Class::Int, flags_slot),
+            ],
+            i32_ty,
+            res_slot,
+        )?;
+        self.load(RAX, res_slot);
+        self.code.norm(RAX, 32, true);
+        self.code.alu(0x85, RAX, RAX);
+        fail_jumps.push(self.code.jump(Some(NE)));
+
+        self.load(RAX, pipe_slot);
+        self.code.norm(RAX, 32, true);
+        self.store(fd0_slot, RAX);
+        self.load(RAX, pipe_slot + 4);
+        self.code.norm(RAX, 32, true);
+        self.store(fd1_slot, RAX);
+
+        // fork()
+        self.heap("fork", &[], i32_ty, pid_slot)?;
+        self.load(RAX, pid_slot);
+        self.code.norm(RAX, 32, true);
+        self.code.alu(0x85, RAX, RAX);
+        let is_child = self.code.jump(Some(E));
+        let fork_failed = self.code.jump(Some(8)); // SF=1 (< 0)
+
+        // Parent path
+        self.heap("close", &[(abi::Class::Int, fd1_slot)], i32_ty, res_slot)?;
+        self.code.alu(0x31, RAX, RAX);
+        self.store(status_slot, RAX);
+        self.code.lea(RAX, RBP, status_slot);
+        self.store(buf_addr_slot, RAX);
+        self.code.imm(RAX, 4);
+        self.store(one_slot, RAX);
+        self.heap(
+            "read",
+            &[
+                (abi::Class::Int, fd0_slot),
+                (abi::Class::Int, buf_addr_slot),
+                (abi::Class::Int, one_slot),
+            ],
+            ptr_ty,
+            res_slot,
+        )?;
+        self.heap(
+            "close",
+            &[(abi::Class::Int, fd0_slot)],
+            i32_ty,
+            wait_res_slot,
+        )?;
+        self.code.alu(0x31, RAX, RAX);
+        self.store(flags_slot, RAX);
+        self.heap(
+            "waitpid",
+            &[
+                (abi::Class::Int, pid_slot),
+                (abi::Class::Int, buf_addr_slot),
+                (abi::Class::Int, flags_slot),
+            ],
+            i32_ty,
+            wait_res_slot,
+        )?;
+
+        self.load(RAX, res_slot);
+        self.code.alu(0x85, RAX, RAX);
+        fail_jumps.push(self.code.jump(Some(G)));
+
+        self.load(RAX, wait_res_slot);
+        self.code.norm(RAX, 32, true);
+        self.code.alu(0x85, RAX, RAX);
+        fail_jumps.push(self.code.jump(Some(8)));
+
+        self.load(RAX, status_slot);
+        self.code.imm(RCX, 0x7f);
+        self.code.alu(0x21, RAX, RCX);
+        fail_jumps.push(self.code.jump(Some(NE)));
+
+        // WEXITSTATUS(status) = (status >> 8) & 0xff
+        self.load(RAX, status_slot);
+        self.code.imm(RCX, 8);
+        self.code.group(0xd3, RAX, 5);
+        self.code.imm(RCX, 0xff);
+        self.code.alu(0x21, RAX, RCX);
+        self.store(dest + word, RAX);
+        self.code.imm(RAX, 1);
+        self.store(dest, RAX);
+        let parent_done = self.code.jump(None);
+
+        // Fork failed path: close both pipe fds and cleanup
+        self.here(fork_failed)?;
+        self.heap("close", &[(abi::Class::Int, fd0_slot)], i32_ty, res_slot)?;
+        self.heap("close", &[(abi::Class::Int, fd1_slot)], i32_ty, res_slot)?;
+        fail_jumps.push(self.code.jump(None));
+
+        // Child path
+        self.here(is_child)?;
+        self.heap("close", &[(abi::Class::Int, fd0_slot)], i32_ty, res_slot)?;
+        self.heap(
+            "execvp",
+            &[
+                (abi::Class::Int, exec_cstr_slot),
+                (abi::Class::Int, argv_slot),
+            ],
+            i32_ty,
+            res_slot,
+        )?;
+        self.code.imm(RAX, 1);
+        self.store(status_slot, RAX);
+        self.store(one_slot, RAX);
+        self.code.lea(RAX, RBP, status_slot);
+        self.store(buf_addr_slot, RAX);
+        self.heap(
+            "write",
+            &[
+                (abi::Class::Int, fd1_slot),
+                (abi::Class::Int, buf_addr_slot),
+                (abi::Class::Int, one_slot),
+            ],
+            ptr_ty,
+            res_slot,
+        )?;
+        self.heap("close", &[(abi::Class::Int, fd1_slot)], i32_ty, res_slot)?;
+        self.code.imm(RAX, 127);
+        self.store(status_slot, RAX);
+        self.heap(
+            "_exit",
+            &[(abi::Class::Int, status_slot)],
+            Ty::Void,
+            res_slot,
+        )?;
+
+        // Cleanup path
+        for jump in fail_jumps {
+            self.here(jump)?;
+        }
+        self.here(parent_done)?;
+
+        self.load(RAX, argv_slot);
+        self.code.alu(0x85, RAX, RAX);
+        let skip_argv_free = self.code.jump(Some(E));
+        self.code.imm(RAX, 1);
+        self.store(idx_slot, RAX);
+        let free_loop = self.code.pos();
+        self.load(RAX, idx_slot);
+        self.load(RCX, argc_slot);
+        self.code.alu(0x39, RCX, RAX);
+        let free_loop_done = self.code.jump(Some(B)); // argc < idx
+        self.code.imm(RCX, word as u64);
+        self.code.imul(RAX, RCX);
+        self.load(RCX, argv_slot);
+        self.code.alu(0x01, RCX, RAX);
+        self.code.load(RAX, RCX, 0);
+        self.store(cstr_slot, RAX);
+        self.code.alu(0x85, RAX, RAX);
+        let skip_elem_free = self.code.jump(Some(E));
+        self.heap("free", &[(abi::Class::Int, cstr_slot)], Ty::Void, res_slot)?;
+        self.here(skip_elem_free)?;
+        self.load(RAX, idx_slot);
+        self.code.imm(RCX, 1);
+        self.code.alu(0x01, RAX, RCX);
+        self.store(idx_slot, RAX);
+        let free_back = self.code.jump(None);
+        self.code.patch(free_back, free_loop)?;
+        self.here(free_loop_done)?;
+        self.heap("free", &[(abi::Class::Int, argv_slot)], Ty::Void, res_slot)?;
+        self.here(skip_argv_free)?;
+
+        self.load(RAX, exec_cstr_slot);
+        self.code.alu(0x85, RAX, RAX);
+        let skip_exec_free = self.code.jump(Some(E));
+        self.heap(
+            "free",
+            &[(abi::Class::Int, exec_cstr_slot)],
+            Ty::Void,
+            res_slot,
+        )?;
+        self.here(skip_exec_free)?;
+
+        self.text_refs(Ty::Text, exec_slot, false, false)
+    }
+
     fn copy_utf8(
         &mut self,
         descriptor: i32,
@@ -928,6 +1349,9 @@ impl Lower<'_> {
                 argv,
                 validate,
             } => self.arg_at(index, *count, *argv, *validate, dest)?,
+            Kind::ProcessRun { executable, args } => {
+                self.process_run(executable, *args, dest)?;
+            }
             Kind::ArrayGet(array, index) => {
                 self.scalar(index)?;
                 self.code.alu(0x31, RDX, RDX);

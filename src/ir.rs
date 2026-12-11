@@ -332,6 +332,10 @@ pub enum Kind {
         count: Box<Expr>,
     },
     FileClose(Box<Expr>),
+    ProcessRun {
+        executable: Box<Expr>,
+        args: Buffer,
+    },
     Local(usize),
     MoveLocal(usize),
     DropLocal(usize, Ty),

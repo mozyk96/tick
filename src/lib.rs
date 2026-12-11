@@ -169,6 +169,7 @@ fn validate_narrow(program: &ir::Program) -> Result<(), Diag> {
             | Kind::ArrayGet(_, a)
             | Kind::ArrayPush(_, a)
             | Kind::ArgAt { index: a, .. }
+            | Kind::ProcessRun { executable: a, .. }
             | Kind::Unary(_, a) => expr(a)?,
             Kind::Binary(_, a, b) | Kind::Checked(_, a, b) | Kind::ArraySet(_, a, b) => {
                 expr(a)?;

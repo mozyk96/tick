@@ -848,6 +848,9 @@ impl Lower<'_> {
                 self.code.set(A, EQ);
                 self.store(dest, A);
             }
+            Kind::ProcessRun { .. } => {
+                return Err("process_run is not implemented for AArch64".into());
+            }
             Kind::Local(i) | Kind::MoveLocal(i) => {
                 self.copy(self.locals[*i], dest, abi::parts(e.ty).len());
                 if matches!(e.kind, Kind::Local(_)) {

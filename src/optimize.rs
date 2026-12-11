@@ -270,7 +270,9 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
                 expr(a, visit);
                 expr(b, visit);
             }
-            Kind::FileOpen(_, a) | Kind::FileClose(a) => expr(a, visit),
+            Kind::FileOpen(_, a) | Kind::FileClose(a) | Kind::ProcessRun { executable: a, .. } => {
+                expr(a, visit)
+            }
             Kind::FileTransfer {
                 fd, offset, count, ..
             } => {
@@ -419,7 +421,8 @@ fn has_effect(expr: &Expr) -> bool {
         | Kind::ReadBytes(_)
         | Kind::FileOpen(..)
         | Kind::FileTransfer { .. }
-        | Kind::FileClose(_) => true,
+        | Kind::FileClose(_)
+        | Kind::ProcessRun { .. } => true,
         Kind::Record(fields) => fields.iter().any(has_effect),
         Kind::TextLen(arg)
         | Kind::Convert(arg)
@@ -474,6 +477,10 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
             mark_reads(count, live);
         }
         Kind::FileClose(fd) => mark_reads(fd, live),
+        Kind::ProcessRun { executable, args } => {
+            live[args.local] = true;
+            mark_reads(executable, live);
+        }
         Kind::ArgAt {
             index, count, argv, ..
         } => {
