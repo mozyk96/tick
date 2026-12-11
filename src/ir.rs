@@ -263,6 +263,7 @@ pub struct Program {
     pub functions: Vec<Function>,
     pub entry: usize,
     pub heap_text: bool,
+    pub process_args: bool,
     pub record_text: Vec<Vec<u16>>,
 }
 
@@ -335,6 +336,12 @@ pub enum Kind {
     MoveLocal(usize),
     DropLocal(usize, Ty),
     TextFromUtf8(Buffer, usize),
+    ArgAt {
+        index: Box<Expr>,
+        count: usize,
+        argv: usize,
+        validate: usize,
+    },
     Record(Vec<Expr>),
     Field(Box<Expr>, u16),
     Call(usize, Vec<Expr>),

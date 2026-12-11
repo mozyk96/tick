@@ -46,6 +46,14 @@ pub(super) fn object(
     let at = g.code.pos();
     g.code.word(0xa9bf_7bfd); // stp x29,x30,[sp,#-16]!
     g.code.address(FP, SP, 0);
+    if program.process_args {
+        g.code.norm(0, 32, false);
+        g.code.cmp(0, ZR);
+        let empty = g.code.jump(Some(EQ));
+        g.code.address(0, 0, -1);
+        g.here(empty)?;
+        g.code.address(1, 1, 8);
+    }
     g.call(Target::Function(program.entry));
     if program.functions[program.entry].ret == Ty::Void {
         g.code.mov(0, ZR);
@@ -439,6 +447,47 @@ impl Lower<'_> {
             self.code.address(C, FP, header);
         }
         self.code.mov(0, C);
+        self.copy_utf8(bytes, length, validate, dest)
+    }
+
+    fn arg_at(
+        &mut self,
+        index: &Expr,
+        count: usize,
+        argv: usize,
+        validate: usize,
+        dest: i32,
+    ) -> Result<(), String> {
+        for part in 0..3 {
+            self.store(dest + part * 8, ZR);
+        }
+        self.scalar(index)?;
+        self.load(B, self.locals[count]);
+        self.code.cmp(A, B);
+        let outside = self.code.jump(Some(2)); // unsigned >=
+        self.code.imm(B, 8);
+        self.code.rrr(0x9b00_7c00, A, A, B);
+        self.load(C, self.locals[argv]);
+        self.code.rrr(0x8b00_0000, C, C, A);
+        self.code.load(0, C, 0);
+        let header = self.slot(24)?;
+        self.store(header, 0);
+        self.call(Target::Call("strlen"));
+        self.store(header + 8, 0);
+        self.store(header + 16, 0);
+        self.code.address(0, FP, header);
+        self.copy_utf8(header, header + 8, validate, dest)?;
+        self.here(outside)
+    }
+
+    // x0 already holds the borrowed byte-array descriptor.
+    fn copy_utf8(
+        &mut self,
+        bytes: i32,
+        length: i32,
+        validate: usize,
+        dest: i32,
+    ) -> Result<(), String> {
         self.call(Target::Function(validate));
         self.code.cmp(0, ZR);
         let invalid = self.code.jump(Some(EQ));
@@ -845,6 +894,12 @@ impl Lower<'_> {
             Kind::ArrayPush(array, value) => self.array_push(*array, value, dest)?,
             Kind::ArrayDrop(array, element) => self.array_drop(*array, *element)?,
             Kind::TextFromUtf8(array, validate) => self.text_from_utf8(*array, *validate, dest)?,
+            Kind::ArgAt {
+                index,
+                count,
+                argv,
+                validate,
+            } => self.arg_at(index, *count, *argv, *validate, dest)?,
             Kind::ArrayGet(array, index) => {
                 self.scalar(index)?;
                 let element = e.ty.inner().expect("array option");

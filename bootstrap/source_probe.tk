@@ -4,7 +4,7 @@ use module(syntax_expr)
 use module(syntax_program)
 
 fn main(): i32 {
-    let source = source_loader::read_text(0) else { return 1 }
+    let source = input() else { return 1 }
     let mut tokens: lexer::Lexeme[] = array_new()
     if !lexer::collect(source, tokens) { return 2 }
     let mut nodes: syntax_expr::Node[] = array_new()
@@ -18,4 +18,12 @@ fn main(): i32 {
     }
     print(text_len(source))
     return 0
+}
+
+fn input(): text? {
+    let count = arg_count()
+    if count == 0 { return source_loader::read_text(0) }
+    if count != 1 { return none }
+    let path = arg_at(0) else { return none }
+    return source_loader::read_path(path)
 }

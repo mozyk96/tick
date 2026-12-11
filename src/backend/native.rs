@@ -36,7 +36,9 @@ pub(super) fn object(
         .functions
         .get(program.entry)
         .ok_or("program has no entry")?;
-    if !entry.params.is_empty() || !matches!(entry.ret, Ty::Void | crate::ir::I32) {
+    if entry.params.len() != 2 * usize::from(program.process_args)
+        || !matches!(entry.ret, Ty::Void | crate::ir::I32)
+    {
         return Err("entry function must take no parameters and return void or i32".into());
     }
     let mut code = Code {
@@ -70,14 +72,24 @@ pub(super) fn object(
     }
     let start = code.pos();
     let windows = convention == abi::Convention::Win64;
+    let entry_frame = abi::SHADOW
+        + if windows && program.process_args {
+            16
+        } else {
+            0
+        };
     let unwind = if windows || convention.is_32() {
         let area = code.prologue();
-        code.finish_frame(area, abi::SHADOW);
+        code.finish_frame(area, entry_frame);
+        if windows && program.process_args {
+            code.store(RBP, -8, RCX);
+            code.store(RBP, -16, RDX);
+        }
         if matches!(convention, abi::Convention::Win64 | abi::Convention::Win32) {
             runtime::init_windows(&mut code, &mut relocs);
         }
         coff::Unwind {
-            frame: abi::SHADOW as u32,
+            frame: entry_frame as u32,
             prologue: 11,
         }
     } else {
@@ -85,6 +97,31 @@ pub(super) fn object(
         code.mov(RBP, RSP);
         coff::Unwind::default()
     };
+    if program.process_args {
+        let (count, argv) = match convention {
+            Convention::SysV => (RDI, RSI),
+            Convention::Win64 => {
+                code.load(RCX, RBP, -8);
+                code.load(RDX, RBP, -16);
+                (RCX, RDX)
+            }
+            Convention::SysV32 | Convention::Win32 => {
+                code.load(RCX, RBP, 8);
+                code.load(RDX, RBP, 12);
+                (RCX, RDX)
+            }
+        };
+        code.norm(count, 32, false);
+        code.alu(0x85, count, count);
+        let empty = code.jump(Some(E));
+        code.lea(count, count, -1);
+        code.patch(empty, code.pos())?;
+        code.lea(argv, argv, convention.word());
+        if convention.is_32() {
+            code.store(RSP, 0, count);
+            code.store(RSP, 4, argv);
+        }
+    }
     relocs.push(Reloc {
         offset: code.call(),
         target: Target::Function(program.entry),
@@ -94,7 +131,7 @@ pub(super) fn object(
     }
     if windows {
         let area = code.windows_epilogue();
-        code.finish_frame(area, abi::SHADOW);
+        code.finish_frame(area, entry_frame);
         symbols.push((start, code.pos() - start, unwind));
         return coff::object(code.bytes, data.bytes, &symbols, &relocs);
     }
@@ -522,14 +559,9 @@ impl Lower<'_> {
         dest: i32,
     ) -> Result<(), String> {
         let word = self.calls.abi.word();
-        let pointer_ty = Ty::Int {
-            signed: false,
-            bits: word as u8 * 8,
-        };
         let bytes = self.slots(word)?;
         let length = self.slots(word)?;
         let descriptor = self.slots(word)?;
-        let result = self.slots(word)?;
         self.code.alu(0x31, RAX, RAX);
         for part in 0..3 {
             self.store(dest + part * word, RAX);
@@ -551,6 +583,65 @@ impl Lower<'_> {
             self.code.lea(RCX, RBP, header);
         }
         self.store(descriptor, RCX);
+        self.copy_utf8(descriptor, bytes, length, validate, dest)
+    }
+
+    fn arg_at(
+        &mut self,
+        index: &Expr,
+        count: usize,
+        argv: usize,
+        validate: usize,
+        dest: i32,
+    ) -> Result<(), String> {
+        let word = self.calls.abi.word();
+        self.code.alu(0x31, RAX, RAX);
+        for part in 0..3 {
+            self.store(dest + part * word, RAX);
+        }
+        self.scalar(index)?;
+        self.load(RCX, self.locals[count]);
+        self.code.alu(0x39, RCX, RAX);
+        let outside = self.code.jump(Some(BE));
+        self.code.imm(RCX, word as u64);
+        self.code.imul(RAX, RCX);
+        self.load(RCX, self.locals[argv]);
+        self.code.alu(0x01, RCX, RAX);
+        self.code.load(RAX, RCX, 0);
+        let header = self.slots(word * 3)?;
+        let descriptor = self.slots(word)?;
+        self.store(header, RAX);
+        self.heap(
+            "strlen",
+            &[(abi::Class::Int, header)],
+            Ty::Int {
+                signed: false,
+                bits: word as u8 * 8,
+            },
+            header + word,
+        )?;
+        self.load(RAX, header + word);
+        self.store(header + word * 2, RAX);
+        self.code.lea(RCX, RBP, header);
+        self.store(descriptor, RCX);
+        self.copy_utf8(descriptor, header, header + word, validate, dest)?;
+        self.here(outside)
+    }
+
+    fn copy_utf8(
+        &mut self,
+        descriptor: i32,
+        bytes: i32,
+        length: i32,
+        validate: usize,
+        dest: i32,
+    ) -> Result<(), String> {
+        let word = self.calls.abi.word();
+        let pointer_ty = Ty::Int {
+            signed: false,
+            bits: word as u8 * 8,
+        };
+        let result = self.slots(word)?;
         abi::call(
             self.code,
             &mut self.calls,
@@ -831,6 +922,12 @@ impl Lower<'_> {
             Kind::ArrayPush(array, value) => self.array_push(*array, value, dest)?,
             Kind::ArrayDrop(array, element) => self.array_drop(*array, *element, dest)?,
             Kind::TextFromUtf8(array, validate) => self.text_from_utf8(*array, *validate, dest)?,
+            Kind::ArgAt {
+                index,
+                count,
+                argv,
+                validate,
+            } => self.arg_at(index, *count, *argv, *validate, dest)?,
             Kind::ArrayGet(array, index) => {
                 self.scalar(index)?;
                 self.code.alu(0x31, RDX, RDX);

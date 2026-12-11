@@ -21,3 +21,17 @@ pub fn read_text(fd: usize): text? {
     if !read_source(fd, bytes) { return none }
     return text_from_utf8(bytes)
 }
+
+pub fn read_path(path: text): text? {
+    let length = text_len(path)
+    if length == 0 || length >= 4096 { return none }
+    let mut name = zero_bytes(4096)
+    for i in 0..length {
+        let byte = text_byte(path, i) else { return none }
+        if byte == 0 || !buffer_set(name, i, byte) { return none }
+    }
+    let fd = file_open(name, false) else { return none }
+    let result = read_text(fd)
+    if !file_close(fd) { return none }
+    return result
+}

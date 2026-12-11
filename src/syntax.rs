@@ -7,6 +7,7 @@ pub struct Program {
     pub functions: Vec<Function>,
     pub body: Vec<Stmt>,
     pub heap_text: bool,
+    pub process_args: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -597,7 +598,10 @@ impl Parser {
             heap_text: self
                 .tokens
                 .iter()
-                .any(|token| matches!(&token.kind, Kind::Ident(name) if name == "text_from_utf8")),
+                .any(|token| matches!(&token.kind, Kind::Ident(name) if matches!(name.as_str(), "text_from_utf8" | "arg_at"))),
+            process_args: self.tokens.iter().any(|token| {
+                matches!(&token.kind, Kind::Ident(name) if matches!(name.as_str(), "arg_count" | "arg_at"))
+            }),
         };
         self.newlines();
         while !self.at(&Kind::Eof) {

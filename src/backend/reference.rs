@@ -181,6 +181,7 @@ struct Runtime {
     free: FuncId,
     malloc: FuncId,
     memcpy: FuncId,
+    strlen: FuncId,
     putchar: FuncId,
     strfromf: FuncId,
     strfromd: FuncId,
@@ -207,6 +208,7 @@ impl Runtime {
             free,
             malloc: import(module, "malloc", &[PTR], PTR)?,
             memcpy: import(module, "memcpy", &[PTR, PTR, PTR], PTR)?,
+            strlen: import(module, "strlen", &[PTR], PTR)?,
             putchar: import(module, "putchar", &[types::I32], types::I32)?,
             strfromf: import(module, "strfromf", &[PTR, PTR, PTR, types::F32], types::I32)?,
             strfromd: import(module, "strfromd", &[PTR, PTR, PTR, types::F64], types::I32)?,
@@ -239,10 +241,17 @@ fn define_main(
         .get(program.entry)
         .ok_or("program has no entry function")?;
     let function = &program.functions[program.entry];
-    if !function.params.is_empty() || !matches!(function.ret, Ty::Void | crate::ir::I32) {
+    if function.params.len() != 2 * usize::from(program.process_args)
+        || !matches!(function.ret, Ty::Void | crate::ir::I32)
+    {
         return Err("entry function must take no parameters and return void or i32".into());
     }
     let mut signature = module.make_signature();
+    if program.process_args {
+        signature
+            .params
+            .extend([AbiParam::new(types::I32), AbiParam::new(PTR)]);
+    }
     signature.returns.push(AbiParam::new(types::I32));
     let main = module
         .declare_function("main", Linkage::Export, &signature)
@@ -253,9 +262,19 @@ fn define_main(
     let mut builder_context = FunctionBuilderContext::new();
     let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
     let block = builder.create_block();
+    builder.append_block_params_for_function_params(block);
     builder.switch_to_block(block);
     let callee = module.declare_func_in_func(*entry, builder.func);
-    let call = builder.ins().call(callee, &[]);
+    let mut args = Vec::new();
+    if program.process_args {
+        let argc = builder.block_params(block)[0];
+        let argv = builder.block_params(block)[1];
+        let count = builder.ins().uextend(PTR, argc);
+        let previous = builder.ins().iadd_imm_s(count, -1);
+        let user = builder.ins().select(argc, previous, count);
+        args.extend([user, builder.ins().iadd_imm_u(argv, 8)]);
+    }
+    let call = builder.ins().call(callee, &args);
     let status = if function.ret == Ty::Void {
         builder.ins().iconst(types::I32, 0)
     } else {
@@ -654,6 +673,14 @@ impl Lowering<'_, '_> {
             Kind::TextFromUtf8(array, validate) => {
                 return self.text_from_utf8(*array, *validate, locals);
             }
+            Kind::ArgAt {
+                index,
+                count,
+                argv,
+                validate,
+            } => {
+                return self.arg_at(index, *count, *argv, *validate, locals);
+            }
             Kind::ArrayGet(array, index) | Kind::ArraySet(array, index, _) => {
                 let index = self.expr(index, locals)?[0];
                 let (element, stored) = if let Kind::ArraySet(_, _, value) = &expr.kind {
@@ -1034,6 +1061,72 @@ impl Lowering<'_, '_> {
                 .store(MemFlagsData::new(), len, descriptor, 16);
             (descriptor, base, len)
         };
+        self.copy_utf8(descriptor, bytes, len, validate)
+    }
+
+    fn arg_at(
+        &mut self,
+        index: &Expr,
+        count: usize,
+        argv: usize,
+        validate: usize,
+        locals: &Locals,
+    ) -> Result<Vec<Value>, String> {
+        let index = self.expr(index, locals)?[0];
+        let count = self.builder.use_var(locals[count][0]);
+        let argv = self.builder.use_var(locals[argv][0]);
+        let valid = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, index, count);
+        let read = self.builder.create_block();
+        let merge = self.builder.create_block();
+        let result: Vec<_> = [types::I8, PTR, PTR]
+            .into_iter()
+            .map(|ty| self.builder.append_block_param(merge, ty))
+            .collect();
+        let no = self.builder.ins().iconst(types::I8, 0);
+        let zero = self.builder.ins().iconst(PTR, 0);
+        self.builder.ins().brif(
+            valid,
+            read,
+            &[],
+            merge,
+            &[no.into(), zero.into(), zero.into()],
+        );
+        self.builder.switch_to_block(read);
+        let word = self.builder.ins().iconst(PTR, 8);
+        let offset = self.builder.ins().imul(index, word);
+        let address = self.builder.ins().iadd(argv, offset);
+        let bytes = self
+            .builder
+            .ins()
+            .load(PTR, MemFlagsData::new(), address, 0);
+        let len = self.call(self.runtime.strlen, &[bytes])[0];
+        let descriptor = self.buffer(24);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), bytes, descriptor, 0);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), len, descriptor, 8);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), len, descriptor, 16);
+        let values = self.copy_utf8(descriptor, bytes, len, validate)?;
+        let args: Vec<_> = values.into_iter().map(BlockArg::from).collect();
+        self.builder.ins().jump(merge, &args);
+        self.builder.switch_to_block(merge);
+        Ok(result)
+    }
+
+    fn copy_utf8(
+        &mut self,
+        descriptor: Value,
+        bytes: Value,
+        len: Value,
+        validate: usize,
+    ) -> Result<Vec<Value>, String> {
         let valid = self.call(self.functions[validate].0, &[descriptor])[0];
         let fits = self
             .builder

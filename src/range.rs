@@ -262,6 +262,10 @@ impl Eval<'_> {
                 self.check_buffer(state, *array, &e.span)?;
                 Value::from_ty(e.ty)
             }
+            Kind::ArgAt { index, .. } => {
+                self.expr(index, state)?;
+                Value::from_ty(e.ty)
+            }
             Kind::ArrayPush(array, value) => {
                 self.check_buffer(state, *array, &e.span)?;
                 self.expr(value, state)?;

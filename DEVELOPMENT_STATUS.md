@@ -18,64 +18,68 @@ ownership features are claimed. Unsupported targets and options are errors.
 
 ## Bootstrap status — beta.4 completion gate not met
 
-The Rust Stage 0 tool supports `text_len` and bounds-checked `text_byte`,
-checked non-escaping frame byte buffers (`zero_bytes`, `buffer_len`,
-`buffer_byte`, `buffer_set`, `write_bytes`, `read_bytes`, and
-`u8[N]`/`mut u8[N]` parameters), and a minimal checked file layer
-(`file_open`, `file_read`, `file_write`, `file_close`) across the existing
-Linux and Windows targets. `file_read` and `file_write` now support checked
-buffer offsets and lengths. Tick code has a chunked binary transport module,
-the ELF64, ELF32 and COFF header writers, the beta.3 x86 encoding fragment,
-and a cursor-based lexer for existing Tick syntax. The lexer scans
-immutable UTF-8 text into byte spans, including comments, operators,
-keywords, identifiers, and numeric and quoted literals. Stage 0 supports
-simple by-value structures, which the
-Tick lexer uses for token and digit-run results. It also supports checked
-fixed arrays for a token window and frame-owned growable arrays for a
-complete token stream. `bootstrap/source_loader.tk` reads bounded chunks
-into a growable byte array, and `text_from_utf8` creates independent
-immutable text for the lexer. The Tick parser builds an arena AST from
-whole token streams, including declarations, statements, and Pratt
-expressions. The source probe has parsed all tracked Tick source files.
-This path does not resolve modules or analyze or lower the AST.
+**Estimate: about 20% of the full migration.** The source-to-AST path and
+most language/data prerequisites work, but there is no Tick source-to-object
+pipeline and none of the three bootstrap gates has been met. This is a
+component estimate, not a line-count estimate.
 
-The lexer conformance executable passes on x86-64 GNU/Linux. Stage 0
-also emits relocatable objects for i686 Linux, AArch64 Linux, and both
-supported Windows targets; those objects were not linked or run for this
-checkpoint.
+| Status | Component |
+|---|---|
+| Implemented in Stage 0 and used by Tick code | By-value and cross-module structures, checked fixed arrays, scoped growable arrays, bounded file I/O, owned UTF-8 text construction and cleanup. |
+| Implemented in Tick | Bounded source loading, UTF-8 validation, Unicode-aware lexing, token collection, and parsing declarations, statements, types, and Pratt expressions into a source-spanned arena AST. |
+| Implemented; validation incomplete | `arg_count` / `arg_at` use a private Stage 0 entry/call ABI. The Tick source probe accepts one file path or reads stdin. Both paths were smoke-tested on Linux x86-64; the argument-specific cross-target and regression checks are still pending. |
+| Partial Tick ports | Chunked binary transport, ELF32/ELF64/COFF header writers, and a leaf x86 encoding fragment. These are not a complete object writer or backend. |
+| Untouched as Tick compiler ports | Module resolution, semantic/type/safety analysis and diagnostic parity, IR lowering, optimizations, register allocation, CPU profiles, full x86-64/i686/AArch64 emitters and ABI/runtime lowering, object/link orchestration, TKC/TKS, CLI, and project compilation. Rust remains canonical for these and for the compiler as a whole. |
+| Approved but not implemented | Shell-free `process_run(executable: text, args: text[]): i32?`. |
 
 | Gate | Status |
 |---|---|
-| Stage 0 builds complete Tick compiler | Not met. Rust Stage 0 builds the Tick fragments and transport module, not a compiler. |
-| Stage 1 compiles itself | Not available. |
-| Stage 2 recompiles itself and builds programs without Rust | Not available. |
+| Stage 0 builds complete Tick compiler | Not met. Stage 0 builds probes, not a complete Tick compiler. |
+| Stage 1 compiles itself | No Stage 1 executable. |
+| Stage 2 rebuilds itself and runs programs without Rust | No Stage 2 executable; isolation and reproducibility have not been tested. |
 
-The Rust compiler (including its reference lexer/parser), semantic analysis, type and safety checks,
-IR, optimizer, register allocation and CPU selection, native x86 and
-AArch64 emission, full object writing, linking, CLI, TKC/TKS and runtime
-lowering remain canonical. The next compiler work is module resolution
-and semantic lowering. The remaining runtime prerequisites include
-arguments and linker invocation. Growable arrays and constructed text are reclaimed automatically;
-there are no raw pointers,
-user-level references, or file-descriptor ownership types.
-Rust/Cargo are still needed to build the compiler; normal linking and
-startup still use a system linker/driver and the platform CRT. See the
-[bootstrap instructions](bootstrap/README.md) and [roadmap](docs/ROADMAP.md).
+**Known limitations:** the source probe stops at syntax and reports parser
+codes and byte spans, not the full Rust diagnostic messages. Path loading
+uses the existing file API; it does not reproduce the Rust module loader's
+regular-file, symlink, or identity checks. File descriptors still require
+explicit close. Cross-target object emission is not cross-target execution.
+Rust/Cargo still build Stage 0. The intended native compiler may retain
+the system linker/driver and platform CRT, but not a Rust or Cranelift
+fallback.
 
-### Self-hosting migration checkpoint
+### Remaining work, in dependency order
 
-1. Done: the lexer uses structures and a checked fixed-array token window.
-2. Done: source loading, token collection, and parsing build a byte-spanned
-   arena AST using growable arrays. Stage 0 remains the diagnostic and
-   behavior reference.
-3. Implement the approved `arg_count`, `arg_at`, and shell-free
-   `process_run` interfaces. Next port module loading, semantic/type/safety
-   passes and IR; then optimization,
-   registers/CPU profiles, native emitters, object writers, linking and
-   CLI/project/TKC/TKS. Keep Rust Stage 0 as the behavioral reference.
-4. Build Stage 1, then isolate it and Stage 2 from Rust, Cargo, and Stage 0.
-   Run the complete-source rebuild chain, compare subsequent artifacts, and
-   verify compiled programs before changing the canonical implementation.
+1. **Exact next step:** add Stage 0 semantic and IR lowering for the
+   approved `process_run(text, text[]): i32?`. Implement synchronous,
+   shell-free native launch/wait with separate arguments, inherited
+   streams/environment, embedded-NUL rejection, and cleanup on failure.
+   Add Linux/Windows target lowering and verify launch failure, arguments,
+   and exit status. Cover the existing `arg_count`/`arg_at` paths too.
+2. Port module loading, import resolution and source maps/diagnostics.
+   Identify the minimal host filesystem operations needed for the existing
+   identity checks, safe temporary/output files and project traversal;
+   obtain approval for any new public interface before implementing it.
+3. Port symbol resolution, types, contracts, semantic analysis, and the
+   existing safety analysis. Match the Rust positive and negative cases.
+4. Port IR construction and runtime lowering. Port and check existing
+   optimization passes, CPU profiles, ABI handling and register allocation.
+5. Port and verify full x86-64/i686 and AArch64 emission and ELF32/ELF64/COFF
+   writers, including relocations, symbols, unwind metadata and linking.
+6. Port TKC/TKS, CLI behavior and project compilation. Connect all Tick
+   modules into a native compiler entry point and verify feature/target parity.
+7. Use Rust Stage 0 to build the complete Tick compiler into Stage 1.
+   Run Stage 1 without Rust, Cargo or Stage 0 available to build Stage 2.
+8. Run Stage 2 in the same isolation to rebuild the complete compiler and
+   compile/run representative programs. Compare Stage 2 and subsequent
+   outputs where reproducibility applies. Only then make Tick canonical
+   and retain the Rust bootstrap for recovery.
+
+**Rust versus Tick:** Stage 0 changes are still needed for approved host
+operations that Tick cannot express yet: process invocation and any
+strictly necessary filesystem boundary. AST consumers, analysis, IR,
+optimization, register/CPU handling and binary formatting can already be
+ported in Tick with the available data types. No general raw pointers,
+FFI, or unchecked escape hatch is required for that work.
 
 See [beta.2 versus beta.3 measurements](experiments/backend-perf/README.md#beta3-comparison)
 for historical compiler measurements. No compiler performance comparison
@@ -101,14 +105,34 @@ approval of the unresolved-case policy before integration.
 
 ## Validation
 
-The earlier beta.4 baseline executed the four cross-runner pairs (QEMU
-AArch64/i386 and Wine x86-64/WoW64). For the current change, the Stage 0
-file I/O and binary stream ran on Linux x86-64, and file-transfer objects
-were emitted for all five existing target triples. The target-specific
-runtime checks were not rerun without their linkers and runners.
-`cargo fmt --check`, `cargo check --locked --all-targets`,
-`cargo clippy --locked --all-targets -- -D warnings`, and
-`cargo test --locked` (66 tests, cross-runtime cases gated) passed.
-The focused `checked_file_io` test also passed with `cranelift-reference`.
-The research pilot and source-derived follow-up passed three and four
-unit tests respectively.
+Recorded before the pause:
+
+- Before the argument changes, the documented Rust checks passed (70
+  tests), including format, all-target check and Clippy. Clippy with
+  `cranelift-reference` and the focused constructed-text ownership test
+  also passed. Native and reference source/text probes passed; the text
+  cleanup loop passed under an 8 MiB address-space limit on both.
+- At the parser checkpoint, the expression and program suites passed,
+  the source probe parsed 25 tracked/bootstrap files, and 372 acceptance
+  comparisons agreed with the Rust parser. This does not prove AST or
+  diagnostic parity across all inputs.
+- For the latest argument changes, the build below and the two input paths
+  passed on Linux x86-64 with both backends. The full Rust checks and
+  cross-target validation were not rerun for the argument changes.
+- Before argument support, relocatable objects for the source probe were
+  emitted for i686 Linux, AArch64 Linux, and Win32/Win64. No cross link or
+  execution was performed for these changes.
+
+```sh
+cargo build --locked --features cranelift-reference
+d=$(mktemp -d)
+for backend in native cranelift; do
+    target/debug/tick build bootstrap/source_probe.tk --backend "$backend" --release -o "$d/source-$backend"
+    "$d/source-$backend" bootstrap/syntax_program.tk
+    "$d/source-$backend" < bootstrap/source_loader.tk
+done
+cargo test --locked --features cranelift-reference --test native constructed_text_outlives_its_input_and_releases_copies
+```
+
+See [bootstrap instructions](bootstrap/README.md) for the parser and earlier
+probe commands, and [README](README.md) for the full check commands.

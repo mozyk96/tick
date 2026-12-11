@@ -8,6 +8,12 @@ struct Signature {
     ret: Contract,
 }
 
+#[derive(Clone, Copy)]
+struct RuntimeNeeds {
+    heap_text: bool,
+    process_args: bool,
+}
+
 struct RecordLayout<'a> {
     ty: Ty,
     fields: Vec<(&'a str, Ty, u16)>,
@@ -273,7 +279,10 @@ pub fn lower(mut ast: syntax::Program, pointer_bits: u8) -> Result<ir::Program, 
                 &signatures,
                 &records,
                 pointer_bits,
-                ast.heap_text,
+                RuntimeNeeds {
+                    heap_text: ast.heap_text,
+                    process_args: ast.process_args,
+                },
             )
         })
         .collect::<Result<_, _>>()?;
@@ -281,6 +290,7 @@ pub fn lower(mut ast: syntax::Program, pointer_bits: u8) -> Result<ir::Program, 
         functions,
         entry,
         heap_text: ast.heap_text,
+        process_args: ast.process_args,
         record_text: records
             .layouts
             .into_iter()
@@ -383,6 +393,8 @@ pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
         "text_len"
             | "text_byte"
             | "text_from_utf8"
+            | "arg_count"
+            | "arg_at"
             | "zero_bytes"
             | "array_fill"
             | "array_new"
@@ -510,6 +522,7 @@ struct Lower<'a> {
     records: &'a Records<'a>,
     heap_text: bool,
     runtime_utf8: bool,
+    arguments: Option<(usize, usize)>,
     blocks: Vec<Block>,
     contracts: Vec<Contract>,
     scope: Vec<Scope<'a>>,
@@ -527,14 +540,15 @@ impl<'a> Lower<'a> {
         signatures: &'a [Signature],
         records: &'a Records<'a>,
         pointer_bits: u8,
-        heap_text: bool,
+        runtime: RuntimeNeeds,
     ) -> Result<ir::Function, Diag> {
         let mut this = Self {
             names,
             signatures,
             records,
-            heap_text,
+            heap_text: runtime.heap_text,
             runtime_utf8: f.name == "$valid_utf8",
+            arguments: None,
             blocks: Vec::new(),
             contracts: Vec::new(),
             scope: vec![Scope::default()],
@@ -558,6 +572,16 @@ impl<'a> Lower<'a> {
                 c,
                 span,
             )?;
+        }
+        let mut params: Vec<Ty> = sig.params.iter().map(|c| c.ty).collect();
+        // Use the existing private call ABI to thread the entry's immutable
+        // argv through user functions. These locals cannot be named in Tick.
+        if runtime.process_args && !this.runtime_utf8 {
+            let ty = integer_type("usize", pointer_bits).expect("pointer integer");
+            let count = this.contracts.len();
+            this.contracts.extend([Contract::from(ty); 2]);
+            params.extend([ty, ty]);
+            this.arguments = Some((count, count + 1));
         }
         this.stmts(&f.body)?;
         let storage: u64 = this
@@ -589,7 +613,7 @@ impl<'a> Lower<'a> {
         };
         Ok(ir::Function {
             name: f.name.clone(),
-            params: sig.params.iter().map(|c| c.ty).collect(),
+            params,
             ret: sig.ret.ty,
             locals: this.contracts.iter().map(|c| c.ty).collect(),
             contracts: this.contracts,
@@ -1198,11 +1222,11 @@ impl<'a> Lower<'a> {
                                 .map(|&i| self.signatures[i].ret.ty)
                         })
                         .or_else(|| match self.intrinsic(name) {
-                            Some("text_len" | "buffer_len" | "array_len") => {
+                            Some("text_len" | "buffer_len" | "array_len" | "arg_count") => {
                                 integer_type("usize", self.pointer_bits)
                             }
                             Some("text_byte" | "buffer_byte") => U8.optional(),
-                            Some("text_from_utf8") => Ty::Text.optional(),
+                            Some("text_from_utf8" | "arg_at") => Ty::Text.optional(),
                             Some("read_bytes") => {
                                 integer_type("usize", self.pointer_bits).and_then(Ty::optional)
                             }
@@ -1365,6 +1389,27 @@ impl<'a> Lower<'a> {
                 };
                 let name = self.intrinsic(name).expect("local intrinsic");
                 match (name, args.as_slice()) {
+                    ("arg_count", []) => {
+                        let (count, _) = self.arguments.expect("process argument slots");
+                        node(index_ty, Kind::Local(count), span)
+                    }
+                    ("arg_at", [index]) => {
+                        let (count, argv) = self.arguments.expect("process argument slots");
+                        let index = Box::new(self.expr(index, Some(index_ty))?);
+                        node(
+                            Ty::Text.optional().unwrap(),
+                            Kind::ArgAt {
+                                index,
+                                count,
+                                argv,
+                                validate: self.names["$valid_utf8"],
+                            },
+                            span,
+                        )
+                    }
+                    ("arg_count" | "arg_at", _) => {
+                        return Err(arity(name, usize::from(name == "arg_at"), args.len(), span));
+                    }
                     ("array_fill" | "array_new", _) => {
                         return Err(Diag::new(
                             "E223",
@@ -1648,6 +1693,11 @@ impl<'a> Lower<'a> {
                     } else {
                         lowered.push(self.expr(arg, Some(c.ty))?);
                     }
+                }
+                if let Some((argc, argv)) = self.arguments {
+                    let ty = integer_type("usize", self.pointer_bits).expect("pointer integer");
+                    lowered.push(node(ty, Kind::Local(argc), span));
+                    lowered.push(node(ty, Kind::Local(argv), span));
                 }
                 node(sig.ret.ty, Kind::Call(i, lowered), span)
             }

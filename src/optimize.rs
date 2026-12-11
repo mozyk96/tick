@@ -240,6 +240,12 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
                 }
             }
             Kind::TextFromUtf8(_, validator) => visit(validator),
+            Kind::ArgAt {
+                index, validate, ..
+            } => {
+                visit(validate);
+                expr(index, visit);
+            }
             Kind::Print(parts) | Kind::Record(parts) => {
                 for part in parts {
                     expr(part, visit);
@@ -408,6 +414,7 @@ fn has_effect(expr: &Expr) -> bool {
         | Kind::ArrayDrop(..)
         | Kind::DropLocal(..)
         | Kind::TextFromUtf8(..)
+        | Kind::ArgAt { .. }
         | Kind::WriteBytes(_)
         | Kind::ReadBytes(_)
         | Kind::FileOpen(..)
@@ -467,6 +474,13 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
             mark_reads(count, live);
         }
         Kind::FileClose(fd) => mark_reads(fd, live),
+        Kind::ArgAt {
+            index, count, argv, ..
+        } => {
+            live[*count] = true;
+            live[*argv] = true;
+            mark_reads(index, live);
+        }
         Kind::ArrayPush(buffer, value) => {
             live[buffer.local] = true;
             mark_reads(value, live);
