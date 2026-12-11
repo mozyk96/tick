@@ -1,0 +1,287 @@
+// CFG reachability and backward liveness after safety verification.
+use module(ir)
+use module(ir_walk)
+use module(opt_fold)
+
+struct Predecessor {
+    block: usize
+    next: usize
+}
+
+struct Decision {
+    keep: bool
+    valid: bool
+}
+
+fn block_at(f: ir::IrFunction, id: usize, blocks: ir::IrBlock[]): ir::IrBlock? {
+    if id >= f.block_count { return none }
+    let index = checked_add(f.block_start, id) else { return none }
+    return array_get(blocks, index)
+}
+
+fn read_block(f: ir::IrFunction, block: ir::IrBlock, exprs: ir::IrExpr[], args: usize[],
+    entries: bool[], live: mut bool[]): bool {
+    let jump = block.term == ir::term_jump()
+    let branch = block.term == ir::term_branch()
+    let mut yes: usize = 0
+    let mut no: usize = 0
+    if jump || branch {
+        let target = checked_sub(block.term_a, f.block_start) else { return false }
+        if target >= f.block_count { return false }
+        let start = checked_mul(target, f.local_count) else { return false }
+        yes = start
+    }
+    if branch {
+        let target = checked_sub(block.term_b, f.block_start) else { return false }
+        if target >= f.block_count { return false }
+        let start = checked_mul(target, f.local_count) else { return false }
+        no = start
+    }
+    for i in 0..f.local_count {
+        let mut used = false
+        if jump || branch {
+            let index = checked_add(yes, i) else { return false }
+            let value = array_get(entries, index) else { return false }
+            used = value
+        }
+        if branch {
+            let index = checked_add(no, i) else { return false }
+            let value = array_get(entries, index) else { return false }
+            used = used || value
+        }
+        if !array_set(live, i, used) { return false }
+    }
+    if branch || (block.term == ir::term_return() && f.ret.kind != ir::ty_kind_void()) {
+        return mark_reads(block.term_expr, exprs, args, live)
+    }
+    return true
+}
+
+fn has_effect(id: usize, exprs: ir::IrExpr[], args: usize[]): bool {
+    let e = array_get(exprs, id) else { return true }
+    if ir_walk::effect(e.kind) { return true }
+    if ir_walk::list(e.kind) {
+        for i in 0..e.b {
+            let index = checked_add(e.a, i) else { return true }
+            let arg = array_get(args, index) else { return true }
+            if has_effect(arg, exprs, args) { return true }
+        }
+    }
+    for i in 0..usize(ir_walk::operands(e.kind)) {
+        if has_effect(ir_walk::operand(e, i), exprs, args) { return true }
+    }
+    return false
+}
+
+fn mark_reads(id: usize, exprs: ir::IrExpr[], args: usize[], live: mut bool[]): bool {
+    let e = array_get(exprs, id) else { return false }
+    if ir_walk::buffer(e.kind) && !array_set(live, e.buf.local, true) { return false }
+    if e.kind == ir::k_local() || e.kind == ir::k_move_local() || e.kind == ir::k_drop_local() {
+        return array_set(live, e.a, true)
+    }
+    if e.kind == ir::k_arg_at() && (!array_set(live, e.b, true) || !array_set(live, e.c, true)) {
+        return false
+    }
+    if ir_walk::list(e.kind) {
+        for i in 0..e.b {
+            let index = checked_add(e.a, i) else { return false }
+            let arg = array_get(args, index) else { return false }
+            if !mark_reads(arg, exprs, args, live) { return false }
+        }
+    }
+    for i in 0..usize(ir_walk::operands(e.kind)) {
+        if !mark_reads(ir_walk::operand(e, i), exprs, args, live) { return false }
+    }
+    return true
+}
+
+fn keep_op(op: ir::IrOp, exprs: ir::IrExpr[], args: usize[], live: mut bool[]): Decision {
+    let invalid = Decision(true, false)
+    let mut used = false
+    if op.kind == ir::op_set() {
+        let previous = array_get(live, op.local) else { return invalid }
+        if !array_set(live, op.local, false) { return invalid }
+        used = previous
+    }
+    let keep = used || has_effect(op.expr, exprs, args)
+    return Decision(keep, !keep || mark_reads(op.expr, exprs, args, live))
+}
+
+fn reach(f: ir::IrFunction, blocks: ir::IrBlock[], reachable: mut bool[]): bool {
+    if f.block_count == 0 { return false }
+    let mut queue: usize[] = array_new()
+    if !array_push(queue, 0) || !array_set(reachable, 0, true) { return false }
+    let mut cursor: usize = 0
+    while cursor < array_len(queue) {
+        let id = array_get(queue, cursor) else { return false }
+        let next = checked_add(cursor, 1) else { return false }
+        cursor = next
+        let b = block_at(f, id, blocks) else { return false }
+        let branch = b.term == ir::term_branch()
+        if !branch && b.term != ir::term_jump() { continue }
+        let degree: usize = if branch { 2 } else { 1 }
+        for i in 0..degree {
+            let position = if i == 0 { b.term_a } else { b.term_b }
+            let target = checked_sub(position, f.block_start) else { return false }
+            let seen = array_get(reachable, target) else { return false }
+            if seen { continue }
+            if !array_set(reachable, target, true) || !array_push(queue, target) { return false }
+        }
+    }
+    return true
+}
+
+fn predecessors(f: ir::IrFunction, blocks: ir::IrBlock[], reachable: bool[],
+    heads: mut usize[], edges: mut Predecessor[]): bool {
+    for id in 0..f.block_count {
+        if !array_push(heads, 0) { return false }
+    }
+    for id in 0..f.block_count {
+        let live = array_get(reachable, id) else { return false }
+        if !live { continue }
+        let b = block_at(f, id, blocks) else { return false }
+        let branch = b.term == ir::term_branch()
+        if !branch && b.term != ir::term_jump() { continue }
+        let degree: usize = if branch { 2 } else { 1 }
+        for i in 0..degree {
+            let position = if i == 0 { b.term_a } else { b.term_b }
+            let target = checked_sub(position, f.block_start) else { return false }
+            let previous = array_get(heads, target) else { return false }
+            if !array_push(edges, Predecessor(id, previous)) || !array_set(heads, target, array_len(edges)) {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+fn liveness(f: ir::IrFunction, blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[],
+    args: usize[], reachable: bool[], entries: mut bool[], live: mut bool[]): bool {
+    let width = checked_add(f.local_count, 1) else { return false }
+    let size = checked_mul(f.block_count, width) else { return false }
+    if size > 1000000 { return false }
+    let cells = checked_mul(f.block_count, f.local_count) else { return false }
+    let mut heads: usize[] = array_new()
+    let mut edges: Predecessor[] = array_new()
+    let mut queued: bool[] = array_new()
+    let mut stack: usize[] = array_new()
+    if !predecessors(f, blocks, reachable, heads, edges) { return false }
+    for _i in 0..cells {
+        if !array_push(entries, false) { return false }
+    }
+    for _i in 0..f.local_count {
+        if !array_push(live, false) { return false }
+    }
+    for id in 0..f.block_count {
+        let usable = array_get(reachable, id) else { return false }
+        if !array_push(queued, usable) || (usable && !array_push(stack, id)) { return false }
+    }
+    let mut count = array_len(stack)
+    let mut fuel: usize = 1000000
+    while count != 0 {
+        let last = checked_sub(count, 1) else { return false }
+        count = last
+        let id = array_get(stack, last) else { return false }
+        if !array_set(queued, id, false) { return false }
+        let b = block_at(f, id, blocks) else { return false }
+        let cost = checked_add(width, b.op_count) else { return false }
+        let remaining = checked_sub(fuel, cost) else { return false }
+        fuel = remaining
+        if !read_block(f, b, exprs, args, entries, live) { return false }
+        let mut j = b.op_count
+        while j != 0 {
+            let prior = checked_sub(j, 1) else { return false }
+            j = prior
+            let index = checked_add(b.op_start, j) else { return false }
+            let op = array_get(ops, index) else { return false }
+            if !keep_op(op, exprs, args, live).valid { return false }
+        }
+        let base = checked_mul(id, f.local_count) else { return false }
+        let mut change = false
+        for i in 0..f.local_count {
+            let index = checked_add(base, i) else { return false }
+            let old = array_get(entries, index) else { return false }
+            let current = array_get(live, i) else { return false }
+            if old == current { continue }
+            change = true
+            if !array_set(entries, index, current) { return false }
+        }
+        if !change { continue }
+        let first = array_get(heads, id) else { return false }
+        let mut link = first
+        while link != 0 {
+            let index = checked_sub(link, 1) else { return false }
+            let pred = array_get(edges, index) else { return false }
+            link = pred.next
+            let already = array_get(queued, pred.block) else { return false }
+            if already { continue }
+            if !array_set(queued, pred.block, true) { return false }
+            if count < array_len(stack) {
+                if !array_set(stack, count, pred.block) { return false }
+            } else if !array_push(stack, pred.block) { return false }
+            let next = checked_add(count, 1) else { return false }
+            count = next
+        }
+    }
+    return true
+}
+
+pub fn function(f: ir::IrFunction, blocks: mut ir::IrBlock[], ops: mut ir::IrOp[],
+    exprs: ir::IrExpr[], args: usize[], report: mut usize[]): bool {
+    let mut reachable: bool[] = array_new()
+    for _i in 0..f.block_count {
+        if !array_push(reachable, false) { return false }
+    }
+    if !reach(f, blocks, reachable) { return false }
+    let mut entries: bool[] = array_new()
+    let mut live: bool[] = array_new()
+    let converged = liveness(f, blocks, ops, exprs, args, reachable, entries, live)
+    for i in 0..f.block_count {
+        let index = checked_add(f.block_start, i) else { return false }
+        let b = array_get(blocks, index) else { return false }
+        let usable = array_get(reachable, i) else { return false }
+        if !usable {
+            if b.term != ir::term_unreachable() || b.op_count != 0 {
+                if !array_set(blocks, index, ir::IrBlock(b.op_start, 0, ir::term_unreachable(), 0, 0, 0, b.widen)) ||
+                    !opt_fold::increment(report, 3) { return false }
+                for _discarded in 0..b.op_count {
+                    if !opt_fold::increment(report, 3) { return false }
+                }
+            }
+            continue
+        }
+        if !converged { continue }
+        if !read_block(f, b, exprs, args, entries, live) { return false }
+        let mut kept: bool[] = array_new()
+        let mut cursor = b.op_count
+        while cursor != 0 {
+            let previous = checked_sub(cursor, 1) else { return false }
+            cursor = previous
+            let j = checked_add(b.op_start, cursor) else { return false }
+            let op = array_get(ops, j) else { return false }
+            let decision = keep_op(op, exprs, args, live)
+            if !decision.valid || !array_push(kept, decision.keep) { return false }
+        }
+        let mut count: usize = 0
+        let mut remaining = b.op_count
+        for j in 0..b.op_count {
+            let previous = checked_sub(remaining, 1) else { return false }
+            remaining = previous
+            let keep = array_get(kept, remaining) else { return false }
+            if !keep {
+                if !opt_fold::increment(report, 3) { return false }
+                continue
+            }
+            let old = checked_add(b.op_start, j) else { return false }
+            let new = checked_add(b.op_start, count) else { return false }
+            let op = array_get(ops, old) else { return false }
+            if !array_set(ops, new, op) { return false }
+            let next = checked_add(count, 1) else { return false }
+            count = next
+        }
+        if !array_set(blocks, index, ir::IrBlock(b.op_start, count, b.term, b.term_expr, b.term_a, b.term_b, b.widen)) {
+            return false
+        }
+    }
+    return true
+}

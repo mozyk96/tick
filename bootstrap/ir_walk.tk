@@ -1,0 +1,42 @@
+// Operand layout shared by post-verification IR passes.
+use module(ir)
+
+pub fn list(kind: u8): bool {
+    return kind == ir::k_call() || kind == ir::k_print() || kind == ir::k_record()
+}
+
+pub fn operands(kind: u8): u8 {
+    if kind == ir::k_select() || kind == ir::k_file_transfer() { return 3 }
+    if kind == ir::k_checked() || kind == ir::k_binary() || kind == ir::k_text_byte() ||
+        kind == ir::k_buffer_set() || kind == ir::k_array_set() { return 2 }
+    if kind == ir::k_some() || kind == ir::k_is_some() || kind == ir::k_payload() ||
+        kind == ir::k_text_len() || kind == ir::k_field() || kind == ir::k_buffer_byte() ||
+        kind == ir::k_array_get() || kind == ir::k_array_fill() || kind == ir::k_convert() ||
+        kind == ir::k_unary() || kind == ir::k_array_push() || kind == ir::k_file_open() ||
+        kind == ir::k_file_close() || kind == ir::k_process_run() || kind == ir::k_arg_at() { return 1 }
+    return 0
+}
+
+pub fn buffer(kind: u8): bool {
+    return (kind >= ir::k_array_len() && kind <= ir::k_file_transfer()) ||
+        kind == ir::k_process_run() || kind == ir::k_text_from_utf8()
+}
+
+pub fn effect(kind: u8): bool {
+    return kind == ir::k_call() || kind == ir::k_print() || kind == ir::k_buffer_set() ||
+        kind == ir::k_array_set() || kind == ir::k_array_push() || kind == ir::k_array_drop() ||
+        kind == ir::k_drop_local() || kind == ir::k_text_from_utf8() || kind == ir::k_arg_at() ||
+        kind == ir::k_write_bytes() || kind == ir::k_read_bytes() || kind == ir::k_file_open() ||
+        kind == ir::k_file_transfer() || kind == ir::k_file_close() || kind == ir::k_process_run()
+}
+
+pub fn operand(e: ir::IrExpr, index: usize): usize {
+    if index == 0 { return e.a }
+    if index == 1 { return e.b }
+    return e.c
+}
+
+pub fn children(e: ir::IrExpr, a: usize, b: usize, c: usize): ir::IrExpr {
+    return ir::IrExpr(e.ty, e.kind, e.op, e.flag, e.mod_id, e.start, e.end,
+        a, b, c, e.d, e.uval, e.fval, e.text_val, e.buf, e.extra_ty)
+}

@@ -53,6 +53,20 @@ fn integer(code: mut u8[], signed: bool, value: i32, scratch: i32): bool {
     return x86_code::lea(code, 2, 5, end) && x86_code::alu(code, 41, 2, 7)
 }
 
+fn float(ty: ir::Ty, value: i32, scratch: i32, code: mut u8[], data: mut u8[],
+    relocs: mut elf64_object::Reloc[]): bool {
+    let double = ty.kind == ir::ty_kind_f64()
+    let format = if double { "%.17g" } else { "%.9g" }
+    let routine = if double { "strfromd" } else { "strfromf" }
+    if !x86_code::lea(code, 7, 5, scratch) || !x86_code::imm(code, 6, 64) ||
+        !address(code, data, relocs, 2, format) || !array_push(data, 0) ||
+        !x86_code::xmm_load(code, 0, 5, value, double) || !call(code, relocs, routine) ||
+        !x86_code::alu(code, 49, 2, 2) || !array_push(code, 131) || !array_push(code, 248) ||
+        !array_push(code, 64) || !array_push(code, 15) || !array_push(code, 66) ||
+        !array_push(code, 208) { return false }
+    return x86_code::lea(code, 7, 5, scratch)
+}
+
 pub fn print_part(ty: ir::Ty, value: i32, scratch: i32, code: mut u8[], data: mut u8[],
     relocs: mut elf64_object::Reloc[]): bool {
     if ty.kind == ir::ty_kind_text() {
@@ -68,6 +82,8 @@ pub fn print_part(ty: ir::Ty, value: i32, scratch: i32, code: mut u8[], data: mu
             !x86_code::patch_jump(code, done, array_len(code)) { return false }
     } else if ty.kind == ir::ty_kind_int() {
         if !integer(code, ty.signed, value, scratch) { return false }
+    } else if ty.kind == ir::ty_kind_f32() || ty.kind == ir::ty_kind_f64() {
+        if !float(ty, value, scratch, code, data, relocs) { return false }
     } else { return false }
     return fwrite_stdout(code, relocs)
 }

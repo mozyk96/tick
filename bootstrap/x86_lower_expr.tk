@@ -5,6 +5,7 @@ use module(semantic)
 use module(x86_code)
 use module(x86_array)
 use module(x86_frame)
+use module(x86_float)
 use module(x86_integer)
 use module(x86_host)
 use module(x86_process)
@@ -73,52 +74,56 @@ fn print_values(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], locals: i32[]
     return x86_runtime::newline(code, data, relocs)
 }
 
+struct CallPart {
+    source: i32
+    class: u8
+    destination: x86_frame::Argument
+}
+
 fn call_function(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
     layouts: semantic::Layout[], slots: u16[],
     frame: mut x86_frame::Frame[], code: mut u8[], data: mut u8[],
     relocs: mut elf64_object::Reloc[]): bool {
-    let mut argument_parts: i32[] = array_new()
+    let mut argument_parts: CallPart[] = array_new()
+    let words = x86_frame::part_count(e.ty)
+    let hidden = words > 2
+    let start: usize = if hidden { 1 } else { 0 }
+    let mut cursor = x86_frame::Cursor(start, 0, 0)
     for i in 0..e.b {
         let index = checked_add(e.a, i) else { return false }
         let id = array_get(args, index) else { return false }
         let expr = array_get(exprs, id) else { return false }
-        if expr.ty.kind == ir::ty_kind_f32() || expr.ty.kind == ir::ty_kind_f64() { return false }
+        let class = x86_float::class(expr.ty)
         let source = x86_frame::value_slot(frame, expr.ty) else { return false }
         if !emit(id, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
         for part in 0..x86_frame::part_count(expr.ty) {
             let slot = x86_frame::part(source, part) else { return false }
-            if !array_push(argument_parts, slot) { return false }
+            let arg = x86_frame::next_argument(cursor, class) else { return false }
+            cursor = arg.cursor
+            if !array_push(argument_parts, CallPart(slot, class, arg)) { return false }
         }
     }
-    let words = x86_frame::part_count(e.ty)
-    let hidden = words > 2
-    let start: usize = if hidden { 1 } else { 0 }
-    let count = array_len(argument_parts)
-    let count_with_hidden = checked_add(count, start) else { return false }
-    let mut stack: i32 = 0
-    if count_with_hidden > 6 {
-        let spill = checked_sub(count_with_hidden, 6) else { return false }
-        if spill > 268435454 { return false }
-        stack = (i32(spill) * 8 + 15) & -16
-    }
+    let padded = checked_add(cursor.stack_bytes, 15) else { return false }
+    let stack = padded & -16
     if !x86_frame::adjust_stack(code, stack, true) { return false }
     if hidden && !x86_code::lea(code, 7, 5, dest) { return false }
-    for part in 0..count {
-        let source = array_get(argument_parts, part) else { return false }
-        let location = checked_add(part, start) else { return false }
-        if location < 6 {
-            if !x86_code::load(code, x86_frame::argument_register(location), 5, source) { return false }
-        } else {
-            let stack_part = checked_sub(location, 6) else { return false }
-            if stack_part > 268435454 { return false }
-            if !x86_code::load(code, 0, 5, source) ||
-                !x86_code::store(code, 4, i32(stack_part) * 8, 0) { return false }
-        }
+    for part in 0..array_len(argument_parts) {
+        let arg = array_get(argument_parts, part) else { return false }
+        let reg = arg.destination.register
+        if reg > 15 { return false }
+        if arg.destination.kind == 0 {
+            if !x86_code::load(code, reg, 5, arg.source) { return false }
+        } else if arg.destination.kind == 1 {
+            if !x86_code::xmm_load(code, reg, 5, arg.source, arg.class == 2) { return false }
+        } else if !x86_code::load(code, 0, 5, arg.source) ||
+            !x86_code::store(code, 4, arg.destination.displacement, 0) { return false }
     }
     let call = x86_code::call(code) else { return false }
     if !array_push(relocs, elf64_object::function_reloc(call, e.c)) ||
         !x86_frame::adjust_stack(code, stack, false) { return false }
     if hidden || words == 0 { return true }
+    let class = x86_float::class(e.ty)
+    if class != 0 && !x86_code::xmm_to_reg(code, 0, 0, class == 2) { return false }
     if !x86_code::store(code, 5, dest, 0) { return false }
     if words == 1 { return true }
     let second = x86_frame::part(dest, 1) else { return false }
@@ -232,19 +237,27 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
     }
     if kind == ir::k_unary() || kind == ir::k_convert() {
         let inner = array_get(exprs, e.a) else { return false }
-        if inner.ty.kind != ir::ty_kind_int() && inner.ty.kind != ir::ty_kind_bool() { return false }
+        let class = x86_float::class(inner.ty)
+        if class == 0 && inner.ty.kind != ir::ty_kind_int() && inner.ty.kind != ir::ty_kind_bool() { return false }
         let source = x86_frame::slot(frame, 8) else { return false }
         if !emit(e.a, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
             !x86_code::load(code, 0, 5, source) { return false }
         if kind == ir::k_unary() {
-            if !x86_integer::unary(code, e.op, e.ty) { return false }
+            if class != 0 {
+                if !x86_float::unary(code, e.op, class == 2) { return false }
+            } else if !x86_integer::unary(code, e.op, e.ty) { return false }
         } else if !x86_integer::normalize(code, e.ty) { return false }
         return x86_code::store(code, 5, dest, 0)
     }
     if kind == ir::k_binary() || kind == ir::k_checked() {
         let inner = array_get(exprs, e.a) else { return false }
-        if inner.ty.kind != ir::ty_kind_int() && inner.ty.kind != ir::ty_kind_bool() { return false }
+        let class = x86_float::class(inner.ty)
+        if class == 0 && inner.ty.kind != ir::ty_kind_int() && inner.ty.kind != ir::ty_kind_bool() { return false }
         if !operand_pair(e, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
+        if class != 0 {
+            return kind == ir::k_binary() && x86_float::binary(code, e.op, class == 2) &&
+                x86_code::store(code, 5, dest, 0)
+        }
         if kind == ir::k_checked() { return x86_integer::checked(code, e.op, inner.ty, dest) }
         return x86_integer::binary(code, e.op, inner.ty) && x86_integer::normalize(code, e.ty) &&
             x86_code::store(code, 5, dest, 0)

@@ -4,12 +4,18 @@ use module(host_io)
 use module(ir)
 use module(lexer)
 use module(loader)
+use module(optimize)
 use module(lower_program)
 use module(semantic)
 use module(source_loader)
 use module(syntax_expr)
 use module(text_util)
 use module(x86_native)
+
+struct Settings {
+    passes: u16
+    explain: bool
+}
 
 fn report(error: diag::Diag, modules: loader::Module[]): i32 {
     let message = loader::render_diag(error, modules) else {
@@ -21,7 +27,7 @@ fn report(error: diag::Diag, modules: loader::Module[]): i32 {
     return 1
 }
 
-fn compile(input: text, output: text): i32 {
+fn compile(input: text, output: text, check_only: bool, settings: Settings): i32 {
     let source = source_loader::read_path(input) else { return 1 }
     let mut modules: loader::Module[] = array_new()
     let mut imports: loader::ImportEdge[] = array_new()
@@ -47,25 +53,237 @@ fn compile(input: text, output: text): i32 {
         let error = lowered.error else { return 1 }
         return report(error, modules)
     }
+    if check_only { return 0 }
+    let mut report_counts: usize[] = array_new()
+    for _i in 0..5 {
+        if !array_push(report_counts, 0) { return 1 }
+    }
+    if !optimize::run(settings.passes, functions, blocks, ops, exprs, args, report_counts) {
+        print("error: native optimization failed")
+        return 1
+    }
     let mut bytes: u8[] = array_new()
-    let emitted = x86_native::object(lowered.program, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes)
+    let emitted = emit_object(lowered.program, settings.passes, layouts, slots, contracts, blocks,
+        ops, exprs, args, functions, report_counts, bytes)
     if semantic::has_error(emitted) {
         let error = emitted else { return 1 }
         return report(error, modules)
     }
+    if settings.explain && !optimize::explain(settings.passes, report_counts) { return 1 }
     if !host_io::write_file(output, bytes) { return 1 }
     return 0
 }
 
-fn main(): i32 {
-    if arg_count() != 3 {
-        print("Usage: tick-bootstrap emit-object INPUT OUTPUT")
-        return 2
+fn emit_object(program: ir::Program, passes: u16, layouts: semantic::Layout[], slots: u16[],
+    contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: mut ir::IrExpr[],
+    args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): diag::Diag? {
+    if (passes & 16) == 0 {
+        return x86_native::object(program, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes)
     }
-    let command = arg_at(0) else { return 2 }
-    let input = arg_at(1) else { return 2 }
-    let output = arg_at(2) else { return 2 }
-    if !text_util::text_eq(command, "emit-object") { return 2 }
-    if text_util::text_eq(input, output) { return 2 }
-    return compile(input, output)
+    let mut selected: ir::IrFunction[] = array_new()
+    let pruned = optimize::prune(program, functions, blocks, ops, exprs, args, selected, report_counts) else {
+        return some(diag::make(0, "E_INTERNAL", 0, 0, "failed to remap called functions"))
+    }
+    return x86_native::object(pruned, layouts, slots, contracts, blocks, ops, exprs, args, selected, bytes)
+}
+
+fn link(object: text, executable: text): bool {
+    let mut args: text[] = array_new()
+    if !array_push(args, object) || !array_push(args, "-Wl,-z,noexecstack") ||
+        !array_push(args, "-o") || !array_push(args, executable) { return false }
+    let status = process_run("cc", args) else { return false }
+    return status == 0
+}
+
+fn explicit_path(path: text): text? {
+    if text_util::text_starts_with(path, "/") || text_util::text_starts_with(path, "./") {
+        return some(path)
+    }
+    return text_util::text_cat("./", path)
+}
+
+fn build(input: text, output: text?, run: bool, program_args: text[], settings: Settings): i32 {
+    let mut parent = "/tmp"
+    if !run {
+        let destination = output else {
+            let dir = text_util::path_join(text_util::path_dir(input), "build") else { return 1 }
+            if !host_io::mkdir_p(dir) { return 1 }
+            return build_in(input, none, dir, false, program_args, settings)
+        }
+        parent = text_util::path_dir(destination)
+    }
+    return build_in(input, output, parent, run, program_args, settings)
+}
+
+fn build_in(input: text, output: text?, parent: text, run: bool, program_args: text[], settings: Settings): i32 {
+    let keep = !run && !has_text(output)
+    let prefix = if keep { "tick-build-" } else { ".tick-link-" }
+    let directory = host_io::reserve_directory(parent, prefix) else { return 1 }
+    let status = compile_and_link(input, directory, output, run, program_args, settings)
+    let object = text_util::path_join(directory, "program.o") else { return 1 }
+    let object_removed = host_io::remove_file(object)
+    if !keep || status != 0 {
+        let program = text_util::path_join(directory, "program") else { return 1 }
+        let program_removed = host_io::remove_file(program)
+        let removed = host_io::remove_directory(directory)
+        if status == 0 && (!program_removed || !removed) { return 1 }
+    }
+    return if status == 0 && !object_removed { 1 } else { status }
+}
+
+fn has_text(value: text?): bool {
+    let _inner = value else { return false }
+    return true
+}
+
+fn compile_and_link(input: text, directory: text, output: text?, run: bool, program_args: text[], settings: Settings): i32 {
+    let object_path = text_util::path_join(directory, "program.o") else { return 1 }
+    let program_path = text_util::path_join(directory, "program") else { return 1 }
+    let object = explicit_path(object_path) else { return 1 }
+    let program = explicit_path(program_path) else { return 1 }
+    let compiled = compile(input, object, false, settings)
+    if compiled != 0 { return compiled }
+    if !link(object, program) {
+        print("error: Linux x86-64 linker driver failed")
+        return 1
+    }
+    if run {
+        let exit = process_run(program, program_args) else { return 1 }
+        return exit
+    }
+    let destination = output else {
+        print("built {program_path}")
+        return 0
+    }
+    if !host_io::link_new(program, destination) { return 1 }
+    print("built {destination}")
+    return 0
+}
+
+fn usage(): i32 {
+    print("Usage: tick <check|build|run> INPUT [options]")
+    print("  build INPUT [-o OUTPUT]")
+    print("  run INPUT [-- ARGS...]")
+    print("  --release, --opt 0|3, --explain-opt")
+    print("  --version")
+    return 2
+}
+
+fn option_value(arg: text, prefix: text): text? {
+    if !text_util::text_starts_with(arg, prefix) { return none }
+    return text_util::text_slice(arg, text_len(prefix), text_len(arg))
+}
+
+fn command(name: text, count: usize): i32 {
+    let check = text_util::text_eq(name, "check")
+    let run = text_util::text_eq(name, "run")
+    let build_command = text_util::text_eq(name, "build")
+    if !check && !run && !build_command { return usage() }
+    let mut input: text? = none
+    let mut output: text? = none
+    let mut after_separator = false
+    let mut pending: u8 = 0
+    let mut level: u8 = 0
+    let mut profile: u8 = 0
+    let mut passes: u16 = 0
+    let mut explain = false
+    let mut program_args: text[] = array_new()
+    for i in 1..count {
+        let argument = arg_at(i) else { return 2 }
+        if after_separator {
+            if !array_push(program_args, argument) { return 1 }
+        } else if pending != 0 {
+            if text_util::text_starts_with(argument, "-") { return usage() }
+            if pending == 1 { output = some(argument) }
+            else if pending == 2 {
+                if text_util::text_eq(argument, "0") { level = 1 }
+                else if text_util::text_eq(argument, "3") { level = 2 }
+                else { return usage() }
+            } else if pending == 3 {
+                if text_util::text_eq(argument, "debug") { profile = 1 }
+                else if text_util::text_eq(argument, "release") { profile = 2 }
+                else { return usage() }
+            } else if pending == 4 {
+                if !text_util::text_eq(argument, "native") { return usage() }
+            } else if pending == 5 {
+                if !text_util::text_eq(argument, "x86_64-unknown-linux-gnu") { return usage() }
+            } else if pending == 6 {
+                if !text_util::text_eq(argument, "generic") && !text_util::text_eq(argument, "x86-64-v1") { return usage() }
+            }
+            pending = 0
+        } else if run && text_util::text_eq(argument, "--") {
+            after_separator = true
+        } else if build_command && (text_util::text_eq(argument, "-o") || text_util::text_eq(argument, "--output")) {
+            if has_text(output) { return usage() }
+            pending = 1
+        } else if !check && text_util::text_eq(argument, "--release") {
+            if profile != 0 { return usage() }
+            profile = 2
+        } else if !check && text_util::text_eq(argument, "--opt") {
+            if level != 0 { return usage() }
+            pending = 2
+        } else if !check && text_util::text_eq(argument, "--profile") {
+            if profile != 0 { return usage() }
+            pending = 3
+        } else if !check && text_util::text_eq(argument, "--backend") {
+            pending = 4
+        } else if !check && text_util::text_eq(argument, "--target") {
+            pending = 5
+        } else if !check && text_util::text_eq(argument, "--cpu") {
+            pending = 6
+        } else if !check && text_util::text_eq(argument, "--explain-opt") {
+            explain = true
+        } else if text_util::text_starts_with(argument, "-") {
+            if check { return usage() }
+            let pass = optimize::option(argument)
+            if pass != 0 {
+                passes = passes | pass
+            } else {
+                if !build_command { return usage() }
+                let inline = option_value(argument, "--output=") else { return usage() }
+                if has_text(output) || text_len(inline) == 0 { return usage() }
+                output = some(inline)
+            }
+        } else {
+            if has_text(input) { return usage() }
+            input = some(argument)
+        }
+    }
+    if pending != 0 { return usage() }
+    let source = input else { return usage() }
+    if level == 2 || (level == 0 && profile == 2) { passes = passes | optimize::legacy() }
+    let settings = Settings(passes, explain)
+    if check {
+        let status = compile(source, "", true, settings)
+        if status == 0 { print("checked {source}") }
+        return status
+    }
+    return build(source, output, run, program_args, settings)
+}
+
+fn main(): i32 {
+    let count = arg_count()
+    if count == 0 {
+        let _status = usage()
+        return 0
+    }
+    let name = arg_at(0) else { return 2 }
+    if text_util::text_eq(name, "--version") || text_util::text_eq(name, "-V") || text_util::text_eq(name, "version") {
+        if count != 1 { return usage() }
+        print("tick 1.0.0-beta.4")
+        return 0
+    }
+    if text_util::text_eq(name, "--help") || text_util::text_eq(name, "-h") || text_util::text_eq(name, "help") {
+        if count != 1 { return usage() }
+        let _status = usage()
+        return 0
+    }
+    if text_util::text_eq(name, "emit-object") {
+        if count != 3 { return usage() }
+        let input = arg_at(1) else { return 2 }
+        let output = arg_at(2) else { return 2 }
+        if text_util::text_eq(input, output) { return 2 }
+        return compile(input, output, false, Settings(0, false))
+    }
+    return command(name, count)
 }

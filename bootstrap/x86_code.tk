@@ -150,3 +150,35 @@ pub fn store_byte(code: mut u8[], base: u8[0..15], disp: i32, src: u8[0..15]): b
     return rex(code, false, src, base, src >= 4) && array_push(code, 136) &&
         address(code, src, base, disp)
 }
+
+fn scalar_opcode(code: mut u8[], opcode: u8, reg: u8[0..15], rm: u8[0..15], double: bool): bool {
+    return array_push(code, if double { 242 } else { 243 }) && rex(code, false, reg, rm, false) &&
+        array_push(code, 15) && array_push(code, opcode)
+}
+
+pub fn xmm_load(code: mut u8[], xmm: u8[0..15], base: u8[0..15], disp: i32, double: bool): bool {
+    return scalar_opcode(code, 16, xmm, base, double) && address(code, xmm, base, disp)
+}
+
+fn transfer(code: mut u8[], opcode: u8, xmm: u8[0..15], reg: u8[0..15], double: bool): bool {
+    return array_push(code, 102) && rex(code, double, xmm, reg, false) && array_push(code, 15) &&
+        array_push(code, opcode) && array_push(code, x86_fields::modrm(3, xmm, reg))
+}
+
+pub fn xmm_to_reg(code: mut u8[], reg: u8[0..15], xmm: u8[0..15], double: bool): bool {
+    return transfer(code, 126, xmm, reg, double)
+}
+
+pub fn reg_to_xmm(code: mut u8[], xmm: u8[0..15], reg: u8[0..15], double: bool): bool {
+    return transfer(code, 110, xmm, reg, double)
+}
+
+pub fn fp(code: mut u8[], opcode: u8, dst: u8[0..15], src: u8[0..15], double: bool): bool {
+    return scalar_opcode(code, opcode, dst, src, double) && array_push(code, x86_fields::modrm(3, dst, src))
+}
+
+pub fn fp_cmp(code: mut u8[], lhs: u8[0..15], rhs: u8[0..15], double: bool): bool {
+    if double && !array_push(code, 102) { return false }
+    return rex(code, false, lhs, rhs, false) && array_push(code, 15) && array_push(code, 46) &&
+        array_push(code, x86_fields::modrm(3, lhs, rhs))
+}

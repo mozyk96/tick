@@ -82,3 +82,31 @@ pub fn adjust_stack(code: mut u8[], amount: i32, subtract: bool): bool {
     return x86_code::group(code, 129, 4, group) &&
         object_bytes::le(code, x86_code::signed32(amount), 4)
 }
+
+pub struct Cursor {
+    integer: usize
+    sse: usize
+    stack_bytes: i32
+}
+
+pub struct Argument {
+    cursor: Cursor
+    kind: u8
+    register: u8
+    displacement: i32
+}
+
+pub fn next_argument(cursor: Cursor, class: u8): Argument? {
+    let integer = cursor.integer
+    let sse = cursor.sse
+    if class == 0 && integer < 6 {
+        return some(Argument(Cursor(integer + 1, cursor.sse, cursor.stack_bytes),
+            0, argument_register(integer), 0))
+    }
+    if class != 0 && sse < 8 {
+        return some(Argument(Cursor(cursor.integer, sse + 1, cursor.stack_bytes),
+            1, u8(sse), 0))
+    }
+    let next = checked_add(cursor.stack_bytes, 8) else { return none }
+    return some(Argument(Cursor(cursor.integer, cursor.sse, next), 2, 0, cursor.stack_bytes))
+}

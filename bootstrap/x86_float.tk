@@ -1,0 +1,40 @@
+// Scalar SSE2 floating-point baseline and IEEE unordered comparisons.
+use module(ir)
+use module(x86_code)
+
+pub fn class(ty: ir::Ty): u8 {
+    if ty.kind == ir::ty_kind_f32() { return 1 }
+    if ty.kind == ir::ty_kind_f64() { return 2 }
+    return 0
+}
+
+pub fn unary(code: mut u8[], op: u8, double: bool): bool {
+    let sign: u64 = if double { 9223372036854775808 } else { 2147483648 }
+    return op == ir::un_neg() && x86_code::imm(code, 1, sign) && x86_code::alu(code, 49, 0, 1)
+}
+
+pub fn binary(code: mut u8[], op: u8, double: bool): bool {
+    if !x86_code::reg_to_xmm(code, 0, 0, double) || !x86_code::reg_to_xmm(code, 1, 1, double) {
+        return false
+    }
+    let mut opcode: u8 = 0
+    if op == ir::bin_add() { opcode = 88 }
+    else if op == ir::bin_sub() { opcode = 92 }
+    else if op == ir::bin_mul() { opcode = 89 }
+    else if op == ir::bin_div() { opcode = 94 }
+    if opcode != 0 { return x86_code::fp(code, opcode, 0, 1, double) && x86_code::xmm_to_reg(code, 0, 0, double) }
+
+    let reverse = op == ir::bin_lt() || op == ir::bin_le()
+    let lhs: u8[0..15] = if reverse { 1 } else { 0 }
+    let rhs: u8[0..15] = if reverse { 0 } else { 1 }
+    if !x86_code::fp_cmp(code, lhs, rhs, double) { return false }
+    if op == ir::bin_eq() || op == ir::bin_ne() {
+        let equal = op == ir::bin_eq()
+        let zf: u8[0..15] = if equal { 4 } else { 5 }
+        let pf: u8[0..15] = if equal { 11 } else { 10 }
+        let alu: u8 = if equal { 33 } else { 9 }
+        return x86_code::set(code, zf, 0) && x86_code::set(code, pf, 1) && x86_code::alu(code, alu, 0, 1)
+    }
+    if op == ir::bin_lt() || op == ir::bin_gt() { return x86_code::set(code, 7, 0) }
+    return (op == ir::bin_le() || op == ir::bin_ge()) && x86_code::set(code, 3, 0)
+}

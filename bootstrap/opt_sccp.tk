@@ -1,0 +1,166 @@
+// Propagate constants across executable CFG edges. At a join, only facts
+// that agree on every executable predecessor survive.
+use module(ir)
+use module(opt_fold)
+use module(range_eval)
+use module(range_int)
+
+struct Entry {
+    reachable: bool
+    queued: bool
+}
+
+fn constant_expr(e: ir::IrExpr, value: opt_fold::Constant): ir::IrExpr {
+    return ir::expression(e.ty, value.kind, 0, e.mod_id, e.start, e.end, 0, 0, 0, value.bits, "")
+}
+
+fn evaluate(id: usize, exprs: ir::IrExpr[], state: opt_fold::Constant[],
+    fuel: mut usize[]): opt_fold::Constant? {
+    if !range_eval::spend(fuel, 1) { return none }
+    let e = array_get(exprs, id) else { return none }
+    let kind = e.kind
+    if kind == ir::k_local() { return array_get(state, e.a) }
+    if kind != ir::k_unary() && kind != ir::k_convert() &&
+        kind != ir::k_binary() && kind != ir::k_select() { return some(opt_fold::constant(e)) }
+
+    let left_expr = array_get(exprs, e.a) else { return none }
+    let left = evaluate(e.a, exprs, state, fuel) else { return none }
+    let lhs = constant_expr(left_expr, left)
+    if kind == ir::k_unary() { return some(opt_fold::unary(e, lhs)) }
+    if kind == ir::k_convert() {
+        if lhs.kind == ir::k_int() && ir::interval_contains(ir::ty_bounds(e.ty), range_int::literal(lhs)) {
+            return some(left)
+        }
+        return some(opt_fold::unknown())
+    }
+    if kind == ir::k_select() {
+        if lhs.kind != ir::k_bool() { return some(opt_fold::unknown()) }
+        let target = if lhs.uval != 0 { e.b } else { e.c }
+        return evaluate(target, exprs, state, fuel)
+    }
+    if opt_fold::short_circuit(e, lhs) { return some(left) }
+    let right = evaluate(e.b, exprs, state, fuel) else { return none }
+    let right_expr = array_get(exprs, e.b) else { return none }
+    return some(opt_fold::binary(e, lhs, constant_expr(right_expr, right)))
+}
+
+fn copy(states: opt_fold::Constant[], id: usize, state: mut opt_fold::Constant[]): bool {
+    let count = array_len(state)
+    let base = checked_mul(id, count) else { return false }
+    for i in 0..count {
+        let index = checked_add(base, i) else { return false }
+        let c = array_get(states, index) else { return false }
+        if !array_set(state, i, c) { return false }
+    }
+    return true
+}
+
+fn block(f: ir::IrFunction, id: usize, blocks: ir::IrBlock[]): ir::IrBlock? {
+    if id >= f.block_count { return none }
+    let index = checked_add(f.block_start, id) else { return none }
+    return array_get(blocks, index)
+}
+
+// 0 unchanged, 1 changed, 2 invalid index.
+fn merge(states: mut opt_fold::Constant[], state: opt_fold::Constant[], id: usize, seen: bool): u8 {
+    let count = array_len(state)
+    let base = checked_mul(id, count) else { return 2 }
+    let mut changed = !seen
+    for i in 0..count {
+        let index = checked_add(base, i) else { return 2 }
+        let incoming = array_get(state, i) else { return 2 }
+        if !seen {
+            if !array_set(states, index, incoming) { return 2 }
+        } else {
+            let old = array_get(states, index) else { return 2 }
+            if old.kind != 0 && (old.kind != incoming.kind || old.bits != incoming.bits) {
+                if !array_set(states, index, opt_fold::unknown()) { return 2 }
+                changed = true
+            }
+        }
+    }
+    return if changed { 1 } else { 0 }
+}
+
+fn analyze(f: ir::IrFunction, blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[],
+    entries: mut Entry[], states: mut opt_fold::Constant[], state: mut opt_fold::Constant[]): bool {
+    if f.block_count == 0 { return false }
+    let width = checked_add(f.local_count, 1) else { return false }
+    let size = checked_mul(f.block_count, width) else { return false }
+    if size > 1000000 { return false }
+    let cells = checked_mul(f.block_count, f.local_count) else { return false }
+    for _i in 0..cells {
+        if !array_push(states, opt_fold::unknown()) { return false }
+    }
+    for _i in 0..f.local_count {
+        if !array_push(state, opt_fold::unknown()) { return false }
+    }
+    if !array_push(entries, Entry(true, true)) { return false }
+    for _i in 1..f.block_count {
+        if !array_push(entries, Entry(false, false)) { return false }
+    }
+    let mut stack: usize[] = array_new()
+    let mut fuel: usize[] = array_new()
+    if !array_push(stack, 0) || !array_push(fuel, 1000000) { return false }
+    let mut count: usize = 1
+    while count != 0 {
+        let top = checked_sub(count, 1) else { return false }
+        count = top
+        let id = array_get(stack, top) else { return false }
+        if !array_set(entries, id, Entry(true, false)) || !copy(states, id, state) { return false }
+        let b = block(f, id, blocks) else { return false }
+        let cost = checked_add(width, b.op_count) else { return false }
+        if !range_eval::spend(fuel, cost) { return false }
+        for i in 0..b.op_count {
+            let index = checked_add(b.op_start, i) else { return false }
+            let op = array_get(ops, index) else { return false }
+            if op.kind != ir::op_set() { continue }
+            let fact = evaluate(op.expr, exprs, state, fuel) else { return false }
+            if !array_set(state, op.local, fact) { return false }
+        }
+        let mut selected: u8 = 1
+        if b.term == ir::term_branch() {
+            let condition = evaluate(b.term_expr, exprs, state, fuel) else { return false }
+            if condition.kind != ir::k_bool() {
+                selected = 3
+            } else if condition.bits == 0 { selected = 2 }
+        } else if b.term != ir::term_jump() { continue }
+        for arm in 0..2 {
+            let bit: u8 = if arm == 0 { 1 } else { 2 }
+            if (selected & bit) == 0 { continue }
+            let target = if arm == 0 { b.term_a } else { b.term_b }
+            let relative = checked_sub(target, f.block_start) else { return false }
+            let entry = array_get(entries, relative) else { return false }
+            let changed = merge(states, state, relative, entry.reachable)
+            if changed == 0 { continue }
+            if changed == 2 || !array_set(entries, relative, Entry(true, true)) { return false }
+            if entry.queued { continue }
+            if count < array_len(stack) {
+                if !array_set(stack, count, relative) { return false }
+            } else if !array_push(stack, relative) { return false }
+            let next = checked_add(count, 1) else { return false }
+            count = next
+        }
+    }
+    return true
+}
+
+pub fn function(f: ir::IrFunction, blocks: mut ir::IrBlock[], ops: mut ir::IrOp[],
+    exprs: mut ir::IrExpr[], args: mut usize[], report: mut usize[]): bool {
+    let mut entries: Entry[] = array_new()
+    let mut states: opt_fold::Constant[] = array_new()
+    let mut state: opt_fold::Constant[] = array_new()
+    if !analyze(f, blocks, ops, exprs, entries, states, state) { return true }
+    for i in 0..f.block_count {
+        let entry = array_get(entries, i) else { return false }
+        if !entry.reachable { continue }
+        if !copy(states, i, state) { return false }
+        let b = block(f, i, blocks) else { return false }
+        let next = opt_fold::block(b, f, opt_fold::Options(true, false, 0), state, ops, exprs, args, report) else {
+            return false
+        }
+        let index = checked_add(f.block_start, i) else { return false }
+        if !array_set(blocks, index, next) { return false }
+    }
+    return true
+}

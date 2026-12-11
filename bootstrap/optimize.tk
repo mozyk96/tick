@@ -1,0 +1,163 @@
+// Post-verification optimization pipeline and direct call-graph pruning.
+use module(ir)
+use module(ir_walk)
+use module(opt_dce)
+use module(opt_fold)
+use module(opt_sccp)
+use module(text_util)
+
+pub fn legacy(): u16 = 30
+
+pub fn pass_name(index: usize): text {
+    if index == 0 { return "sccp" }
+    if index == 1 { return "const-fold" }
+    if index == 2 { return "math-opt" }
+    if index == 3 { return "dce" }
+    if index == 4 { return "prune-functions" }
+    return ""
+}
+
+pub fn option(name: text): u16 {
+    for i in 0..5 {
+        let flag = text_util::text_cat("--", pass_name(usize(i))) else { return 0 }
+        if text_util::text_eq(flag, name) { return u16(1) << u16(i) }
+    }
+    return 0
+}
+
+pub fn run(selected: u16, functions: ir::IrFunction[], blocks: mut ir::IrBlock[],
+    ops: mut ir::IrOp[], exprs: mut ir::IrExpr[], args: mut usize[], report: mut usize[]): bool {
+    let fold = (selected & 2) != 0
+    let math = (selected & 4) != 0
+    for i in 0..array_len(functions) {
+        let f = array_get(functions, i) else { return false }
+        if (selected & 1) != 0 && !opt_sccp::function(f, blocks, ops, exprs, args, report) { return false }
+        if fold || math {
+            let mut facts: opt_fold::Constant[] = array_new()
+            for _i in 0..f.local_count {
+                if !array_push(facts, opt_fold::unknown()) { return false }
+            }
+            for j in 0..f.block_count {
+                for local in 0..f.local_count {
+                    if !array_set(facts, local, opt_fold::unknown()) { return false }
+                }
+                let index = checked_add(f.block_start, j) else { return false }
+                let b = array_get(blocks, index) else { return false }
+                let new = opt_fold::block(b, f, opt_fold::Options(fold, math, 1), facts, ops, exprs, args, report) else {
+                    return false
+                }
+                if !array_set(blocks, index, new) { return false }
+            }
+        }
+        if (selected & 8) != 0 && !opt_dce::function(f, blocks, ops, exprs, args, report) { return false }
+    }
+    return true
+}
+
+fn enqueue(id: usize, live: mut bool[], queue: mut usize[]): bool {
+    let seen = array_get(live, id) else { return false }
+    return seen || (array_set(live, id, true) && array_push(queue, id))
+}
+
+fn scan(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], live: mut bool[], queue: mut usize[]): bool {
+    if e.kind == ir::k_call() && !enqueue(e.c, live, queue) { return false }
+    if e.kind == ir::k_arg_at() && !enqueue(e.d, live, queue) { return false }
+    if e.kind == ir::k_text_from_utf8() && !enqueue(e.a, live, queue) { return false }
+    if ir_walk::list(e.kind) {
+        for i in 0..e.b {
+            let index = checked_add(e.a, i) else { return false }
+            let id = array_get(args, index) else { return false }
+            let arg = array_get(exprs, id) else { return false }
+            if !scan(arg, exprs, args, live, queue) { return false }
+        }
+    }
+    for i in 0..usize(ir_walk::operands(e.kind)) {
+        let arg = array_get(exprs, ir_walk::operand(e, i)) else { return false }
+        if !scan(arg, exprs, args, live, queue) { return false }
+    }
+    return true
+}
+
+fn scan_function(f: ir::IrFunction, blocks: ir::IrBlock[], ops: ir::IrOp[],
+    exprs: ir::IrExpr[], args: usize[], live: mut bool[], queue: mut usize[]): bool {
+    for i in 0..f.block_count {
+        let index = checked_add(f.block_start, i) else { return false }
+        let b = array_get(blocks, index) else { return false }
+        for j in 0..b.op_count {
+            let op_index = checked_add(b.op_start, j) else { return false }
+            let op = array_get(ops, op_index) else { return false }
+            let e = array_get(exprs, op.expr) else { return false }
+            if !scan(e, exprs, args, live, queue) { return false }
+        }
+        if b.term == ir::term_branch() || (b.term == ir::term_return() && f.ret.kind != ir::ty_kind_void()) {
+            let e = array_get(exprs, b.term_expr) else { return false }
+            if !scan(e, exprs, args, live, queue) { return false }
+        }
+    }
+    return true
+}
+
+pub fn prune(program: ir::Program, functions: ir::IrFunction[], blocks: ir::IrBlock[],
+    ops: ir::IrOp[], exprs: mut ir::IrExpr[], args: usize[], selected: mut ir::IrFunction[],
+    report: mut usize[]): ir::Program? {
+    let mut live: bool[] = array_new()
+    let mut queue: usize[] = array_new()
+    let count = array_len(functions)
+    for _i in 0..count {
+        if !array_push(live, false) { return none }
+    }
+    if !enqueue(program.entry, live, queue) { return none }
+    let mut cursor: usize = 0
+    while cursor < array_len(queue) {
+        let id = array_get(queue, cursor) else { return none }
+        let f = array_get(functions, id) else { return none }
+        if !scan_function(f, blocks, ops, exprs, args, live, queue) { return none }
+        let next = checked_add(cursor, 1) else { return none }
+        cursor = next
+    }
+    let mut ids: usize[] = array_new()
+    for i in 0..count {
+        let alive = array_get(live, i) else { return none }
+        if !array_push(ids, array_len(selected)) { return none }
+        if alive {
+            let f = array_get(functions, i) else { return none }
+            if !array_push(selected, f) { return none }
+        } else if !opt_fold::increment(report, 4) { return none }
+    }
+    for i in 0..array_len(exprs) {
+        let e = array_get(exprs, i) else { return none }
+        if e.kind == ir::k_call() {
+            let new = array_get(ids, e.c) else { return none }
+            if !array_set(exprs, i, ir_walk::children(e, e.a, e.b, new)) { return none }
+        } else if e.kind == ir::k_text_from_utf8() {
+            let new = array_get(ids, e.a) else { return none }
+            if !array_set(exprs, i, ir_walk::children(e, new, e.b, e.c)) { return none }
+        } else if e.kind == ir::k_arg_at() {
+            let new = array_get(ids, e.d) else { return none }
+            if !array_set(exprs, i, ir::IrExpr(e.ty, e.kind, e.op, e.flag, e.mod_id, e.start, e.end,
+                e.a, e.b, e.c, new, e.uval, e.fval, e.text_val, e.buf, e.extra_ty)) { return none }
+        }
+    }
+    let entry = array_get(ids, program.entry) else { return none }
+    return some(ir::Program(entry, program.heap_text, program.process_args))
+}
+
+pub fn explain(selected: u16, report: usize[]): bool {
+    if selected == 0 {
+        print("optimization: no technologies enabled")
+        return true
+    }
+    print("optimization:")
+    for i in 0..5 {
+        let bit = u16(1) << u16(i)
+        if (selected & bit) == 0 { continue }
+        let name = pass_name(usize(i))
+        let count = array_get(report, usize(i)) else { return false }
+        if count == 0 {
+            print("  --{name} (IR): no eligible sites within this pass's budget and target capabilities")
+        } else {
+            print("  --{name} (IR): {count} transformations")
+        }
+    }
+    return true
+}

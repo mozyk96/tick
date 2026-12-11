@@ -1,5 +1,6 @@
 // Host file and process I/O helpers using approved Stage 0 builtins.
 use module(binary_stream)
+use module(text_util)
 
 pub fn fill_path_buffer(path: text, name: mut u8[4096]): bool {
     let length = text_len(path)
@@ -50,7 +51,7 @@ pub fn write_file(path: text, bytes: u8[]): bool {
 
 pub fn mkdir_p(path: text): bool {
     let mut args: text[] = array_new()
-    if !array_push(args, "-p") { return false }
+    if !array_push(args, "-p") || !array_push(args, "--") { return false }
     if !array_push(args, path) { return false }
     let code = process_run("/bin/mkdir", args) else { return false }
     return code == 0
@@ -58,8 +59,38 @@ pub fn mkdir_p(path: text): bool {
 
 pub fn remove_file(path: text): bool {
     let mut args: text[] = array_new()
-    if !array_push(args, "-f") { return false }
+    if !array_push(args, "-f") || !array_push(args, "--") { return false }
     if !array_push(args, path) { return false }
     let code = process_run("/bin/rm", args) else { return false }
     return code == 0
+}
+
+// Atomic private-directory reservation. Existing paths are left untouched.
+pub fn reserve_directory(parent: text, prefix: text): text? {
+    for attempt in 0..128 {
+        let suffix = text_util::u64_to_text(u64(attempt)) else { return none }
+        let name = text_util::text_cat(prefix, suffix) else { return none }
+        let dir = text_util::path_join(parent, name) else { return none }
+        let mut args: text[] = array_new()
+        if !array_push(args, "-m") || !array_push(args, "700") ||
+            !array_push(args, "--") || !array_push(args, dir) { return none }
+        let status = process_run("/bin/mkdir", args) else { return none }
+        if status == 0 { return some(dir) }
+    }
+    return none
+}
+
+pub fn remove_directory(path: text): bool {
+    let mut args: text[] = array_new()
+    if !array_push(args, "--") || !array_push(args, path) { return false }
+    let status = process_run("/bin/rmdir", args) else { return false }
+    return status == 0
+}
+
+pub fn link_new(source: text, output: text): bool {
+    let mut args: text[] = array_new()
+    if !array_push(args, "-T") || !array_push(args, "--") ||
+        !array_push(args, source) || !array_push(args, output) { return false }
+    let status = process_run("/bin/ln", args) else { return false }
+    return status == 0
 }

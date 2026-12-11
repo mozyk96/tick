@@ -1,0 +1,221 @@
+// Constant propagation within a block and verified integer identities.
+use module(ir)
+use module(ir_walk)
+use module(range_int)
+
+pub struct Constant {
+    kind: u8
+    bits: u64
+}
+
+pub struct Options {
+    constants: bool
+    math: bool
+    pass: usize
+}
+
+pub fn unknown(): Constant = Constant(0, 0)
+
+pub fn constant(e: ir::IrExpr): Constant {
+    if e.kind == ir::k_int() || e.kind == ir::k_bool() { return Constant(e.kind, e.uval) }
+    return unknown()
+}
+
+fn emit(exprs: mut ir::IrExpr[], value: ir::IrExpr): usize? {
+    let id = array_len(exprs)
+    if !array_push(exprs, value) { return none }
+    return some(id)
+}
+
+fn encoded(value: ir::IntValue): u64 {
+    if !value.negative { return value.magnitude }
+    let bits = checked_add(~value.magnitude, 1) else { return 0 }
+    return bits
+}
+
+fn boolean(value: bool): Constant = Constant(ir::k_bool(), if value { 1 } else { 0 })
+
+fn integer(value: ir::IntValue): Constant = Constant(ir::k_int(), encoded(value))
+
+pub fn unary(e: ir::IrExpr, child: ir::IrExpr): Constant {
+    if e.op == ir::un_not() && child.kind == ir::k_bool() { return boolean(child.uval == 0) }
+    if e.op == ir::un_neg() && child.kind == ir::k_int() {
+        let value = range_int::negate(range_int::literal(child))
+        if ir::interval_contains(ir::ty_bounds(e.ty), value) { return integer(value) }
+    }
+    return unknown()
+}
+
+pub fn binary(e: ir::IrExpr, lhs: ir::IrExpr, rhs: ir::IrExpr): Constant {
+    let op = e.op
+    if lhs.kind == ir::k_bool() && rhs.kind == ir::k_bool() {
+        let a = lhs.uval != 0
+        let b = rhs.uval != 0
+        if op == ir::bin_eq() { return boolean(a == b) }
+        if op == ir::bin_ne() { return boolean(a != b) }
+        if op == ir::bin_and() { return boolean(a && b) }
+        if op == ir::bin_or() { return boolean(a || b) }
+    }
+    if lhs.kind != ir::k_int() || rhs.kind != ir::k_int() { return unknown() }
+    let left = range_int::point(range_int::literal(lhs))
+    let right = range_int::point(range_int::literal(rhs))
+    let check = range_int::compare(op, left, right)
+    if check == 1 || check == 2 { return boolean(check == 2) }
+    let result = range_int::interval(range_int::calculate(op, left, right, lhs.ty))
+    if result.has_range && range_int::equal(result.lo, result.hi) &&
+        range_int::covers(ir::ty_bounds(e.ty), result) { return integer(result.lo) }
+    return unknown()
+}
+
+pub fn short_circuit(e: ir::IrExpr, lhs: ir::IrExpr): bool {
+    return lhs.kind == ir::k_bool() &&
+        ((e.op == ir::bin_and() && lhs.uval == 0) || (e.op == ir::bin_or() && lhs.uval != 0))
+}
+
+pub fn increment(report: mut usize[], pass: usize): bool {
+    let previous = array_get(report, pass) else { return false }
+    let count = checked_add(previous, 1) else { return false }
+    return array_set(report, pass, count)
+}
+
+fn math(e: ir::IrExpr, original: usize, lhs: ir::IrExpr, rhs: ir::IrExpr,
+    exprs: mut ir::IrExpr[], report: mut usize[]): usize? {
+    if lhs.ty.kind != ir::ty_kind_int() || rhs.kind != ir::k_int() { return some(original) }
+    let n = range_int::literal(rhs)
+    if n.negative { return some(original) }
+    let op = e.op
+    let zero = n.magnitude == 0
+    if (zero && (op == ir::bin_add() || op == ir::bin_sub() || op == ir::bin_bit_or() ||
+        op == ir::bin_bit_xor() || op == ir::bin_shl() || op == ir::bin_shr())) ||
+        (n.magnitude == 1 && (op == ir::bin_mul() || op == ir::bin_div())) {
+        if !increment(report, 2) { return none }
+        return some(e.a)
+    }
+    if zero || (op != ir::bin_mul() && op != ir::bin_div() && op != ir::bin_rem()) ||
+        (lhs.ty.signed && op != ir::bin_mul()) { return some(original) }
+    let bits = n.magnitude
+    let mask = checked_sub(bits, 1) else { return none }
+    if (bits & mask) != 0 { return some(original) }
+    let mut count: u64 = 0
+    let mut value = bits
+    while value > 1 {
+        value = value >> 1
+        let next = checked_add(count, 1) else { return none }
+        count = next
+    }
+    if count >= u64(lhs.ty.bits) { return some(original) }
+    let mut new_op = ir::bin_shl()
+    if op == ir::bin_div() { new_op = ir::bin_shr() }
+    if op == ir::bin_rem() { new_op = ir::bin_bit_and() }
+    let literal = ir::expression(rhs.ty, rhs.kind, 0, rhs.mod_id, rhs.start, rhs.end,
+        0, 0, 0, if op == ir::bin_rem() { mask } else { count }, "")
+    let arg = emit(exprs, literal) else { return none }
+    if !increment(report, 2) { return none }
+    return emit(exprs, ir::expression(e.ty, e.kind, new_op, e.mod_id, e.start, e.end, e.a, arg, 0, 0, ""))
+}
+
+fn replace(e: ir::IrExpr, c: Constant, options: Options, exprs: mut ir::IrExpr[],
+    report: mut usize[]): usize? {
+    if !increment(report, options.pass) { return none }
+    return emit(exprs, ir::expression(e.ty, c.kind, 0, e.mod_id, e.start, e.end, 0, 0, 0, c.bits, ""))
+}
+
+pub fn rewrite(id: usize, options: Options, facts: Constant[], exprs: mut ir::IrExpr[],
+    args: mut usize[], report: mut usize[]): usize? {
+    let original = array_get(exprs, id) else { return none }
+    if options.constants && original.kind == ir::k_local() {
+        let value = array_get(facts, original.a) else { return none }
+        if value.kind != 0 { return replace(original, value, options, exprs, report) }
+    }
+    if ir_walk::list(original.kind) {
+        let mut pending: usize[] = array_new()
+        let mut changed = false
+        for i in 0..original.b {
+            let index = checked_add(original.a, i) else { return none }
+            let old = array_get(args, index) else { return none }
+            let new = rewrite(old, options, facts, exprs, args, report) else { return none }
+            changed = changed || new != old
+            if !array_push(pending, new) { return none }
+        }
+        if !changed { return some(id) }
+        let first = array_len(args)
+        for i in 0..array_len(pending) {
+            let arg = array_get(pending, i) else { return none }
+            if !array_push(args, arg) { return none }
+        }
+        return emit(exprs, ir_walk::children(original, first, original.b, original.c))
+    }
+    let count = ir_walk::operands(original.kind)
+    if count == 0 { return some(id) }
+    let a = rewrite(original.a, options, facts, exprs, args, report) else { return none }
+    let lhs = array_get(exprs, a) else { return none }
+    let kind = original.kind
+    if options.constants && kind == ir::k_select() && lhs.kind == ir::k_bool() {
+        let arm = if lhs.uval != 0 { original.b } else { original.c }
+        if !increment(report, options.pass) { return none }
+        return rewrite(arm, options, facts, exprs, args, report)
+    }
+    if options.constants && kind == ir::k_binary() && short_circuit(original, lhs) {
+        return replace(original, constant(lhs), options, exprs, report)
+    }
+    let mut b = original.b
+    let mut c = original.c
+    if count >= 2 {
+        let new = rewrite(b, options, facts, exprs, args, report) else { return none }
+        b = new
+    }
+    if count == 3 {
+        let new = rewrite(c, options, facts, exprs, args, report) else { return none }
+        c = new
+    }
+    let e = ir_walk::children(original, a, b, c)
+    let mut candidate = unknown()
+    if options.constants {
+        if kind == ir::k_convert() && lhs.kind == ir::k_int() {
+            if ir::interval_contains(ir::ty_bounds(e.ty), range_int::literal(lhs)) { candidate = constant(lhs) }
+        } else if kind == ir::k_unary() {
+            candidate = unary(e, lhs)
+        } else if kind == ir::k_binary() {
+            let rhs = array_get(exprs, b) else { return none }
+            candidate = binary(e, lhs, rhs)
+        }
+        if candidate.kind != 0 { return replace(e, candidate, options, exprs, report) }
+    }
+    let mut base = id
+    if a != original.a || b != original.b || c != original.c {
+        let alternate = emit(exprs, e) else { return none }
+        base = alternate
+    }
+    if options.math && kind == ir::k_binary() {
+        let rhs = array_get(exprs, b) else { return none }
+        return math(e, base, lhs, rhs, exprs, report)
+    }
+    return some(base)
+}
+
+pub fn block(b: ir::IrBlock, f: ir::IrFunction, options: Options, facts: mut Constant[],
+    ops: mut ir::IrOp[], exprs: mut ir::IrExpr[], args: mut usize[], report: mut usize[]): ir::IrBlock? {
+    for i in 0..b.op_count {
+        let index = checked_add(b.op_start, i) else { return none }
+        let op = array_get(ops, index) else { return none }
+        let id = rewrite(op.expr, options, facts, exprs, args, report) else { return none }
+        if !array_set(ops, index, ir::IrOp(op.kind, op.local, id)) { return none }
+        if op.kind == ir::op_set() {
+            let e = array_get(exprs, id) else { return none }
+            if !array_set(facts, op.local, constant(e)) { return none }
+        }
+    }
+    if b.term != ir::term_branch() && (b.term != ir::term_return() || f.ret.kind == ir::ty_kind_void()) {
+        return some(b)
+    }
+    let id = rewrite(b.term_expr, options, facts, exprs, args, report) else { return none }
+    if options.constants && b.term == ir::term_branch() {
+        let cond = array_get(exprs, id) else { return none }
+        if cond.kind == ir::k_bool() {
+            if !increment(report, options.pass) { return none }
+            let target = if cond.uval != 0 { b.term_a } else { b.term_b }
+            return some(ir::IrBlock(b.op_start, b.op_count, ir::term_jump(), 0, target, 0, b.widen))
+        }
+    }
+    return some(ir::IrBlock(b.op_start, b.op_count, b.term, id, b.term_a, b.term_b, b.widen))
+}

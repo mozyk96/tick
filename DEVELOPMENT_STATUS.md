@@ -1,6 +1,6 @@
 # Development status — 1.0.0-beta.4
 
-The complete Tick-written bootstrap compiler builds and recursively rebuilds on Linux x86-64. Stage 0 remains the Rust reference. The Tick backend currently supports the native object workflow, with the remaining compatibility gates below.
+The complete Tick-written bootstrap compiler builds and recursively rebuilds on Linux x86-64. Stage 0 remains the Rust reference. The Tick backend supports native objects and Linux x86-64 single-file check, build, and run. Compatibility gates remain below.
 
 | Area | Implemented and validated |
 |---|---|
@@ -29,7 +29,7 @@ Stage 0 builds the complete Tick compiler into Stage 1 on Linux x86-64. Stage 1 
 | Mandatory range verification | The Tick frontend uses a bounded CFG worklist with widening, edge refinement and strict replay. Native Stage 0 probes cover reachable missing returns, guarded arithmetic, contract violations, checked optionals, and full-width integer boundaries. Safety diagnostic messages and broad differential coverage remain open. |
 | Float literals | Tick decimal-to-IEEE conversion emits binary32 and binary64 bit patterns. A native Stage 0 probe passed cases for normal values, subnormal values, midpoint rounding, overflow, and underflow. |
 | Native host interfaces | The Tick Linux backend implements argv, UTF-8 validation and ownership, growable and fixed arrays, buffer and file I/O, and process execution. Stage 2 uses these paths to build its own source. |
-| Encoding and object formats | The Tick compiler emits Linux x86-64 ELF relocatables with text, data, symbols, and relocations. Baseline code generation covers integer operations, control flow, optional integers, text literals, record values, and integer-class calls. ELF32 and COFF remain partial header ports. |
+| Encoding and object formats | The Tick compiler emits Linux x86-64 ELF relocatables with text, data, symbols, and relocations. Baseline code generation covers integer and SSE2 operations, mixed-class calls and returns, control flow, optional values, arrays, text and records. ELF32 and COFF remain partial header ports. |
 
 The Linux x86-64 Stage 0 declaration probe loaded an imported Tick file and
 verified public and private record references, optional nested text offsets,
@@ -38,14 +38,14 @@ duplicate parameters, and entry-point diagnostics.
 
 ### Remaining work, in dependency order
 
-1. **Next implementation step:** Finish Linux x86-64 floating-point instruction
-   selection, SSE call/return classification, and float printing. Test against
-   Stage 0 on mixed arguments and NaNs.
-2. Port the normal CLI, linker driver, TKC/TKS and project functionality. Retest
-   self-compilation through the normal build entry point.
-3. Port remaining optimization passes, CPU profiles, register allocation, and
-   non-host x86, Windows and AArch64 lowering and object formats. Verify target,
-   tooling, optimization and safety parity before calling beta.4 complete.
+1. **Next implementation step:** Port the four selection optimizations and
+   feature-aware CPU profiles with native execution checks. The five IR
+   technologies are wired to the Tick CLI.
+2. Port TKC/TKS and project functionality, remaining CLI compatibility and
+   linker settings.
+3. Port the non-host x86, Windows and AArch64 lowering and object formats.
+   Verify target, tooling, optimization and safety parity before calling
+   beta.4 complete.
 
 ## Experimental Tick Safety Synthesis
 
@@ -75,12 +75,18 @@ a seven-argument call, hidden record return, a range loop with continue,
 and absent checked arithmetic. Its object was byte-identical across two
 runs and its executable output matched Stage 0. A potentially zero divisor
 was diagnosed as E303 before any object was written. `bootstrap/verify_linux_bootstrap.sh` reproduced the complete Stage 2 and
-Stage 3 object (SHA-256 `d221b844dde563709edc06d8acd469a0be50064ad1143d920d1a37e8f571192f`).
+Stage 3 object (SHA-256 `c08d1a2dc2529ce2c6f632b38b02cf15c30c9cb4098168dcb51311624488f78f`).
 Stage 2 and Stage 3 emitted identical objects for `examples/hello.tk`, and
 their linked executables passed. Stage 2 also built the frontend conformance
 program, which passed. A Stage 2 host fixture matched Stage 0 output for
 managed text and array replacement, UTF-8 and missing and successful process
 execution.
+
+The native `build --release` command produced byte-identical Stage 2 and
+Stage 3 executables with constant folding, integer simplification, DCE, and
+function pruning selected. Stage 2 also ran an SCCP probe. A mixed SSE/GP
+argument fixture that exhausted both register classes matched Stage 0 on
+floating-point output, NaN comparisons, and signed negation.
 
 A Stage 0 native build of `bootstrap/frontend_conformance.tk --release`
 passed its integrated frontend and range cases. The resulting probe also
