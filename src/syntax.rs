@@ -21,6 +21,7 @@ pub struct Function {
 pub struct TypeAst {
     pub name: String,
     pub range: Option<(String, String)>,
+    pub buffer: Option<(String, bool)>,
     pub span: Span,
 }
 
@@ -612,11 +613,21 @@ impl Parser {
         self.newlines();
         let mut params = Vec::new();
         while !self.at(&Kind::RightParen) {
+            let mutable = self.eat(&Kind::Mut).is_some();
             let (name, span) = self.ident()?;
             self.newlines();
             self.expect(&Kind::Colon, "':' after parameter name")?;
             self.newlines();
-            let ty = self.type_ast()?;
+            let mut ty = self.type_ast(true)?;
+            if let Some((_, writable)) = &mut ty.buffer {
+                *writable = mutable;
+            } else if mutable {
+                return Err(Diag::new(
+                    SYNTAX,
+                    span.start..ty.span.end,
+                    "`mut` is only supported on byte-buffer parameters",
+                ));
+            }
             let span = span.start..ty.span.end;
             params.push((name, ty, span));
             self.newlines();
@@ -629,7 +640,7 @@ impl Parser {
         self.newlines();
         let ret = if self.eat(&Kind::Colon).is_some() {
             self.newlines();
-            Some(self.type_ast()?)
+            Some(self.type_ast(false)?)
         } else {
             None
         };
@@ -661,18 +672,25 @@ impl Parser {
         })
     }
 
-    fn type_ast(&mut self) -> Result<TypeAst, Diag> {
+    fn type_ast(&mut self, parameter: bool) -> Result<TypeAst, Diag> {
         let (mut name, mut span) = self.ident()?;
+        let mut buffer = None;
         let range = if self.eat(&Kind::LeftBracket).is_some() {
             self.newlines();
             let low = self.range_bound()?;
             self.newlines();
-            self.expect(&Kind::Range, "'..' between range bounds")?;
-            self.newlines();
-            let high = self.range_bound()?;
-            self.newlines();
-            span.end = self.expect(&Kind::RightBracket, "']'")?.end;
-            Some((low, high))
+            if parameter && name == "u8" && self.at(&Kind::RightBracket) {
+                span.end = self.bump().end;
+                buffer = Some((low, false));
+                None
+            } else {
+                self.expect(&Kind::Range, "'..' between range bounds")?;
+                self.newlines();
+                let high = self.range_bound()?;
+                self.newlines();
+                span.end = self.expect(&Kind::RightBracket, "']'")?.end;
+                Some((low, high))
+            }
         } else {
             None
         };
@@ -680,7 +698,12 @@ impl Parser {
             name.push('?');
             span.end = question.end;
         }
-        Ok(TypeAst { name, range, span })
+        Ok(TypeAst {
+            name,
+            range,
+            buffer,
+            span,
+        })
     }
 
     fn range_bound(&mut self) -> Result<String, Diag> {
@@ -722,7 +745,7 @@ impl Parser {
                 let mutable = !constant && self.eat(&Kind::Mut).is_some();
                 let (name, _) = self.ident()?;
                 let ty = if self.eat(&Kind::Colon).is_some() {
-                    Some(self.type_ast()?)
+                    Some(self.type_ast(false)?)
                 } else {
                     None
                 };

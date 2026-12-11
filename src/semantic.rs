@@ -44,7 +44,24 @@ pub fn lower(mut ast: syntax::Program, pointer_bits: u8) -> Result<ir::Program, 
         let params = f
             .params
             .iter()
-            .map(|(_, t, _)| contract(t, false, pointer_bits))
+            .map(|(_, t, _)| {
+                if let Some((length, writable)) = &t.buffer {
+                    let len = integer(length, &t.span)?;
+                    if t.name == "u8" && (1..=i128::from(BUFFER_BUDGET)).contains(&len) {
+                        return Ok(Ty::ByteRef {
+                            len: len as u32,
+                            writable: *writable,
+                        }
+                        .into());
+                    }
+                    return Err(Diag::new(
+                        "E223",
+                        t.span.clone(),
+                        "buffer parameter needs a length in 1..4096 and cannot be optional",
+                    ));
+                }
+                contract(t, false, pointer_bits)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let ret = f
             .ret
@@ -245,7 +262,12 @@ impl<'a> Lower<'a> {
         };
         this.block();
         for ((name, _, span), &c) in f.params.iter().zip(&sig.params) {
-            this.bind(name, false, c, span)?;
+            this.bind(
+                name,
+                matches!(c.ty, Ty::ByteRef { writable: true, .. }),
+                c,
+                span,
+            )?;
         }
         this.stmts(&f.body)?;
         let storage: u64 = this
@@ -402,7 +424,7 @@ impl<'a> Lower<'a> {
                     }
                     let i = binding.local;
                     let ty = self.contracts[i].ty;
-                    if matches!(ty, Ty::Bytes(_)) {
+                    if matches!(ty, Ty::Bytes(_) | Ty::ByteRef { .. }) {
                         return Err(Diag::new(
                             "E223",
                             span.clone(),
@@ -650,8 +672,18 @@ impl<'a> Lower<'a> {
     fn buffer_operand(&self, e: &syntax::Expr, write: bool) -> Result<ir::Buffer, Diag> {
         if let ExprKind::Name(name) = &e.kind
             && let Some(binding) = self.lookup(name)
-            && let Ty::Bytes(len) = self.contracts[binding.local].ty
         {
+            let (len, indirect) = match self.contracts[binding.local].ty {
+                Ty::Bytes(len) => (len, false),
+                Ty::ByteRef { len, .. } => (len, true),
+                _ => {
+                    return Err(Diag::new(
+                        "E223",
+                        e.span.clone(),
+                        "expected a local byte buffer",
+                    ));
+                }
+            };
             if write && !binding.mutable {
                 return Err(Diag::new(
                     "E210",
@@ -662,6 +694,7 @@ impl<'a> Lower<'a> {
             return Ok(ir::Buffer {
                 local: binding.local,
                 len,
+                indirect,
             });
         }
         Err(Diag::new(
@@ -761,11 +794,11 @@ impl<'a> Lower<'a> {
             }
             ExprKind::Name(name) => {
                 let i = self.lookup(name).ok_or_else(|| unknown(name, span))?.local;
-                if matches!(self.contracts[i].ty, Ty::Bytes(_)) {
+                if matches!(self.contracts[i].ty, Ty::Bytes(_) | Ty::ByteRef { .. }) {
                     return Err(Diag::new(
                         "E223",
                         span.clone(),
-                        "byte buffers cannot be copied, passed or returned",
+                        "byte buffers cannot be copied or returned; pass them to a buffer parameter",
                     ));
                 }
                 node(self.contracts[i].ty, Kind::Local(i), span)
@@ -793,7 +826,9 @@ impl<'a> Lower<'a> {
                     vec![self.expr(arg, None)?]
                 };
                 for part in &parts {
-                    if matches!(part.ty, Ty::Void | Ty::Bytes(_)) || part.ty.inner().is_some() {
+                    if matches!(part.ty, Ty::Void | Ty::Bytes(_) | Ty::ByteRef { .. })
+                        || part.ty.inner().is_some()
+                    {
                         return Err(Diag::new(
                             "E209",
                             part.span.clone(),
@@ -938,12 +973,33 @@ impl<'a> Lower<'a> {
                 if sig.params.len() != args.len() {
                     return Err(arity(name, sig.params.len(), args.len(), span));
                 }
-                let args = args
-                    .iter()
-                    .zip(&sig.params)
-                    .map(|(a, c)| self.expr(a, Some(c.ty)))
-                    .collect::<Result<_, _>>()?;
-                node(sig.ret.ty, Kind::Call(i, args), span)
+                let mut borrowed = HashMap::new();
+                let mut lowered = Vec::with_capacity(args.len());
+                for (arg, c) in args.iter().zip(&sig.params) {
+                    if let Ty::ByteRef { len, writable } = c.ty {
+                        let buffer = self.buffer_operand(arg, writable)?;
+                        if buffer.len != len {
+                            return Err(Diag::new(
+                                "E223",
+                                arg.span.clone(),
+                                format!("expected buffer length {len}, got {}", buffer.len),
+                            ));
+                        }
+                        if let Some(existing) = borrowed.insert(buffer.local, writable)
+                            && (existing || writable)
+                        {
+                            return Err(Diag::new(
+                                "E223",
+                                arg.span.clone(),
+                                "exclusive buffer parameter overlaps another argument in this call",
+                            ));
+                        }
+                        lowered.push(node(c.ty, Kind::BorrowBytes(buffer), &arg.span));
+                    } else {
+                        lowered.push(self.expr(arg, Some(c.ty))?);
+                    }
+                }
+                node(sig.ret.ty, Kind::Call(i, lowered), span)
             }
             ExprKind::Unary(Un::Neg, x) if matches!(x.kind, ExprKind::Int(_)) => {
                 let ExprKind::Int(s) = &x.kind else {

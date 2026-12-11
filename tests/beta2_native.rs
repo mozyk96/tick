@@ -504,6 +504,13 @@ fn byte(): u8 {
     print("byte")
     return 255
 }
+fn fill(mut out: u8[3], value: u8) {
+    if !buffer_set(out, 2, value) { print("fill failed") }
+}
+fn peek(bytes: u8[3]): u8 {
+    let value = buffer_byte(bytes, 2) else { return 0 }
+    return value
+}
 fn main(): i32 {
     let sentinel = 42
     let mut data = zero_bytes(3)
@@ -515,6 +522,8 @@ fn main(): i32 {
     let observed = buffer_byte(data, 1) else { return 3 }
     print(observed)
     print(sentinel)
+    fill(data, 77)
+    print(peek(data))
     let miss = buffer_byte(data, outside) else {
         for iteration in 0..2 {
             let mut page = zero_bytes(7)
@@ -535,7 +544,7 @@ fn main(): i32 {
 }
 "#;
 const BYTE_BUFFERS_INPUT: &[u8] = b"\xff\r\n";
-const BYTE_BUFFERS_OUTPUT: &[u8] = b"index\nbyte\nbyte\n255\n42\n\0\xff\0\xff\r\n\0";
+const BYTE_BUFFERS_OUTPUT: &[u8] = b"index\nbyte\nbyte\n255\n42\n77\n\0\xffM\xff\r\n\0";
 
 #[test]
 fn checked_byte_buffers() {
@@ -559,6 +568,12 @@ fn checked_byte_buffers() {
         "fn main() { let mut b = zero_bytes(8)\n b = zero_bytes(8) }",
         "fn main() { let b = zero_bytes(8)\n print(\"{b}\") }",
         "fn f(a: usize) {}\nfn main() { let b = zero_bytes(8)\n f(b) }",
+        "fn f(a: u8[8]) {}\nfn main() { let b = zero_bytes(7)\n f(b) }",
+        "fn f(mut a: u8[8], b: u8[8]) {}\nfn main() { let mut x = zero_bytes(8)\n f(x, x) }",
+        "fn f(mut a: u8[8]) {}\nfn main() { let x = zero_bytes(8)\n f(x) }",
+        "fn f(mut a: u8[8]) {}\nfn main() { let mut x = zero_bytes(8)\n let len = buffer_len(a) }",
+        "fn f(mut a: u8[8]) {}\nfn main() { let mut x = zero_bytes(8)\n f(mut x) }",
+        "fn f(a: mut usize) {}\nfn main() { }",
     ] {
         let invalid = Scratch::new(source);
         let error = invalid.build_command("invalid").output().unwrap();

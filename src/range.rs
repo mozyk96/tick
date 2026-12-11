@@ -258,7 +258,7 @@ impl Eval<'_> {
             Kind::Bool(b) => Value::Bool(if *b { TRUE } else { FALSE }),
             Kind::Float(_) | Kind::Text(_) => Value::Other,
             Kind::ZeroBytes => Value::Other,
-            Kind::WriteBytes(buffer) => {
+            Kind::WriteBytes(buffer) | Kind::BorrowBytes(buffer) => {
                 self.check_buffer(state, *buffer, &e.span)?;
                 Value::from_ty(e.ty)
             }

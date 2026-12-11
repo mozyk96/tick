@@ -271,6 +271,7 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
             | Kind::None
             | Kind::ZeroBytes
             | Kind::WriteBytes(_)
+            | Kind::BorrowBytes(_)
             | Kind::ReadBytes(_) => {}
         }
     }
@@ -403,12 +404,15 @@ fn has_effect(expr: &Expr) -> bool {
         | Kind::Local(_)
         | Kind::None
         | Kind::ZeroBytes => false,
+        Kind::BorrowBytes(_) => false,
     }
 }
 
 fn mark_reads(expr: &Expr, live: &mut [bool]) {
     match &expr.kind {
-        Kind::WriteBytes(buffer) | Kind::ReadBytes(buffer) => live[buffer.local] = true,
+        Kind::WriteBytes(buffer) | Kind::ReadBytes(buffer) | Kind::BorrowBytes(buffer) => {
+            live[buffer.local] = true
+        }
         Kind::BufferByte(buffer, index) | Kind::BufferSet(buffer, index, _) => {
             live[buffer.local] = true;
             mark_reads(index, live);

@@ -10,6 +10,7 @@ pub enum Ty {
     F64,
     Text,
     Bytes(u32),
+    ByteRef { len: u32, writable: bool },
     Optional(OptionalTy),
     Void,
 }
@@ -29,6 +30,9 @@ impl fmt::Display for Ty {
             Self::F64 => f.write_str("f64"),
             Self::Text => f.write_str("text"),
             Self::Bytes(len) => write!(f, "u8[{len}]"),
+            Self::ByteRef { len, writable } => {
+                write!(f, "{}u8[{len}]", if *writable { "mut " } else { "" })
+            }
             Self::Optional(_) => write!(f, "{}?", self.inner().expect("optional type")),
             Self::Void => f.write_str("void"),
         }
@@ -170,6 +174,7 @@ pub enum Kind {
     TextLen(Box<Expr>),
     TextByte(Box<Expr>, Box<Expr>),
     ZeroBytes,
+    BorrowBytes(Buffer),
     BufferByte(Buffer, Box<Expr>),
     BufferSet(Buffer, Box<Expr>, Box<Expr>),
     WriteBytes(Buffer),
@@ -193,4 +198,5 @@ pub enum Kind {
 pub struct Buffer {
     pub local: usize,
     pub len: u32,
+    pub indirect: bool,
 }

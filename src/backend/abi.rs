@@ -49,7 +49,7 @@ pub(super) fn parts(ty: Ty) -> &'static [Class] {
     // Tick passes text views and optional values as independent scalar parts.
     match ty {
         Ty::Void | Ty::Bytes(_) => &[],
-        Ty::Int { .. } | Ty::Bool => &[Int],
+        Ty::Int { .. } | Ty::Bool | Ty::ByteRef { .. } => &[Int],
         Ty::F32 => &[F32],
         Ty::F64 => &[F64],
         Ty::Text | Ty::Optional(OptionalTy::Int { .. }) => &[Int, Int],

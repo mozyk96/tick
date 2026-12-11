@@ -233,6 +233,9 @@ impl Lower<'_> {
                         if let Kind::Call(id, args) = &expr.kind
                             && *id == self.id
                             && self.selected.contains(Technology::TailCall)
+                            && !args
+                                .iter()
+                                .any(|arg| matches!(arg.kind, Kind::BorrowBytes(b) if !b.indirect))
                         {
                             let mut values = Vec::with_capacity(args.len());
                             for arg in args {
@@ -439,6 +442,10 @@ impl Lower<'_> {
                     self.store(dest + offset, RAX);
                 }
             }
+            Kind::BorrowBytes(buffer) => {
+                runtime::buffer_address(self.code, RAX, self.locals[buffer.local], buffer.indirect);
+                self.store(dest, RAX);
+            }
             Kind::BufferByte(buffer, index) => {
                 self.scalar(index)?;
                 self.code.imm(RCX, buffer.len.into());
@@ -447,7 +454,7 @@ impl Lower<'_> {
                 self.store(dest + word, RDX);
                 self.code.alu(0x39, RCX, RAX);
                 let outside = self.code.jump(Some(BE));
-                self.code.lea(RCX, RBP, self.locals[buffer.local]);
+                runtime::buffer_address(self.code, RCX, self.locals[buffer.local], buffer.indirect);
                 self.code.alu(0x01, RAX, RCX);
                 self.code.load_byte(RAX, RAX);
                 self.store(dest + word, RAX);
@@ -464,6 +471,7 @@ impl Lower<'_> {
                     self.code,
                     self.calls.abi,
                     self.locals[buffer.local],
+                    buffer.indirect,
                     buffer.len,
                     self.relocs,
                 )?;
@@ -658,6 +666,7 @@ impl Lower<'_> {
                 self.code,
                 self.calls.abi,
                 self.locals[buffer.local],
+                buffer.indirect,
                 buffer.len,
                 self.relocs,
             ),
@@ -666,7 +675,7 @@ impl Lower<'_> {
                 self.code.imm(RDX, buffer.len.into());
                 self.code.alu(0x39, RDX, RAX);
                 let outside = self.code.jump(Some(BE));
-                self.code.lea(RDX, RBP, self.locals[buffer.local]);
+                runtime::buffer_address(self.code, RDX, self.locals[buffer.local], buffer.indirect);
                 self.code.alu(0x01, RAX, RDX);
                 self.code.store_byte(RAX, RCX);
                 self.code.imm(RAX, 1);

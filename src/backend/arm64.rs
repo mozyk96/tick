@@ -203,6 +203,9 @@ impl Lower<'_> {
                         if let Kind::Call(callee, args) = &e.kind
                             && *callee == id
                             && self.selected.contains(Technology::TailCall)
+                            && !args
+                                .iter()
+                                .any(|arg| matches!(arg.kind, Kind::BorrowBytes(b) if !b.indirect))
                         {
                             let slots = self.stage(args)?;
                             for (i, (from, arg)) in slots.into_iter().zip(args).enumerate() {
@@ -389,6 +392,15 @@ impl Lower<'_> {
         self.code.patch(at, self.code.pos())
     }
 
+    fn buffer_address(&mut self, reg: u8, buffer: crate::ir::Buffer) {
+        let slot = self.locals[buffer.local];
+        if buffer.indirect {
+            self.load(reg, slot);
+        } else {
+            self.code.address(reg, FP, slot);
+        }
+    }
+
     fn value(&mut self, e: &Expr, dest: i32) -> Result<(), String> {
         let saved = self.used;
         match &e.kind {
@@ -428,6 +440,10 @@ impl Lower<'_> {
                     self.store(dest + offset, ZR);
                 }
             }
+            Kind::BorrowBytes(buffer) => {
+                self.buffer_address(A, *buffer);
+                self.store(dest, A);
+            }
             Kind::BufferByte(buffer, index) => {
                 self.scalar(index)?;
                 self.code.imm(B, buffer.len.into());
@@ -435,7 +451,7 @@ impl Lower<'_> {
                 self.store(dest + 8, ZR);
                 self.code.cmp(A, B);
                 let outside = self.code.jump(Some(2)); // HS: unsigned index >= length
-                self.code.address(B, FP, self.locals[buffer.local]);
+                self.buffer_address(B, *buffer);
                 self.code.rrr(0x8b00_0000, A, B, A);
                 self.code.rr(0x3940_0000, A, A); // ldrb wA, [xA]
                 self.store(dest + 8, A);
@@ -445,7 +461,7 @@ impl Lower<'_> {
             }
             Kind::ReadBytes(buffer) => {
                 self.code.imm(0, 0);
-                self.code.address(1, FP, self.locals[buffer.local]);
+                self.buffer_address(1, *buffer);
                 self.code.imm(2, buffer.len.into());
                 self.call(Target::Call("read"));
                 self.code.imm(B, buffer.len.into());
@@ -628,7 +644,7 @@ impl Lower<'_> {
         }
         match &e.kind {
             Kind::WriteBytes(buffer) => {
-                self.code.address(0, FP, self.locals[buffer.local]);
+                self.buffer_address(0, *buffer);
                 self.code.imm(2, buffer.len.into());
                 self.fwrite_stdout();
                 self.code.imm(B, buffer.len.into());
@@ -640,7 +656,7 @@ impl Lower<'_> {
                 self.code.imm(C, buffer.len.into());
                 self.code.cmp(A, C);
                 let outside = self.code.jump(Some(2));
-                self.code.address(C, FP, self.locals[buffer.local]);
+                self.buffer_address(C, *buffer);
                 self.code.rrr(0x8b00_0000, A, C, A);
                 self.code.rr(0x3900_0000, B, A); // strb wB, [xA]
                 self.code.imm(A, 1);

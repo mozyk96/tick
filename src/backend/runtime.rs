@@ -44,7 +44,7 @@ pub(super) fn write(
         Ty::F32 | Ty::F64 => float(code, ty, value, scratch, bytes, data, relocs),
         Ty::Optional(_) => return Err("cannot print an optional value".into()),
         Ty::Void => return Err("cannot print a void value".into()),
-        Ty::Bytes(_) => return Err("cannot print a buffer directly".into()),
+        Ty::Bytes(_) | Ty::ByteRef { .. } => return Err("cannot print a buffer directly".into()),
     }
 
     if windows {
@@ -69,22 +69,23 @@ pub(super) fn write_buffer(
     code: &mut Code,
     abi: Convention,
     slot: i32,
+    indirect: bool,
     len: u32,
     relocs: &mut Vec<Reloc>,
 ) {
     if abi.is_32() {
-        code.lea(RAX, RBP, slot);
+        buffer_address(code, RAX, slot, indirect);
         code.store(RSP, 4, RAX);
         code.imm(RAX, len.into());
         code.store(RSP, 8, RAX);
         write_i686_bytes(code, abi, relocs);
     } else if abi == Convention::Win64 {
-        code.lea(R9, RBP, slot);
+        buffer_address(code, R9, slot, indirect);
         code.imm(RDX, len.into());
         write_windows(code, relocs);
         code.norm(RAX, 32, false); // _write returns int
     } else {
-        code.lea(RDI, RBP, slot);
+        buffer_address(code, RDI, slot, indirect);
         code.imm(RDX, len.into());
         fwrite_stdout(code, relocs);
     }
@@ -93,10 +94,19 @@ pub(super) fn write_buffer(
     code.set(4, RAX);
 }
 
+pub(super) fn buffer_address(code: &mut Code, reg: u8, slot: i32, indirect: bool) {
+    if indirect {
+        code.load(reg, RBP, slot);
+    } else {
+        code.lea(reg, RBP, slot);
+    }
+}
+
 pub(super) fn read_buffer(
     code: &mut Code,
     abi: Convention,
     slot: i32,
+    indirect: bool,
     len: u32,
     relocs: &mut Vec<Reloc>,
 ) -> Result<(), String> {
@@ -122,17 +132,17 @@ pub(super) fn read_buffer(
     if abi.is_32() {
         code.imm(RAX, 0);
         code.store(RSP, 0, RAX);
-        code.lea(RAX, RBP, slot);
+        buffer_address(code, RAX, slot, indirect);
         code.store(RSP, 4, RAX);
         code.imm(RAX, len.into());
         code.store(RSP, 8, RAX);
     } else if abi == Convention::Win64 {
         code.imm(RCX, 0);
-        code.lea(RDX, RBP, slot);
+        buffer_address(code, RDX, slot, indirect);
         code.imm(R8, len.into());
     } else {
         code.imm(RDI, 0);
-        code.lea(RSI, RBP, slot);
+        buffer_address(code, RSI, slot, indirect);
         code.imm(RDX, len.into());
     }
     call(code, if windows { "_read" } else { "read" }, relocs);

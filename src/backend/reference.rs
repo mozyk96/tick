@@ -134,6 +134,7 @@ fn abi_types(ty: Ty) -> Result<&'static [Type], String> {
         Ty::F32 => Ok(&[types::F32]),
         Ty::F64 => Ok(&[types::F64]),
         Ty::Text => Ok(&[PTR, PTR]),
+        Ty::ByteRef { .. } => Ok(&[PTR]),
         Ty::Optional(OptionalTy::Text) => Ok(&[types::I8, PTR, PTR]),
         Ty::Optional(OptionalTy::Int { bits: 8, .. }) => Ok(&[types::I8, types::I8]),
         Ty::Optional(OptionalTy::Int { bits: 16, .. }) => Ok(&[types::I8, types::I16]),
@@ -369,14 +370,15 @@ impl Lowering<'_, '_> {
                 return Ok(vec![valid, byte]);
             }
             Kind::ZeroBytes => return Err("buffer initialization must target a local".into()),
+            Kind::BorrowBytes(buffer) => self.buffer_address(*buffer, locals)?,
             Kind::WriteBytes(buffer) => {
-                let ptr = self.buffers[buffer.local].ok_or("expected buffer slot")?;
+                let ptr = self.buffer_address(*buffer, locals)?;
                 let len = self.builder.ins().iconst(PTR, i64::from(buffer.len));
                 let written = self.fwrite_stdout(ptr, len);
                 self.builder.ins().icmp(IntCC::Equal, written, len)
             }
             Kind::ReadBytes(buffer) => {
-                let ptr = self.buffers[buffer.local].ok_or("expected buffer slot")?;
+                let ptr = self.buffer_address(*buffer, locals)?;
                 let fd = self.builder.ins().iconst(types::I32, 0);
                 let len = self.builder.ins().iconst(PTR, i64::from(buffer.len));
                 let count = self.call(self.runtime.read, &[fd, ptr, len])[0];
@@ -402,7 +404,7 @@ impl Lowering<'_, '_> {
                 );
                 let access = self.builder.create_block();
                 let merge = self.builder.create_block();
-                let addr = self.buffers[buffer.local].ok_or("expected buffer slot")?;
+                let addr = self.buffer_address(*buffer, locals)?;
                 if let Some(stored) = stored {
                     self.builder.ins().brif(valid, access, &[], merge, &[]);
                     self.builder.switch_to_block(access);
@@ -764,6 +766,18 @@ impl Lowering<'_, '_> {
         Ok((ptr, len))
     }
 
+    fn buffer_address(
+        &mut self,
+        buffer: crate::ir::Buffer,
+        locals: &Locals,
+    ) -> Result<Value, String> {
+        if buffer.indirect {
+            Ok(self.builder.use_var(locals[buffer.local][0]))
+        } else {
+            self.buffers[buffer.local].ok_or_else(|| "expected buffer slot".into())
+        }
+    }
+
     fn buffer(&mut self, size: u32) -> Value {
         let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
@@ -809,7 +823,9 @@ impl Lowering<'_, '_> {
             }
             Ty::Optional(_) => return Err("cannot print an optional value".into()),
             Ty::Void => return Err("cannot print a void value".into()),
-            Ty::Bytes(_) => return Err("cannot print a buffer directly".into()),
+            Ty::Bytes(_) | Ty::ByteRef { .. } => {
+                return Err("cannot print a buffer directly".into());
+            }
         };
         self.fwrite_stdout(ptr, len);
         Ok(())
