@@ -4,14 +4,28 @@ use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ty {
-    Int { signed: bool, bits: u8 },
+    Int {
+        signed: bool,
+        bits: u8,
+    },
     Bool,
     F32,
     F64,
     Text,
     Bytes(u32),
-    ByteRef { len: u32, writable: bool },
-    Record { id: usize, words: u16 },
+    ByteRef {
+        len: u32,
+        writable: bool,
+    },
+    Record {
+        id: usize,
+        words: u16,
+    },
+    Array {
+        element: OptionalTy,
+        len: u32,
+        access: ArrayAccess,
+    },
     Optional(OptionalTy),
     Void,
 }
@@ -19,7 +33,18 @@ pub enum Ty {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionalTy {
     Int { signed: bool, bits: u8 },
+    Bool,
+    F32,
+    F64,
     Text,
+    Record { id: usize, words: u16 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrayAccess {
+    Local,
+    Read,
+    Write,
 }
 
 impl fmt::Display for Ty {
@@ -35,6 +60,20 @@ impl fmt::Display for Ty {
                 write!(f, "{}u8[{len}]", if *writable { "mut " } else { "" })
             }
             Self::Record { id, .. } => write!(f, "structure #{id}"),
+            Self::Array {
+                element,
+                len,
+                access,
+            } => write!(
+                f,
+                "{}{}[{len}]",
+                if *access == ArrayAccess::Write {
+                    "mut "
+                } else {
+                    ""
+                },
+                element.value(),
+            ),
             Self::Optional(_) => write!(f, "{}?", self.inner().expect("optional type")),
             Self::Void => f.write_str("void"),
         }
@@ -88,28 +127,59 @@ impl fmt::Display for Interval {
 impl Ty {
     pub fn words(self) -> u16 {
         match self {
-            Self::Void | Self::Bytes(_) => 0,
-            Self::Text | Self::Optional(OptionalTy::Int { .. }) => 2,
-            Self::Optional(OptionalTy::Text) => 3,
+            Self::Void
+            | Self::Bytes(_)
+            | Self::Array {
+                access: ArrayAccess::Local,
+                ..
+            } => 0,
+            Self::Text => 2,
+            Self::Optional(element) => 1 + element.value().words(),
             Self::Record { words, .. } => words,
             _ => 1,
         }
     }
 
-    pub fn optional(self) -> Option<Self> {
-        Some(Self::Optional(match self {
+    pub fn element(self) -> Option<OptionalTy> {
+        Some(match self {
             Self::Int { signed, bits } => OptionalTy::Int { signed, bits },
+            Self::Bool => OptionalTy::Bool,
+            Self::F32 => OptionalTy::F32,
+            Self::F64 => OptionalTy::F64,
             Self::Text => OptionalTy::Text,
+            Self::Record { id, words } => OptionalTy::Record { id, words },
             _ => return None,
-        }))
+        })
+    }
+
+    pub fn optional(self) -> Option<Self> {
+        self.element().map(Self::Optional)
     }
 
     pub fn inner(self) -> Option<Self> {
-        Some(match self {
-            Self::Optional(OptionalTy::Int { signed, bits }) => Self::Int { signed, bits },
-            Self::Optional(OptionalTy::Text) => Self::Text,
-            _ => return None,
-        })
+        match self {
+            Self::Optional(element) => Some(element.value()),
+            _ => None,
+        }
+    }
+
+    pub fn storage_bytes(self, word: u32) -> Option<u32> {
+        match self {
+            Self::Bytes(len) => Some(len.next_multiple_of(word)),
+            Self::Array {
+                element,
+                len,
+                access: ArrayAccess::Local,
+            } => Some(len * u32::from(element.value().words()) * word),
+            _ => None,
+        }
+    }
+
+    pub fn is_region(self) -> bool {
+        matches!(
+            self,
+            Self::Bytes(_) | Self::ByteRef { .. } | Self::Array { .. }
+        )
     }
 
     pub fn bounds(self) -> Option<Interval> {
@@ -121,6 +191,19 @@ impl Ty {
             lo: if signed { -high_bit } else { 0 },
             hi: high_bit - 1,
         })
+    }
+}
+
+impl OptionalTy {
+    pub fn value(self) -> Ty {
+        match self {
+            Self::Int { signed, bits } => Ty::Int { signed, bits },
+            Self::Bool => Ty::Bool,
+            Self::F32 => Ty::F32,
+            Self::F64 => Ty::F64,
+            Self::Text => Ty::Text,
+            Self::Record { id, words } => Ty::Record { id, words },
+        }
     }
 }
 
@@ -188,6 +271,9 @@ pub enum Kind {
     TextLen(Box<Expr>),
     TextByte(Box<Expr>, Box<Expr>),
     ZeroBytes,
+    ArrayFill(Box<Expr>, u32),
+    ArrayGet(Buffer, Box<Expr>),
+    ArraySet(Buffer, Box<Expr>, Box<Expr>),
     BorrowBytes(Buffer),
     BufferByte(Buffer, Box<Expr>),
     BufferSet(Buffer, Box<Expr>, Box<Expr>),

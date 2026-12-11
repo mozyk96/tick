@@ -97,5 +97,23 @@ fn main(): i32 {
     if !numbers() { return 3 }
     if !operators() { return 4 }
     if !strings() { return 5 }
+    if !window() { return 6 }
     return 0
+}
+
+fn window(): bool {
+    let source = " // head\r\nlet token /*\n*/ = 0xabc"
+    let mut tokens = array_fill(lexer::next_lexeme("", 0), 32)
+    if lexer::scan_window(source, 0, tokens) != 7 { return false }
+    let first = array_get(tokens, 0) else { return false }
+    let newline = array_get(tokens, 3) else { return false }
+    let number = array_get(tokens, 5) else { return false }
+    let eof = array_get(tokens, 6) else { return false }
+    let outside = array_get(tokens, 32)
+    let _ = outside else {
+        return first.start == 8 && first.token.kind == 10 &&
+            newline.token.kind == 10 && number.token.kind == 3 &&
+            eof.start == text_len(source) && eof.token.kind == 0
+    }
+    return false
 }

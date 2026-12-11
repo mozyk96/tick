@@ -24,8 +24,9 @@ replace the Rust scanner in the production compiler.
 `lexer.tk` uses the digit scanner to classify full numeric literals. It also
 scans comments, newlines, keywords, Unicode identifiers, punctuation,
 operators, and quoted literals. The conformance executable checks kind
-codes and byte spans, including diagnostics for malformed input. This is
-an in-memory token cursor, not a source loader or parser.
+codes and byte spans, including diagnostics for malformed input, and reads
+tokens through a checked fixed-array window. This is an in-memory token
+cursor, not a source loader or parser.
 
 The Tick lexer uses the committed `lexer_unicode_data.tk` at build time and
 does not call Rust for Unicode classification. The table is pinned to the

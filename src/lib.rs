@@ -132,18 +132,23 @@ fn analyze_at(entry: &Path, source: &str, bits: u8) -> Result<ir::Program, Strin
 
 fn validate_narrow(program: &ir::Program) -> Result<(), Diag> {
     use ir::{Expr, Kind, Op, OptionalTy, Term, Ty};
-    fn ty(ty: Ty, span: &std::ops::Range<usize>) -> Result<(), Diag> {
+    fn ty(value: Ty, span: &std::ops::Range<usize>) -> Result<(), Diag> {
         if matches!(
-            ty,
-            Ty::F64 | Ty::Int { bits: 64, .. } | Ty::Optional(OptionalTy::Int { bits: 64, .. })
+            value,
+            Ty::F64
+                | Ty::Int { bits: 64, .. }
+                | Ty::Optional(OptionalTy::Int { bits: 64, .. } | OptionalTy::F64)
         ) {
             return Err(Diag::new(
                 "E_TARGET_TYPE",
                 span.clone(),
                 format!(
-                    "{ty} is not implemented on i686; use a 64-bit target, or a supported narrower type"
+                    "{value} is not implemented on i686; use a 64-bit target, or a supported narrower type"
                 ),
             ));
+        }
+        if let Ty::Array { element, .. } = value {
+            return ty(element.value(), span);
         }
         Ok(())
     }
@@ -160,8 +165,10 @@ fn validate_narrow(program: &ir::Program) -> Result<(), Diag> {
             | Kind::Payload(a)
             | Kind::Convert(a)
             | Kind::Field(a, _)
+            | Kind::ArrayFill(a, _)
+            | Kind::ArrayGet(_, a)
             | Kind::Unary(_, a) => expr(a)?,
-            Kind::Binary(_, a, b) | Kind::Checked(_, a, b) => {
+            Kind::Binary(_, a, b) | Kind::Checked(_, a, b) | Kind::ArraySet(_, a, b) => {
                 expr(a)?;
                 expr(b)?;
             }

@@ -22,6 +22,38 @@ struct Token {
     end: usize
 }
 
+struct Lexeme {
+    start: usize
+    token: Token
+}
+
+pub fn next_lexeme(source: text, start: usize): Lexeme {
+    let mut pos = start
+    loop {
+        let token = next(source, pos)
+        if token.kind != 1 { return Lexeme(pos, token) }
+        pos = token.end
+    }
+}
+
+// A bounded token window for a parser's input cursor. Newline tokens are
+// significant, including those produced by block comments. The final entry
+// in a short window is EOF or a lexical error; the caller owns the window.
+pub fn scan_window(source: text, start: usize, window: mut Lexeme[32]): usize {
+    let mut pos = start
+    let limit: usize = 32
+    for i in 0..limit {
+        let lexeme = next_lexeme(source, pos)
+        if !array_set(window, i, lexeme) { return i }
+        if lexeme.token.kind == 0 || lexeme.token.kind >= 224 {
+            if i >= 32 { return i }
+            return i + 1
+        }
+        pos = lexeme.token.end
+    }
+    return limit
+}
+
 // Stage 0 points bad escapes at the backslash rather than the opening quote.
 pub fn diagnostic_start(source: text, start: usize, step: Token): usize {
     if step.kind != 228 { return start }

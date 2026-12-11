@@ -24,8 +24,10 @@ import     := "use" "module" "(" name ")"
 record     := "struct" name "{" (name ":" type) separated by NL+ "}"
 declaration:= ["pub"] "fn" name "(" parameters? ")" [":" type]
               (block | "=" expr)
-parameters := (name ":" type) ("," name ":" type)* ","?
-type       := name | scalar ["[" signed-integer ".." signed-integer "]" | "?"]
+parameters := parameter ("," parameter)* ","?
+parameter  := ["mut"] name ":" ["mut"] type
+type       := name ["[" integer "]" | "?"]
+            | scalar "[" signed-integer ".." signed-integer "]"
 block      := "{" (stmt separated by NL+)? "}"
 stmt       := "let" ["mut"] name [":" type] "=" expr ["else" block]
             | "const" name [":" type] "=" literal
@@ -103,7 +105,7 @@ Implemented scalar types: `bool`, `void`, `text`, `f32`, `f64`, `i8`, `i16`,
 function result, not a value that can be bound or passed. `isize` and
 `usize` are aliases for the signed and unsigned pointer-width integers:
 `i64`/`u64` on 64-bit targets and `i32`/`u32` on i686. The i686 code generators
-reject explicit `i64`, `u64`, their optional forms, and `f64`; use a 64-bit
+reject explicit `i64`, `u64`, `f64`, and their optional forms; use a 64-bit
 target or change the program to use narrower types explicitly.
 
 Integer literals can be decimal, `0x` hexadecimal, or `0b` binary. Separators
@@ -163,6 +165,27 @@ boundary; there is no ownership type, seek, or process interface.
 decimal integers, `true`/`false`, UTF-8 bytes, or a formatted float.
 It returns `void`. A print attempt is not a recoverable I/O operation.
 
+### Fixed arrays
+
+`T[N]` is a non-escaping frame array of scalars or structures. Initialize it
+with `let a: T[N] = array_fill(value, N)`, or omit the annotation to infer it
+from the value and length. `N` is a positive integer literal and the frame
+budget for arrays and byte buffers is 4096 bytes per function. The
+initializer is evaluated once and copied to every element. Arrays cannot
+be reassigned, copied, used as structure fields, or returned. `u8[N]` also
+supports the existing byte-buffer operations and `zero_bytes`.
+
+`array_get(a, index): T?` returns `none` for an out-of-bounds `usize`
+index. `array_set(a, index, value): bool` returns `false` without storing
+if the index is out of bounds. Mutating an array requires `let mut` on its
+binding, or an exclusive parameter `dst: mut T[N]`. The existing prefix
+`mut dst: T[N]` parameter spelling is also accepted. Element type and
+length must match a borrowed parameter exactly. An exclusive argument
+cannot overlap another array borrow in the same call.
+
+### Operators
+
+
 Operator precedence, highest first (operators at the same level associate
 left unless noted):
 
@@ -195,7 +218,7 @@ operator restrictions still apply, so `**=` cannot use a mutable base.
 
 ### Optional values
 
-`T?` is implemented for unconstrained integer types and `text`. Its internal
+`T?` is implemented for unconstrained scalar and structure values. Its internal
 representation has a presence tag and payload; it is not a nullable reference.
 Use `none` where an expected optional type is known, or construct a present
 value with `some(value)`. `checked_add`, `checked_sub`, `checked_mul`,
@@ -228,7 +251,7 @@ change the grammar, integer proofs, or floating-point comparisons. A NaN
 compares unordered (`!=` is true; `==`, `<`, `<=`, `>`, and `>=` are false).
 
 There are no user-defined methods, enums, generics, interfaces,
-arrays, vectors, complex numbers, lists, `char`, `i128`/`u128`, `f16`/`f128`,
+growable collections, complex numbers, `char`, `i128`/`u128`, `f16`/`f128`,
 reference creation, raw pointers, user-written `unsafe`, async, or FFI.
 The bootstrap does not parse these constructs as successful stand-ins.
 See [SAFETY](SAFETY.md) for proof limits and

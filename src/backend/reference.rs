@@ -135,12 +135,28 @@ fn abi_types(ty: Ty) -> Result<&'static [Type], String> {
         Ty::F64 => Ok(&[types::F64]),
         Ty::Text => Ok(&[PTR, PTR]),
         Ty::ByteRef { .. } => Ok(&[PTR]),
+        Ty::Array {
+            access: crate::ir::ArrayAccess::Local,
+            ..
+        } => Ok(&[]),
+        Ty::Array { .. } => Ok(&[PTR]),
         Ty::Record { words, .. } => {
             const PARTS: [Type; crate::ir::MAX_RECORD_WORDS as usize] =
                 [PTR; crate::ir::MAX_RECORD_WORDS as usize];
             Ok(&PARTS[..usize::from(words)])
         }
         Ty::Optional(OptionalTy::Text) => Ok(&[types::I8, PTR, PTR]),
+        Ty::Optional(OptionalTy::Bool) => Ok(&[types::I8, types::I8]),
+        Ty::Optional(OptionalTy::F32) => Ok(&[types::I8, types::F32]),
+        Ty::Optional(OptionalTy::F64) => Ok(&[types::I8, types::F64]),
+        Ty::Optional(OptionalTy::Record { .. }) => {
+            const PARTS: [Type; crate::ir::MAX_RECORD_WORDS as usize + 1] = {
+                let mut parts = [PTR; crate::ir::MAX_RECORD_WORDS as usize + 1];
+                parts[0] = types::I8;
+                parts
+            };
+            Ok(&PARTS[..usize::from(ty.words())])
+        }
         Ty::Optional(OptionalTy::Int { bits: 8, .. }) => Ok(&[types::I8, types::I8]),
         Ty::Optional(OptionalTy::Int { bits: 16, .. }) => Ok(&[types::I8, types::I16]),
         Ty::Optional(OptionalTy::Int { bits: 32, .. }) => Ok(&[types::I8, types::I32]),
@@ -272,10 +288,7 @@ impl Lowering<'_, '_> {
         self.buffers = function
             .locals
             .iter()
-            .map(|ty| match *ty {
-                Ty::Bytes(len) => Some(self.buffer(len.next_multiple_of(8))),
-                _ => None,
-            })
+            .map(|ty| ty.storage_bytes(8).map(|bytes| self.buffer(bytes)))
             .collect();
         let params = self.builder.block_params(start).to_vec();
         for (&var, value) in locals
@@ -302,6 +315,35 @@ impl Lowering<'_, '_> {
                             self.builder
                                 .ins()
                                 .store(MemFlagsData::new(), zero, addr, offset);
+                        }
+                    }
+                    Op::Set(index, expr) if matches!(expr.kind, Kind::ArrayFill(..)) => {
+                        let Kind::ArrayFill(value, len) = &expr.kind else {
+                            unreachable!()
+                        };
+                        let addr = self.buffers[*index].ok_or("expected array slot")?;
+                        let mut values = self.expr(value, &locals)?;
+                        let stride;
+                        let count;
+                        if matches!(expr.ty, Ty::Bytes(_)) {
+                            let byte = self.builder.ins().uextend(PTR, values[0]);
+                            let splat = self.builder.ins().iconst(PTR, 0x0101_0101_0101_0101);
+                            values[0] = self.builder.ins().imul(byte, splat);
+                            stride = 8;
+                            count = len.div_ceil(8);
+                        } else {
+                            stride = i32::from(value.ty.words()) * 8;
+                            count = *len;
+                        }
+                        for i in 0..count as i32 {
+                            for (part, &value) in values.iter().enumerate() {
+                                self.builder.ins().store(
+                                    MemFlagsData::new(),
+                                    value,
+                                    addr,
+                                    i * stride + part as i32 * 8,
+                                );
+                            }
                         }
                     }
                     Op::Set(index, expr) => {
@@ -537,8 +579,60 @@ impl Lowering<'_, '_> {
                 }
                 return Ok(abi_types(expr.ty)?
                     .iter()
-                    .map(|&ty| self.builder.ins().iconst(ty, 0))
+                    .map(|&ty| self.zero(ty))
                     .collect());
+            }
+            Kind::ArrayFill(..) => return Err("array initialization must target a local".into()),
+            Kind::ArrayGet(array, index) | Kind::ArraySet(array, index, _) => {
+                let index = self.expr(index, locals)?[0];
+                let (element, stored) = if let Kind::ArraySet(_, _, value) = &expr.kind {
+                    (value.ty, Some(self.expr(value, locals)?))
+                } else {
+                    (expr.ty.inner().expect("array option"), None)
+                };
+                let valid = self.builder.ins().icmp_imm_u(
+                    IntCC::UnsignedLessThan,
+                    index,
+                    i64::from(array.len),
+                );
+                let base = self.buffer_address(*array, locals)?;
+                let access = self.builder.create_block();
+                let merge = self.builder.create_block();
+                let mut results = vec![valid];
+                let mut absent = Vec::new();
+                if stored.is_none() {
+                    for &ty in abi_types(element)? {
+                        results.push(self.builder.append_block_param(merge, ty));
+                        absent.push(self.zero(ty).into());
+                    }
+                }
+                self.builder.ins().brif(valid, access, &[], merge, &absent);
+                self.builder.switch_to_block(access);
+                let stride = self
+                    .builder
+                    .ins()
+                    .iconst(PTR, i64::from(element.words()) * 8);
+                let offset = self.builder.ins().imul(index, stride);
+                let addr = self.builder.ins().iadd(base, offset);
+                let mut loaded = Vec::new();
+                if let Some(stored) = stored {
+                    for (part, value) in stored.into_iter().enumerate() {
+                        self.builder
+                            .ins()
+                            .store(MemFlagsData::new(), value, addr, part as i32 * 8);
+                    }
+                } else {
+                    for (part, &ty) in abi_types(element)?.iter().enumerate() {
+                        let value =
+                            self.builder
+                                .ins()
+                                .load(ty, MemFlagsData::new(), addr, part as i32 * 8);
+                        loaded.push(value.into());
+                    }
+                }
+                self.builder.ins().jump(merge, &loaded);
+                self.builder.switch_to_block(merge);
+                return Ok(results);
             }
             Kind::Some(payload) => {
                 let tag = self.builder.ins().iconst(types::I8, 1);
@@ -720,6 +814,14 @@ impl Lowering<'_, '_> {
             .collect();
         self.builder.ins().jump(merge, &args);
         Ok(())
+    }
+
+    fn zero(&mut self, ty: Type) -> Value {
+        match ty {
+            types::F32 => self.builder.ins().f32const(0.0),
+            types::F64 => self.builder.ins().f64const(0.0),
+            _ => self.builder.ins().iconst(ty, 0),
+        }
     }
 
     fn binary(&mut self, op: Bin, ty: Ty, lhs: Value, rhs: Value) -> Result<Value, String> {
@@ -972,6 +1074,7 @@ impl Lowering<'_, '_> {
                 return Err("cannot print a buffer directly".into());
             }
             Ty::Record { .. } => return Err("cannot print a structure directly".into()),
+            Ty::Array { .. } => return Err("cannot print an array directly".into()),
         };
         self.fwrite_stdout(ptr, len);
         Ok(())

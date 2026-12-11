@@ -258,6 +258,18 @@ impl Eval<'_> {
             Kind::Bool(b) => Value::Bool(if *b { TRUE } else { FALSE }),
             Kind::Float(_) | Kind::Text(_) => Value::Other,
             Kind::ZeroBytes => Value::Other,
+            Kind::ArrayFill(element, _) => {
+                self.expr(element, state)?;
+                Value::Other
+            }
+            Kind::ArrayGet(array, index) | Kind::ArraySet(array, index, _) => {
+                self.check_buffer(state, *array, &e.span)?;
+                self.expr(index, state)?;
+                if let Kind::ArraySet(_, _, value) = &e.kind {
+                    self.expr(value, state)?;
+                }
+                Value::from_ty(e.ty)
+            }
             Kind::WriteBytes(buffer) | Kind::BorrowBytes(buffer) => {
                 self.check_buffer(state, *buffer, &e.span)?;
                 Value::from_ty(e.ty)

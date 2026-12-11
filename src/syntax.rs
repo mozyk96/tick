@@ -661,7 +661,7 @@ impl Parser {
             self.newlines();
             let mut ty = self.type_ast(true)?;
             if let Some((_, writable)) = &mut ty.buffer {
-                *writable = mutable;
+                *writable |= mutable;
             } else if mutable {
                 return Err(Diag::new(
                     SYNTAX,
@@ -714,15 +714,20 @@ impl Parser {
     }
 
     fn type_ast(&mut self, parameter: bool) -> Result<TypeAst, Diag> {
+        let mutable = if parameter {
+            self.eat(&Kind::Mut)
+        } else {
+            None
+        };
         let (mut name, mut span) = self.ident()?;
         let mut buffer = None;
         let range = if self.eat(&Kind::LeftBracket).is_some() {
             self.newlines();
             let low = self.range_bound()?;
             self.newlines();
-            if parameter && name == "u8" && self.at(&Kind::RightBracket) {
+            if self.at(&Kind::RightBracket) {
                 span.end = self.bump().end;
-                buffer = Some((low, false));
+                buffer = Some((low, mutable.is_some()));
                 None
             } else {
                 self.expect(&Kind::Range, "'..' between range bounds")?;
@@ -735,6 +740,12 @@ impl Parser {
         } else {
             None
         };
+        if let Some(mutable) = mutable {
+            span.start = mutable.start;
+            if buffer.is_none() {
+                return Err(Diag::new(SYNTAX, span, "`mut` requires an array parameter"));
+            }
+        }
         if let Some(question) = self.eat(&Kind::Question) {
             name.push('?');
             span.end = question.end;

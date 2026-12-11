@@ -1,5 +1,5 @@
 use crate::diagnostic::{Diag, Span};
-use crate::ir::{self, Block, Contract, Interval, Kind, Op, Term, Ty};
+use crate::ir::{self, ArrayAccess, Block, Contract, Interval, Kind, Op, Term, Ty};
 use crate::syntax::{self, Bin, ExprKind, StmtKind, Un};
 use std::collections::HashMap;
 
@@ -58,8 +58,13 @@ fn record_layout<'a>(
                 "structure fields do not support range contracts yet",
             ));
         }
-        let ty = if let Some(&other) = names.get(field.name.as_str()) {
-            record_layout(other, declarations, names, layouts, active, pointer_bits)?
+        let ty = if let Some(&other) = names.get(field.name.trim_end_matches('?')) {
+            let ty = record_layout(other, declarations, names, layouts, active, pointer_bits)?;
+            if field.name.ends_with('?') {
+                ty.optional().unwrap()
+            } else {
+                ty
+            }
         } else {
             contract(field, false, pointer_bits)?.ty
         };
@@ -68,7 +73,7 @@ fn record_layout<'a>(
                 ty,
                 Ty::F64
                     | Ty::Int { bits: 64, .. }
-                    | Ty::Optional(ir::OptionalTy::Int { bits: 64, .. })
+                    | Ty::Optional(ir::OptionalTy::Int { bits: 64, .. } | ir::OptionalTy::F64)
             )
         {
             return Err(Diag::new(
@@ -130,13 +135,36 @@ impl<'a> Records<'a> {
         void: bool,
         pointer_bits: u8,
     ) -> Result<Contract, Diag> {
+        if ast.buffer.is_some() && !void {
+            return self.array_contract(ast, None, pointer_bits);
+        }
         if ast.range.is_none()
             && ast.buffer.is_none()
-            && let Some(&id) = self.names.get(ast.name.as_str())
+            && let Some(&id) = self.names.get(ast.name.trim_end_matches('?'))
         {
-            return Ok(self.layouts[id].ty.into());
+            let ty = self.layouts[id].ty;
+            return Ok(if ast.name.ends_with('?') {
+                ty.optional().unwrap()
+            } else {
+                ty
+            }
+            .into());
         }
         contract(ast, void, pointer_bits)
+    }
+
+    fn array_contract(
+        &self,
+        ast: &syntax::TypeAst,
+        parameter: Option<bool>,
+        pointer_bits: u8,
+    ) -> Result<Contract, Diag> {
+        let (len, _) = ast.buffer.as_ref().expect("array type");
+        let mut element = ast.clone();
+        element.buffer = None;
+        let element = self.contract(&element, false, pointer_bits)?.ty;
+        let len = integer(len, &ast.span)?;
+        array_type(element, len, parameter, pointer_bits, &ast.span).map(Contract::from)
     }
 
     fn field(&self, ty: Ty, name: &str) -> Option<(Ty, u16)> {
@@ -191,20 +219,8 @@ pub fn lower(mut ast: syntax::Program, pointer_bits: u8) -> Result<ir::Program, 
             .params
             .iter()
             .map(|(_, t, _)| {
-                if let Some((length, writable)) = &t.buffer {
-                    let len = integer(length, &t.span)?;
-                    if t.name == "u8" && (1..=i128::from(BUFFER_BUDGET)).contains(&len) {
-                        return Ok(Ty::ByteRef {
-                            len: len as u32,
-                            writable: *writable,
-                        }
-                        .into());
-                    }
-                    return Err(Diag::new(
-                        "E223",
-                        t.span.clone(),
-                        "buffer parameter needs a length in 1..4096 and cannot be optional",
-                    ));
+                if let Some((_, writable)) = &t.buffer {
+                    return records.array_contract(t, Some(*writable), pointer_bits);
                 }
                 records.contract(t, false, pointer_bits)
             })
@@ -231,6 +247,13 @@ pub fn lower(mut ast: syntax::Program, pointer_bits: u8) -> Result<ir::Program, 
 }
 
 fn contract(t: &syntax::TypeAst, void_allowed: bool, pointer_bits: u8) -> Result<Contract, Diag> {
+    if t.buffer.is_some() {
+        return Err(Diag::new(
+            "E223",
+            t.span.clone(),
+            "arrays cannot be structure fields or function results",
+        ));
+    }
     let (name, optional) = t
         .name
         .strip_suffix('?')
@@ -261,7 +284,7 @@ fn contract(t: &syntax::TypeAst, void_allowed: bool, pointer_bits: u8) -> Result
                 Diag::new(
                     "E204",
                     t.span.clone(),
-                    "only unconstrained integer and text options are supported",
+                    "optional types require an unconstrained value type",
                 )
             });
     }
@@ -317,6 +340,9 @@ pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
         "text_len"
             | "text_byte"
             | "zero_bytes"
+            | "array_fill"
+            | "array_get"
+            | "array_set"
             | "buffer_len"
             | "buffer_byte"
             | "buffer_set"
@@ -335,6 +361,43 @@ const U8: Ty = Ty::Int {
     bits: 8,
 };
 const BUFFER_BUDGET: u32 = 4096;
+
+fn array_type(
+    element: Ty,
+    len: i128,
+    parameter: Option<bool>,
+    pointer_bits: u8,
+    span: &Span,
+) -> Result<Ty, Diag> {
+    let invalid = |message| Diag::new("E223", span.clone(), message);
+    let element_type = element
+        .element()
+        .ok_or_else(|| invalid("array needs a scalar or structure element type"))?;
+    let stride = if element == U8 {
+        1
+    } else {
+        u32::from(element.words()) * u32::from(pointer_bits / 8)
+    };
+    if !(1..=i128::from(BUFFER_BUDGET / stride)).contains(&len) {
+        return Err(invalid(
+            "array length must be positive and fit the 4096-byte storage limit",
+        ));
+    }
+    let len = len as u32;
+    Ok(if element == U8 {
+        parameter.map_or(Ty::Bytes(len), |writable| Ty::ByteRef { len, writable })
+    } else {
+        Ty::Array {
+            element: element_type,
+            len,
+            access: match parameter {
+                Some(true) => ArrayAccess::Write,
+                Some(false) => ArrayAccess::Read,
+                None => ArrayAccess::Local,
+            },
+        }
+    })
+}
 
 fn checked_operator(name: &str) -> Option<Bin> {
     Some(match name {
@@ -422,7 +485,14 @@ impl<'a> Lower<'a> {
         for ((name, _, span), &c) in f.params.iter().zip(&sig.params) {
             this.bind(
                 name,
-                matches!(c.ty, Ty::ByteRef { writable: true, .. }),
+                matches!(
+                    c.ty,
+                    Ty::ByteRef { writable: true, .. }
+                        | Ty::Array {
+                            access: ArrayAccess::Write,
+                            ..
+                        }
+                ),
                 c,
                 span,
             )?;
@@ -431,16 +501,19 @@ impl<'a> Lower<'a> {
         let storage: u64 = this
             .contracts
             .iter()
-            .filter_map(|c| match c.ty {
-                Ty::Bytes(len) => Some(u64::from(len.next_multiple_of(8))),
-                _ => None,
+            .filter_map(|c| {
+                match c.ty {
+                    Ty::Bytes(_) => c.ty.storage_bytes(8),
+                    ty => ty.storage_bytes(u32::from(pointer_bits / 8)),
+                }
+                .map(u64::from)
             })
             .sum();
         if storage > u64::from(BUFFER_BUDGET) {
             return Err(Diag::new(
                 "E223",
                 f.span.clone(),
-                "byte buffers exceed the 4096-byte per-function storage budget",
+                "arrays and byte buffers exceed the 4096-byte per-function storage budget",
             ));
         }
         let missing_return = if sig.ret.ty == Ty::Void {
@@ -555,6 +628,37 @@ impl<'a> Lower<'a> {
                             ));
                         }
                         node(Ty::Bytes(len as u32), Kind::ZeroBytes, &value.span)
+                    } else if let ExprKind::Call(callee, args) = &value.kind
+                        && self.intrinsic(callee) == Some("array_fill")
+                    {
+                        let [element, len] = args.as_slice() else {
+                            return Err(arity("array_fill", 2, args.len(), &value.span));
+                        };
+                        let ExprKind::Int(n) = &len.kind else {
+                            return Err(Diag::new(
+                                "E223",
+                                len.span.clone(),
+                                "array length must be an integer literal",
+                            ));
+                        };
+                        let expected = annotation.and_then(|annotated| match annotated.ty {
+                            Ty::Bytes(_) => Some(U8),
+                            Ty::Array { element, .. } => Some(element.value()),
+                            _ => None,
+                        });
+                        let element = self.expr(element, expected)?;
+                        let len = integer(n, &len.span)?;
+                        let ty = array_type(element.ty, len, None, self.pointer_bits, &value.span)?;
+                        if let Some(c) = annotation
+                            && c.ty != ty
+                        {
+                            return Err(mismatch(c.ty, ty, &value.span));
+                        }
+                        node(
+                            ty,
+                            Kind::ArrayFill(Box::new(element), len as u32),
+                            &value.span,
+                        )
                     } else {
                         self.expr(value, annotation.map(|c| c.ty))?
                     };
@@ -582,11 +686,11 @@ impl<'a> Lower<'a> {
                     }
                     let i = binding.local;
                     let ty = self.contracts[i].ty;
-                    if matches!(ty, Ty::Bytes(_) | Ty::ByteRef { .. }) {
+                    if ty.is_region() {
                         return Err(Diag::new(
                             "E223",
                             span.clone(),
-                            "byte buffers cannot be reassigned; use `buffer_set`",
+                            "arrays cannot be reassigned; use `array_set` or `buffer_set`",
                         ));
                     }
                     let rhs = self.expr(value, Some(ty))?;
@@ -862,6 +966,30 @@ impl<'a> Lower<'a> {
         ))
     }
 
+    fn array_operand(&self, e: &syntax::Expr, write: bool) -> Result<(ir::Buffer, Ty), Diag> {
+        if let ExprKind::Name(name) = &e.kind
+            && let Some(binding) = self.lookup(name)
+            && let Ty::Array {
+                element,
+                len,
+                access,
+            } = self.contracts[binding.local].ty
+        {
+            if write && !binding.mutable {
+                return Err(Diag::new("E210", e.span.clone(), "array is not writable"));
+            }
+            return Ok((
+                ir::Buffer {
+                    local: binding.local,
+                    len,
+                    indirect: access != ArrayAccess::Local,
+                },
+                element.value(),
+            ));
+        }
+        self.buffer_operand(e, write).map(|buffer| (buffer, U8))
+    }
+
     // Numeric literals inherit an expected numeric type. Otherwise an explicitly
     // typed peer takes precedence over literal defaults.
     fn hint(&self, e: &syntax::Expr) -> Option<Ty> {
@@ -959,7 +1087,7 @@ impl<'a> Lower<'a> {
             }
             ExprKind::Name(name) => {
                 let i = self.lookup(name).ok_or_else(|| unknown(name, span))?.local;
-                if matches!(self.contracts[i].ty, Ty::Bytes(_) | Ty::ByteRef { .. }) {
+                if self.contracts[i].ty.is_region() {
                     return Err(Diag::new(
                         "E223",
                         span.clone(),
@@ -1014,10 +1142,12 @@ impl<'a> Lower<'a> {
                     vec![self.expr(arg, None)?]
                 };
                 for part in &parts {
-                    if matches!(
-                        part.ty,
-                        Ty::Void | Ty::Bytes(_) | Ty::ByteRef { .. } | Ty::Record { .. }
-                    ) || part.ty.inner().is_some()
+                    if part.ty.is_region()
+                        || matches!(
+                            part.ty,
+                            Ty::Void | Ty::Bytes(_) | Ty::ByteRef { .. } | Ty::Record { .. }
+                        )
+                        || part.ty.inner().is_some()
                     {
                         return Err(Diag::new(
                             "E209",
@@ -1049,6 +1179,42 @@ impl<'a> Lower<'a> {
                 };
                 let name = self.intrinsic(name).expect("local intrinsic");
                 match (name, args.as_slice()) {
+                    ("array_fill", _) => {
+                        return Err(Diag::new(
+                            "E223",
+                            span.clone(),
+                            "`array_fill` is only allowed as a direct let initializer",
+                        ));
+                    }
+                    ("array_get", [array, index]) => {
+                        let (array, element) = self.array_operand(array, false)?;
+                        let index = Box::new(self.expr(index, Some(index_ty))?);
+                        let kind = if element == U8 {
+                            Kind::BufferByte(array, index)
+                        } else {
+                            Kind::ArrayGet(array, index)
+                        };
+                        node(element.optional().unwrap(), kind, span)
+                    }
+                    ("array_set", [array, index, value]) => {
+                        let (array, element) = self.array_operand(array, true)?;
+                        let index = Box::new(self.expr(index, Some(index_ty))?);
+                        let value = Box::new(self.expr(value, Some(element))?);
+                        let kind = if element == U8 {
+                            Kind::BufferSet(array, index, value)
+                        } else {
+                            Kind::ArraySet(array, index, value)
+                        };
+                        node(Ty::Bool, kind, span)
+                    }
+                    ("array_get" | "array_set", _) => {
+                        return Err(arity(
+                            name,
+                            if name == "array_get" { 2 } else { 3 },
+                            args.len(),
+                            span,
+                        ));
+                    }
                     ("text_len", [text]) => node(
                         index_ty,
                         Kind::TextLen(Box::new(self.expr(text, Some(Ty::Text))?)),
@@ -1217,8 +1383,24 @@ impl<'a> Lower<'a> {
                 let mut borrowed = HashMap::new();
                 let mut lowered = Vec::with_capacity(args.len());
                 for (arg, c) in args.iter().zip(&sig.params) {
-                    if let Ty::ByteRef { len, writable } = c.ty {
-                        let buffer = self.buffer_operand(arg, writable)?;
+                    let region = match c.ty {
+                        Ty::ByteRef { len, writable } => Some((len, writable, U8)),
+                        Ty::Array {
+                            element,
+                            len,
+                            access,
+                        } => Some((len, access == ArrayAccess::Write, element.value())),
+                        _ => None,
+                    };
+                    if let Some((len, writable, expected)) = region {
+                        let (buffer, element) = if expected == U8 {
+                            (self.buffer_operand(arg, writable)?, U8)
+                        } else {
+                            self.array_operand(arg, writable)?
+                        };
+                        if expected != element {
+                            return Err(mismatch(expected, element, &arg.span));
+                        }
                         if buffer.len != len {
                             return Err(Diag::new(
                                 "E223",

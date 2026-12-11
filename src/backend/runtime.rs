@@ -46,6 +46,7 @@ pub(super) fn write(
         Ty::Void => return Err("cannot print a void value".into()),
         Ty::Bytes(_) | Ty::ByteRef { .. } => return Err("cannot print a buffer directly".into()),
         Ty::Record { .. } => return Err("cannot print a structure directly".into()),
+        Ty::Array { .. } => return Err("cannot print an array directly".into()),
     }
 
     if windows {

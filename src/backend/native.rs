@@ -160,8 +160,8 @@ impl Lower<'_> {
     }
 
     fn value_slot(&mut self, ty: Ty) -> Result<i32, String> {
-        if let Ty::Bytes(len) = ty {
-            return self.slots(len.next_multiple_of(self.calls.abi.word() as u32) as i32);
+        if let Some(bytes) = ty.storage_bytes(self.calls.abi.word() as u32) {
+            return self.slots(bytes as i32);
         }
         self.slots(self.calls.abi.word() * abi::parts(ty).len() as i32)
     }
@@ -401,6 +401,20 @@ impl Lower<'_> {
         self.code.patch(offset, self.code.pos())
     }
 
+    // Check the unsigned index before forming the address of a typed element.
+    // The successful path puts the address in RCX.
+    fn array_address(&mut self, array: crate::ir::Buffer, words: u16) -> usize {
+        self.code.imm(RCX, array.len.into());
+        self.code.alu(0x39, RCX, RAX);
+        let outside = self.code.jump(Some(BE));
+        self.code
+            .imm(RCX, u64::from(words) * self.calls.abi.word() as u64);
+        self.code.imul(RAX, RCX);
+        runtime::buffer_address(self.code, RCX, self.locals[array.local], array.indirect);
+        self.code.alu(0x01, RCX, RAX);
+        outside
+    }
+
     fn expr(&mut self, expr: &Expr, dest: i32) -> Result<(), String> {
         let saved = self.used;
         self.emit_slot(expr, dest)?;
@@ -461,6 +475,60 @@ impl Lower<'_> {
             }
             Kind::BorrowBytes(buffer) => {
                 runtime::buffer_address(self.code, RAX, self.locals[buffer.local], buffer.indirect);
+                self.store(dest, RAX);
+            }
+            Kind::ArrayFill(value, len) => {
+                if matches!(expr.ty, Ty::Bytes(_)) {
+                    self.scalar(value)?;
+                    self.code.imm(RCX, 0x0101_0101_0101_0101);
+                    self.code.imul(RAX, RCX);
+                    for offset in (0..*len as i32).step_by(word as usize) {
+                        self.store(dest + offset, RAX);
+                    }
+                } else {
+                    let slot = self.value_slot(value.ty)?;
+                    self.expr(value, slot)?;
+                    let words = value.ty.words();
+                    let stride = i32::from(words) * word;
+                    for index in 0..*len as i32 {
+                        self.copy(slot, dest + stride * index, usize::from(words));
+                    }
+                }
+            }
+            Kind::ArrayGet(array, index) => {
+                self.scalar(index)?;
+                self.code.alu(0x31, RDX, RDX);
+                for offset in 0..count as i32 {
+                    self.store(dest + offset * word, RDX);
+                }
+                let words = expr.ty.inner().expect("array option").words();
+                let outside = self.array_address(*array, words);
+                for part in 0..i32::from(words) {
+                    self.code.load(RAX, RCX, part * word);
+                    self.store(dest + (part + 1) * word, RAX);
+                }
+                self.code.imm(RAX, 1);
+                self.store(dest, RAX);
+                self.here(outside)?;
+            }
+            Kind::ArraySet(array, index, value) => {
+                let index_slot = self.slots(word)?;
+                self.scalar(index)?;
+                self.store(index_slot, RAX);
+                let slot = self.value_slot(value.ty)?;
+                self.expr(value, slot)?;
+                self.load(RAX, index_slot);
+                let words = value.ty.words();
+                let outside = self.array_address(*array, words);
+                for part in 0..i32::from(words) {
+                    self.load(RAX, slot + part * word);
+                    self.code.store(RCX, part * word, RAX);
+                }
+                self.code.imm(RAX, 1);
+                let done = self.code.jump(None);
+                self.here(outside)?;
+                self.code.alu(0x31, RAX, RAX);
+                self.here(done)?;
                 self.store(dest, RAX);
             }
             Kind::BufferByte(buffer, index) => {
@@ -896,6 +964,7 @@ impl Lower<'_> {
             | Kind::Select(..)
             | Kind::Record(_)
             | Kind::Field(..)
+            | Kind::ArraySet(..)
             | Kind::IsSome(_)
             | Kind::Payload(_)
             | Kind::TextLen(_)

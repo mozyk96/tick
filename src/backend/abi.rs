@@ -48,16 +48,21 @@ pub(super) fn parts(ty: Ty) -> &'static [Class] {
 
     // Tick passes text views and optional values as independent scalar parts.
     match ty {
-        Ty::Void | Ty::Bytes(_) => &[],
+        Ty::Void
+        | Ty::Bytes(_)
+        | Ty::Array {
+            access: crate::ir::ArrayAccess::Local,
+            ..
+        } => &[],
+        Ty::Array { .. } => &[Int],
         Ty::Int { .. } | Ty::Bool | Ty::ByteRef { .. } => &[Int],
         Ty::F32 => &[F32],
         Ty::F64 => &[F64],
         Ty::Text | Ty::Optional(OptionalTy::Int { .. }) => &[Int, Int],
-        Ty::Optional(OptionalTy::Text) => &[Int, Int, Int],
-        Ty::Record { words, .. } => {
-            const RECORD_PARTS: [Class; crate::ir::MAX_RECORD_WORDS as usize] =
-                [Class::Int; crate::ir::MAX_RECORD_WORDS as usize];
-            &RECORD_PARTS[..usize::from(words)]
+        Ty::Optional(_) | Ty::Record { .. } => {
+            const PARTS: [Class; crate::ir::MAX_RECORD_WORDS as usize + 1] =
+                [Class::Int; crate::ir::MAX_RECORD_WORDS as usize + 1];
+            &PARTS[..usize::from(ty.words())]
         }
     }
 }

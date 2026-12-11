@@ -156,6 +156,71 @@ fn main(): i32 {
 }
 
 #[test]
+fn fixed_arrays_check_bounds_and_exclusive_arguments() {
+    let tmp = Scratch::new();
+    let source = r#"
+struct Entry {
+    name: text
+    value: f32
+}
+fn rewrite(dst: mut Entry[2], index: usize): bool {
+    return array_set(dst, index, Entry("written", 2.5))
+}
+fn lookup(src: Entry[2], index: usize): Entry? {
+    return array_get(src, index)
+}
+fn initializer(): Entry {
+    print("fill once")
+    return Entry("initial", 1.5)
+}
+fn main(): i32 {
+    let mut entries: Entry[2] = array_fill(initializer(), 2)
+    if rewrite(entries, 2) { return 1 }
+    if !rewrite(entries, 1) { return 2 }
+    let first = lookup(entries, 0) else { return 3 }
+    let last = lookup(entries, 1) else { return 4 }
+    print(first.name)
+    print(last.name)
+    print(last.value)
+    let bytes: u8[3] = array_fill(66, 3)
+    if !write_bytes(bytes) { return 5 }
+    let flags = array_fill(false, 1)
+    let flag = array_get(flags, 0) else { return 6 }
+    print(flag)
+    let scores: f32[2] = array_fill(1.25, 2)
+    let score = array_get(scores, 1) else { return 7 }
+    print(score)
+    let _ = lookup(entries, 2) else { return 0 }
+    return 8
+}
+"#;
+    for (name, release) in [("debug", false), ("release", true)] {
+        let exe = tmp.join(name);
+        tick::compile(source, &exe, "generic", release).unwrap();
+        let output = Command::new(exe).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(
+            output.stdout,
+            b"fill once\ninitial\nwritten\n2.5\nBBBfalse\n1.25\n"
+        );
+    }
+    for (source, code) in [
+        ("let a = array_fill(1, 2)\narray_set(a, 0, 2)", "E210"),
+        ("fn f(a: i32[2]) {}\nlet a = array_fill(1, 3)\nf(a)", "E223"),
+        (
+            "fn f(a: mut i32[2], b: i32[2]) {}\nlet mut a = array_fill(1, 2)\nf(a, a)",
+            "E223",
+        ),
+        ("fn f(): i32[2] {}", "E223"),
+        ("let a = array_fill(1, 0)", "E223"),
+        ("fn f(x: u8) { let a = array_fill(x + 1, 2) }", "E305"),
+    ] {
+        let error = tick::check(source).expect_err("expected a diagnostic");
+        assert_eq!(error.code, code, "{error:?}");
+    }
+}
+
+#[test]
 fn static_failures_are_diagnostic() {
     let cases = [
         (

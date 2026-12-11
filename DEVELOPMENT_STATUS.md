@@ -31,7 +31,8 @@ immutable UTF-8 text into byte spans, including comments, operators,
 keywords, identifiers, and numeric and quoted literals. It does not yet
 load a compilation unit from disk, build a token collection, or feed a
 Tick parser. Stage 0 now supports simple by-value structures, which the
-Tick lexer uses for token and digit-run results.
+Tick lexer uses for token and digit-run results. It also supports checked
+fixed arrays, which the lexer uses to fill a bounded token window.
 
 The lexer conformance executable passes on x86-64 GNU/Linux. Stage 0
 also emits relocatable objects for i686 Linux, AArch64 Linux, and both
@@ -57,13 +58,12 @@ startup still use a system linker/driver and the platform CRT. See the
 
 ### Self-hosting migration checkpoint
 
-1. Use the approved structures for real compiler values (started with
-   `Token` and `DigitRun`). Next implement `T[N]` / `mut T[N]` and
-   `array_fill`, checked `array_get`, and checked `array_set`; use them
-   for parser tables. Keep byte-buffer spelling and behavior unchanged.
-2. Define checked growable storage and text construction, then ownership,
-   loans, allocation failure and deterministic cleanup. Use those facilities
-   for source loading, token collection, decoded text and the AST.
+1. Done: the lexer uses structures and a checked fixed-array token window.
+2. Next: specify the public surface for growable storage and text
+   construction, including the minimal ownership, allocation failure and
+   cleanup rules. Use it for source loading, token collection, decoded text
+   and the AST. `T[N]` is frame-local and cannot replace growable storage
+   for a whole compilation unit.
 3. Add the required arguments/status and linker process boundary. Port the
    module loader, parser, semantic/type/safety passes and IR; then optimization,
    registers/CPU profiles, native emitters, object writers, linking and
