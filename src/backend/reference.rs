@@ -151,6 +151,9 @@ struct Runtime {
     stdout: DataId,
     fwrite: FuncId,
     read: FuncId,
+    open: FuncId,
+    write: FuncId,
+    close: FuncId,
     putchar: FuncId,
     strfromf: FuncId,
     strfromd: FuncId,
@@ -165,6 +168,9 @@ impl Runtime {
             stdout,
             fwrite: import(module, "fwrite", &[PTR, PTR, PTR, PTR], PTR)?,
             read: import(module, "read", &[types::I32, PTR, PTR], PTR)?,
+            open: import(module, "open", &[PTR, types::I32, types::I32], types::I32)?,
+            write: import(module, "write", &[types::I32, PTR, PTR], PTR)?,
+            close: import(module, "close", &[types::I32], types::I32)?,
             putchar: import(module, "putchar", &[types::I32], types::I32)?,
             strfromf: import(module, "strfromf", &[PTR, PTR, PTR, types::F32], types::I32)?,
             strfromd: import(module, "strfromd", &[PTR, PTR, PTR, types::F64], types::I32)?,
@@ -376,6 +382,64 @@ impl Lowering<'_, '_> {
                 let len = self.builder.ins().iconst(PTR, i64::from(buffer.len));
                 let written = self.fwrite_stdout(ptr, len);
                 self.builder.ins().icmp(IntCC::Equal, written, len)
+            }
+            Kind::FileOpen(path, create) => {
+                let flags = self.expr(create, locals)?[0];
+                let ptr = self.buffer_address(*path, locals)?;
+                let last = self.builder.ins().iconst(PTR, i64::from(path.len - 1));
+                let last = self.builder.ins().iadd(ptr, last);
+                let byte = self
+                    .builder
+                    .ins()
+                    .load(types::I8, MemFlagsData::new(), last, 0);
+                let terminated = self.builder.ins().icmp_imm_u(IntCC::Equal, byte, 0);
+                let open = self.builder.create_block();
+                let merge = self.builder.create_block();
+                self.builder.append_block_param(merge, PTR);
+                let invalid = self.builder.ins().iconst(PTR, -1);
+                self.builder
+                    .ins()
+                    .brif(terminated, open, &[], merge, &[invalid.into()]);
+                self.builder.switch_to_block(open);
+                let o_rdonly = self.builder.ins().iconst(types::I32, 0);
+                let o_create = self.builder.ins().iconst(types::I32, 0x241);
+                let flags = self.builder.ins().select(flags, o_create, o_rdonly);
+                let mode = self.builder.ins().iconst(types::I32, 0o644);
+                let descriptor = self.call(self.runtime.open, &[ptr, flags, mode])[0];
+                let descriptor = self.builder.ins().sextend(PTR, descriptor);
+                self.builder.ins().jump(merge, &[descriptor.into()]);
+                self.builder.switch_to_block(merge);
+                let fd = self.builder.block_params(merge)[0];
+                let valid = self
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, fd, 0);
+                return Ok(vec![valid, fd]);
+            }
+            Kind::FileRead(fd, buffer) | Kind::FileWrite(fd, buffer) => {
+                let write = matches!(expr.kind, Kind::FileWrite(..));
+                let fd = self.expr(fd, locals)?[0];
+                let ptr = self.buffer_address(*buffer, locals)?;
+                let len = self.builder.ins().iconst(PTR, i64::from(buffer.len));
+                let fd32 = self.builder.ins().ireduce(types::I32, fd);
+                let count = if write {
+                    self.call(self.runtime.write, &[fd32, ptr, len])[0]
+                } else {
+                    self.call(self.runtime.read, &[fd32, ptr, len])[0]
+                };
+                let valid =
+                    self.builder
+                        .ins()
+                        .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, count, 0);
+                let zero = self.builder.ins().iconst(PTR, 0);
+                let count = self.builder.ins().select(valid, count, zero);
+                return Ok(vec![valid, count]);
+            }
+            Kind::FileClose(fd) => {
+                let fd = self.expr(fd, locals)?[0];
+                let fd = self.builder.ins().ireduce(types::I32, fd);
+                let status = self.call(self.runtime.close, &[fd])[0];
+                self.builder.ins().icmp_imm_s(IntCC::Equal, status, 0)
             }
             Kind::ReadBytes(buffer) => {
                 let ptr = self.buffer_address(*buffer, locals)?;

@@ -1,6 +1,7 @@
 //! Direct instruction selection from verified Tick CFGs.
 use super::{
-    abi, coff,
+    abi::{self, Convention},
+    coff,
     cpu::{Cpu, Tune},
     division, elf,
     object::{Data, Reloc, Target},
@@ -372,6 +373,22 @@ impl Lower<'_> {
         }
     }
 
+    fn optional_result(&mut self, expr: &Expr, dest: i32) -> Result<(), String> {
+        let word = self.calls.abi.word();
+        self.code.alu(0x85, RAX, RAX);
+        let failed = self.code.jump(Some(8)); // sign flag
+        self.store(dest + word, RAX);
+        self.code.imm(RAX, 1);
+        let done = self.code.jump(None);
+        self.here(failed)?;
+        self.code.alu(0x31, RAX, RAX);
+        self.store(dest + word, RAX);
+        self.here(done)?;
+        self.store(dest, RAX);
+        let _ = expr;
+        Ok(())
+    }
+
     fn load(&mut self, reg: u8, offset: i32) {
         self.code.load(reg, RBP, offset);
     }
@@ -485,6 +502,91 @@ impl Lower<'_> {
                 self.code.alu(0x31, RAX, RAX);
                 self.store(dest + word, RAX);
                 self.here(done)?;
+                self.store(dest, RAX);
+            }
+            Kind::FileOpen(path, create) => {
+                let slot = self.locals[path.local];
+                self.scalar(create)?;
+                self.code.alu(0x85, RAX, RAX);
+                let recreate = self.code.jump(Some(NE));
+                let windows = matches!(self.calls.abi, Convention::Win32 | Convention::Win64);
+                self.code.imm(RAX, if windows { 0x8000 } else { 0 });
+                let flags = self.code.jump(None);
+                self.here(recreate)?;
+                self.code.imm(RAX, if windows { 0x8301 } else { 0x241 });
+                self.here(flags)?;
+                runtime::buffer_address(self.code, RCX, slot, path.indirect);
+                if path.indirect {
+                    self.code.load(RDX, RBP, slot);
+                    self.code.imm(RSI, (path.len - 1).into());
+                    self.code.alu(0x01, RDX, RSI);
+                } else {
+                    self.code.lea(RDX, RBP, slot + path.len as i32 - 1);
+                }
+                self.code.load_byte(RSI, RDX);
+                self.code.alu(0x85, RSI, RSI);
+                let invalid = self.code.jump(Some(NE));
+                runtime::file_open_call(self.code, self.calls.abi, self.relocs);
+                let done = self.code.jump(None);
+                self.here(invalid)?;
+                self.code.imm(RAX, u64::MAX);
+                self.here(done)?;
+                self.optional_result(expr, dest)?;
+            }
+            Kind::FileRead(fd, buffer) | Kind::FileWrite(fd, buffer) => {
+                let write = matches!(expr.kind, Kind::FileWrite(..));
+                if buffer.indirect {
+                    let slot = self.locals[buffer.local];
+                    self.scalar(fd)?;
+                    if write {
+                        runtime::file_write_call(
+                            self.code,
+                            self.calls.abi,
+                            slot,
+                            buffer.indirect,
+                            buffer.len,
+                            self.relocs,
+                        );
+                    } else {
+                        runtime::file_read_call(
+                            self.code,
+                            self.calls.abi,
+                            slot,
+                            buffer.indirect,
+                            buffer.len,
+                            self.relocs,
+                        );
+                    }
+                } else {
+                    self.scalar(fd)?;
+                    if write {
+                        runtime::file_write_call(
+                            self.code,
+                            self.calls.abi,
+                            self.locals[buffer.local],
+                            false,
+                            buffer.len,
+                            self.relocs,
+                        );
+                    } else {
+                        runtime::file_read_call(
+                            self.code,
+                            self.calls.abi,
+                            self.locals[buffer.local],
+                            false,
+                            buffer.len,
+                            self.relocs,
+                        );
+                    }
+                }
+                self.optional_result(expr, dest)?;
+            }
+            Kind::FileClose(fd) => {
+                self.scalar(fd)?;
+                runtime::file_close_call(self.code, self.calls.abi, self.relocs);
+                self.code.alu(0x85, RAX, RAX);
+                self.code.set(E, RAX);
+                self.code.norm(RAX, 8, false);
                 self.store(dest, RAX);
             }
             Kind::Local(index) => self.copy(self.locals[*index], dest, count),
@@ -785,7 +887,11 @@ impl Lower<'_> {
             | Kind::Select(..)
             | Kind::IsSome(_)
             | Kind::Payload(_)
-            | Kind::TextLen(_) => {
+            | Kind::TextLen(_)
+            | Kind::FileOpen(..)
+            | Kind::FileRead(..)
+            | Kind::FileWrite(..)
+            | Kind::FileClose(_) => {
                 let slot = self.value_slot(expr.ty)?;
                 self.expr(expr, slot)?;
                 self.load(RAX, slot);

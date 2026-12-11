@@ -258,6 +258,7 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
                 expr(a, visit);
                 expr(b, visit);
             }
+            Kind::FileOpen(_, a) | Kind::FileRead(a, _) | Kind::FileWrite(a, _) => expr(a, visit),
             Kind::Select(c, a, b) => {
                 expr(c, visit);
                 expr(a, visit);
@@ -272,7 +273,8 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
             | Kind::ZeroBytes
             | Kind::WriteBytes(_)
             | Kind::BorrowBytes(_)
-            | Kind::ReadBytes(_) => {}
+            | Kind::ReadBytes(_)
+            | Kind::FileClose(_) => {}
         }
     }
     for block in &mut function.blocks {
@@ -385,7 +387,11 @@ fn has_effect(expr: &Expr) -> bool {
         | Kind::Print(_)
         | Kind::BufferSet(..)
         | Kind::WriteBytes(_)
-        | Kind::ReadBytes(_) => true,
+        | Kind::ReadBytes(_)
+        | Kind::FileOpen(..)
+        | Kind::FileRead(..)
+        | Kind::FileWrite(..)
+        | Kind::FileClose(_) => true,
         Kind::TextLen(arg)
         | Kind::Convert(arg)
         | Kind::Some(arg)
@@ -403,8 +409,8 @@ fn has_effect(expr: &Expr) -> bool {
         | Kind::Text(_)
         | Kind::Local(_)
         | Kind::None
-        | Kind::ZeroBytes => false,
-        Kind::BorrowBytes(_) => false,
+        | Kind::ZeroBytes
+        | Kind::BorrowBytes(_) => false,
     }
 }
 
@@ -413,6 +419,15 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
         Kind::WriteBytes(buffer) | Kind::ReadBytes(buffer) | Kind::BorrowBytes(buffer) => {
             live[buffer.local] = true
         }
+        Kind::FileOpen(buffer, create) => {
+            live[buffer.local] = true;
+            mark_reads(create, live);
+        }
+        Kind::FileRead(fd, buffer) | Kind::FileWrite(fd, buffer) => {
+            live[buffer.local] = true;
+            mark_reads(fd, live);
+        }
+        Kind::FileClose(fd) => mark_reads(fd, live),
         Kind::BufferByte(buffer, index) | Kind::BufferSet(buffer, index, _) => {
             live[buffer.local] = true;
             mark_reads(index, live);

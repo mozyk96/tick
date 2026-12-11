@@ -495,6 +495,101 @@ fn beta4_checked_text_and_lexer_fragment() {
     assert_run(&exe, 0, b"42\n6\n5\n2\n-\n-\n-\n1\n");
 }
 
+const FILE_IO: &str = r#"
+fn copy_text(mut dst: u8[160], source: text): usize {
+    let len: usize = text_len(source)
+    for i in 0..len {
+        let b = text_byte(source, i) else { return i }
+        if !buffer_set(dst, i, b) { return i }
+    }
+    if !buffer_set(dst, len, 0) { return len }
+    return len
+}
+fn open_absent(path: u8[160]): bool {
+    let fd = file_open(path, false) else { return true }
+    if !file_close(fd) { return false }
+    return false
+}
+fn main(): i32 {
+    let mut path = zero_bytes(160)
+    let length = copy_text(path, "PATH_PLACEHOLDER")
+    let create = true
+    let fd = file_open(path, create) else { return 1 }
+    let mut out = zero_bytes(3)
+    if !buffer_set(out, 0, 65) { return 2 }
+    if !buffer_set(out, 1, 66) { return 3 }
+    if !buffer_set(out, 2, 67) { return 4 }
+    let written = file_write(fd, out) else { return 5 }
+    if written != 3 { return 6 }
+    if !file_close(fd) { return 7 }
+    let reader = file_open(path, false) else { return 8 }
+    let mut back = zero_bytes(3)
+    let got = file_read(reader, back) else { return 9 }
+    if got != 3 { return 10 }
+    let eof = file_read(reader, back) else { return 11 }
+    if eof != 0 { return 12 }
+    if !file_close(reader) { return 13 }
+    if !write_bytes(back) { return 14 }
+    let mut unterminated = zero_bytes(160)
+    let copied = copy_text(unterminated, "PATH_PLACEHOLDER")
+    if copied == 0 || !buffer_set(unterminated, 159, 65) { return 15 }
+    if !open_absent(unterminated) { return 16 }
+    let mut missing = zero_bytes(160)
+    let missing_len = copy_text(missing, "MISSING_PLACEHOLDER")
+    if missing_len == 0 || !open_absent(missing) { return 17 }
+    if length == 0 { return 18 }
+    return 0
+}
+"#;
+
+fn file_io_source(target: &str) -> (String, PathBuf) {
+    let name = format!("tick-file-io-{}.bin", target.replace(['-', '.'], "_"));
+    let path = std::env::temp_dir().join(name);
+    let _ = fs::remove_file(&path);
+    let shown = if target.contains("windows") {
+        format!("Z:{}", path.display())
+    } else {
+        path.display().to_string()
+    };
+    let source = FILE_IO
+        .replace("PATH_PLACEHOLDER", &shown)
+        .replace("MISSING_PLACEHOLDER", &format!("{shown}.missing"));
+    (source, path)
+}
+
+#[test]
+fn checked_file_io() {
+    let (source, path) = file_io_source("native");
+    let scratch = Scratch::new(&source);
+    for profile in ["debug", "release"] {
+        let exe = scratch.build(profile, &["--profile", profile]);
+        assert_run(&exe, 0, b"ABC");
+        assert_eq!(fs::read(&path).unwrap(), b"ABC");
+    }
+    #[cfg(feature = "cranelift-reference")]
+    {
+        let exe = scratch.build("reference", &["--backend", "cranelift"]);
+        assert_run(&exe, 0, b"ABC");
+        assert_eq!(fs::read(&path).unwrap(), b"ABC");
+    }
+    let _ = fs::remove_file(&path);
+    for source in [
+        "fn main() { let b = zero_bytes(8)\n let fd = file_open(b, false) else { return }\n let n = file_read(fd, b) }",
+        "fn main() { let b = zero_bytes(8)\n let fd = file_open(1, true) }",
+        "fn main() { let b = zero_bytes(8)\n let n = file_write(1, 7) }",
+        "fn main() { let ok = file_close(\"x\") }",
+        "fn main() { let b = zero_bytes(8)\n let fd = file_open(b, 1) }",
+    ] {
+        let invalid = Scratch::new(source);
+        let error = invalid.build_command("invalid").output().unwrap();
+        assert!(!error.status.success(), "accepted {source}");
+        assert!(
+            String::from_utf8_lossy(&error.stderr).contains("error[E"),
+            "{error:?}"
+        );
+    }
+}
+
 const BYTE_BUFFERS: &str = r#"
 fn index(): usize {
     print("index")
@@ -668,6 +763,9 @@ fn verify_cross(target: &str, env_prefix: &str) {
         BYTE_BUFFERS_OUTPUT,
         BYTE_BUFFERS_INPUT,
     );
+    let (file_source, file_path) = file_io_source(target);
+    cross_run(target, &linker, &runner, &file_source, 0, b"ABC", &[]);
+    let _ = fs::remove_file(&file_path);
     if target.starts_with("i686") {
         cross_run(target, &linker, &runner, NARROW, 37, NARROW_OUTPUT, &[]);
     } else {

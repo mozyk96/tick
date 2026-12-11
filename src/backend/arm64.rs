@@ -401,6 +401,20 @@ impl Lower<'_> {
         }
     }
 
+    fn optional(&mut self, value: u8, dest: i32) -> Result<(), String> {
+        self.code.cmp(value, ZR);
+        let failed = self.code.jump(Some(11)); // LT: signed payload below zero
+        self.store(dest + 8, value);
+        self.code.imm(A, 1);
+        let done = self.code.jump(None);
+        self.here(failed)?;
+        self.store(dest + 8, ZR);
+        self.code.imm(A, 0);
+        self.here(done)?;
+        self.store(dest, A);
+        Ok(())
+    }
+
     fn value(&mut self, e: &Expr, dest: i32) -> Result<(), String> {
         let saved = self.used;
         match &e.kind {
@@ -474,6 +488,47 @@ impl Lower<'_> {
                 self.store(dest + 8, ZR);
                 self.code.imm(A, 0);
                 self.here(done)?;
+                self.store(dest, A);
+            }
+            Kind::FileOpen(path, create) => {
+                self.scalar(create)?;
+                self.code.cmp(A, ZR);
+                let recreate = self.code.jump(Some(NE));
+                self.code.imm(1, 0);
+                let flags = self.code.jump(None);
+                self.here(recreate)?;
+                self.code.imm(1, 0x241);
+                self.here(flags)?;
+                self.buffer_address(0, *path);
+                self.code.imm(2, u64::from(path.len - 1));
+                self.code.rrr(0x8b00_0000, 2, 0, 2); // add x2, x0, x2
+                self.code.rr(0x3940_0000, 2, 2); // ldrb w2, [x2]
+                self.code.cmp(2, ZR);
+                let invalid = self.code.jump(Some(NE));
+                self.code.imm(2, 0o644);
+                self.call(Target::Call("open"));
+                self.code.norm(0, 32, true);
+                let done = self.code.jump(None);
+                self.here(invalid)?;
+                self.code.imm(0, u64::MAX);
+                self.here(done)?;
+                self.optional(0, dest)?;
+            }
+            Kind::FileRead(fd, buffer) | Kind::FileWrite(fd, buffer) => {
+                let write = matches!(e.kind, Kind::FileWrite(..));
+                self.scalar(fd)?;
+                self.code.mov(0, A);
+                self.buffer_address(1, *buffer);
+                self.code.imm(2, u64::from(buffer.len));
+                self.call(Target::Call(if write { "write" } else { "read" }));
+                self.optional(0, dest)?;
+            }
+            Kind::FileClose(fd) => {
+                self.scalar(fd)?;
+                self.code.mov(0, A);
+                self.call(Target::Call("close"));
+                self.code.cmp(0, ZR);
+                self.code.set(A, EQ);
                 self.store(dest, A);
             }
             Kind::Local(i) => self.copy(self.locals[*i], dest, abi::parts(e.ty).len()),
@@ -720,7 +775,11 @@ impl Lower<'_> {
             | Kind::Select(..)
             | Kind::IsSome(_)
             | Kind::Payload(_)
-            | Kind::TextLen(_) => {
+            | Kind::TextLen(_)
+            | Kind::FileOpen(..)
+            | Kind::FileRead(..)
+            | Kind::FileWrite(..)
+            | Kind::FileClose(_) => {
                 let saved = self.used;
                 let slot = self.value_slot(e.ty)?;
                 self.value(e, slot)?;

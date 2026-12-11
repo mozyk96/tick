@@ -262,6 +262,32 @@ impl Eval<'_> {
                 self.check_buffer(state, *buffer, &e.span)?;
                 Value::from_ty(e.ty)
             }
+            Kind::FileOpen(path, create) => {
+                self.check_buffer(state, *path, &e.span)?;
+                self.expr(create, state)?;
+                Value::Optional {
+                    presence: BOTH,
+                    payload: Some(Interval {
+                        lo: 0,
+                        hi: i128::from(u64::from(u32::MAX)),
+                    }),
+                }
+            }
+            Kind::FileRead(fd, buffer) | Kind::FileWrite(fd, buffer) => {
+                self.expr(fd, state)?;
+                self.check_buffer(state, *buffer, &e.span)?;
+                Value::Optional {
+                    presence: BOTH,
+                    payload: Some(Interval {
+                        lo: 0,
+                        hi: i128::from(buffer.len),
+                    }),
+                }
+            }
+            Kind::FileClose(fd) => {
+                self.expr(fd, state)?;
+                Value::Bool(BOTH)
+            }
             Kind::ReadBytes(buffer) => {
                 self.check_buffer(state, *buffer, &e.span)?;
                 Value::Optional {

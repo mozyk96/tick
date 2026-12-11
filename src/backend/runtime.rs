@@ -185,6 +185,109 @@ pub(super) fn newline(code: &mut Code, abi: Convention, data: &mut Data, relocs:
     }
 }
 
+fn syscall_name(abi: Convention, posix: &'static str, msvcrt: &'static str) -> &'static str {
+    match abi {
+        Convention::SysV | Convention::SysV32 => posix,
+        Convention::Win64 => msvcrt,
+        Convention::Win32 => posix,
+    }
+}
+
+fn raw_call(code: &mut Code, name: &'static str, relocs: &mut Vec<Reloc>) {
+    call(code, name, relocs);
+}
+
+// Path pointer stays in RCX; flags are in RAX. Returns the raw file descriptor.
+pub(super) fn file_open_call(code: &mut Code, abi: Convention, relocs: &mut Vec<Reloc>) {
+    let windows = matches!(abi, Convention::Win32 | Convention::Win64);
+    let mode = if windows { 0x180 } else { 0o644 };
+    let target = syscall_name(abi, "open", "_open");
+    if abi.is_32() {
+        code.store(RSP, 0, RCX);
+        code.store(RSP, 4, RAX);
+        code.imm(RAX, mode);
+        code.store(RSP, 8, RAX);
+    } else if abi == Convention::Win64 {
+        code.mov(RDX, RAX);
+        code.imm(R8, mode);
+    } else {
+        code.mov(RDI, RCX);
+        code.mov(RSI, RAX);
+        code.imm(RDX, mode);
+    }
+    raw_call(code, target, relocs);
+    code.norm(RAX, 32, true);
+}
+
+pub(super) fn file_read_call(
+    code: &mut Code,
+    abi: Convention,
+    slot: i32,
+    indirect: bool,
+    len: u32,
+    relocs: &mut Vec<Reloc>,
+) {
+    let target = syscall_name(abi, "read", "_read");
+    if abi.is_32() {
+        code.store(RSP, 0, RAX);
+        buffer_address(code, RAX, slot, indirect);
+        code.store(RSP, 4, RAX);
+        code.imm(RAX, len.into());
+        code.store(RSP, 8, RAX);
+    } else if abi == Convention::Win64 {
+        code.mov(RCX, RAX);
+        buffer_address(code, RDX, slot, indirect);
+        code.imm(R8, len.into());
+    } else {
+        code.mov(RDI, RAX);
+        buffer_address(code, RSI, slot, indirect);
+        code.imm(RDX, len.into());
+    }
+    raw_call(code, target, relocs);
+    code.norm(RAX, 32, true);
+}
+
+pub(super) fn file_write_call(
+    code: &mut Code,
+    abi: Convention,
+    slot: i32,
+    indirect: bool,
+    len: u32,
+    relocs: &mut Vec<Reloc>,
+) {
+    let target = syscall_name(abi, "write", "_write");
+    if abi.is_32() {
+        code.store(RSP, 0, RAX);
+        buffer_address(code, RAX, slot, indirect);
+        code.store(RSP, 4, RAX);
+        code.imm(RAX, len.into());
+        code.store(RSP, 8, RAX);
+    } else if abi == Convention::Win64 {
+        code.mov(RCX, RAX);
+        buffer_address(code, RDX, slot, indirect);
+        code.imm(R8, len.into());
+    } else {
+        code.mov(RDI, RAX);
+        buffer_address(code, RSI, slot, indirect);
+        code.imm(RDX, len.into());
+    }
+    raw_call(code, target, relocs);
+    code.norm(RAX, 32, true);
+}
+
+pub(super) fn file_close_call(code: &mut Code, abi: Convention, relocs: &mut Vec<Reloc>) {
+    let target = syscall_name(abi, "close", "_close");
+    if abi.is_32() {
+        code.store(RSP, 0, RAX);
+    } else if abi == Convention::Win64 {
+        code.mov(RCX, RAX);
+    } else {
+        code.mov(RDI, RAX);
+    }
+    raw_call(code, target, relocs);
+    code.norm(RAX, 32, true);
+}
+
 pub(super) fn init_windows(code: &mut Code, relocs: &mut Vec<Reloc>) {
     if code.mode32 {
         code.imm(RAX, 1);

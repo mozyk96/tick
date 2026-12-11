@@ -171,6 +171,10 @@ pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
             | "buffer_set"
             | "write_bytes"
             | "read_bytes"
+            | "file_open"
+            | "file_read"
+            | "file_write"
+            | "file_close"
     )
     .then_some(name)
 }
@@ -899,6 +903,35 @@ impl<'a> Lower<'a> {
                         Kind::WriteBytes(self.buffer_operand(buffer, false)?),
                         span,
                     ),
+                    ("file_open", [path, create]) => node(
+                        index_ty.optional().expect("usize is optional"),
+                        Kind::FileOpen(
+                            self.buffer_operand(path, false)?,
+                            Box::new(self.expr(create, Some(Ty::Bool))?),
+                        ),
+                        span,
+                    ),
+                    ("file_read", [fd, buffer]) => node(
+                        index_ty.optional().expect("usize is optional"),
+                        Kind::FileRead(
+                            Box::new(self.expr(fd, Some(index_ty))?),
+                            self.buffer_operand(buffer, true)?,
+                        ),
+                        span,
+                    ),
+                    ("file_write", [fd, buffer]) => node(
+                        index_ty.optional().expect("usize is optional"),
+                        Kind::FileWrite(
+                            Box::new(self.expr(fd, Some(index_ty))?),
+                            self.buffer_operand(buffer, false)?,
+                        ),
+                        span,
+                    ),
+                    ("file_close", [fd]) => node(
+                        Ty::Bool,
+                        Kind::FileClose(Box::new(self.expr(fd, Some(index_ty))?)),
+                        span,
+                    ),
                     ("read_bytes", [buffer]) => node(
                         index_ty.optional().expect("usize is optional"),
                         Kind::ReadBytes(self.buffer_operand(buffer, true)?),
@@ -916,6 +949,8 @@ impl<'a> Lower<'a> {
                             name,
                             match name {
                                 "text_len" | "buffer_len" | "write_bytes" | "read_bytes" => 1,
+                                "file_close" => 1,
+                                "file_open" | "file_read" | "file_write" => 2,
                                 "buffer_set" => 3,
                                 _ => 2,
                             },
