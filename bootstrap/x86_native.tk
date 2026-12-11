@@ -2,10 +2,13 @@
 use module(diag)
 use module(elf64_object)
 use module(ir)
+use module(semantic)
 use module(x86_code)
+use module(x86_array)
 use module(x86_frame)
 use module(x86_integer)
 use module(x86_lower_expr)
+use module(x86_text)
 
 struct Branch {
     field: usize
@@ -70,7 +73,8 @@ fn return_value(ty: ir::Ty, slot: i32, hidden: i32?, code: mut u8[]): bool {
     return true
 }
 
-fn function(f: ir::IrFunction, contracts: ir::Contract[], blocks: ir::IrBlock[],
+fn function(f: ir::IrFunction, heap: bool, layouts: semantic::Layout[], slots: u16[],
+    contracts: ir::Contract[], blocks: ir::IrBlock[],
     ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[], code: mut u8[], data: mut u8[],
     relocs: mut elf64_object::Reloc[]): bool {
     if f.ret.kind == ir::ty_kind_f32() || f.ret.kind == ir::ty_kind_f64() { return false }
@@ -78,7 +82,7 @@ fn function(f: ir::IrFunction, contracts: ir::Contract[], blocks: ir::IrBlock[],
     let mut locals: i32[] = array_new()
     let mut labels: usize[] = array_new()
     let mut branches: Branch[] = array_new()
-    if !array_push(frame, x86_frame::Frame(0, 0)) { return false }
+    if !array_push(frame, x86_frame::Frame(0, 0, heap)) { return false }
     for i in 0..f.local_count {
         let index = checked_add(f.local_start, i) else { return false }
         let contract = array_get(contracts, index) else { return false }
@@ -93,6 +97,12 @@ fn function(f: ir::IrFunction, contracts: ir::Contract[], blocks: ir::IrBlock[],
     let permanent = array_get(frame, 0) else { return false }
     let header = x86_code::prologue(code) else { return false }
     if !incoming(f, contracts, locals, hidden, code) { return false }
+    for i in f.param_count..f.local_count {
+        let index = checked_add(f.local_start, i) else { return false }
+        let contract = array_get(contracts, index) else { return false }
+        let local = array_get(locals, i) else { return false }
+        if !x86_text::visit(contract.ty, local, heap, false, 0, layouts, slots, code, relocs) { return false }
+    }
     for i in 0..f.block_count {
         let index = checked_add(f.block_start, i) else { return false }
         let block = array_get(blocks, index) else { return false }
@@ -102,28 +112,30 @@ fn function(f: ir::IrFunction, contracts: ir::Contract[], blocks: ir::IrBlock[],
             let op = array_get(ops, op_index) else { return false }
             let expr = array_get(exprs, op.expr) else { return false }
             let place = x86_frame::value_slot(frame, expr.ty) else { return false }
-            if !x86_lower_expr::emit(op.expr, place, exprs, args, locals, frame, code, data, relocs) {
+            if !x86_lower_expr::emit(op.expr, place, exprs, args, locals, layouts, slots, frame, code, data, relocs) {
                 return false
             }
             if op.kind == ir::op_set() {
                 let local = array_get(locals, op.local) else { return false }
-                let count = x86_frame::part_count(expr.ty)
-                if count == 0 || !x86_frame::copy(code, place, local, count) { return false }
-            } else if op.kind != ir::op_eval() { return false }
+                let count = x86_array::storage_words(expr.ty) else { return false }
+                if count == 0 || !x86_text::visit(expr.ty, local, heap, false, 2, layouts, slots, code, relocs) ||
+                    !x86_frame::copy(code, place, local, count) { return false }
+            } else if op.kind != ir::op_eval() ||
+                !x86_text::visit(expr.ty, place, heap, false, 2, layouts, slots, code, relocs) { return false }
             if !x86_frame::reset(frame, permanent) { return false }
         }
         if block.term == ir::term_jump() {
             if !branch(code, branches, none, block.term_a) { return false }
         } else if block.term == ir::term_branch() {
             let place = x86_frame::slot(frame, 8) else { return false }
-            if !x86_lower_expr::emit(block.term_expr, place, exprs, args, locals, frame, code, data, relocs) ||
+            if !x86_lower_expr::emit(block.term_expr, place, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
                 !x86_code::load(code, 0, 5, place) || !x86_code::alu(code, 133, 0, 0) ||
                 !branch(code, branches, some(u8(5)), block.term_a) ||
                 !branch(code, branches, none, block.term_b) { return false }
         } else if block.term == ir::term_return() {
             if f.ret.kind != ir::ty_kind_void() {
                 let place = x86_frame::value_slot(frame, f.ret) else { return false }
-                if !x86_lower_expr::emit(block.term_expr, place, exprs, args, locals, frame, code, data, relocs) ||
+                if !x86_lower_expr::emit(block.term_expr, place, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
                     !return_value(f.ret, place, hidden, code) { return false }
             }
             if !x86_code::leave_ret(code) { return false }
@@ -158,13 +170,10 @@ fn entry(program: ir::Program, main: ir::IrFunction, code: mut u8[],
     return x86_code::leave_ret(code)
 }
 
-pub fn object(program: ir::Program, contracts: ir::Contract[], blocks: ir::IrBlock[],
+pub fn object(program: ir::Program, layouts: semantic::Layout[], slots: u16[], contracts: ir::Contract[], blocks: ir::IrBlock[],
     ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[], functions: ir::IrFunction[],
     out: mut u8[]): diag::Diag? {
     let internal = diag::make(0, "E_INTERNAL", 0, 0, "invalid x86-64 object arena or object allocation failed")
-    if program.heap_text {
-        return some(diag::make(0, "E_BACKEND", 0, 0, "managed text lowering is unavailable on this backend"))
-    }
     let mut code: u8[] = array_new()
     let mut data: u8[] = array_new()
     let mut relocs: elf64_object::Reloc[] = array_new()
@@ -172,7 +181,7 @@ pub fn object(program: ir::Program, contracts: ir::Contract[], blocks: ir::IrBlo
     for i in 0..array_len(functions) {
         let f = array_get(functions, i) else { return some(internal) }
         let start = array_len(code)
-        if !function(f, contracts, blocks, ops, exprs, args, code, data, relocs) {
+        if !function(f, program.heap_text, layouts, slots, contracts, blocks, ops, exprs, args, code, data, relocs) {
             return some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable x86-64 function"))
         }
         let size = checked_sub(array_len(code), start) else { return some(internal) }

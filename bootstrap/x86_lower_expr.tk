@@ -1,52 +1,61 @@
 // Baseline AMD64 expression lowering into frame destinations.
 use module(elf64_object)
 use module(ir)
+use module(semantic)
 use module(x86_code)
+use module(x86_array)
 use module(x86_frame)
 use module(x86_integer)
+use module(x86_host)
+use module(x86_process)
 use module(x86_runtime)
+use module(x86_text)
 
 pub fn emit(id: usize, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
+    layouts: semantic::Layout[], slots: u16[],
     frame: mut x86_frame::Frame[], code: mut u8[], data: mut u8[],
     relocs: mut elf64_object::Reloc[]): bool {
     let mark = array_get(frame, 0) else { return false }
     let e = array_get(exprs, id) else { return false }
-    if !expression(e, dest, exprs, args, locals, frame, code, data, relocs) { return false }
+    if !expression(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
     return x86_frame::reset(frame, mark)
 }
 
 fn alternate(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
+    layouts: semantic::Layout[], slots: u16[],
     frame: mut x86_frame::Frame[], code: mut u8[], data: mut u8[],
     relocs: mut elf64_object::Reloc[]): bool {
     let test = x86_frame::slot(frame, 8) else { return false }
-    if !emit(e.a, test, exprs, args, locals, frame, code, data, relocs) ||
+    if !emit(e.a, test, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
         !x86_code::load(code, 0, 5, test) || !x86_code::alu(code, 133, 0, 0) { return false }
     if e.kind == ir::k_select() {
         let no = x86_code::jump(code, some(u8(4))) else { return false }
-        if !emit(e.b, dest, exprs, args, locals, frame, code, data, relocs) { return false }
+        if !emit(e.b, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
         let done = x86_code::jump(code, none) else { return false }
         return x86_code::patch_jump(code, no, array_len(code)) &&
-            emit(e.c, dest, exprs, args, locals, frame, code, data, relocs) &&
+            emit(e.c, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
             x86_code::patch_jump(code, done, array_len(code))
     }
     let cc: u8 = if e.op == ir::bin_and() { 4 } else { 5 }
     if !x86_code::store(code, 5, dest, 0) { return false }
     let done = x86_code::jump(code, some(cc)) else { return false }
-    return emit(e.b, dest, exprs, args, locals, frame, code, data, relocs) &&
+    return emit(e.b, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
         x86_code::patch_jump(code, done, array_len(code))
 }
 
 fn operand_pair(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], locals: i32[],
+    layouts: semantic::Layout[], slots: u16[],
     frame: mut x86_frame::Frame[], code: mut u8[], data: mut u8[],
     relocs: mut elf64_object::Reloc[]): bool {
     let left = x86_frame::slot(frame, 8) else { return false }
     let right = x86_frame::slot(frame, 8) else { return false }
-    return emit(e.a, left, exprs, args, locals, frame, code, data, relocs) &&
-        emit(e.b, right, exprs, args, locals, frame, code, data, relocs) &&
+    return emit(e.a, left, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+        emit(e.b, right, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
         x86_code::load(code, 0, 5, left) && x86_code::load(code, 1, 5, right)
 }
 
 fn print_values(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], locals: i32[],
+    layouts: semantic::Layout[], slots: u16[],
     frame: mut x86_frame::Frame[], code: mut u8[], data: mut u8[],
     relocs: mut elf64_object::Reloc[]): bool {
     let scratch = x86_frame::slot(frame, 64) else { return false }
@@ -56,14 +65,16 @@ fn print_values(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], locals: i32[]
         let id = array_get(args, index) else { return false }
         let arg = array_get(exprs, id) else { return false }
         let place = x86_frame::value_slot(frame, arg.ty) else { return false }
-        if !emit(id, place, exprs, args, locals, frame, code, data, relocs) ||
+        if !emit(id, place, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
             !x86_runtime::print_part(arg.ty, place, scratch, code, data, relocs) ||
+            !x86_text::visit(arg.ty, place, mark.heap_text, false, 2, layouts, slots, code, relocs) ||
             !x86_frame::reset(frame, mark) { return false }
     }
     return x86_runtime::newline(code, data, relocs)
 }
 
 fn call_function(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
+    layouts: semantic::Layout[], slots: u16[],
     frame: mut x86_frame::Frame[], code: mut u8[], data: mut u8[],
     relocs: mut elf64_object::Reloc[]): bool {
     let mut argument_parts: i32[] = array_new()
@@ -73,7 +84,7 @@ fn call_function(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], l
         let expr = array_get(exprs, id) else { return false }
         if expr.ty.kind == ir::ty_kind_f32() || expr.ty.kind == ir::ty_kind_f64() { return false }
         let source = x86_frame::value_slot(frame, expr.ty) else { return false }
-        if !emit(id, source, exprs, args, locals, frame, code, data, relocs) { return false }
+        if !emit(id, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
         for part in 0..x86_frame::part_count(expr.ty) {
             let slot = x86_frame::part(source, part) else { return false }
             if !array_push(argument_parts, slot) { return false }
@@ -115,6 +126,7 @@ fn call_function(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], l
 }
 
 fn record(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
+    layouts: semantic::Layout[], slots: u16[],
     frame: mut x86_frame::Frame[], code: mut u8[], data: mut u8[],
     relocs: mut elf64_object::Reloc[]): bool {
     let mut word: u16 = 0
@@ -123,7 +135,7 @@ fn record(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: 
         let id = array_get(args, index) else { return false }
         let member = array_get(exprs, id) else { return false }
         let place = x86_frame::part(dest, word) else { return false }
-        if !emit(id, place, exprs, args, locals, frame, code, data, relocs) { return false }
+        if !emit(id, place, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
         let next = checked_add(word, x86_frame::part_count(member.ty)) else { return false }
         word = next
     }
@@ -131,8 +143,11 @@ fn record(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: 
 }
 
 fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
+    layouts: semantic::Layout[], slots: u16[],
     frame: mut x86_frame::Frame[], code: mut u8[], data: mut u8[],
     relocs: mut elf64_object::Reloc[]): bool {
+    let state = array_get(frame, 0) else { return false }
+    let heap = state.heap_text
     let kind = e.kind
     let words = x86_frame::part_count(e.ty)
     if kind == ir::k_int() || kind == ir::k_bool() || kind == ir::k_float() {
@@ -140,26 +155,58 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
     }
     if kind == ir::k_text() {
         let length = x86_frame::part(dest, 1) else { return false }
-        return x86_runtime::address(code, data, relocs, 0, e.text_val) && x86_code::store(code, 5, dest, 0) &&
+        return x86_text::literal(e.text_val, heap, code, data, relocs) && x86_code::store(code, 5, dest, 0) &&
             x86_code::imm(code, 0, u64(text_len(e.text_val))) && x86_code::store(code, 5, length, 0)
     }
     if kind == ir::k_local() || kind == ir::k_move_local() {
         let source = array_get(locals, e.a) else { return false }
-        return words != 0 && x86_frame::copy(code, source, dest, words)
+        return words != 0 && x86_frame::copy(code, source, dest, words) &&
+            (kind == ir::k_move_local() || x86_text::visit(e.ty, dest, heap, false, 1, layouts, slots, code, relocs))
+    }
+    if kind == ir::k_drop_local() {
+        let slot = array_get(locals, e.a) else { return false }
+        return x86_text::visit(e.extra_ty, slot, heap, false, 2, layouts, slots, code, relocs) &&
+            x86_text::visit(e.extra_ty, slot, heap, false, 0, layouts, slots, code, relocs)
+    }
+    if kind == ir::k_zero_bytes() || kind == ir::k_array_new() {
+        let storage = x86_array::storage_words(e.ty) else { return false }
+        return x86_frame::clear(code, dest, storage)
+    }
+    if kind == ir::k_array_fill() {
+        let value = array_get(exprs, e.a) else { return false }
+        let source = x86_frame::value_slot(frame, value.ty) else { return false }
+        return emit(e.a, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+            x86_array::fill(e.ty, value.ty, source, dest, heap, layouts, slots, code, relocs)
+    }
+    if kind == ir::k_array_len() || kind == ir::k_array_drop() || kind == ir::k_borrow_bytes() ||
+        kind == ir::k_array_get() || kind == ir::k_array_set() || kind == ir::k_array_push() ||
+        kind == ir::k_buffer_byte() || kind == ir::k_buffer_set() {
+        return array_operation(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs)
+    }
+    if kind == ir::k_process_run() {
+        let executable = x86_frame::value_slot(frame, ir::ty_text()) else { return false }
+        let place = array_get(locals, e.buf.local) else { return false }
+        return emit(e.a, executable, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+            x86_process::run(executable, e.buf, place, dest, heap, layouts, slots, frame, code, relocs)
+    }
+    if kind == ir::k_text_from_utf8() || kind == ir::k_arg_at() ||
+        kind == ir::k_file_open() || kind == ir::k_file_transfer() || kind == ir::k_file_close() ||
+        kind == ir::k_read_bytes() || kind == ir::k_write_bytes() {
+        return host_operation(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs)
     }
     if kind == ir::k_none() { return x86_frame::clear(code, dest, words) }
     if kind == ir::k_some() {
         let payload = x86_frame::part(dest, 1) else { return false }
-        return emit(e.a, payload, exprs, args, locals, frame, code, data, relocs) &&
+        return emit(e.a, payload, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
             x86_code::imm(code, 0, 1) && x86_code::store(code, 5, dest, 0)
     }
-    if kind == ir::k_record() { return record(e, dest, exprs, args, locals, frame, code, data, relocs) }
-    if kind == ir::k_call() { return call_function(e, dest, exprs, args, locals, frame, code, data, relocs) }
-    if kind == ir::k_print() { return print_values(e, exprs, args, locals, frame, code, data, relocs) }
+    if kind == ir::k_record() { return record(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs) }
+    if kind == ir::k_call() { return call_function(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs) }
+    if kind == ir::k_print() { return print_values(e, exprs, args, locals, layouts, slots, frame, code, data, relocs) }
     if kind == ir::k_is_some() || kind == ir::k_payload() || kind == ir::k_field() || kind == ir::k_text_len() {
         let inner = array_get(exprs, e.a) else { return false }
         let source = x86_frame::value_slot(frame, inner.ty) else { return false }
-        if !emit(e.a, source, exprs, args, locals, frame, code, data, relocs) { return false }
+        if !emit(e.a, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
         let mut offset: u16 = 0
         if kind == ir::k_field() {
             let word = e.b
@@ -167,17 +214,27 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
             offset = u16(word)
         } else if kind != ir::k_is_some() { offset = 1 }
         let place = x86_frame::part(source, offset) else { return false }
-        return x86_frame::copy(code, place, dest, words)
+        return x86_frame::copy(code, place, dest, words) &&
+            x86_text::visit(e.ty, dest, heap, false, 1, layouts, slots, code, relocs) &&
+            x86_text::visit(inner.ty, source, heap, false, 2, layouts, slots, code, relocs)
+    }
+    if kind == ir::k_text_byte() {
+        let source = x86_frame::value_slot(frame, ir::ty_text()) else { return false }
+        let index = x86_frame::slot(frame, 8) else { return false }
+        return emit(e.a, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+            emit(e.b, index, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+            x86_text::byte_value(source, index, dest, code) &&
+            x86_text::visit(ir::ty_text(), source, heap, false, 2, layouts, slots, code, relocs)
     }
     if kind == ir::k_select() ||
         (kind == ir::k_binary() && (e.op == ir::bin_and() || e.op == ir::bin_or())) {
-        return alternate(e, dest, exprs, args, locals, frame, code, data, relocs)
+        return alternate(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs)
     }
     if kind == ir::k_unary() || kind == ir::k_convert() {
         let inner = array_get(exprs, e.a) else { return false }
         if inner.ty.kind != ir::ty_kind_int() && inner.ty.kind != ir::ty_kind_bool() { return false }
         let source = x86_frame::slot(frame, 8) else { return false }
-        if !emit(e.a, source, exprs, args, locals, frame, code, data, relocs) ||
+        if !emit(e.a, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
             !x86_code::load(code, 0, 5, source) { return false }
         if kind == ir::k_unary() {
             if !x86_integer::unary(code, e.op, e.ty) { return false }
@@ -187,10 +244,74 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
     if kind == ir::k_binary() || kind == ir::k_checked() {
         let inner = array_get(exprs, e.a) else { return false }
         if inner.ty.kind != ir::ty_kind_int() && inner.ty.kind != ir::ty_kind_bool() { return false }
-        if !operand_pair(e, exprs, args, locals, frame, code, data, relocs) { return false }
+        if !operand_pair(e, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
         if kind == ir::k_checked() { return x86_integer::checked(code, e.op, inner.ty, dest) }
         return x86_integer::binary(code, e.op, inner.ty) && x86_integer::normalize(code, e.ty) &&
             x86_code::store(code, 5, dest, 0)
     }
     return false
+}
+
+
+fn array_operation(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
+    layouts: semantic::Layout[], slots: u16[], frame: mut x86_frame::Frame[], code: mut u8[],
+    data: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+    let state = array_get(frame, 0) else { return false }
+    let heap = state.heap_text
+    let place = array_get(locals, e.buf.local) else { return false }
+    let kind = e.kind
+    if kind == ir::k_borrow_bytes() {
+        return x86_array::address(code, 0, place, e.buf.indirect) && x86_code::store(code, 5, dest, 0)
+    }
+    if kind == ir::k_array_drop() {
+        return x86_array::drop(e.buf, place, e.extra_ty, heap, layouts, slots, frame, code, relocs)
+    }
+    if kind == ir::k_array_len() {
+        return x86_array::address(code, 1, place, e.buf.indirect) && x86_code::load(code, 0, 1, 8) &&
+            x86_code::store(code, 5, dest, 0)
+    }
+    let first = array_get(exprs, e.a) else { return false }
+    let source = x86_frame::value_slot(frame, first.ty) else { return false }
+    if !emit(e.a, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
+    if kind == ir::k_array_push() {
+        return x86_array::push(e.buf, place, source, first.ty, dest, heap, layouts, slots, frame, code, relocs)
+    }
+    if kind == ir::k_array_get() || kind == ir::k_buffer_byte() {
+        let element = ir::ty_inner(e.ty) else { return false }
+        return x86_array::get(e.buf, place, source, element, dest, heap, layouts, slots, code, relocs)
+    }
+    let value = array_get(exprs, e.b) else { return false }
+    let replacement = x86_frame::value_slot(frame, value.ty) else { return false }
+    return emit(e.b, replacement, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+        x86_array::set(e.buf, place, source, replacement, value.ty, dest, heap, layouts, slots, frame, code, relocs)
+}
+
+
+fn host_operation(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
+    layouts: semantic::Layout[], slots: u16[], frame: mut x86_frame::Frame[], code: mut u8[],
+    data: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+    let kind = e.kind
+    if kind == ir::k_arg_at() || kind == ir::k_file_close() {
+        let index = x86_frame::slot(frame, 8) else { return false }
+        if !emit(e.a, index, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
+        if kind == ir::k_file_close() { return x86_host::file_close(index, dest, code, relocs) }
+        let argc = array_get(locals, e.b) else { return false }
+        let argv = array_get(locals, e.c) else { return false }
+        return x86_host::argument(index, argc, argv, e.d, dest, frame, code, relocs)
+    }
+    let place = array_get(locals, e.buf.local) else { return false }
+    if kind == ir::k_text_from_utf8() {
+        return x86_host::text_from_utf8(e.buf, place, e.a, dest, frame, code, relocs)
+    }
+    if kind == ir::k_read_bytes() || kind == ir::k_write_bytes() {
+        return x86_host::stdio(e.buf, place, kind == ir::k_write_bytes(), dest, code, relocs)
+    }
+    let first = x86_frame::slot(frame, 8) else { return false }
+    if !emit(e.a, first, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
+    if kind == ir::k_file_open() { return x86_host::file_open(e.buf, place, first, dest, code, relocs) }
+    let offset = x86_frame::slot(frame, 8) else { return false }
+    let count = x86_frame::slot(frame, 8) else { return false }
+    return emit(e.b, offset, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+        emit(e.c, count, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+        x86_host::transfer(e.buf, place, e.flag, first, offset, count, dest, code, relocs)
 }

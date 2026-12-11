@@ -1,0 +1,123 @@
+// Text ownership and UTF-8 conversion helpers for the AMD64 runtime.
+use module(elf64_object)
+use module(ir)
+use module(object_bytes)
+use module(semantic)
+use module(x86_code)
+use module(x86_frame)
+use module(x86_runtime)
+
+pub fn literal(value: text, heap: bool, code: mut u8[], data: mut u8[],
+    relocs: mut elf64_object::Reloc[]): bool {
+    if !heap { return x86_runtime::address(code, data, relocs, 0, value) }
+    if !object_bytes::align(data, 8) || !object_bytes::zeros(data, 8) { return false }
+    return x86_runtime::address(code, data, relocs, 0, value)
+}
+
+fn reference(code: mut u8[], relocs: mut elf64_object::Reloc[], slot: i32,
+    offset: i32, indirect: bool, retain: bool): bool {
+    if indirect {
+        if !x86_code::load(code, 1, 5, slot) || !x86_code::load(code, 0, 1, offset) { return false }
+    } else {
+        let place = checked_add(slot, offset) else { return false }
+        if !x86_code::load(code, 0, 5, place) { return false }
+    }
+    if !x86_code::alu(code, 133, 0, 0) { return false }
+    let absent = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::load(code, 2, 0, -8) || !x86_code::alu(code, 133, 2, 2) { return false }
+    let immortal = x86_code::jump(code, some(u8(4))) else { return false }
+    let op: u8 = if retain { 1 } else { 41 }
+    if !x86_code::imm(code, 1, 1) || !x86_code::alu(code, op, 2, 1) || !x86_code::store(code, 0, -8, 2) {
+        return false
+    }
+    if !retain {
+        let more = x86_code::jump(code, some(u8(5))) else { return false }
+        if !x86_code::lea(code, 7, 0, -8) || !x86_runtime::call(code, relocs, "free") ||
+            !x86_code::patch_jump(code, more, array_len(code)) { return false }
+    }
+    return x86_code::patch_jump(code, immortal, array_len(code)) &&
+        x86_code::patch_jump(code, absent, array_len(code))
+}
+
+fn field(code: mut u8[], relocs: mut elf64_object::Reloc[], slot: i32, word: u16,
+    indirect: bool, action: u8): bool {
+    if action == 0 {
+        let dest = x86_frame::part(slot, word) else { return false }
+        return x86_code::alu(code, 49, 0, 0) && x86_code::store(code, 5, dest, 0)
+    }
+    return reference(code, relocs, slot, i32(word) * 8, indirect, action == 1)
+}
+
+// Actions 0, 1 and 2 clear, retain and release text pointer slots.
+pub fn visit(ty: ir::Ty, slot: i32, heap: bool, indirect: bool, action: u8,
+    layouts: semantic::Layout[], slots: u16[], code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+    if !heap { return true }
+    let mut value = ty
+    let mut shift: u16 = 0
+    if ty.kind == ir::ty_kind_opt() {
+        let payload = ir::ty_inner(ty) else { return false }
+        value = payload
+        shift = 1
+    }
+    if value.kind == ir::ty_kind_text() { return field(code, relocs, slot, shift, indirect, action) }
+    if value.kind != ir::ty_kind_record() { return true }
+    let layout = array_get(layouts, value.id) else { return false }
+    for i in 0..layout.meta.slot_count {
+        let index = checked_add(layout.meta.slot_start, i) else { return false }
+        let offset = array_get(slots, index) else { return false }
+        let word = checked_add(offset, shift) else { return false }
+        if !field(code, relocs, slot, word, indirect, action) { return false }
+    }
+    return true
+}
+
+pub fn managed(ty: ir::Ty, heap: bool, layouts: semantic::Layout[]): bool {
+    if !heap { return false }
+    let mut value = ty
+    if ty.kind == ir::ty_kind_opt() {
+        let payload = ir::ty_inner(ty) else { return false }
+        value = payload
+    }
+    if value.kind == ir::ty_kind_text() { return true }
+    if value.kind != ir::ty_kind_record() { return false }
+    let layout = array_get(layouts, value.id) else { return false }
+    return layout.meta.slot_count != 0
+}
+
+pub fn copy_utf8(descriptor: i32, bytes: i32, length: i32, validate: usize, dest: i32,
+    code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+    let pointer = x86_frame::part(dest, 1) else { return false }
+    let count = x86_frame::part(dest, 2) else { return false }
+    if !x86_code::lea(code, 7, 5, descriptor) { return false }
+    let validator = x86_code::call(code) else { return false }
+    if !array_push(relocs, elf64_object::function_reloc(validator, validate)) ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    let invalid = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::load(code, 0, 5, length) || !x86_code::imm(code, 1, 9223372036854775799) ||
+        !x86_code::alu(code, 57, 0, 1) { return false }
+    let oversized = x86_code::jump(code, some(u8(7))) else { return false }
+    if !x86_code::lea(code, 7, 0, 8) || !x86_runtime::call(code, relocs, "malloc") ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    let failed = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::imm(code, 1, 1) || !x86_code::store(code, 0, 0, 1) || !x86_code::store(code, 5, dest, 1) ||
+        !x86_code::lea(code, 7, 0, 8) || !x86_code::store(code, 5, pointer, 7) ||
+        !x86_code::load(code, 2, 5, length) || !x86_code::store(code, 5, count, 2) ||
+        !x86_code::alu(code, 133, 2, 2) { return false }
+    let empty = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::load(code, 6, 5, bytes) || !x86_runtime::call(code, relocs, "memcpy") { return false }
+    let done = array_len(code)
+    return x86_code::patch_jump(code, empty, done) && x86_code::patch_jump(code, failed, done) &&
+        x86_code::patch_jump(code, oversized, done) && x86_code::patch_jump(code, invalid, done)
+}
+
+pub fn byte_value(value: i32, index: i32, dest: i32, code: mut u8[]): bool {
+    let length = x86_frame::part(value, 1) else { return false }
+    let payload = x86_frame::part(dest, 1) else { return false }
+    if !x86_frame::clear(code, dest, 2) || !x86_code::load(code, 0, 5, index) ||
+        !x86_code::load(code, 1, 5, length) || !x86_code::alu(code, 57, 1, 0) { return false }
+    let outside = x86_code::jump(code, some(u8(6))) else { return false }
+    return x86_code::load(code, 1, 5, value) && x86_code::alu(code, 1, 0, 1) &&
+        x86_code::load_byte(code, 0, 0, 0) && x86_code::store(code, 5, payload, 0) &&
+        x86_code::imm(code, 0, 1) && x86_code::store(code, 5, dest, 0) &&
+        x86_code::patch_jump(code, outside, array_len(code))
+}

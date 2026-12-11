@@ -1,7 +1,6 @@
 # Development status — 1.0.0-beta.4
 
-Tick remains a Rust bootstrap with an independent, dependency-free default
-machine-code path. Existing syntax and mandatory safety checks are retained.
+The complete Tick-written bootstrap compiler builds and recursively rebuilds on Linux x86-64. Stage 0 remains the Rust reference. The Tick backend currently supports the native object workflow, with the remaining compatibility gates below.
 
 | Area | Implemented and validated |
 |---|---|
@@ -18,19 +17,18 @@ ownership features are claimed. Unsupported targets and options are errors.
 
 ## Bootstrap status — beta.4 completion gate not met
 
-Stage 0 remains the Rust compiler. There are no Stage 1 or Stage 2 compiler
-executables. Linux x86-64 is the first self-hosting target.
+Stage 0 builds the complete Tick compiler into Stage 1 on Linux x86-64. Stage 1 emits the Stage 2 compiler object and system cc links it. Stage 2 independently emits a byte-identical Stage 3 object with an empty PATH. This verifies the host bootstrap and leaves platform, optimization and SDK parity open.
 
 | Component | Tick implementation and verification |
 |---|---|
 | Source, lexer, parser | Bounded source loading, owned UTF-8 text, Unicode lexer and spanned AST arena. The earlier lexer and parser probes passed. |
 | Module loader and diagnostics | Tick ports are present and Stage 0 checks them. Filesystem identity and complete diagnostic parity remain open. |
 | Declarations and IR types | Module-local and qualified symbol lookup, public visibility, by-value record layouts and text slots, function signatures, entry rules, integer and array contracts. The flattened IR type definitions build with Stage 0. |
-| Expression lowering | Stage 0 checks `bootstrap/lower_expr.tk`. It contains binding lookup, contextual typing, literal and operator lowering, record construction and field access, calls and region borrows, print templates, optional expressions, intrinsics, and array initializers. It emits typed nodes and argument indices into caller-owned arenas. Function-body integration and end-to-end expression behavior remain unverified. |
+| Expression lowering | Stage 0 checks `bootstrap/lower_expr.tk`. It contains binding lookup, contextual typing, literal and operator lowering, record construction and field access, calls and region borrows, print templates, optional expressions, intrinsics, and array initializers. It emits typed nodes and argument indices into caller-owned arenas. The integrated frontend accepts the complete Tick bootstrap and the native backend emits that source. |
 | Function-body lowering | `bootstrap/lower_body.tk` lowers parameters, hidden argument locals, bindings, assignments, expression statements, returns, conditionals, all loop forms and optional destructuring into caller-owned IR arenas. It emits reverse-order ownership cleanup on lexical and control-transfer exits, and preserves return values across cleanup. The native Stage 0 body probe validates control-flow structure and diagnostics. The program driver now assembles decoded modules and validates the resulting IR. The verified Linux x86-64 subset is connected to object emission. |
 | Mandatory range verification | The Tick frontend uses a bounded CFG worklist with widening, edge refinement and strict replay. Native Stage 0 probes cover reachable missing returns, guarded arithmetic, contract violations, checked optionals, and full-width integer boundaries. Safety diagnostic messages and broad differential coverage remain open. |
 | Float literals | Tick decimal-to-IEEE conversion emits binary32 and binary64 bit patterns. A native Stage 0 probe passed cases for normal values, subnormal values, midpoint rounding, overflow, and underflow. |
-| Native host interfaces | Stage 0 implements `arg_count` and `arg_at` and supports shell-free `process_run` on Linux x86-64. |
+| Native host interfaces | The Tick Linux backend implements argv, UTF-8 validation and ownership, growable and fixed arrays, buffer and file I/O, and process execution. Stage 2 uses these paths to build its own source. |
 | Encoding and object formats | The Tick compiler emits Linux x86-64 ELF relocatables with text, data, symbols, and relocations. Baseline code generation covers integer operations, control flow, optional integers, text literals, record values, and integer-class calls. ELF32 and COFF remain partial header ports. |
 
 The Linux x86-64 Stage 0 declaration probe loaded an imported Tick file and
@@ -40,19 +38,14 @@ duplicate parameters, and entry-point diagnostics.
 
 ### Remaining work, in dependency order
 
-1. **Next implementation step:** Port Linux x86-64 managed text and array
-   ownership, array and buffer operations, and UTF-8, argument and host I/O
-   lowering from `src/backend/native.rs`. Then build the complete compiler
-   source through the Tick backend and link with the platform CRT.
-2. Finish remaining Linux x86-64 ABI and floating-point paths, optimization
-   passes, CPU profiles and register allocation.
-3. Port CLI, TKC/TKS and project compilation. Build the complete Tick
-   compiler with Stage 0. Use Stage 1 to build Stage 2, then use Stage 2
-   to rebuild itself and compile and run representative programs without
-   Rust, Cargo or Stage 0 available.
-4. Port the remaining supported architectures and platforms directly in
-   Tick. Verify target and optimization parity before calling beta.4
-   self-hosted.
+1. **Next implementation step:** Finish Linux x86-64 floating-point instruction
+   selection, SSE call/return classification, and float printing. Test against
+   Stage 0 on mixed arguments and NaNs.
+2. Port the normal CLI, linker driver, TKC/TKS and project functionality. Retest
+   self-compilation through the normal build entry point.
+3. Port remaining optimization passes, CPU profiles, register allocation, and
+   non-host x86, Windows and AArch64 lowering and object formats. Verify target,
+   tooling, optimization and safety parity before calling beta.4 complete.
 
 ## Experimental Tick Safety Synthesis
 
@@ -81,8 +74,13 @@ the executable printed `Hello, Tick!` and `42`. A second fixture covered
 a seven-argument call, hidden record return, a range loop with continue,
 and absent checked arithmetic. Its object was byte-identical across two
 runs and its executable output matched Stage 0. A potentially zero divisor
-was diagnosed as E303 before any object was written. The object compiler
-still reports E_BACKEND when compiling its complete source.
+was diagnosed as E303 before any object was written. `bootstrap/verify_linux_bootstrap.sh` reproduced the complete Stage 2 and
+Stage 3 object (SHA-256 `d221b844dde563709edc06d8acd469a0be50064ad1143d920d1a37e8f571192f`).
+Stage 2 and Stage 3 emitted identical objects for `examples/hello.tk`, and
+their linked executables passed. Stage 2 also built the frontend conformance
+program, which passed. A Stage 2 host fixture matched Stage 0 output for
+managed text and array replacement, UTF-8 and missing and successful process
+execution.
 
 A Stage 0 native build of `bootstrap/frontend_conformance.tk --release`
 passed its integrated frontend and range cases. The resulting probe also

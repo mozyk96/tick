@@ -6,6 +6,7 @@ use module(x86_code)
 pub struct Frame {
     used: i32
     high: i32
+    heap_text: bool
 }
 
 pub fn slot(frame: mut Frame[], bytes: i32): i32? {
@@ -13,13 +14,13 @@ pub fn slot(frame: mut Frame[], bytes: i32): i32? {
     let used = checked_add(current.used, bytes) else { return none }
     if used < 0 || used > 2147483632 { return none }
     let high = if used > current.high { used } else { current.high }
-    if !array_set(frame, 0, Frame(used, high)) { return none }
+    if !array_set(frame, 0, Frame(used, high, current.heap_text)) { return none }
     return some(-used)
 }
 
 pub fn reset(frame: mut Frame[], mark: Frame): bool {
     let current = array_get(frame, 0) else { return false }
-    return array_set(frame, 0, Frame(mark.used, current.high))
+    return array_set(frame, 0, Frame(mark.used, current.high, current.heap_text))
 }
 
 pub fn finish(code: mut u8[], header: usize, frame: Frame): bool {

@@ -48,7 +48,7 @@ fn compile(input: text, output: text): i32 {
         return report(error, modules)
     }
     let mut bytes: u8[] = array_new()
-    let emitted = x86_native::object(lowered.program, contracts, blocks, ops, exprs, args, functions, bytes)
+    let emitted = x86_native::object(lowered.program, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes)
     if semantic::has_error(emitted) {
         let error = emitted else { return 1 }
         return report(error, modules)

@@ -18,7 +18,7 @@ pub fn address(code: mut u8[], data: mut u8[], relocs: mut elf64_object::Reloc[]
     return array_push(relocs, elf64_object::data_reloc(field, offset))
 }
 
-fn fwrite_stdout(code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
+pub fn fwrite_stdout(code: mut u8[], relocs: mut elf64_object::Reloc[]): bool {
     if !x86_code::imm(code, 6, 1) { return false }
     let field = x86_code::rip(code, 1, true) else { return false }
     return array_push(relocs, elf64_object::external_got(field, "stdout")) &&
