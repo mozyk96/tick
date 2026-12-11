@@ -26,7 +26,15 @@ checked non-escaping frame byte buffers (`zero_bytes`, `buffer_len`,
 Linux and Windows targets. `file_read` and `file_write` now support checked
 buffer offsets and lengths. Tick code has a chunked binary transport module,
 the ELF64, ELF32 and COFF header writers, the beta.3 x86 encoding fragment,
-and the lexer's digit-and-separator loop.
+and a cursor-based lexer for existing Tick syntax. The lexer scans
+immutable UTF-8 text into byte spans, including comments, operators,
+keywords, identifiers, and numeric and quoted literals. It does not yet
+load a compilation unit from disk, build a token collection, or feed a
+Tick parser.
+
+The lexer conformance executable passes on x86-64 GNU/Linux. Stage 0
+also accepts its source for i686 Linux, AArch64 Linux, and both supported
+Windows targets; those executables were not linked or run for this checkpoint.
 
 | Gate | Status |
 |---|---|
@@ -44,6 +52,26 @@ are no user-level heap allocations, pointers, or descriptor ownership.
 Rust/Cargo are still needed to build the compiler; normal linking and
 startup still use a system linker/driver and the platform CRT. See the
 [bootstrap instructions](bootstrap/README.md) and [roadmap](docs/ROADMAP.md).
+
+### Self-hosting migration checkpoint
+
+1. Specify the approved record/array surface. The immediate implementation
+   step is a Stage 0 token record that replaces the packed cursor result
+   in `bootstrap/lexer.tk`, then use general fixed arrays for parser
+   tables. `docs/FUTURE_LANGUAGE.md` approves the direction but does not
+   specify record declaration, initialization, or field access, or general
+   array initialization and element access. Do not choose new syntax by
+   implication.
+2. Define checked growable storage and text construction, then ownership,
+   loans, allocation failure and deterministic cleanup. Use those facilities
+   for source loading, token collection, decoded text and the AST.
+3. Add the required arguments/status and linker process boundary. Port the
+   module loader, parser, semantic/type/safety passes and IR; then optimization,
+   registers/CPU profiles, native emitters, object writers, linking and
+   CLI/project/TKC/TKS. Keep Rust Stage 0 as the behavioral reference.
+4. Build Stage 1, then isolate it and Stage 2 from Rust, Cargo, and Stage 0.
+   Run the complete-source rebuild chain, compare subsequent artifacts, and
+   verify compiled programs before changing the canonical implementation.
 
 See [beta.2 versus beta.3 measurements](experiments/backend-perf/README.md#beta3-comparison)
 for historical compiler measurements. No compiler performance comparison

@@ -1,0 +1,101 @@
+use module(lexer)
+
+fn lexeme(source: text, start: usize, code: u32, stop: usize): bool {
+    let step = lexer::next(source, start)
+    if lexer::kind(step) == code && lexer::end(step) == stop { return true }
+    let actual = lexer::kind(step)
+    let end = lexer::end(step)
+    print("at {start}: expected ({code}, {stop}), got ({actual}, {end})")
+    return false
+}
+
+fn trivia(): bool {
+    return lexeme("", 0, 0, 0) &&
+        lexeme(" \t", 0, 1, 1) && lexeme(" \t", 1, 1, 2) &&
+        lexeme("\r\n\r\n\n", 0, 10, 2) &&
+        lexeme("\r\n\r\n\n", 4, 10, 5) &&
+        lexeme("\r", 0, 10, 1) &&
+        lexeme("// é\r", 0, 1, 5) &&
+        lexeme("/* /* */ */", 0, 1, 11) &&
+        lexeme("/*\r\n/* é */ */\n", 0, 10, 15) &&
+        lexeme("/* */ /*", 6, 229, 8) &&
+        lexeme("/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*", 0, 230, 130)
+}
+
+fn words(): bool {
+    return lexeme("fn ", 0, 128, 2) && lexeme("pub fn", 0, 129, 3) &&
+        lexeme("use module", 0, 130, 3) && lexeme("use module", 4, 131, 10) &&
+        lexeme("let mut", 0, 132, 3) && lexeme("let mut", 4, 134, 7) &&
+        lexeme("const", 0, 133, 5) && lexeme("return", 0, 135, 6) &&
+        lexeme("if", 0, 136, 2) && lexeme("else", 0, 137, 4) &&
+        lexeme("while", 0, 138, 5) && lexeme("for", 0, 139, 3) &&
+        lexeme("in", 0, 140, 2) && lexeme("loop", 0, 141, 4) &&
+        lexeme("break", 0, 142, 5) && lexeme("continue", 0, 143, 8) &&
+        lexeme("true", 0, 144, 4) && lexeme("false", 0, 145, 5) &&
+        lexeme("none", 0, 146, 4) && lexeme("match", 0, 147, 5) &&
+        lexeme("mod", 0, 147, 3) && lexeme("import", 0, 147, 6) &&
+        lexeme("move", 0, 147, 4) && lexeme("ref", 0, 147, 3) &&
+        lexeme("false_é²", 0, 2, 10) && lexeme("𐐀_z", 0, 2, 6) &&
+        lexeme("²abc", 0, 224, 2) && lexeme("🦀", 0, 224, 4) &&
+        lexeme("é", 1, 231, 1) && lexeme("é", 3, 231, 0)
+}
+
+fn numbers(): bool {
+    return lexeme("0x4_aF!", 0, 3, 6) &&
+        lexeme("0b101", 0, 3, 5) &&
+        lexeme("0b1012", 0, 226, 6) &&
+        lexeme("0x_37", 0, 225, 2) &&
+        lexeme("0x", 0, 225, 2) &&
+        lexeme("1_", 0, 225, 2) &&
+        lexeme("3__4", 0, 225, 2) &&
+        lexeme("42é²", 0, 226, 6) &&
+        lexeme("1..2", 0, 3, 1) &&
+        lexeme("1.2_5E-1_0", 0, 4, 10) &&
+        lexeme("3.4_!", 0, 225, 4) &&
+        lexeme("3e+", 0, 225, 3) &&
+        lexeme("1e10", 0, 4, 4)
+}
+
+fn operators(): bool {
+    return lexeme("::", 0, 160, 2) && lexeme("..", 0, 161, 2) &&
+        lexeme("..=", 0, 162, 3) && lexeme("**", 0, 163, 2) &&
+        lexeme("==", 0, 164, 2) && lexeme("!=", 0, 165, 2) &&
+        lexeme("<=", 0, 166, 2) && lexeme(">=", 0, 167, 2) &&
+        lexeme("&&=", 0, 168, 2) && lexeme("||=", 0, 169, 2) &&
+        lexeme("<<", 0, 170, 2) && lexeme(">>", 0, 171, 2) &&
+        lexeme("+=", 0, 176, 2) && lexeme("-=", 0, 177, 2) &&
+        lexeme("*=", 0, 178, 2) && lexeme("/=", 0, 179, 2) &&
+        lexeme("%=", 0, 180, 2) && lexeme("**=", 0, 181, 3) &&
+        lexeme("&=", 0, 182, 2) && lexeme("|=", 0, 183, 2) &&
+        lexeme("^=", 0, 184, 2) && lexeme("<<=", 0, 185, 3) &&
+        lexeme(">>=", 0, 186, 3) && lexeme(":", 0, 58, 1) &&
+        lexeme(".", 0, 224, 1) && lexeme(";", 0, 224, 1)
+}
+
+fn strings(): bool {
+    let source = "\"é\\n\\r\\t\\0\\\\\\\"\""
+    if !lexeme(source, 0, 5, text_len(source)) { return false }
+    let first = lexer::text_scalar(source, 1) else { return false }
+    let second = lexer::text_scalar_end(source, 1) else { return false }
+    let newline = lexer::text_scalar(source, second) else { return false }
+    let after_newline = lexer::text_scalar_end(source, second) else { return false }
+    if first != 233 || second != 3 || newline != 10 || after_newline != 5 { return false }
+    let invalid_escape = "\"a\\é\""
+    let invalid_step = lexer::next(invalid_escape, 0)
+    let trailing_backslash = "\"abc\\"
+    let trailing_step = lexer::next(trailing_backslash, 0)
+    return lexeme("\"", 0, 227, 1) && lexeme("\"a\n\"", 0, 227, 3) &&
+        lexeme(invalid_escape, 0, 228, 5) &&
+        lexer::diagnostic_start(invalid_escape, 0, invalid_step) == 2 &&
+        lexeme(trailing_backslash, 0, 228, 5) &&
+        lexer::diagnostic_start(trailing_backslash, 0, trailing_step) == 4
+}
+
+fn main(): i32 {
+    if !trivia() { return 1 }
+    if !words() { return 2 }
+    if !numbers() { return 3 }
+    if !operators() { return 4 }
+    if !strings() { return 5 }
+    return 0
+}

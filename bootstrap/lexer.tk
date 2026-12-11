@@ -1,0 +1,336 @@
+use module(numeric_digits)
+use module(lexer_unicode)
+
+// A cursor step scans one lexeme, including trivia. The caller supplies its
+// start offset; the result carries the end offset and an internal kind code.
+// This fits in u32 even on i686 (Stage 0's source limit is 1 MiB). Text and
+// identifier payloads are source spans, to be materialized by the frontend.
+//
+// Single-character kinds use their ASCII byte. Other kinds:
+//   0 EOF, 1 trivia, 2 identifier, 3 integer, 4 float, 5 text
+//   128..146 keywords (in the order below), 147 unsupported keyword
+//   160 ::, 161 .., 162 ..=, 163 **, 164 ==, 165 !=,
+//   166 <=, 167 >=, 168 &&, 169 ||, 170 <<, 171 >>
+//   176 +, 177 -, 178 *, 179 /, 180 %, 181 **,
+//   182 &, 183 |, 184 ^, 185 <<, 186 >> (compound assignments)
+//   224 unexpected character, 225 expected digit, 226 bad numeric suffix,
+//   227 unterminated text, 228 bad escape, 229 unterminated comment,
+//   230 comment depth limit, 231 invalid cursor or source size
+
+pub fn kind(step: u32): u32 {
+    return step & 255
+}
+
+pub fn end(step: u32): usize {
+    return usize(step >> 8)
+}
+
+// Stage 0 points bad escapes at the backslash rather than the opening quote.
+pub fn diagnostic_start(source: text, start: usize, step: u32): usize {
+    if kind(step) != 228 { return start }
+    let stop = end(step)
+    if stop <= start || stop == 0 { return start }
+    let mut escaped = stop - 1
+    while escaped > start {
+        let byte = text_byte(source, escaped) else { return start }
+        if byte >= 192 || byte < 128 {
+            if byte == 92 { return escaped }
+            if escaped == 0 { return start }
+            return escaped - 1
+        }
+        escaped -= 1
+    }
+    return start
+}
+
+fn step_at(stop: usize, code: u8): u32 {
+    if stop > 1048576 { return 231 }
+    return (u32(stop) << 8) | u32(code)
+}
+
+fn at(source: text, pos: usize, expected: u8): bool {
+    let byte = text_byte(source, pos) else { return false }
+    return byte == expected
+}
+
+fn ascii_digit(source: text, pos: usize): bool {
+    let byte = text_byte(source, pos) else { return false }
+    return byte >= 48 && byte <= 57
+}
+
+// The input to text_byte is already valid UTF-8. A cursor can nevertheless
+// be supplied in the middle of a scalar, which is not a valid lexeme start.
+fn scalar_at(source: text, pos: usize): u32? {
+    if pos > 1048576 { return none }
+    let first = text_byte(source, pos) else { return none }
+    if first < 128 { return some(u32(first)) }
+    if first < 192 { return none }
+    let second = text_byte(source, pos + 1) else { return none }
+    let tail = u32(second & 63)
+    if first < 224 { return some((u32(first & 31) << 6) | tail) }
+    let third = text_byte(source, pos + 2) else { return none }
+    let pair = (tail << 6) | u32(third & 63)
+    if first < 240 { return some((u32(first & 15) << 12) | pair) }
+    let fourth = text_byte(source, pos + 3) else { return none }
+    return some((u32(first & 7) << 18) | (pair << 6) | u32(fourth & 63))
+}
+
+fn scalar_width(scalar: u32): usize[1..4] {
+    if scalar < 128 { return 1 }
+    if scalar < 2048 { return 2 }
+    if scalar < 65536 { return 3 }
+    return 4
+}
+
+fn ident_tail(source: text, start: usize): usize {
+    let mut pos = start
+    while pos <= 1048576 {
+        let scalar = scalar_at(source, pos) else { break }
+        if !lexer_unicode::ident_continue(scalar) { break }
+        pos += scalar_width(scalar)
+    }
+    return pos
+}
+
+fn matches(source: text, start: usize, stop: usize, word: text): bool {
+    if stop > 1048576 || start > 1048576 { return false }
+    let size = checked_sub(stop, start) else { return false }
+    if size != text_len(word) { return false }
+    for i in 0..size {
+        let offset = checked_add(start, i) else { return false }
+        let actual = text_byte(source, offset) else { return false }
+        let expected = text_byte(word, i) else { return false }
+        if actual != expected { return false }
+    }
+    return true
+}
+
+fn ident_kind(source: text, start: usize, stop: usize): u8 {
+    if matches(source, start, stop, "fn") { return 128 }
+    if matches(source, start, stop, "pub") { return 129 }
+    if matches(source, start, stop, "use") { return 130 }
+    if matches(source, start, stop, "module") { return 131 }
+    if matches(source, start, stop, "let") { return 132 }
+    if matches(source, start, stop, "const") { return 133 }
+    if matches(source, start, stop, "mut") { return 134 }
+    if matches(source, start, stop, "return") { return 135 }
+    if matches(source, start, stop, "if") { return 136 }
+    if matches(source, start, stop, "else") { return 137 }
+    if matches(source, start, stop, "while") { return 138 }
+    if matches(source, start, stop, "for") { return 139 }
+    if matches(source, start, stop, "in") { return 140 }
+    if matches(source, start, stop, "loop") { return 141 }
+    if matches(source, start, stop, "break") { return 142 }
+    if matches(source, start, stop, "continue") { return 143 }
+    if matches(source, start, stop, "true") { return 144 }
+    if matches(source, start, stop, "false") { return 145 }
+    if matches(source, start, stop, "none") { return 146 }
+    if matches(source, start, stop, "match") || matches(source, start, stop, "mod") ||
+        matches(source, start, stop, "import") || matches(source, start, stop, "move") ||
+        matches(source, start, stop, "ref") {
+        return 147
+    }
+    return 2
+}
+
+fn line_comment(source: text, first: usize): u32 {
+    let mut pos = first
+    while pos <= 1048576 {
+        let byte = text_byte(source, pos) else { break }
+        if byte == 10 || byte == 13 { break }
+        pos += 1
+    }
+    return step_at(pos, 1)
+}
+
+fn block_comment(source: text, first: usize): u32 {
+    let mut pos = first
+    let mut depth: u8 = 1
+    let mut code: u8 = 1
+    while pos <= 1048576 {
+        let byte = text_byte(source, pos) else { break }
+        pos += 1
+        if byte == 47 && at(source, pos, 42) {
+            pos += 1
+            if depth >= 64 { return step_at(pos, 230) }
+            depth += 1
+        } else if byte == 42 && at(source, pos, 47) {
+            pos += 1
+            if depth == 1 { return step_at(pos, code) }
+            if depth == 0 { return step_at(pos, 229) }
+            depth -= 1
+        } else if byte == 10 || byte == 13 {
+            code = 10
+        }
+    }
+    return step_at(pos, 229)
+}
+
+fn unescape(escaped: u32): u32? {
+    if escaped == 110 { return some(10) }
+    if escaped == 114 { return some(13) }
+    if escaped == 116 { return some(9) }
+    if escaped == 48 { return some(0) }
+    if escaped == 92 || escaped == 34 { return some(escaped) }
+    return none
+}
+
+// Read a decoded scalar from inside a validated literal's source span.
+// Both the raw and escaped forms use the same translation as validation.
+pub fn text_scalar(source: text, pos: usize): u32? {
+    let scalar = scalar_at(source, pos) else { return none }
+    if scalar != 92 { return some(scalar) }
+    if pos > 1048576 { return none }
+    let escaped = scalar_at(source, pos + 1) else { return none }
+    return unescape(escaped)
+}
+
+pub fn text_scalar_end(source: text, pos: usize): usize? {
+    let scalar = scalar_at(source, pos) else { return none }
+    if pos > 1048576 { return none }
+    if scalar != 92 { return some(pos + scalar_width(scalar)) }
+    if pos >= 1048576 { return none }
+    let escaped = scalar_at(source, pos + 1) else { return none }
+    return some(pos + 1 + scalar_width(escaped))
+}
+
+fn quoted_text(source: text, first: usize): u32 {
+    let mut pos = first
+    while pos <= 1048576 {
+        let byte = text_byte(source, pos) else { break }
+        pos += 1
+        if byte == 34 { return step_at(pos, 5) }
+        if byte == 10 || byte == 13 { break }
+        if byte == 92 {
+            let escaped = scalar_at(source, pos) else { return step_at(pos, 228) }
+            if pos > 1048576 { return step_at(pos, 231) }
+            pos += scalar_width(escaped)
+            let _decoded = unescape(escaped) else { return step_at(pos, 228) }
+        }
+    }
+    return step_at(pos, 227)
+}
+
+fn number(source: text, first: usize, zero: bool): u32 {
+    if first > 1048576 { return 231 }
+    let mut pos = first
+    let mut radix: u8 = 10
+    if zero && at(source, pos, 120) {
+        radix = 16
+        pos += 1
+    } else if zero && at(source, pos, 98) {
+        radix = 2
+        if pos > 1048576 { return 231 }
+        pos += 1
+    }
+    let digits = numeric_digits::scan_digit_run(source, pos, radix, radix == 10)
+    if !numeric_digits::has_digits(digits) {
+        return step_at(numeric_digits::digit_end(digits), 225)
+    }
+    pos = numeric_digits::digit_end(digits)
+    let mut code: u8 = 3
+    if radix == 10 {
+        if pos > 1048576 { return 231 }
+        if at(source, pos, 46) && ascii_digit(source, pos + 1) {
+            let fraction = numeric_digits::scan_digit_run(source, pos + 1, 10, false)
+            pos = numeric_digits::digit_end(fraction)
+            if !numeric_digits::has_digits(fraction) { return step_at(pos, 225) }
+            code = 4
+        }
+        if at(source, pos, 101) || at(source, pos, 69) {
+            if pos > 1048576 { return 231 }
+            pos += 1
+            if at(source, pos, 43) || at(source, pos, 45) {
+                if pos > 1048576 { return 231 }
+                pos += 1
+            }
+            let exponent = numeric_digits::scan_digit_run(source, pos, 10, false)
+            pos = numeric_digits::digit_end(exponent)
+            if !numeric_digits::has_digits(exponent) { return step_at(pos, 225) }
+            code = 4
+        }
+    }
+    let suffix = ident_tail(source, pos)
+    if suffix != pos { return step_at(suffix, 226) }
+    return step_at(pos, code)
+}
+
+fn operator(source: text, first: usize[0..1048576], plain: u8, compound: u8): u32 {
+    if at(source, first, 61) { return step_at(first + 1, compound) }
+    return step_at(first, plain)
+}
+
+pub fn next(source: text, start: usize): u32 {
+    let length = text_len(source)
+    if length > 1048576 || start > length { return 231 }
+    if start > 1048576 { return 231 }
+    let ch = text_byte(source, start) else { return step_at(start, 0) }
+    if start == 1048576 { return 231 }
+    let pos: usize[0..1048576] = start + 1
+    if ch == 32 || ch == 9 { return step_at(pos, 1) }
+    if ch == 10 { return step_at(pos, 10) }
+    if ch == 13 {
+        if at(source, pos, 10) { return step_at(pos + 1, 10) }
+        return step_at(pos, 10)
+    }
+    if ch == 47 {
+        if at(source, pos, 47) { return line_comment(source, pos + 1) }
+        if at(source, pos, 42) { return block_comment(source, pos + 1) }
+        return operator(source, pos, 47, 179)
+    }
+    if ch == 34 { return quoted_text(source, pos) }
+    if ch >= 48 && ch <= 57 { return number(source, pos, ch == 48) }
+    let scalar = scalar_at(source, start) else { return step_at(start, 231) }
+    if lexer_unicode::ident_start(scalar) {
+        let stop = ident_tail(source, start + scalar_width(scalar))
+        return step_at(stop, ident_kind(source, start, stop))
+    }
+    if ch == 40 || ch == 41 || ch == 123 || ch == 125 || ch == 91 ||
+        ch == 93 || ch == 44 || ch == 63 || ch == 126 {
+        return step_at(pos, ch)
+    }
+    if ch == 58 { return operator_pair(source, pos, 58, 58, 160) }
+    if ch == 46 && at(source, pos, 46) {
+        let after = pos + 1
+        if at(source, after, 61) { return step_at(after + 1, 162) }
+        return step_at(after, 161)
+    }
+    if ch == 43 { return operator(source, pos, ch, 176) }
+    if ch == 45 { return operator(source, pos, ch, 177) }
+    if ch == 42 {
+        if at(source, pos, 42) && pos < 1048576 {
+            return operator(source, pos + 1, 163, 181)
+        }
+        return operator(source, pos, ch, 178)
+    }
+    if ch == 37 { return operator(source, pos, ch, 180) }
+    if ch == 94 { return operator(source, pos, ch, 184) }
+    if ch == 38 {
+        if at(source, pos, 38) { return step_at(pos + 1, 168) }
+        return operator(source, pos, ch, 182)
+    }
+    if ch == 124 {
+        if at(source, pos, 124) { return step_at(pos + 1, 169) }
+        return operator(source, pos, ch, 183)
+    }
+    if ch == 60 {
+        if at(source, pos, 60) && pos < 1048576 {
+            return operator(source, pos + 1, 170, 185)
+        }
+        return operator(source, pos, ch, 166)
+    }
+    if ch == 62 {
+        if at(source, pos, 62) && pos < 1048576 {
+            return operator(source, pos + 1, 171, 186)
+        }
+        return operator(source, pos, ch, 167)
+    }
+    if ch == 61 { return operator(source, pos, ch, 164) }
+    if ch == 33 { return operator(source, pos, ch, 165) }
+    return step_at(start + scalar_width(scalar), 224)
+}
+
+fn operator_pair(source: text, first: usize[0..1048576], byte: u8, plain: u8, pair: u8): u32 {
+    if at(source, first, byte) { return step_at(first + 1, pair) }
+    return step_at(first, plain)
+}

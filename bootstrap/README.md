@@ -8,8 +8,10 @@ cargo build --locked
 mkdir -p build
 target/debug/tick build bootstrap/x86_probe.tk --release -o build/x86-probe
 target/debug/tick build bootstrap/lexer_probe.tk --release -o build/lexer-probe
+target/debug/tick build bootstrap/lexer_conformance.tk --release -o build/lexer-conformance
 ./build/x86-probe
 ./build/lexer-probe
+./build/lexer-conformance
 ```
 
 `x86_fields.tk` contains the existing beta.3 leaf instruction-field port.
@@ -18,6 +20,22 @@ target/debug/tick build bootstrap/lexer_probe.tk --release -o build/lexer-probe
 a byte offset or `none`; the lexer probe covers base 2, 10 and 16, malformed
 separators, UTF-8 boundaries, and EOF. It does not tokenize source or
 replace the Rust scanner in the production compiler.
+
+`lexer.tk` uses the digit scanner to classify full numeric literals. It also
+scans comments, newlines, keywords, Unicode identifiers, punctuation,
+operators, and quoted literals. The conformance executable checks kind
+codes and byte spans, including diagnostics for malformed input. This is
+an in-memory token cursor, not a source loader or parser.
+
+The Tick lexer uses the committed `lexer_unicode_data.tk` at build time and
+does not call Rust for Unicode classification. The table is pinned to the
+Unicode version in its header. To refresh it against the Stage 0 reference:
+
+```sh
+rustc bootstrap/generate_lexer_unicode.rs -o build/generate-lexer-unicode
+./build/generate-lexer-unicode > bootstrap/lexer_unicode_data.tk
+```
+
 `elf64_header.tk`, `elf32_header.tk` and `coff_header.tk` port the object
 header writers and are checked byte-for-byte against `backend/elf` and
 `backend/coff` for the x86-64, AArch64, i686, Win64 and Win32 targets.

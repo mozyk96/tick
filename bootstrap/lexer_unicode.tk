@@ -1,0 +1,58 @@
+// Unicode classification mirrors the Stage 0 alphabetic and numeric
+// predicates. ASCII is handled directly; non-ASCII tables are sorted ranges.
+use module(lexer_unicode_data)
+
+fn decode(table: text, start: usize[0..16384]): u32 {
+    let mut number: u32 = 0
+    let count: usize = 6
+    for i in 0..count {
+        let byte = text_byte(table, start + i) else { return 0 }
+        if number > 0xfffff { return 0 }
+        if byte >= 97 {
+            if byte > 102 { return 0 }
+            number = (number << 4) | (u32(byte) - 87)
+        } else {
+            if byte < 48 || byte > 57 { return 0 }
+            number = (number << 4) | (u32(byte) - 48)
+        }
+    }
+    return number
+}
+
+fn contains(table: text, scalar: u32): bool {
+    let size = text_len(table)
+    if size > 16384 { return false }
+    let mut low: usize = 0
+    let mut high = size / 12
+    while low < high {
+        if high > 1365 { return false }
+        let span = checked_sub(high, low) else { return false }
+        let mid = checked_add(low, span / 2) else { return false }
+        if mid >= 1365 { return false }
+        let offset = mid * 12
+        let first = decode(table, offset)
+        let last = decode(table, offset + 6)
+        if scalar < first {
+            high = mid
+        } else if scalar > last {
+            low = mid + 1
+        } else {
+            return true
+        }
+    }
+    return false
+}
+
+pub fn ident_start(scalar: u32): bool {
+    if scalar < 128 {
+        return scalar == 95 || (scalar >= 65 && scalar <= 90) ||
+            (scalar >= 97 && scalar <= 122)
+    }
+    return contains(lexer_unicode_data::alphabetic(), scalar)
+}
+
+pub fn ident_continue(scalar: u32): bool {
+    if ident_start(scalar) { return true }
+    if scalar < 128 { return scalar >= 48 && scalar <= 57 }
+    return contains(lexer_unicode_data::numeric(), scalar)
+}

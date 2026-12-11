@@ -1,20 +1,20 @@
-// Core digit/separator loop from syntax.rs. This does not parse prefixes,
-// exponents, suffixes, or the numeric value, and does not build tokens.
+// Digit/separator loop shared by each part of a numeric literal.
 fn is_digit(byte: u8, radix: u8): bool {
     if byte >= 48 && byte <= 57 { return byte - 48 < radix }
     if radix != 16 { return false }
     return (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)
 }
 
-// Return the first unconsumed byte, or none if a digit was required.
-// The caller supplies a UTF-8 boundary and an internal lexer radix (2/10/16).
-pub fn scan_digits(source: text, start: usize, radix: u8, saw_first: bool): usize? {
+// Preserve the stopping offset on failure for the numeric diagnostic span.
+// The low bit indicates whether the run ended on a digit.
+pub fn scan_digit_run(source: text, start: usize, radix: u8, saw_first: bool): u32 {
     let mut pos = start
     let mut saw_digit = saw_first
     let length = text_len(source)
-    if start > length || (radix != 2 && radix != 10 && radix != 16) { return none }
+    if length > 1048576 || start > length { return 0 }
+    if radix != 2 && radix != 10 && radix != 16 { return 0 }
     while pos < length {
-        let byte = text_byte(source, pos) else { return none }
+        let byte = text_byte(source, pos) else { break }
         if is_digit(byte, radix) {
             saw_digit = true
         } else {
@@ -23,6 +23,22 @@ pub fn scan_digits(source: text, start: usize, radix: u8, saw_first: bool): usiz
         }
         pos += 1
     }
-    if !saw_digit { return none }
-    return some(pos)
+    if pos > 1048576 { return 0 }
+    let end = u32(pos) << 1
+    if saw_digit { return end | 1 }
+    return end
+}
+
+pub fn digit_end(run: u32): usize {
+    return usize(run >> 1)
+}
+
+pub fn has_digits(run: u32): bool {
+    return (run & 1) != 0
+}
+
+pub fn scan_digits(source: text, start: usize, radix: u8, saw_first: bool): usize? {
+    let run = scan_digit_run(source, start, radix, saw_first)
+    if !has_digits(run) { return none }
+    return some(digit_end(run))
 }
