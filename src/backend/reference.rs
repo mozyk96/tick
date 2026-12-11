@@ -1,4 +1,4 @@
-use super::{TARGET, link};
+use super::{LINUX_X64 as TARGET, Target as LinkTarget, link};
 use crate::ir::{Expr, Kind, Op, OptionalTy, Program, Term, Ty};
 use crate::syntax::{Bin, Un};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
@@ -121,7 +121,7 @@ pub fn emit(program: &Program, output: &Path, cpu: &str, release: bool) -> Resul
     }
     define_main(&mut module, program, &functions)?;
     let object = module.finish().emit().map_err(|err| err.to_string())?;
-    link(&object, output)
+    link(&object, output, TARGET, LinkTarget::Linux64)
 }
 
 fn abi_types(ty: Ty) -> Result<&'static [Type], String> {

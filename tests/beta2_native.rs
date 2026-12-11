@@ -230,30 +230,359 @@ fn native_backend_preserves_compound_values_recursion_and_scalar_widths() {
 fn cpu_levels_build_independently_of_host_support() {
     let scratch = Scratch::new(VALUES);
     let mut baseline = None;
-    for cpu in ["generic", "native", "x86-64-v1", "x86-64-v2", "x86-64-v3"] {
+    for cpu in [
+        "generic",
+        "native",
+        "x86-64-v1",
+        "x86-64-v2",
+        "x86-64-v3",
+        "x86-64-v4",
+        "znver3",
+    ] {
         let executable = scratch.build(cpu, &["--backend", "native", "--cpu", cpu]);
         assert_x86_64_elf(&executable);
         let bytes = fs::read(&executable).unwrap();
-        assert_eq!(
-            baseline.get_or_insert_with(|| bytes.clone()),
-            &bytes,
-            "{cpu}"
-        );
+        let baseline = baseline.get_or_insert_with(|| bytes.clone());
+        match cpu {
+            "generic" | "x86-64-v1" | "x86-64-v2" => assert_eq!(baseline, &bytes, "{cpu}"),
+            "x86-64-v3" | "x86-64-v4" | "znver3" => assert_ne!(baseline, &bytes, "{cpu}"),
+            _ => assert_run(&executable, 0, VALUES_OUTPUT.as_bytes()),
+        }
     }
     assert_run(&scratch.0.join("x86-64-v1"), 0, VALUES_OUTPUT.as_bytes());
 
     let result = scratch
         .build_command("v4")
-        .args(["--backend", "native", "--cpu", "x86-64-v4"])
+        .args(["--backend", "native", "--cpu", "not-a-cpu"])
         .output()
         .unwrap();
     assert!(!result.status.success(), "{result:?}");
     let error = String::from_utf8_lossy(&result.stderr);
     assert!(
-        error.contains("unsupported CPU") && error.contains("x86-64-v4"),
+        error.contains("unsupported CPU") && error.contains("not-a-cpu"),
         "{error}"
     );
     assert!(!scratch.0.join("v4").exists());
+}
+
+#[test]
+fn simd_shift_and_andn_ceiling_and_equivalence() {
+    let scratch = Scratch::new(
+        r#"
+        fn products(a: i32[-100..100], b: i32[-100..100], c: i64[-100..100], d: i64[-100..100]) {
+            let p = a * b
+            let q = b * b
+            let r = c * d
+            let s = d * d
+            print("{p}|{q}|{r}|{s}")
+        }
+        fn bits(a: i64, b: i64, shift: i64[0..63], u: u64, count: u64[0..63]) {
+            print((~a) & b)
+            print(a >> shift)
+            print(u >> count)
+        }
+        fn main() {
+            products(-7, 4, -9, 3)
+            bits(-8, 63, 2, 1152921504606846976, 10)
+        }
+    "#,
+    );
+    let baseline = scratch.build("baseline", &[]);
+    let v2 = scratch.build("v2", &["--cpu", "x86-64-v2", "--simd"]);
+    let v4 = scratch.build("v4", &["--cpu", "x86-64-v4", "--simd"]);
+    let native = scratch.build("native", &["--cpu", "native"]);
+    let has = |path: &Path, needle: &[u8]| {
+        fs::read(path)
+            .unwrap()
+            .windows(needle.len())
+            .any(|x| x == needle)
+    };
+    let sse = &[0x66, 0x0f, 0x38, 0x40, 0xc1];
+    let evex = &[0x62, 0xf2, 0xfd, 0x08, 0x40, 0xc1];
+    assert!(!has(&baseline, sse));
+    assert!(has(&v2, sse) && !has(&v2, evex));
+    assert!(has(&v4, sse) && has(&v4, evex));
+    let expected = b"-28|16|-27|9\n7\n-2\n1125899906842624\n";
+    assert_run(&baseline, 0, expected);
+    assert_run(&native, 0, expected);
+    if std::is_x86_feature_detected!("sse4.1") {
+        assert_run(&v2, 0, expected);
+    }
+    // Never execute the v4 binary as part of this test.
+    let result = scratch
+        .build_command("unsupported")
+        .arg("--simd")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("requires SSE4.1"));
+}
+
+#[test]
+fn tail_recursion_and_forwarded_return_are_independent() {
+    let scratch = Scratch::new(
+        r#"
+        fn descend(n: u64[0..1000000], a: u16, b: u16): u16 {
+            if n == 0 { return a }
+            return descend(n - 1, b, a)
+        }
+        fn inner(t: text): text? { return some(t) }
+        fn outer(t: text): text? { return inner(t) }
+        fn show(t: text?) {
+            let x = t else { return }
+            print(x)
+        }
+        fn main() {
+            print(descend(999999, 19, 23))
+            show(outer("λ\0destination"))
+        }
+    "#,
+    );
+    let result = scratch
+        .build_command("optimized")
+        .args(["--tail-call", "--memory-opt", "--explain-opt"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let report = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        report.contains("--tail-call (selection): 1 transformations"),
+        "{report}"
+    );
+    assert!(
+        report.contains("--memory-opt (selection): 1 transformations"),
+        "{report}"
+    );
+    assert!(!report.contains("--const-fold"));
+    assert_run(
+        &scratch.0.join("optimized"),
+        0,
+        "23\nλ\0destination\n".as_bytes(),
+    );
+}
+
+fn cross_run(
+    target: &str,
+    linker: &std::ffi::OsStr,
+    runner: &std::ffi::OsStr,
+    source: &str,
+    code: i32,
+    expected: &[u8],
+) {
+    let scratch = Scratch::new(source);
+    let win = target.contains("windows");
+    let narrow = target.starts_with("i686");
+    let name = if win { "test.exe" } else { "test" };
+    let mut command = scratch.build_command(name);
+    command.args([
+        "--target",
+        target,
+        "--memory-opt",
+        "--tail-call",
+        "--fast-div",
+    ]);
+    if target.starts_with("aarch64") {
+        command.arg("--simd");
+    }
+    let built = command.env("TICK_LINKER", linker).output().unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let path = scratch.0.join(name);
+    let bytes = fs::read(&path).unwrap();
+    if win {
+        let pe = u32::from_le_bytes(bytes[60..64].try_into().unwrap()) as usize;
+        assert_eq!(
+            &bytes[pe..pe + 6],
+            if narrow {
+                b"PE\0\0\x4c\x01"
+            } else {
+                b"PE\0\0\x64\x86"
+            }
+        );
+        assert_eq!(bytes[pe + 24..pe + 26], [11, if narrow { 1 } else { 2 }]);
+        assert_ne!(bytes[pe + 95] & 1, 0); // NX_COMPAT
+    } else {
+        assert_eq!(
+            &bytes[..7],
+            if narrow {
+                b"\x7fELF\x01\x01\x01"
+            } else {
+                b"\x7fELF\x02\x01\x01"
+            }
+        );
+        assert_eq!(bytes[18..20], [if narrow { 3 } else { 183 }, 0]);
+        inspect_stack_segment(&path);
+    }
+    let result = Command::new(runner)
+        .arg(path)
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(code), "{result:?}");
+    assert_eq!(result.stdout, expected, "{result:?}");
+}
+
+fn verify_cross(target: &str, env_prefix: &str) {
+    let Some(linker) = std::env::var_os(format!("{env_prefix}_LINKER")) else {
+        return;
+    };
+    let runner = std::env::var_os(format!("{env_prefix}_RUNNER"))
+        .expect("set the runner for cross execution");
+    if target.starts_with("i686") {
+        cross_run(target, &linker, &runner, NARROW, 37, NARROW_OUTPUT);
+    } else {
+        for (source, code, expected) in [
+            (MIXED, 23, MIXED_OUTPUT),
+            (VALUES, 0, VALUES_OUTPUT.as_bytes()),
+        ] {
+            cross_run(target, &linker, &runner, source, code, expected);
+        }
+    }
+    if target.starts_with("aarch64") {
+        cross_run(
+            target,
+            &linker,
+            &runner,
+            r#"
+            fn pair(a: i32[-100..100], b: i32[-100..100], c: i32[-100..100]): i32 {
+                let x = a * b
+                let y = b * c
+                return x - y
+            }
+            fn main() { print(pair(9, -2, -7)) }
+        "#,
+            0,
+            b"-32\n",
+        );
+    }
+    let mut source = String::from("fn main() {\n");
+    for i in 0..1100 {
+        use std::fmt::Write;
+        writeln!(&mut source, "let item{i} = {i}").unwrap();
+    }
+    source.push_str("print(item1099)\n}\n");
+    cross_run(target, &linker, &runner, &source, 0, b"1099\n");
+}
+
+#[test]
+fn cross_link_and_run_aarch64_when_configured() {
+    verify_cross("aarch64-linux-gnu", "TICK_TEST_AARCH64");
+}
+
+#[test]
+fn cross_link_and_run_win64_when_configured() {
+    verify_cross("x86_64-pc-windows-gnu", "TICK_TEST_WIN64");
+}
+
+const NARROW: &str = r#"
+fn rotate(n: u16[0..60000], a: u8, b: u8): u8 {
+    if n == 0 { return a }
+    return rotate(n - 1, b, a)
+}
+fn pass(v: text?, a: isize, b: usize, f: f32, g: f32): text? {
+    print("{a}|{b}|{f}|{g}")
+    return v
+}
+fn go(v: text?): text? { return pass(v, -2147483648, 4294967295, -0.0, 1.25) }
+fn ratio(a: f32, b: f32): f32 = a / b
+fn integers(x: usize, y: isize) {
+    print(x / 10)
+    print(x % 10)
+    print(y / 3)
+    let valid = checked_mul(x, 2)
+    let absent = valid else {
+        print("overflow")
+        return
+    }
+    print(absent)
+}
+fn main(): i32 {
+    integers(4294967295, -2147483648)
+    let h = go(some("λ\0i686")) else { return 1 }
+    print(h)
+    print(rotate(59999, 7, 19))
+    let x: f32 = 0.0
+    let y = ratio(x, x)
+    print(y != y)
+    return 37
+}
+"#;
+const NARROW_OUTPUT: &[u8] = b"429496729\n5\n-715827882\noverflow\n-2147483648|4294967295|-0|1.25\n\xce\xbb\0i686\n19\ntrue\n";
+
+#[test]
+fn cross_link_and_run_i686_when_configured() {
+    verify_cross("i686-linux-gnu", "TICK_TEST_I686");
+    verify_cross("i686-pc-windows-gnu", "TICK_TEST_WIN32");
+}
+
+#[test]
+fn i686_reports_unsupported_widths_without_invoking_linker() {
+    for source in ["let x: f64 = 0.0", "let x: u64 = 1", "let x: i64? = none"] {
+        let scratch = Scratch::new(source);
+        let result = scratch
+            .build_command("bad")
+            .args(["--target", "i686-linux-gnu", "--dce"])
+            .env("TICK_LINKER", "/nonexistent/tick-linker")
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("E_TARGET_TYPE"),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn manifest_sccp_fast_div_and_negative_diagnostics() {
+    let scratch = Scratch::new(
+        r#"
+        fn demo(flag: bool, x: u64) {
+            let mut n = 0
+            if flag { n = 5 } else { n = 5 }
+            print(n)
+            for i in 0..4 { print(i) }
+            print(x / 10)
+            print(x % 10)
+        }
+        fn main() { demo(false, 18446744073709551615) }
+    "#,
+    );
+    fs::write(
+        scratch.0.join("project.tkc"),
+        r#"
+        project: { name: "passes", entry: "main.tk" }
+        optimizations: { sccp: true, "fast-div": true, "explain-opt": true }
+    "#,
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_tick"))
+        .current_dir(&scratch.0)
+        .args(["build", "-o", "optimized"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let report = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        report.contains("--sccp (IR):") && !report.contains("--sccp (IR): no eligible"),
+        "{report}"
+    );
+    assert!(
+        report.contains("--fast-div (selection): 2 transformations"),
+        "{report}"
+    );
+    assert!(!report.contains("--dce"));
+    assert_run(
+        &scratch.0.join("optimized"),
+        0,
+        b"5\n0\n1\n2\n3\n1844674407370955161\n5\n",
+    );
+    let conflict = scratch
+        .build_command("reference")
+        .args(["--fast-div", "--backend", "cranelift"])
+        .output()
+        .unwrap();
+    assert!(!conflict.status.success());
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("incompatible"));
 }
 
 #[test]

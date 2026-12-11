@@ -331,7 +331,7 @@ fn cli_scaffolds_checks_builds_and_runs() {
     );
     assert!(run.stdout.ends_with(b"Hello, Tick!\n"));
     let target = tick(&project)
-        .args(["build", "--target", "aarch64-unknown-linux-gnu"])
+        .args(["build", "--target", "riscv64-unknown-linux-gnu"])
         .output()
         .unwrap();
     assert!(!target.status.success());

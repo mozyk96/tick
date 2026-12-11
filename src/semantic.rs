@@ -8,7 +8,7 @@ struct Signature {
     ret: Contract,
 }
 
-pub fn lower(mut ast: syntax::Program) -> Result<ir::Program, Diag> {
+pub fn lower(mut ast: syntax::Program, pointer_bits: u8) -> Result<ir::Program, Diag> {
     let entry = if let Some(i) = ast.functions.iter().position(|f| f.name == "main") {
         if let Some(stmt) = ast.body.first() {
             return Err(Diag::new(
@@ -44,12 +44,12 @@ pub fn lower(mut ast: syntax::Program) -> Result<ir::Program, Diag> {
         let params = f
             .params
             .iter()
-            .map(|(_, t, _)| contract(t, false))
+            .map(|(_, t, _)| contract(t, false, pointer_bits))
             .collect::<Result<Vec<_>, _>>()?;
         let ret = f
             .ret
             .as_ref()
-            .map_or(Ok(Ty::Void.into()), |t| contract(t, true))?;
+            .map_or(Ok(Ty::Void.into()), |t| contract(t, true, pointer_bits))?;
         if i == entry && (!params.is_empty() || !matches!(ret.ty, Ty::Void | ir::I32)) {
             return Err(Diag::new(
                 "E203",
@@ -63,12 +63,12 @@ pub fn lower(mut ast: syntax::Program) -> Result<ir::Program, Diag> {
         .functions
         .iter()
         .zip(&signatures)
-        .map(|(f, sig)| Lower::function(f, sig, &names, &signatures))
+        .map(|(f, sig)| Lower::function(f, sig, &names, &signatures, pointer_bits))
         .collect::<Result<_, _>>()?;
     Ok(ir::Program { functions, entry })
 }
 
-fn contract(t: &syntax::TypeAst, void_allowed: bool) -> Result<Contract, Diag> {
+fn contract(t: &syntax::TypeAst, void_allowed: bool, pointer_bits: u8) -> Result<Contract, Diag> {
     let (name, optional) = t
         .name
         .strip_suffix('?')
@@ -79,7 +79,9 @@ fn contract(t: &syntax::TypeAst, void_allowed: bool) -> Result<Contract, Diag> {
         "f64" => Ty::F64,
         "text" => Ty::Text,
         "void" if void_allowed => Ty::Void,
-        n if integer_type(n).is_some() => integer_type(n).expect("recognized integer type"),
+        n if integer_type(n, pointer_bits).is_some() => {
+            integer_type(n, pointer_bits).expect("recognized integer type")
+        }
         _ => {
             return Err(Diag::new(
                 "E204",
@@ -119,12 +121,13 @@ fn contract(t: &syntax::TypeAst, void_allowed: bool) -> Result<Contract, Diag> {
     Ok(c)
 }
 
-fn integer_type(name: &str) -> Option<Ty> {
+fn integer_type(name: &str, pointer_bits: u8) -> Option<Ty> {
     let bits = match name {
         "i8" | "u8" => 8,
         "i16" | "u16" => 16,
         "i32" | "u32" => 32,
-        "i64" | "u64" | "isize" | "usize" => 64,
+        "i64" | "u64" => 64,
+        "isize" | "usize" => pointer_bits,
         _ => return None,
     };
     Some(Ty::Int {
@@ -134,7 +137,7 @@ fn integer_type(name: &str) -> Option<Ty> {
 }
 
 pub(crate) fn builtin(name: &str) -> bool {
-    integer_type(name).is_some()
+    integer_type(name, 64).is_some()
         || checked_operator(name).is_some()
         || matches!(name, "print" | "some")
 }
@@ -196,6 +199,7 @@ struct Lower<'a> {
     loop_targets: Vec<(usize, usize)>,
     current: Option<usize>,
     ret: Contract,
+    pointer_bits: u8,
 }
 
 impl<'a> Lower<'a> {
@@ -204,6 +208,7 @@ impl<'a> Lower<'a> {
         sig: &Signature,
         names: &'a HashMap<&'a str, usize>,
         signatures: &'a [Signature],
+        pointer_bits: u8,
     ) -> Result<ir::Function, Diag> {
         let mut this = Self {
             names,
@@ -214,6 +219,7 @@ impl<'a> Lower<'a> {
             loop_targets: vec![],
             current: Some(0),
             ret: sig.ret,
+            pointer_bits,
         };
         this.block();
         for ((name, _, span), &c) in f.params.iter().zip(&sig.params) {
@@ -306,7 +312,10 @@ impl<'a> Lower<'a> {
                     ty,
                     value,
                 } => {
-                    let annotation = ty.as_ref().map(|t| contract(t, false)).transpose()?;
+                    let annotation = ty
+                        .as_ref()
+                        .map(|t| contract(t, false, self.pointer_bits))
+                        .transpose()?;
                     let value = self.expr(value, annotation.map(|c| c.ty))?;
                     if value.ty == Ty::Void {
                         return Err(Diag::new("E209", value.span, "cannot bind a void value"));
@@ -361,7 +370,10 @@ impl<'a> Lower<'a> {
                     value,
                     otherwise,
                 } => {
-                    let annotation = ty.as_ref().map(|t| contract(t, false)).transpose()?;
+                    let annotation = ty
+                        .as_ref()
+                        .map(|t| contract(t, false, self.pointer_bits))
+                        .transpose()?;
                     let expected = annotation
                         .map(|c| {
                             c.ty.optional().ok_or_else(|| {
@@ -574,7 +586,7 @@ impl<'a> Lower<'a> {
                         .unwrap_or(ir::I32)
                         .optional()
                 } else {
-                    integer_type(name).or_else(|| {
+                    integer_type(name, self.pointer_bits).or_else(|| {
                         self.names
                             .get(name.as_str())
                             .map(|&i| self.signatures[i].ret.ty)
@@ -710,11 +722,11 @@ impl<'a> Lower<'a> {
                     span,
                 )
             }
-            ExprKind::Call(name, args) if integer_type(name).is_some() => {
+            ExprKind::Call(name, args) if integer_type(name, self.pointer_bits).is_some() => {
                 if args.len() != 1 {
                     return Err(arity(name, 1, args.len(), span));
                 }
-                let ty = integer_type(name).expect("integer conversion");
+                let ty = integer_type(name, self.pointer_bits).expect("integer conversion");
                 let arg = self.expr(&args[0], None)?;
                 if arg.ty.bounds().is_none() {
                     return Err(Diag::new(

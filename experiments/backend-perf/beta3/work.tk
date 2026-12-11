@@ -1,0 +1,15 @@
+fn rotate(n: u32[0..8], a: u32[0..65535], b: u32[0..65535]): u32[0..65535] {
+    if n == 0 { return a }
+    return rotate(n - 1, b, a ^ b)
+}
+
+pub fn step(x: u32[0..65535], y: u32[0..127]): u64[0..4294967295] {
+    let p: u32 = x * y
+    let q: u32 = y * y
+    let mut scale: u32 = 0
+    if x < 30000 { scale = 3 } else { scale = 3 }
+    let value = (p + q + scale) & 65535
+    let next = rotate(y & 7, value, x)
+    let word = u64(next) * 65537
+    return word / 10 + word % 10
+}

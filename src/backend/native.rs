@@ -1,8 +1,15 @@
 //! Direct instruction selection from verified Tick CFGs.
-use super::{abi, elf, runtime, x86::*};
+use super::{
+    abi, coff,
+    cpu::{Cpu, Tune},
+    division, elf,
+    object::{Data, Reloc, Target},
+    runtime, slp,
+    x86::*,
+};
 use crate::ir::{Expr, Function, Kind, Op, Program, Term, Ty};
 use crate::syntax::{Bin, Un};
-use std::collections::HashMap;
+use crate::technology::{Report, Technologies, Technology};
 
 const O: u8 = 0;
 const B: u8 = 2;
@@ -17,26 +24,13 @@ const GE: u8 = 13;
 const LE: u8 = 14;
 const G: u8 = 15;
 
-#[derive(Default)]
-pub(super) struct Data {
-    bytes: Vec<u8>,
-    offsets: HashMap<Vec<u8>, usize>,
-}
-
-impl Data {
-    pub(super) fn intern(&mut self, bytes: &[u8]) -> usize {
-        if let Some(&offset) = self.offsets.get(bytes) {
-            return offset;
-        }
-        let offset = self.bytes.len();
-        self.bytes
-            .extend_from_slice(if bytes.is_empty() { &[0] } else { bytes });
-        self.offsets.insert(bytes.to_vec(), offset);
-        offset
-    }
-}
-
-pub(super) fn object(program: &Program) -> Result<Vec<u8>, String> {
+pub(super) fn object(
+    program: &Program,
+    convention: abi::Convention,
+    cpu: Cpu,
+    selected: Technologies,
+    report: &mut Report,
+) -> Result<Vec<u8>, String> {
     let entry = program
         .functions
         .get(program.entry)
@@ -44,13 +38,16 @@ pub(super) fn object(program: &Program) -> Result<Vec<u8>, String> {
     if !entry.params.is_empty() || !matches!(entry.ret, Ty::Void | crate::ir::I32) {
         return Err("entry function must take no parameters and return void or i32".into());
     }
-    let mut code = Code::default();
+    let mut code = Code {
+        mode32: convention.is_32(),
+        ..Code::default()
+    };
     let mut data = Data::default();
     let mut relocs = Vec::new();
     let mut symbols = Vec::with_capacity(program.functions.len());
-    for function in &program.functions {
+    for (id, function) in program.functions.iter().enumerate() {
         let start = code.pos();
-        Lower {
+        let unwind = Lower {
             code: &mut code,
             data: &mut data,
             relocs: &mut relocs,
@@ -58,26 +55,65 @@ pub(super) fn object(program: &Program) -> Result<Vec<u8>, String> {
             used: 0,
             high_water: 0,
             held: 0,
+            cpu,
+            selected,
+            report,
+            id,
+            calls: abi::CallFrame::new(convention),
         }
         .function(function)
         .map_err(|err| format!("function {}: {err}", function.name))?;
-        symbols.push((start, code.pos() - start));
+        symbols.push((start, code.pos() - start, unwind));
     }
     let start = code.pos();
-    code.push(RBP);
-    code.mov(RBP, RSP);
-    relocs.push(elf::Reloc {
+    let windows = convention == abi::Convention::Win64;
+    let unwind = if windows || convention.is_32() {
+        let area = code.prologue();
+        code.finish_frame(area, abi::SHADOW);
+        if matches!(convention, abi::Convention::Win64 | abi::Convention::Win32) {
+            runtime::init_windows(&mut code, &mut relocs);
+        }
+        coff::Unwind {
+            frame: abi::SHADOW as u32,
+            prologue: 11,
+        }
+    } else {
+        code.push(RBP);
+        code.mov(RBP, RSP);
+        coff::Unwind::default()
+    };
+    relocs.push(Reloc {
         offset: code.call(),
-        target: elf::Target::Function(program.entry),
+        target: Target::Function(program.entry),
     });
     if entry.ret == Ty::Void {
         code.alu(0x31, RAX, RAX);
     }
+    if windows {
+        let area = code.windows_epilogue();
+        code.finish_frame(area, abi::SHADOW);
+        symbols.push((start, code.pos() - start, unwind));
+        return coff::object(code.bytes, data.bytes, &symbols, &relocs);
+    }
+    if convention == abi::Convention::Win32 {
+        code.leave_ret();
+        symbols.push((start, code.pos() - start, unwind));
+        return coff::object32(code.bytes, data.bytes, &symbols, &relocs);
+    }
     code.leave_ret();
+    let ranges = symbols
+        .iter()
+        .map(|&(start, len, _)| (start, len))
+        .collect::<Vec<_>>();
+    if convention == abi::Convention::SysV32 {
+        let main = (start, code.pos() - start);
+        return elf::object32(code.bytes, &data.bytes, &ranges, main, &relocs);
+    }
     elf::object(
+        elf::Machine::X86_64,
         &code.bytes,
         &data.bytes,
-        &symbols,
+        &ranges,
         (start, code.pos() - start),
         &relocs,
     )
@@ -86,16 +122,21 @@ pub(super) fn object(program: &Program) -> Result<Vec<u8>, String> {
 struct Lower<'a> {
     code: &'a mut Code,
     data: &'a mut Data,
-    relocs: &'a mut Vec<elf::Reloc>,
+    relocs: &'a mut Vec<Reloc>,
     locals: Vec<i32>,
     used: i32,
     high_water: i32,
     held: usize,
+    cpu: Cpu,
+    selected: Technologies,
+    report: &'a mut Report,
+    id: usize,
+    calls: abi::CallFrame,
 }
 
 // These caller-saved registers are reserved for live left operands. Limit
 // register residence to subtrees lowered without a call or runtime helper.
-const TEMP_REGS: [u8; 2] = [R10, R11];
+const TEMP_REGS: [u8; 4] = [R10, R11, R8, R9];
 
 fn straight_scalar(expr: &Expr) -> bool {
     match &expr.kind {
@@ -118,30 +159,45 @@ impl Lower<'_> {
     }
 
     fn value_slot(&mut self, ty: Ty) -> Result<i32, String> {
-        self.slots(8 * abi::parts(ty).len() as i32)
+        self.slots(self.calls.abi.word() * abi::parts(ty).len() as i32)
     }
 
-    fn function(mut self, function: &Function) -> Result<(), String> {
+    fn function(mut self, function: &Function) -> Result<coff::Unwind, String> {
         for &ty in &function.locals {
             let slot = self.value_slot(ty)?;
             self.locals.push(slot);
         }
-        let sret = (abi::parts(function.ret).len() > 2)
-            .then(|| self.slots(8))
+        let sret = self
+            .calls
+            .abi
+            .hidden(function.ret)
+            .then(|| self.slots(self.calls.abi.word()))
             .transpose()?;
         let permanent = self.used;
+        let start = self.code.pos();
+        let first_reloc = self.relocs.len();
         let frame = self.code.prologue();
         abi::incoming(
             self.code,
+            self.calls.abi,
             &function.params,
             &self.locals[..function.params.len()],
             sret,
         );
         let mut labels = Vec::new();
         let mut branches = Vec::new();
+        let mut epilogues = Vec::new();
         for (index, block) in function.blocks.iter().enumerate() {
             labels.push(self.code.pos());
-            for op in &block.ops {
+            let mut ops = block.ops.iter().peekable();
+            while let Some(op) = ops.next() {
+                if self.selected.contains(Technology::Simd)
+                    && ops.peek().is_some_and(|next| self.pack_pair(op, next))
+                {
+                    ops.next();
+                    self.report.add(Technology::Simd, 1);
+                    continue;
+                }
                 match op {
                     Op::Set(local, expr) => self.expr(expr, self.locals[*local])?,
                     Op::Eval(expr) => {
@@ -171,16 +227,48 @@ impl Lower<'_> {
                 }
                 Term::Return(expr) => {
                     if let Some(expr) = expr {
-                        if abi::parts(expr.ty).len() == 1 {
+                        if let Kind::Call(id, args) = &expr.kind
+                            && *id == self.id
+                            && self.selected.contains(Technology::TailCall)
+                        {
+                            let mut values = Vec::with_capacity(args.len());
+                            for arg in args {
+                                let slot = self.value_slot(arg.ty)?;
+                                self.expr(arg, slot)?;
+                                values.push((slot, abi::parts(arg.ty).len()));
+                            }
+                            for (i, (slot, parts)) in values.into_iter().enumerate() {
+                                self.copy(slot, self.locals[i], parts);
+                            }
+                            branches.push((self.code.jump(None), 0));
+                            self.report.add(Technology::TailCall, 1);
+                            self.used = permanent;
+                            continue;
+                        } else if let (Some(pointer), Kind::Call(id, args)) = (sret, &expr.kind)
+                            && self.selected.contains(Technology::Memory)
+                        {
+                            self.call(*id, args, expr.ty, abi::Destination::Forward(pointer))?;
+                            self.report.add(Technology::Memory, 1);
+                        } else if abi::parts(expr.ty).len() == 1 {
                             self.scalar(expr)?;
                             abi::return_scalar(self.code, function.ret);
                         } else {
                             let result = self.value_slot(expr.ty)?;
                             self.expr(expr, result)?;
-                            abi::return_value(self.code, function.ret, result, sret);
+                            abi::return_value(
+                                self.code,
+                                self.calls.abi,
+                                function.ret,
+                                result,
+                                sret,
+                            );
                         }
                     }
-                    self.code.leave_ret();
+                    if self.calls.abi == abi::Convention::Win64 {
+                        epilogues.push(self.code.windows_epilogue());
+                    } else {
+                        self.code.leave_ret();
+                    }
                 }
                 Term::Unreachable => self.code.trap(),
             }
@@ -189,15 +277,91 @@ impl Lower<'_> {
         for (offset, target) in branches {
             self.code.patch(offset, labels[target])?;
         }
-        self.code.finish_frame(frame, (self.high_water + 15) & !15);
-        Ok(())
+        let size = self
+            .high_water
+            .checked_add(self.calls.outgoing)
+            .and_then(|size| size.checked_add(15))
+            .ok_or("native frame and outgoing call area exceed encodable size")?
+            & !15;
+        self.code.finish_frame(frame, size);
+        for area in epilogues {
+            self.code.finish_frame(area, size);
+        }
+        let mut prologue = frame + 4 - start;
+        if size >= 4096 {
+            // MinGW's special-convention probe preserves incoming arguments and
+            // RAX. Insert before the alloc; all intra-body rel32s stay valid.
+            let i686 = self.code.mode32;
+            if !i686 && self.calls.abi == abi::Convention::SysV {
+                return Ok(coff::Unwind::default());
+            }
+            let at = frame - if i686 { 2 } else { 3 };
+            let mut probe = Code {
+                mode32: i686,
+                ..Code::default()
+            };
+            let displacement = if i686 {
+                probe.probe_i686_frame(size)?;
+                None
+            } else {
+                probe.imm(RAX, size as u64);
+                Some(probe.call())
+            };
+            let length = probe.pos();
+            let removed = if i686 { 6 } else { 0 };
+            self.code.bytes.splice(at..at + removed, probe.bytes);
+            for reloc in &mut self.relocs[first_reloc..] {
+                reloc.offset += length - removed;
+            }
+            if let Some(displacement) = displacement {
+                self.relocs.push(Reloc {
+                    offset: at + displacement,
+                    target: Target::Call("___chkstk_ms"),
+                });
+            }
+            prologue += length - removed;
+        }
+        Ok(coff::Unwind {
+            frame: size as u32,
+            prologue: prologue as u8,
+        })
+    }
+
+    fn pack_pair(&mut self, first: &Op, second: &Op) -> bool {
+        let Some(pair) = slp::products(first, second) else {
+            return false;
+        };
+        if !self.cpu.sse41
+            || match pair.bits {
+                32 => false,
+                64 => !self.cpu.avx512dq_vl || self.code.mode32,
+                _ => true,
+            }
+        {
+            return false;
+        }
+        let wide = pair.bits == 64;
+        for (xmm, [lo, hi]) in (0..).zip(pair.lanes) {
+            self.leaf(lo, RAX);
+            self.code.reg_to_xmm(xmm, RAX, wide);
+            self.leaf(hi, RAX);
+            self.code.insert_lane1(xmm, RAX, wide);
+        }
+        self.code.packed_mul(wide);
+        self.code.xmm_to_reg(RAX, 0, wide);
+        self.normalize(RAX, pair.results[0]);
+        self.store(self.locals[pair.destinations[0]], RAX);
+        self.code.extract_lane1(RAX, wide);
+        self.normalize(RAX, pair.results[1]);
+        self.store(self.locals[pair.destinations[1]], RAX);
+        true
     }
 
     fn copy(&mut self, source: i32, dest: i32, count: usize) {
         if source != dest {
             for part in 0..count as i32 {
-                self.load(RAX, source + part * 8);
-                self.store(dest + part * 8, RAX);
+                self.load(RAX, source + part * self.calls.abi.word());
+                self.store(dest + part * self.calls.abi.word(), RAX);
             }
         }
     }
@@ -223,27 +387,32 @@ impl Lower<'_> {
 
     fn emit_slot(&mut self, expr: &Expr, dest: i32) -> Result<(), String> {
         let count = abi::parts(expr.ty).len();
+        let word = self.calls.abi.word();
         match &expr.kind {
             Kind::Text(text) => {
-                let address = self.code.rip(RAX, false);
+                let address = if self.code.mode32 {
+                    self.code.absolute(RAX)
+                } else {
+                    self.code.rip(RAX, false)
+                };
                 let offset = self.data.intern(text.as_bytes());
-                self.relocs.push(elf::Reloc {
+                self.relocs.push(Reloc {
                     offset: address,
-                    target: elf::Target::Data(offset),
+                    target: Target::Data(offset),
                 });
                 self.store(dest, RAX);
                 self.code.imm(RAX, text.len() as u64);
-                self.store(dest + 8, RAX);
+                self.store(dest + word, RAX);
             }
             Kind::Local(index) => self.copy(self.locals[*index], dest, count),
             Kind::None => {
                 self.code.alu(0x31, RAX, RAX);
                 for part in 0..count as i32 {
-                    self.store(dest + part * 8, RAX);
+                    self.store(dest + part * word, RAX);
                 }
             }
             Kind::Some(value) => {
-                self.expr(value, dest + 8)?;
+                self.expr(value, dest + word)?;
                 self.code.imm(RAX, 1);
                 self.store(dest, RAX);
             }
@@ -256,7 +425,7 @@ impl Lower<'_> {
                     slot
                 };
                 let payload = matches!(expr.kind, Kind::Payload(_));
-                self.copy(source + i32::from(payload) * 8, dest, count);
+                self.copy(source + i32::from(payload) * word, dest, count);
             }
             Kind::Select(cond, yes, no) => {
                 self.scalar(cond)?;
@@ -269,25 +438,7 @@ impl Lower<'_> {
                 self.here(done)?;
             }
             Kind::Call(index, args) => {
-                let mut slots = Vec::new();
-                for arg in args {
-                    let slot = self.value_slot(arg.ty)?;
-                    self.expr(arg, slot)?;
-                    slots.extend(
-                        abi::parts(arg.ty)
-                            .iter()
-                            .enumerate()
-                            .map(|(part, &class)| (class, slot + 8 * part as i32)),
-                    );
-                }
-                abi::call(
-                    self.code,
-                    &slots,
-                    expr.ty,
-                    dest,
-                    elf::Target::Function(*index),
-                    self.relocs,
-                )?;
+                self.call(*index, args, expr.ty, abi::Destination::Frame(dest))?;
             }
             Kind::Print(parts) => {
                 let scratch = self.slots(64)?;
@@ -295,14 +446,18 @@ impl Lower<'_> {
                 for part in parts {
                     let value = self.value_slot(part.ty)?;
                     self.expr(part, value)?;
-                    runtime::write(self.code, part.ty, value, scratch, self.data, self.relocs)?;
+                    runtime::write(
+                        self.code,
+                        self.calls.abi,
+                        part.ty,
+                        value,
+                        scratch,
+                        self.data,
+                        self.relocs,
+                    )?;
                     self.used = part_base;
                 }
-                self.code.imm(RDI, u64::from(b'\n'));
-                self.relocs.push(elf::Reloc {
-                    offset: self.code.call(),
-                    target: elf::Target::Call("putchar"),
-                });
+                runtime::newline(self.code, self.calls.abi, self.data, self.relocs);
             }
             Kind::Checked(op, lhs, rhs) => self.checked(*op, lhs, rhs, dest)?,
             Kind::Int(_)
@@ -316,6 +471,35 @@ impl Lower<'_> {
             }
         }
         Ok(())
+    }
+
+    fn call(
+        &mut self,
+        index: usize,
+        args: &[Expr],
+        ty: Ty,
+        dest: abi::Destination,
+    ) -> Result<(), String> {
+        let mut slots = Vec::new();
+        for arg in args {
+            let slot = self.value_slot(arg.ty)?;
+            self.expr(arg, slot)?;
+            slots.extend(
+                abi::parts(arg.ty)
+                    .iter()
+                    .enumerate()
+                    .map(|(part, &class)| (class, slot + self.calls.abi.word() * part as i32)),
+            );
+        }
+        abi::call(
+            self.code,
+            &mut self.calls,
+            &slots,
+            ty,
+            dest,
+            Target::Function(index),
+            self.relocs,
+        )
     }
 
     // Values live in a fixed accumulator at expression boundaries. An atomic
@@ -365,7 +549,17 @@ impl Lower<'_> {
     fn operands(&mut self, lhs: &Expr, rhs: &Expr) -> Result<(), String> {
         self.scalar(lhs)?;
         if !self.leaf(rhs, RCX) {
-            if let Some(&reg) = TEMP_REGS.get(self.held).filter(|_| straight_scalar(rhs)) {
+            let count = if self.code.mode32 {
+                0
+            } else if self.cpu.tune == Tune::Zen3 {
+                4
+            } else {
+                2
+            };
+            if let Some(&reg) = TEMP_REGS[..count]
+                .get(self.held)
+                .filter(|_| straight_scalar(rhs))
+            {
                 self.code.mov(reg, RAX);
                 self.held += 1;
                 self.scalar(rhs)?;
@@ -373,7 +567,7 @@ impl Lower<'_> {
                 self.code.mov(RCX, RAX);
                 self.code.mov(RAX, reg);
             } else {
-                let spill = self.slots(8)?;
+                let spill = self.slots(self.calls.abi.word())?;
                 self.store(spill, RAX);
                 self.scalar(rhs)?;
                 self.code.mov(RCX, RAX);
@@ -434,6 +628,45 @@ impl Lower<'_> {
                 );
                 self.normalize(RAX, expr.ty);
             }
+            Kind::Binary(Bin::BitAnd, lhs, rhs)
+                if self.cpu.bmi1 && matches!(lhs.kind, Kind::Unary(Un::BitNot, _)) =>
+            {
+                let Kind::Unary(_, arg) = &lhs.kind else {
+                    unreachable!()
+                };
+                self.operands(arg, rhs)?;
+                self.code.and_not();
+                self.normalize(RAX, expr.ty);
+            }
+            Kind::Binary(op @ (Bin::Div | Bin::Rem), lhs, rhs)
+                if self.selected.contains(Technology::FastDiv)
+                    && matches!(lhs.ty, Ty::Int { signed: false, .. })
+                    && let Kind::Int(divisor) = rhs.kind
+                    && let Some((multiplier, shift)) =
+                        division::magic(divisor as u64, self.calls.abi.word() as u8 * 8) =>
+            {
+                self.scalar(lhs)?;
+                let original = if *op == Bin::Rem {
+                    let slot = self.slots(self.calls.abi.word())?;
+                    self.store(slot, RAX);
+                    Some(slot)
+                } else {
+                    None
+                };
+                self.code.imm(RCX, multiplier);
+                self.code.group(0xf7, RCX, 4); // mul; high word in RDX
+                self.code.mov(RAX, RDX);
+                self.code.shift_imm(RAX, 5, shift);
+                if let Some(slot) = original {
+                    self.code.imm(RCX, divisor as u64);
+                    self.code.imul(RAX, RCX);
+                    self.load(RCX, slot);
+                    self.code.alu(0x29, RCX, RAX);
+                    self.code.mov(RAX, RCX);
+                }
+                self.normalize(RAX, expr.ty);
+                self.report.add(Technology::FastDiv, 1);
+            }
             Kind::Binary(op, lhs, rhs) => {
                 self.operands(lhs, rhs)?;
                 if matches!(lhs.ty, Ty::F32 | Ty::F64) {
@@ -464,6 +697,11 @@ impl Lower<'_> {
             BitAnd => self.code.alu(0x21, RAX, RCX),
             BitOr => self.code.alu(0x09, RAX, RCX),
             BitXor => self.code.alu(0x31, RAX, RCX),
+            Shl | Shr if self.cpu.bmi2 => self.code.bmi_shift(match (op, signed) {
+                (Shl, _) => 1,
+                (_, true) => 2,
+                _ => 3,
+            }),
             Shl => self.code.group(0xd3, RAX, 4),
             Shr => self.code.group(0xd3, RAX, if signed { 7 } else { 5 }),
             Eq | Ne | Lt | Le | Gt | Ge => {
@@ -512,7 +750,11 @@ impl Lower<'_> {
                     Mul => 0x59,
                     _ => 0x5e,
                 };
-                self.code.fp(opcode, 0, 1, double);
+                if self.cpu.avx {
+                    self.code.avx_scalar(opcode, double);
+                } else {
+                    self.code.fp(opcode, 0, 1, double);
+                }
                 self.code.xmm_to_reg(RAX, 0, double);
             }
             Eq | Ne | Lt | Le | Gt | Ge => {
@@ -543,6 +785,8 @@ impl Lower<'_> {
             return Err("checked arithmetic requires an integer".into());
         };
         self.operands(lhs, rhs)?;
+        let word = self.calls.abi.word();
+        let machine_bits = word as u8 * 8;
         let mut failures = Vec::new();
         if matches!(op, Div | Rem) {
             self.code.alu(0x85, RCX, RCX);
@@ -558,12 +802,12 @@ impl Lower<'_> {
             }
             self.divide(op, signed);
         } else if matches!(op, Add | Sub | Mul) {
-            if op == Mul && !signed && bits == 64 {
+            if op == Mul && !signed && bits == machine_bits {
                 self.code.group(0xf7, RCX, 4); // unsigned full product; CF iff high half != 0
             } else {
                 self.integer(op, lhs.ty)?;
             }
-            if bits == 64 {
+            if bits == machine_bits {
                 failures.push(self.code.jump(Some(if signed { O } else { B })));
             } else {
                 self.code.mov(RDX, RAX);
@@ -574,14 +818,14 @@ impl Lower<'_> {
         } else {
             return Err("unsupported checked operator".into());
         }
-        self.store(dest + 8, RAX);
+        self.store(dest + word, RAX);
         self.code.imm(RAX, 1);
         let done = self.code.jump(None);
         for failure in failures {
             self.here(failure)?;
         }
         self.code.alu(0x31, RAX, RAX);
-        self.store(dest + 8, RAX);
+        self.store(dest + word, RAX);
         self.here(done)?;
         self.store(dest, RAX);
         Ok(())

@@ -1,9 +1,9 @@
 # Tick SDK
 
-Tick 1.0.0-beta.2 ships one `tick` executable. Native builds require an
-x86-64 Linux GNU host, a stable Rust toolchain compatible with the
-dependencies in `Cargo.lock`, and a system `cc` driver that can link host
-executables. Put `cc` on `PATH` before building Tick programs.
+Tick 1.0.0-beta.3 ships one Rust bootstrap compiler. Use a stable Rust
+toolchain compatible with `Cargo.lock` and a system linker driver for the
+selected target. See [target support](TARGETS.md) for drivers, runtime
+requirements and validation status.
 
 From the Tick repository:
 
@@ -90,6 +90,11 @@ build: {
   target: "x86_64-unknown-linux-gnu"
   cpu: "generic"
 }
+optimizations: {
+  sccp: true
+  "tail-call": true
+  "explain-opt": true
+}
 profiles: {
   debug: { optimization: 0 }
   release: { optimization: 3 }
@@ -109,13 +114,17 @@ do not require or use the manifest's `dependencies` section.
 
 | Flag | Effect |
 | --- | --- |
-| `--target <triple>` | Override the manifest target. The supported target is `x86_64-unknown-linux-gnu` (alias `x86_64-linux-gnu`); cross-compilation is unavailable. |
-| `--cpu generic\|native\|x86-64-v1\|x86-64-v2\|x86-64-v3` | Override the CPU setting. The original backend emits baseline instructions for all five spellings in beta.2; `generic` is the default. |
+| `--target <triple>` | Override the manifest target; see [target matrix](TARGETS.md). Use `build` and a suitable runner for cross-target programs. |
+| `--cpu <name>` | Override compatibility ceiling or tuning profile. `generic` is the default; valid names depend on the [target](TARGETS.md). |
 | `--backend native\|cranelift` | Select the backend. `native` is the default; `cranelift` requires a compiler built with Cargo feature `cranelift-reference` and supports `generic`, `x86-64-v1`, or host-detected `native`. |
 | `--release` or `--profile debug\|release` | Select a named profile. `debug` is the default. |
-| `--opt 0\|3` | Override the selected profile's optimization level. Level 0 is the default for `debug`; level 3 is the default for `release`. Static checks apply at both levels. |
+| `--sccp`, `--const-fold`, `--math-opt`, `--dce`, `--prune-functions`, `--tail-call`, `--memory-opt`, `--fast-div`, `--simd` | Independently enable an [implemented optimization](OPTIMIZATIONS.md). |
+| `--explain-opt` | Report enabled technologies and transformation counts or skip reasons on stderr. |
 
-The flags may be combined, but specify each setting only once. Options such as
+The legacy `--opt 0|3` spelling and `profiles.*.optimization` remain accepted
+for beta.2 projects. They control only the four prior release passes, not the
+new technologies. No additional optimization levels are available.
+The technology flags may be combined. Options such as
 `--lto`, `--features`, `--jobs`, and unsupported CPU profiles are rejected.
 
 `tick build` prints the path to its executable. By default each build gets its

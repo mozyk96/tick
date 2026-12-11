@@ -15,13 +15,19 @@ pub(super) const R11: u8 = 11;
 #[derive(Default)]
 pub(super) struct Code {
     pub bytes: Vec<u8>,
+    pub mode32: bool,
 }
 
 impl Code {
     pub(super) fn prologue(&mut self) -> usize {
         self.push(RBP);
         self.mov(RBP, RSP);
-        self.raw(&[0x48, 0x81, 0xec]); // sub rsp, imm32
+        if self.mode32 {
+            self.raw(&[0x83, 0xe4, 0xf0]); // and esp,-16
+            self.raw(&[0x81, 0xec]); // sub esp,imm32
+        } else {
+            self.raw(&[0x48, 0x81, 0xec]); // sub rsp,imm32
+        }
         let field = self.pos();
         self.raw(&[0; 4]);
         field
@@ -32,7 +38,10 @@ impl Code {
     }
 
     pub(super) fn cqo(&mut self) {
-        self.raw(&[0x48, 0x99]);
+        if !self.mode32 {
+            self.raw(&[0x48]);
+        }
+        self.raw(&[0x99]);
     }
 
     pub(super) fn trap(&mut self) {
@@ -44,11 +53,32 @@ impl Code {
         self.bytes.push(count);
     }
 
+    // VEX.128.W1, map 0F38. The vvvv field encodes the count register.
+    pub(super) fn bmi_shift(&mut self, pp: u8) {
+        let w = if self.mode32 { 0 } else { 0x80 };
+        self.raw(&[0xc4, 0xe2, w | 0x70 | pp, 0xf7, 0xc0]); // [r/e]ax, [r/e]ax, [r/e]cx
+    }
+
+    pub(super) fn and_not(&mut self) {
+        self.raw(&[
+            0xc4,
+            0xe2,
+            if self.mode32 { 0x78 } else { 0xf8 },
+            0xf2,
+            0xc1,
+        ]);
+    }
+
     pub(super) fn pos(&self) -> usize {
         self.bytes.len()
     }
 
     pub(super) fn imm(&mut self, dst: u8, val: u64) {
+        let val = if self.mode32 {
+            val & u64::from(u32::MAX)
+        } else {
+            val
+        };
         if let Ok(low) = u32::try_from(val) {
             self.rex(false, 0, dst, false);
             self.bytes.push(0xb8 | (dst & 7));
@@ -86,6 +116,12 @@ impl Code {
         self.rel32()
     }
 
+    pub(super) fn absolute(&mut self, dst: u8) -> usize {
+        debug_assert!(self.mode32 && dst < 8);
+        self.raw(&[0xb8 | dst]);
+        self.rel32()
+    }
+
     pub(super) fn alu(&mut self, op: u8, dst: u8, src: u8) {
         self.rex(true, src, dst, false);
         self.bytes.push(op);
@@ -112,6 +148,7 @@ impl Code {
                 let opcode = if signed { 0xbe } else { 0xb6 };
                 self.raw(&[0x0f, opcode + u8::from(bits == 16)]);
             }
+            (32, _) if self.mode32 => return,
             (32, true) => {
                 self.rex(true, reg, reg, false);
                 self.bytes.push(0x63);
@@ -190,6 +227,47 @@ impl Code {
         self.raw(&[0xc9, 0xc3]);
     }
 
+    pub(super) fn windows_epilogue(&mut self) -> usize {
+        self.raw(&[0x48, 0x81, 0xc4]); // add rsp, imm32
+        let amount = self.pos();
+        self.raw(&[0, 0, 0, 0, 0x5d, 0xc3]); // pop rbp; ret
+        amount
+    }
+
+    // i686: cdecl arguments are still on the caller's stack. EAX is volatile.
+    pub(super) fn probe_i686_frame(&mut self, size: i32) -> Result<(), String> {
+        self.imm(RAX, size as u64);
+        let again = self.pos();
+        self.raw(&[0x3d, 0, 0x10, 0, 0]); // cmp eax,4096
+        let tail = self.jump(Some(2)); // jb
+        self.adjust_stack(-4096);
+        self.raw(&[0x85, 0x04, 0x24]); // test [esp],eax (touch the guard page)
+        self.raw(&[0x2d, 0, 0x10, 0, 0]); // sub eax,4096
+        let jump = self.jump(None);
+        self.patch(jump, again)?;
+        self.patch(tail, self.pos())?;
+        self.alu(0x29, RSP, RAX);
+        Ok(())
+    }
+
+    pub(super) fn store_byte(&mut self, base: u8, src: u8) {
+        self.rex(false, src, base, src >= 4);
+        self.raw(&[0x88]);
+        self.address(src, base, 0);
+    }
+
+    pub(super) fn store_byte_imm(&mut self, base: u8, byte: u8) {
+        self.rex(false, 0, base, false);
+        self.raw(&[0xc6]);
+        self.address(0, base, 0);
+        self.raw(&[byte]);
+    }
+
+    pub(super) fn f32_to_f64(&mut self, xmm: u8) {
+        self.scalar_opcode(0x5a, xmm, xmm, false);
+        self.modrm(3, xmm, xmm);
+    }
+
     pub(super) fn raw(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
     }
@@ -199,8 +277,7 @@ impl Code {
         self.address(xmm, base, disp);
     }
 
-    #[cfg(test)]
-    fn xmm_store(&mut self, base: u8, disp: i32, xmm: u8, double: bool) {
+    pub(super) fn xmm_store(&mut self, base: u8, disp: i32, xmm: u8, double: bool) {
         self.scalar_opcode(0x11, xmm, base, double);
         self.address(xmm, base, disp);
     }
@@ -218,6 +295,35 @@ impl Code {
         self.modrm(3, dst, src);
     }
 
+    pub(super) fn avx_scalar(&mut self, op: u8, double: bool) {
+        self.raw(&[0xc5, if double { 0xfb } else { 0xfa }, op, 0xc1]); // xmm0, xmm0, xmm1
+    }
+
+    pub(super) fn insert_lane1(&mut self, xmm: u8, reg: u8, wide: bool) {
+        self.raw(&[0x66]);
+        self.rex(wide, xmm, reg, false);
+        self.raw(&[0x0f, 0x3a, 0x22]);
+        self.modrm(3, xmm, reg);
+        self.raw(&[1]);
+    }
+
+    pub(super) fn extract_lane1(&mut self, reg: u8, wide: bool) {
+        self.raw(&[0x66]);
+        self.rex(wide, 0, reg, false);
+        self.raw(&[0x0f, 0x3a, 0x16]);
+        self.modrm(3, 0, reg);
+        self.raw(&[1]);
+    }
+
+    pub(super) fn packed_mul(&mut self, wide: bool) {
+        if wide {
+            // EVEX.128.66.0F38.W1 (AVX-512DQ + VL), no mask.
+            self.raw(&[0x62, 0xf2, 0xfd, 0x08, 0x40, 0xc1]); // vpmullq xmm0,xmm0,xmm1
+        } else {
+            self.raw(&[0x66, 0x0f, 0x38, 0x40, 0xc1]); // pmulld xmm0,xmm1 (SSE4.1)
+        }
+    }
+
     pub(super) fn fp_cmp(&mut self, lhs: u8, rhs: u8, double: bool) {
         if double {
             self.bytes.push(0x66);
@@ -228,6 +334,10 @@ impl Code {
     }
 
     fn rex(&mut self, wide: bool, reg: u8, rm: u8, force: bool) {
+        if self.mode32 {
+            debug_assert!(reg < 8 && rm < 8 && !force);
+            return;
+        }
         debug_assert!(reg < 16 && rm < 16);
         let prefix = 0x40 | (u8::from(wide) << 3) | ((reg & 8) >> 1) | (rm >> 3);
         if prefix != 0x40 || force {

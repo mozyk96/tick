@@ -2,11 +2,12 @@
 //! calls are deliberately not evaluated by the optimizer.
 use crate::ir::{Block, Expr, Function, Interval, Kind, Op, Program, Term, Ty};
 use crate::syntax::{Bin, Un};
+use crate::technology::{Report, Technologies, Technology};
 use std::collections::HashMap;
 
 const LIVENESS_WORK_LIMIT: usize = 1_000_000;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Constant {
     Int(u128),
     Bool(bool),
@@ -29,37 +30,43 @@ impl Constant {
     }
 }
 
-pub fn run(program: &mut Program) {
+pub fn run(program: &mut Program, selected: Technologies, report: &mut Report) {
+    let mut folder = Folder {
+        constants: selected.contains(Technology::Fold),
+        constant_pass: Technology::Fold,
+        math: selected.contains(Technology::Math),
+        report,
+    };
+    let rewrite = folder.constants || folder.math;
     for f in &mut program.functions {
-        for block in &mut f.blocks {
-            let mut known = HashMap::new();
-            for op in &mut block.ops {
-                match op {
-                    Op::Set(i, e) => {
-                        fold(e, &known);
-                        if let Some(c) = Constant::of(e) {
-                            known.insert(*i, c);
-                        } else {
-                            known.remove(i);
-                        }
-                    }
-                    Op::Eval(e) => fold(e, &known),
-                }
-            }
-            block
-                .ops
-                .retain(|op| !matches!(op, Op::Eval(e) if Constant::of(e).is_some()));
-            match &mut block.end {
-                Term::Branch(e, yes, no) => {
-                    fold(e, &known);
-                    if let Kind::Bool(c) = e.kind {
-                        block.end = Term::Jump(if c { *yes } else { *no });
+        if selected.contains(Technology::Sccp) {
+            if let Some(incoming) = conditional_constants(f) {
+                let mut sccp = Folder {
+                    constants: true,
+                    constant_pass: Technology::Sccp,
+                    math: false,
+                    report: folder.report,
+                };
+                for (block, facts) in f.blocks.iter_mut().zip(incoming) {
+                    if let Some(facts) = facts {
+                        sccp.block(block, facts);
                     }
                 }
-                Term::Return(Some(e)) => fold(e, &known),
-                _ => {}
+            } else {
+                folder
+                    .report
+                    .skip(Technology::Sccp, "dataflow budget exceeded");
             }
         }
+        if rewrite {
+            for block in &mut f.blocks {
+                folder.block(block, HashMap::new());
+            }
+        }
+        if !selected.contains(Technology::Dce) {
+            continue;
+        }
+        let before = f.blocks.iter().map(|b| b.ops.len()).sum::<usize>();
         let mut reachable = vec![false; f.blocks.len()];
         let mut work = vec![0];
         while let Some(i) = work.pop() {
@@ -74,14 +81,125 @@ pub fn run(program: &mut Program) {
         }
         // Keep stable block identifiers; only empty dead blocks survive.
         for (block, &live) in f.blocks.iter_mut().zip(&reachable) {
-            if !live {
+            if !live && (!block.ops.is_empty() || !matches!(block.end, Term::Unreachable)) {
                 block.ops.clear();
                 block.end = Term::Unreachable;
+                folder.report.add(Technology::Dce, 1);
             }
         }
-        eliminate_dead_ops(&mut f.blocks, &reachable, f.locals.len());
+        // Count liveness eliminations separately from dead blocks.
+        if !eliminate_dead_ops(&mut f.blocks, &reachable, f.locals.len()) {
+            folder
+                .report
+                .skip(Technology::Dce, "liveness budget exceeded");
+        }
+        folder.report.add(
+            Technology::Dce,
+            before - f.blocks.iter().map(|b| b.ops.len()).sum::<usize>(),
+        );
     }
-    retain_called_functions(program);
+    if selected.contains(Technology::PruneFunctions) {
+        let before = program.functions.len();
+        retain_called_functions(program);
+        folder
+            .report
+            .add(Technology::PruneFunctions, before - program.functions.len());
+    }
+}
+
+type Facts = HashMap<usize, Constant>;
+
+// Executability plus a sparse local -> constant map. Unlike SSA SCCP, mutable
+// locals can be overwritten inside each block; at joins only agreement survives.
+// Inputs lose facts monotonically, and an edge is never made non-executable
+// once considered. Rewrite only after the worklist reaches its fixed point.
+fn conditional_constants(f: &Function) -> Option<Vec<Option<Facts>>> {
+    if f.blocks.len().saturating_mul(f.locals.len() + 1) > LIVENESS_WORK_LIMIT {
+        return None;
+    }
+    let mut in_facts = vec![None; f.blocks.len()];
+    in_facts[0] = Some(Facts::new());
+    let mut work = vec![0];
+    let mut queued = vec![false; f.blocks.len()];
+    let mut fuel = LIVENESS_WORK_LIMIT;
+    while let Some(i) = work.pop() {
+        queued[i] = false;
+        let block = &f.blocks[i];
+        fuel = fuel.checked_sub(1 + f.locals.len() + block.ops.len())?;
+        let mut known = in_facts[i].clone()?;
+        for op in &block.ops {
+            if let Op::Set(local, e) = op {
+                let value = evaluate(e, &known, &mut fuel)?;
+                set_fact(&mut known, *local, value);
+            }
+        }
+        let successors = match &block.end {
+            Term::Jump(target) => [Some(*target), None],
+            Term::Branch(e, yes, no) => match evaluate(e, &known, &mut fuel)? {
+                Some(Constant::Bool(true)) => [Some(*yes), None],
+                Some(Constant::Bool(false)) => [Some(*no), None],
+                _ => [Some(*yes), Some(*no)],
+            },
+            _ => [None, None],
+        };
+        for target in successors.into_iter().flatten() {
+            let changed = if let Some(previous) = &mut in_facts[target] {
+                let count = previous.len();
+                previous.retain(|key, value| known.get(key) == Some(value));
+                previous.len() != count
+            } else {
+                in_facts[target] = Some(known.clone());
+                true
+            };
+            if changed && !std::mem::replace(&mut queued[target], true) {
+                work.push(target);
+            }
+        }
+    }
+    Some(in_facts)
+}
+
+fn set_fact(known: &mut Facts, local: usize, value: Option<Constant>) {
+    if let Some(value) = value {
+        known.insert(local, value);
+    } else {
+        known.remove(&local);
+    }
+}
+
+// Outer None means budget exhaustion. The inner None is a nonconstant value.
+fn evaluate(e: &Expr, known: &Facts, fuel: &mut usize) -> Option<Option<Constant>> {
+    *fuel = fuel.checked_sub(1)?;
+    Some(match &e.kind {
+        Kind::Local(i) => known.get(i).copied(),
+        Kind::Unary(op, a) => match (op, evaluate(a, known, fuel)?) {
+            (Un::Not, Some(Constant::Bool(v))) => Some(Constant::Bool(!v)),
+            (Un::Neg, Some(Constant::Int(v))) => (v as i128).checked_neg()
+                .filter(|&n| e.ty.bounds().is_some_and(|b| b.contains(n)))
+                .map(|n| Constant::Int(n as u128)),
+            _ => None,
+        },
+        Kind::Convert(a) => evaluate(a, known, fuel)?.filter(|c| {
+            matches!(*c, Constant::Int(v) if e.ty.bounds().is_some_and(|b| b.contains(v as i128)))
+        }),
+        Kind::Binary(op, a, b) => {
+            let left = evaluate(a, known, fuel)?;
+            if matches!((op, left), (Bin::And, Some(Constant::Bool(false))) | (Bin::Or, Some(Constant::Bool(true)))) {
+                left
+            } else if let (Some(left), Some(right)) = (left, evaluate(b, known, fuel)?) {
+                match binary(*op, left, right, a.ty) {
+                    Some(Kind::Int(n)) => Some(Constant::Int(n)),
+                    Some(Kind::Bool(b)) => Some(Constant::Bool(b)),
+                    _ => None,
+                }
+            } else { None }
+        }
+        Kind::Select(c, a, b) => match evaluate(c, known, fuel)? {
+            Some(Constant::Bool(flag)) => evaluate(if flag { a } else { b }, known, fuel)?,
+            _ => None,
+        },
+        _ => Constant::of(e),
+    })
 }
 
 fn retain_called_functions(program: &mut Program) {
@@ -161,9 +279,9 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
     }
 }
 
-fn eliminate_dead_ops(blocks: &mut [Block], reachable: &[bool], locals: usize) {
+fn eliminate_dead_ops(blocks: &mut [Block], reachable: &[bool], locals: usize) -> bool {
     if blocks.len().saturating_mul(locals + 1) > LIVENESS_WORK_LIMIT {
-        return;
+        return false;
     }
     let mut predecessors = vec![Vec::new(); blocks.len()];
     for (i, block) in blocks.iter().enumerate() {
@@ -188,7 +306,7 @@ fn eliminate_dead_ops(blocks: &mut [Block], reachable: &[bool], locals: usize) {
         // Large cyclic dependencies can take many revisits. Only rewrite
         // after convergence; a budget miss leaves the folded CFG intact.
         let Some(remaining) = fuel.checked_sub(1 + locals + block.ops.len()) else {
-            return;
+            return false;
         };
         fuel = remaining;
         live_at_terminator(&block.end, &live_in, &mut live);
@@ -214,6 +332,7 @@ fn eliminate_dead_ops(blocks: &mut [Block], reachable: &[bool], locals: usize) {
             block.ops.reverse();
         }
     }
+    true
 }
 
 fn live_at_terminator(term: &Term, live_in: &[Vec<bool>], live: &mut [bool]) {
@@ -298,83 +417,149 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
     }
 }
 
-fn fold(e: &mut Expr, known: &HashMap<usize, Constant>) {
-    let replace = match &mut e.kind {
-        Kind::Local(i) => known.get(i).copied().map(Constant::kind),
-        Kind::Call(_, args) => {
-            for a in args {
-                fold(a, known);
-            }
-            None
-        }
-        Kind::Print(parts) => {
-            for part in parts {
-                fold(part, known);
-            }
-            None
-        }
-        Kind::Some(a) | Kind::IsSome(a) | Kind::Payload(a) => {
-            fold(a, known);
-            None
-        }
-        Kind::Checked(_, a, b) => {
-            fold(a, known);
-            fold(b, known);
-            None
-        }
-        Kind::Convert(a) => {
-            fold(a, known);
-            match Constant::of(a) {
-                Some(Constant::Int(n)) if e.ty.bounds().is_some_and(|b| b.contains(n as i128)) => {
-                    Some(Kind::Int(n))
+struct Folder<'a> {
+    constants: bool,
+    constant_pass: Technology,
+    math: bool,
+    report: &'a mut Report,
+}
+
+impl Folder<'_> {
+    fn block(&mut self, block: &mut Block, mut known: Facts) {
+        for op in &mut block.ops {
+            match op {
+                Op::Set(local, e) => {
+                    self.fold(e, &known);
+                    set_fact(&mut known, *local, Constant::of(e));
                 }
-                _ => None,
+                Op::Eval(e) => self.fold(e, &known),
             }
         }
-        Kind::Unary(op, a) => {
-            fold(a, known);
-            match (*op, Constant::of(a)) {
-                (Un::Not, Some(Constant::Bool(b))) => Some(Kind::Bool(!b)),
-                (Un::Neg, Some(Constant::Int(n))) => (n as i128)
-                    .checked_neg()
-                    .filter(|&x| e.ty.bounds().is_some_and(|b| b.contains(x)))
-                    .map(|x| Kind::Int(x as u128)),
-                _ => None,
+        match &mut block.end {
+            Term::Branch(e, yes, no) => {
+                self.fold(e, &known);
+                if self.constants
+                    && let Kind::Bool(c) = e.kind
+                {
+                    block.end = Term::Jump(if c { *yes } else { *no });
+                    self.report.add(self.constant_pass, 1);
+                }
             }
+            Term::Return(Some(e)) => self.fold(e, &known),
+            _ => {}
         }
-        Kind::Select(c, a, b) => {
-            fold(c, known);
-            if let Kind::Bool(t) = c.kind {
-                let live = if t { a } else { b };
-                fold(live, known);
-                Some(std::mem::replace(&mut live.kind, Kind::Bool(false)))
-            } else {
-                fold(a, known);
-                fold(b, known);
+    }
+
+    fn fold(&mut self, e: &mut Expr, known: &HashMap<usize, Constant>) {
+        let replace = match &mut e.kind {
+            Kind::Local(i) if self.constants => known.get(i).copied().map(Constant::kind),
+            Kind::Call(_, args) => {
+                for a in args {
+                    self.fold(a, known);
+                }
                 None
             }
-        }
-        Kind::Binary(op, a, b) => {
-            fold(a, known);
-            if matches!(
-                (*op, &a.kind),
-                (Bin::And, Kind::Bool(false)) | (Bin::Or, Kind::Bool(true))
-            ) {
-                Constant::of(a).map(Constant::kind)
-            } else {
-                fold(b, known);
-                binary(*op, a, b).or_else(|| simplify_integer(op, a, b))
+            Kind::Print(parts) => {
+                for part in parts {
+                    self.fold(part, known);
+                }
+                None
             }
+            Kind::Some(a) | Kind::IsSome(a) | Kind::Payload(a) => {
+                self.fold(a, known);
+                None
+            }
+            Kind::Checked(_, a, b) => {
+                self.fold(a, known);
+                self.fold(b, known);
+                None
+            }
+            Kind::Convert(a) => {
+                self.fold(a, known);
+                match Constant::of(a) {
+                    Some(Constant::Int(n))
+                        if self.constants
+                            && e.ty.bounds().is_some_and(|b| b.contains(n as i128)) =>
+                    {
+                        Some(Kind::Int(n))
+                    }
+                    _ => None,
+                }
+            }
+            Kind::Unary(op, a) => {
+                self.fold(a, known);
+                if !self.constants {
+                    return;
+                }
+                match (*op, Constant::of(a)) {
+                    (Un::Not, Some(Constant::Bool(b))) => Some(Kind::Bool(!b)),
+                    (Un::Neg, Some(Constant::Int(n))) => (n as i128)
+                        .checked_neg()
+                        .filter(|&x| e.ty.bounds().is_some_and(|b| b.contains(x)))
+                        .map(|x| Kind::Int(x as u128)),
+                    _ => None,
+                }
+            }
+            Kind::Select(c, a, b) => {
+                self.fold(c, known);
+                if self.constants
+                    && let Kind::Bool(t) = c.kind
+                {
+                    let live = if t { a } else { b };
+                    self.fold(live, known);
+                    Some(std::mem::replace(&mut live.kind, Kind::Bool(false)))
+                } else {
+                    self.fold(a, known);
+                    self.fold(b, known);
+                    None
+                }
+            }
+            Kind::Binary(op, a, b) => {
+                self.fold(a, known);
+                if self.constants
+                    && matches!(
+                        (*op, &a.kind),
+                        (Bin::And, Kind::Bool(false)) | (Bin::Or, Kind::Bool(true))
+                    )
+                {
+                    Constant::of(a).map(Constant::kind)
+                } else {
+                    self.fold(b, known);
+                    let folded = if self.constants
+                        && let (Some(x), Some(y)) = (Constant::of(a), Constant::of(b))
+                    {
+                        binary(*op, x, y, a.ty)
+                    } else {
+                        None
+                    };
+                    if let Some(kind) = folded {
+                        Some(kind)
+                    } else if self.math {
+                        let original = *op;
+                        let kind = simplify_integer(op, a, b);
+                        if kind.is_some() || *op != original {
+                            self.report.add(Technology::Math, 1);
+                        }
+                        if let Some(kind) = kind {
+                            e.kind = kind;
+                        }
+                        return;
+                    } else {
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        if let Some(kind) = replace {
+            e.kind = kind;
+            self.report.add(self.constant_pass, 1);
         }
-        _ => None,
-    };
-    if let Some(kind) = replace {
-        e.kind = kind;
     }
 }
 
 fn simplify_integer(op: &mut Bin, a: &mut Expr, b: &mut Expr) -> Option<Kind> {
-    let Ty::Int { bits, .. } = a.ty else {
+    let Ty::Int { bits, signed } = a.ty else {
         return None;
     };
     let Kind::Int(n) = b.kind else { return None };
@@ -389,16 +574,28 @@ fn simplify_integer(op: &mut Bin, a: &mut Expr, b: &mut Expr) -> Option<Kind> {
             b.kind = Kind::Int(u128::from(n.trailing_zeros()));
             None
         }
+        (Bin::Div | Bin::Rem, n)
+            if !signed && n.is_power_of_two() && n.trailing_zeros() < u32::from(bits) =>
+        {
+            if *op == Bin::Div {
+                *op = Bin::Shr;
+                b.kind = Kind::Int(u128::from(n.trailing_zeros()));
+            } else {
+                *op = Bin::BitAnd;
+                b.kind = Kind::Int(n - 1);
+            }
+            None
+        }
         _ => None,
     }
 }
 
-fn binary(op: Bin, a: &Expr, b: &Expr) -> Option<Kind> {
+fn binary(op: Bin, a: Constant, b: Constant, ty: Ty) -> Option<Kind> {
     use Bin::*;
-    match (Constant::of(a)?, Constant::of(b)?) {
+    match (a, b) {
         (Constant::Int(x), Constant::Int(y)) => {
             let (x, y) = (x as i128, y as i128);
-            let bounds = a.ty.bounds()?;
+            let bounds = ty.bounds()?;
             if !bounds.contains(x) || !bounds.contains(y) {
                 return None;
             }
@@ -410,7 +607,7 @@ fn binary(op: Bin, a: &Expr, b: &Expr) -> Option<Kind> {
                 Gt => Some(Kind::Bool(x > y)),
                 Ge => Some(Kind::Bool(x >= y)),
                 _ => {
-                    let r = crate::range::integer_op(op, Interval::one(x), Interval::one(y), a.ty)
+                    let r = crate::range::integer_op(op, Interval::one(x), Interval::one(y), ty)
                         .ok()?;
                     (r.lo == r.hi && bounds.covers(r)).then_some(Kind::Int(r.lo as u128))
                 }
@@ -433,7 +630,11 @@ mod tests {
 
     fn optimize(source: &str) -> Program {
         let mut program = crate::analyze(source).unwrap();
-        run(&mut program);
+        run(
+            &mut program,
+            Technologies::legacy(true),
+            &mut Report::default(),
+        );
         program
     }
 

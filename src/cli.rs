@@ -10,16 +10,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tick::tkc::{self, Value};
 use tick::{
-    Backend, check_source_at, compile_source_at, compile_source_at_with_backend, validate_target,
+    Backend, BuildOptions, DEFAULT_TARGET, PASSES, Technologies, check_source_at_for_target,
+    compile_source_at, compile_source_at_with_options, executable_name, validate_execution,
+    validate_target,
 };
 
 const MANIFEST: &str = "project.tkc";
 const DEFAULT_ENTRY: &str = "src/main.tk";
-const DEFAULT_TARGET: &str = "x86_64-unknown-linux-gnu";
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 const BUILD_PREFIX: &str = "tick-build-";
 const BUILD_MARKER: &str = ".tick-build";
 const PROGRAM: &str = "program";
+const WIN_PROGRAM: &str = "program.exe";
 const HELLO: &str = "fn main() {\n    print(\"Hello, Tick!\")\n}\n";
 const HELP: &str = "Tick native compiler
 
@@ -37,8 +39,10 @@ Usage: tick <command> [options]
   doctor                              Verify that native compilation works
 
 Build, run, and test accept --target <triple>,
---cpu <generic|native|x86-64-v1|x86-64-v2|x86-64-v3>, --backend <native|cranelift>,
---release or --profile <debug|release>, and --opt <0|3>.
+--cpu <generic|native|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4|znver3|i686|armv8-a>,
+--backend <native|cranelift> and --profile <debug|release> (or --release).
+Independent optimizations: --sccp --const-fold --math-opt --dce --prune-functions
+--tail-call --memory-opt --fast-div --simd. Use --explain-opt for a pass report.
 Build also accepts -o, --output <file> (must not already exist).
 Omit the path to find project.tkc in the current directory or its ancestors.";
 
@@ -109,6 +113,8 @@ struct Options {
     backend: Option<Backend>,
     profile: Option<Profile>,
     optimization: Option<bool>,
+    technologies: Technologies,
+    explain: bool,
     program_args: Vec<OsString>,
 }
 
@@ -153,6 +159,9 @@ impl Options {
                     .map_err(|_| format!("error: {flag} requires UTF-8 text"))
             };
             match flag {
+                "--explain-opt" if build_options && inline.is_none() => {
+                    options.explain = true;
+                }
                 "--release" if build_options && inline.is_none() => {
                     set_once(&mut options.profile, Profile::Release, "build profile")?;
                 }
@@ -188,6 +197,15 @@ impl Options {
                     set_once(&mut options.output, PathBuf::from(value()?), "--output")?;
                 }
                 _ => {
+                    if build_options
+                        && inline.is_none()
+                        && let Some(pass) = PASSES
+                            .iter()
+                            .find(|p| flag.strip_prefix("--") == Some(p.name))
+                    {
+                        options.technologies.insert(pass.technology);
+                        continue;
+                    }
                     return Err(format!(
                         "error: unsupported option {text:?} for tick {command}"
                     ));
@@ -272,6 +290,8 @@ struct Settings {
     cpu: String,
     debug: bool,
     release: bool,
+    technologies: Technologies,
+    explain: bool,
 }
 
 impl Default for Settings {
@@ -281,6 +301,8 @@ impl Default for Settings {
             cpu: "generic".into(),
             debug: false,
             release: true,
+            technologies: Technologies::default(),
+            explain: false,
         }
     }
 }
@@ -300,7 +322,13 @@ impl Settings {
         allow_keys(
             sections,
             "manifest",
-            &["project", "build", "profiles", "dependencies"],
+            &[
+                "project",
+                "build",
+                "profiles",
+                "dependencies",
+                "optimizations",
+            ],
         )?;
         let project = sections.get("project").ok_or("missing project section")?;
         let project = object(project, "project")?;
@@ -323,6 +351,22 @@ impl Settings {
         }
 
         let mut settings = Self::default();
+        if let Some(value) = sections.get("optimizations") {
+            for (name, value) in object(value, "optimizations")? {
+                let Value::Bool(enabled) = value else {
+                    return Err(format!("optimizations.{name} must be a boolean"));
+                };
+                if name == "explain-opt" {
+                    settings.explain = *enabled;
+                } else if let Some(pass) = PASSES.iter().find(|pass| pass.name == name) {
+                    if *enabled {
+                        settings.technologies.insert(pass.technology);
+                    }
+                } else {
+                    return Err(format!("unsupported setting optimizations.{name}"));
+                }
+            }
+        }
         if let Some(value) = sections.get("build") {
             let build = object(value, "build")?;
             allow_keys(build, "build", &["target", "cpu"])?;
@@ -398,14 +442,26 @@ fn work(command: &str, arguments: &[OsString]) -> CliResult<i32> {
     let cpu = options.cpu.as_deref().unwrap_or(&settings.cpu);
     let backend = options.backend.unwrap_or_default();
     validate_target(target, cpu).map_err(|error| format!("error: {error}"))?;
-    let optimize = options
+    if matches!(command, "run" | "test") {
+        validate_execution(target, cpu).map_err(|error| format!("error: {error}"))?;
+    }
+    let program_name = executable_name(target)?;
+    let release = options
         .optimization
         .unwrap_or(match options.profile.unwrap_or_default() {
             Profile::Debug => settings.debug,
             Profile::Release => settings.release,
         });
+    let build_options = BuildOptions {
+        target,
+        cpu,
+        release,
+        backend,
+        technologies: options.technologies.union(settings.technologies),
+        explain: options.explain || settings.explain,
+    };
     if command == "test" {
-        return test_project(&input, cpu, optimize, backend);
+        return test_project(&input, build_options);
     }
     let entry = io_at(&input.entry, input.entry.canonicalize())?;
     if input.manifest.is_some() && !entry.starts_with(&input.root) {
@@ -416,14 +472,14 @@ fn work(command: &str, arguments: &[OsString]) -> CliResult<i32> {
     }
     let source = read_text(&entry)?;
     if command == "check" {
-        check_source_at(&entry, &source)?;
+        check_source_at_for_target(&entry, &source, target)?;
         println!("checked {}", entry.display());
         return Ok(0);
     }
     if command == "run" {
-        let directory = ArtifactDirectory::create(&env::temp_dir())?;
-        let program = directory.path.join(PROGRAM);
-        compile_source_at_with_backend(&entry, &source, &program, cpu, optimize, backend)?;
+        let directory = ArtifactDirectory::create(&env::temp_dir(), program_name)?;
+        let program = directory.program();
+        compile_source_at_with_options(&entry, &source, &program, build_options)?;
         return run_program(&program, &options.program_args);
     }
     if let Some(output) = &options.output {
@@ -431,17 +487,17 @@ fn work(command: &str, arguments: &[OsString]) -> CliResult<i32> {
             Some(path) if !path.as_os_str().is_empty() => path,
             _ => Path::new("."),
         };
-        let directory = ArtifactDirectory::create(destination)?;
-        let program = directory.path.join(PROGRAM);
-        compile_source_at_with_backend(&entry, &source, &program, cpu, optimize, backend)?;
+        let directory = ArtifactDirectory::create(destination, program_name)?;
+        let program = directory.program();
+        compile_source_at_with_options(&entry, &source, &program, build_options)?;
         io_at(output, fs::hard_link(program, output))?;
         println!("built {}", output.display());
     } else {
         let build = input.root.join("build");
         ensure_directory(&build)?;
-        let mut directory = ArtifactDirectory::create(&build)?;
-        let program = directory.path.join(PROGRAM);
-        compile_source_at_with_backend(&entry, &source, &program, cpu, optimize, backend)?;
+        let mut directory = ArtifactDirectory::create(&build, program_name)?;
+        let program = directory.program();
+        compile_source_at_with_options(&entry, &source, &program, build_options)?;
         directory.keep()?;
         println!("built {}", program.display());
     }
@@ -464,7 +520,7 @@ fn exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
-fn test_project(input: &Input, cpu: &str, optimize: bool, backend: Backend) -> CliResult<i32> {
+fn test_project(input: &Input, options: BuildOptions<'_>) -> CliResult<i32> {
     if input.manifest.is_none() {
         return Err("error: tick test expects a project directory".into());
     }
@@ -486,9 +542,10 @@ fn test_project(input: &Input, cpu: &str, optimize: bool, backend: Backend) -> C
         println!("test {}", entry.display());
         match (|| {
             let source = read_text(entry)?;
-            let directory = ArtifactDirectory::create(&env::temp_dir())?;
-            let program = directory.path.join(PROGRAM);
-            compile_source_at_with_backend(entry, &source, &program, cpu, optimize, backend)?;
+            let directory =
+                ArtifactDirectory::create(&env::temp_dir(), executable_name(options.target)?)?;
+            let program = directory.program();
+            compile_source_at_with_options(entry, &source, &program, options)?;
             match run_program(&program, &[])? {
                 0 => Ok(()),
                 code => Err(format!(
@@ -655,8 +712,8 @@ fn doctor() -> CliResult<i32> {
     println!("tick {}", env!("CARGO_PKG_VERSION"));
     println!("host: {}-{}", env::consts::ARCH, env::consts::OS);
     validate_target(DEFAULT_TARGET, "generic").map_err(|error| format!("error: {error}"))?;
-    let directory = ArtifactDirectory::create(&env::temp_dir())?;
-    let program = directory.path.join(PROGRAM);
+    let directory = ArtifactDirectory::create(&env::temp_dir(), executable_name(DEFAULT_TARGET)?)?;
+    let program = directory.program();
     compile_source_at(
         Path::new("<doctor>"),
         "fn main() {}\n",
@@ -677,21 +734,27 @@ fn doctor() -> CliResult<i32> {
 struct ArtifactDirectory {
     path: PathBuf,
     keep: bool,
+    name: &'static str,
 }
 
 impl ArtifactDirectory {
-    fn create(parent: &Path) -> CliResult<Self> {
+    fn create(parent: &Path, name: &'static str) -> CliResult<Self> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|error| format!("error: system clock: {error}"))?
             .as_nanos();
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
+        let builder = {
+            let builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            let builder = {
+                use std::os::unix::fs::DirBuilderExt;
+                let mut builder = builder;
+                builder.mode(0o700);
+                builder
+            };
+            builder
+        };
         loop {
             let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!(
@@ -699,7 +762,13 @@ impl ArtifactDirectory {
                 std::process::id()
             ));
             match builder.create(&path) {
-                Ok(()) => return Ok(Self { path, keep: false }),
+                Ok(()) => {
+                    return Ok(Self {
+                        path,
+                        keep: false,
+                        name,
+                    });
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
                 Err(error) => return io_at(&path, Err(error)),
             }
@@ -707,18 +776,22 @@ impl ArtifactDirectory {
     }
 
     fn keep(&mut self) -> CliResult<()> {
-        let program = self.path.join(PROGRAM);
+        let program = self.program();
         let metadata = ensure_regular_file(&program)?;
         write_new(&self.path.join(BUILD_MARKER), &artifact_stamp(&metadata)?)?;
         self.keep = true;
         Ok(())
+    }
+
+    fn program(&self) -> PathBuf {
+        self.path.join(self.name)
     }
 }
 
 impl Drop for ArtifactDirectory {
     fn drop(&mut self) {
         if !self.keep {
-            let _ = fs::remove_file(self.path.join(PROGRAM));
+            let _ = fs::remove_file(self.program());
             let _ = fs::remove_file(self.path.join(BUILD_MARKER));
             let _ = fs::remove_dir(&self.path);
         }
@@ -769,7 +842,12 @@ fn clean(root: &Path) -> CliResult<i32> {
 
 fn clean_artifact(path: &Path) -> CliResult<bool> {
     let marker = path.join(BUILD_MARKER);
-    let program = path.join(PROGRAM);
+    let program = match fs::symlink_metadata(path.join(PROGRAM)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => WIN_PROGRAM,
+        _ => PROGRAM,
+    };
+    let program_name = program;
+    let program = path.join(program_name);
     let marker_metadata = fs::symlink_metadata(&marker);
     let program_metadata = fs::symlink_metadata(&program);
     let (Ok(marker_metadata), Ok(program_metadata)) = (marker_metadata, program_metadata) else {
@@ -784,7 +862,7 @@ fn clean_artifact(path: &Path) -> CliResult<bool> {
     }
     for entry in io_at(path, fs::read_dir(path))? {
         let name = io_at(path, entry)?.file_name();
-        if name != BUILD_MARKER && name != PROGRAM {
+        if name != BUILD_MARKER && name != program_name {
             return Ok(false);
         }
     }

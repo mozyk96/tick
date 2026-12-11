@@ -1,4 +1,4 @@
-# Tick language — implemented grammar (1.0.0-beta.2)
+# Tick language — implemented grammar (1.0.0-beta.3)
 
 Tick files are UTF-8 and use `.tk`. Keywords are case sensitive. Identifiers
 start with `_` or an alphabetic Unicode scalar and continue with `_` or
@@ -74,7 +74,10 @@ Repeated declarations/imports and circular imports are diagnosed.
 Implemented scalar types: `bool`, `void`, `text`, `f32`, `f64`, `i8`, `i16`,
 `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`, and `usize`. `void` is a
 function result, not a value that can be bound or passed. `isize` and
-`usize` are aliases for `i64` and `u64` on the supported target.
+`usize` are aliases for the signed and unsigned pointer-width integers:
+`i64`/`u64` on 64-bit targets and `i32`/`u32` on i686. The i686 code generators
+reject explicit `i64`, `u64`, their optional forms, and `f64`; use a 64-bit
+target or change the program to use narrower types explicitly.
 
 Integer literals can be decimal, `0x` hexadecimal, or `0b` binary. Separators
 are underscores between digits, not part of the value. Decimal floats use

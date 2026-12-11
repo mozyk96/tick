@@ -1,5 +1,8 @@
-use super::native::Data;
-use super::{elf, x86::*};
+use super::{
+    abi::Convention,
+    object::{Data, Reloc, Target},
+    x86::*,
+};
 use crate::ir::Ty;
 
 const FLOAT_CAPACITY: i32 = 64;
@@ -7,47 +10,187 @@ const INTEGER_CAPACITY: i32 = 21;
 
 pub(super) fn write(
     code: &mut Code,
+    abi: Convention,
     ty: Ty,
     value: i32,
     scratch: i32,
     data: &mut Data,
-    relocs: &mut Vec<elf::Reloc>,
+    relocs: &mut Vec<Reloc>,
 ) -> Result<(), String> {
-    // Each formatter leaves the byte pointer and count in fwrite's argument registers.
+    if abi.is_32() {
+        return write_i686(code, abi, ty, value, scratch, data, relocs);
+    }
+    let windows = abi == Convention::Win64;
+    let bytes = if windows { R9 } else { RDI };
+    // Each formatter leaves the byte pointer in `bytes` and count in RDX.
     match ty {
         Ty::Text => {
-            code.load(RDI, RBP, value);
+            code.load(bytes, RBP, value);
             code.load(RDX, RBP, value + 8);
         }
         Ty::Bool => {
             code.load(RAX, RBP, value);
             code.alu(0x85, RAX, RAX); // test rax, rax
             let is_false = code.jump(Some(0x4));
-            address(code, RDI, b"true", data, relocs);
+            address(code, bytes, b"true", data, relocs);
             code.imm(RDX, 4);
             let done = code.jump(None);
             code.patch(is_false, code.pos())?;
-            address(code, RDI, b"false", data, relocs);
+            address(code, bytes, b"false", data, relocs);
             code.imm(RDX, 5);
             code.patch(done, code.pos())?;
         }
-        Ty::Int { signed, .. } => integer(code, signed, value, scratch)?,
-        Ty::F32 | Ty::F64 => float(code, ty, value, scratch, data, relocs),
+        Ty::Int { signed, .. } => integer(code, signed, value, scratch, bytes)?,
+        Ty::F32 | Ty::F64 => float(code, ty, value, scratch, bytes, data, relocs),
         Ty::Optional(_) => return Err("cannot print an optional value".into()),
         Ty::Void => return Err("cannot print a void value".into()),
     }
 
-    code.imm(RSI, 1);
-    relocs.push(elf::Reloc {
-        offset: code.rip(RCX, true),
-        target: elf::Target::Got("stdout"),
-    });
-    code.load(RCX, RCX, 0);
-    call(code, "fwrite", relocs);
+    if windows {
+        write_windows(code, relocs);
+    } else {
+        code.imm(RSI, 1);
+        relocs.push(Reloc {
+            offset: code.rip(RCX, true),
+            target: Target::Got("stdout"),
+        });
+        code.load(RCX, RCX, 0);
+        call(code, "fwrite", relocs);
+    }
     Ok(())
 }
 
-fn integer(code: &mut Code, signed: bool, value: i32, scratch: i32) -> Result<(), String> {
+fn write_windows(code: &mut Code, relocs: &mut Vec<Reloc>) {
+    code.mov(R8, RDX); // unsigned count; source literals are bounded
+    code.mov(RDX, R9);
+    code.imm(RCX, 1);
+    call(code, "_write", relocs);
+}
+
+pub(super) fn newline(code: &mut Code, abi: Convention, data: &mut Data, relocs: &mut Vec<Reloc>) {
+    if abi.is_32() {
+        let byte = code.absolute(RAX);
+        relocs.push(Reloc {
+            offset: byte,
+            target: Target::Data(data.intern(b"\n")),
+        });
+        code.store(RSP, 4, RAX);
+        code.imm(RAX, 1);
+        code.store(RSP, 8, RAX);
+        write_i686_bytes(code, abi, relocs);
+        return;
+    }
+    if abi == Convention::Win64 {
+        address(code, R9, b"\n", data, relocs);
+        code.imm(RDX, 1);
+        write_windows(code, relocs);
+    } else {
+        code.imm(RDI, u64::from(b'\n'));
+        call(code, "putchar", relocs);
+    }
+}
+
+pub(super) fn init_windows(code: &mut Code, relocs: &mut Vec<Reloc>) {
+    if code.mode32 {
+        code.imm(RAX, 1);
+        code.store(RSP, 0, RAX);
+        code.imm(RAX, 0x8000);
+        code.store(RSP, 4, RAX);
+    } else {
+        code.imm(RCX, 1);
+        code.imm(RDX, 0x8000); // _O_BINARY: preserve LF and embedded NULs
+    }
+    call(code, "_setmode", relocs);
+}
+
+fn write_i686_bytes(code: &mut Code, abi: Convention, relocs: &mut Vec<Reloc>) {
+    code.imm(RAX, 1);
+    code.store(RSP, 0, RAX);
+    call(
+        code,
+        if abi == Convention::Win32 {
+            "_write"
+        } else {
+            "write"
+        },
+        relocs,
+    );
+}
+
+fn write_i686(
+    code: &mut Code,
+    abi: Convention,
+    ty: Ty,
+    value: i32,
+    scratch: i32,
+    data: &mut Data,
+    relocs: &mut Vec<Reloc>,
+) -> Result<(), String> {
+    match ty {
+        Ty::Text => {
+            code.load(RAX, RBP, value);
+            code.load(RDX, RBP, value + 4);
+        }
+        Ty::Bool => {
+            code.load(RAX, RBP, value);
+            code.alu(0x85, RAX, RAX);
+            let is_false = code.jump(Some(4));
+            address(code, RAX, b"true", data, relocs);
+            code.imm(RDX, 4);
+            let done = code.jump(None);
+            code.patch(is_false, code.pos())?;
+            address(code, RAX, b"false", data, relocs);
+            code.imm(RDX, 5);
+            code.patch(done, code.pos())?;
+        }
+        Ty::Int { .. } | Ty::F32 => {
+            let format = match ty {
+                Ty::F32 => b"%.9g\0".as_slice(),
+                Ty::Int { signed: true, .. } => b"%d\0".as_slice(),
+                _ => b"%u\0".as_slice(),
+            };
+            code.lea(RAX, RBP, scratch);
+            code.store(RSP, 0, RAX);
+            code.imm(RAX, FLOAT_CAPACITY as u64);
+            code.store(RSP, 4, RAX);
+            address(code, RAX, format, data, relocs);
+            code.store(RSP, 8, RAX);
+            if ty == Ty::F32 {
+                code.xmm_load(0, RBP, value, false);
+                code.f32_to_f64(0);
+                code.xmm_store(RSP, 12, 0, true);
+            } else {
+                code.load(RAX, RBP, value);
+                code.store(RSP, 12, RAX);
+            }
+            call(
+                code,
+                if abi == Convention::Win32 {
+                    "__mingw_snprintf"
+                } else {
+                    "snprintf"
+                },
+                relocs,
+            );
+            code.alu(0x31, RDX, RDX);
+            code.raw(&[0x83, 0xf8, FLOAT_CAPACITY as u8, 0x0f, 0x42, 0xd0]);
+            code.lea(RAX, RBP, scratch);
+        }
+        _ => return Err("cannot print this value on i686".into()),
+    }
+    code.store(RSP, 4, RAX);
+    code.store(RSP, 8, RDX);
+    write_i686_bytes(code, abi, relocs);
+    Ok(())
+}
+
+fn integer(
+    code: &mut Code,
+    signed: bool,
+    value: i32,
+    scratch: i32,
+    bytes: u8,
+) -> Result<(), String> {
     code.load(RAX, RBP, value);
     if signed {
         code.mov(R8, RAX);
@@ -58,15 +201,15 @@ fn integer(code: &mut Code, signed: bool, value: i32, scratch: i32) -> Result<()
         code.patch(nonnegative, code.pos())?;
     }
 
-    code.lea(RDI, RBP, scratch + INTEGER_CAPACITY);
+    code.lea(bytes, RBP, scratch + INTEGER_CAPACITY);
     code.imm(RCX, 10);
     // Fill backwards at least once, including for zero.
     let digit = code.pos();
     code.alu(0x31, RDX, RDX); // xor rdx, rdx
     code.group(0xf7, RCX, 6); // div rcx
     code.raw(&[0x83, 0xc2, b'0']); // add edx, '0'
-    code.group(0xff, RDI, 1); // dec rdi
-    code.raw(&[0x88, 0x17]); // mov byte ptr [rdi], dl
+    code.group(0xff, bytes, 1); // dec
+    code.store_byte(bytes, RDX);
     code.alu(0x85, RAX, RAX); // test rax, rax
     let more = code.jump(Some(0x5));
     code.patch(more, digit)?;
@@ -74,12 +217,12 @@ fn integer(code: &mut Code, signed: bool, value: i32, scratch: i32) -> Result<()
     if signed {
         code.alu(0x85, R8, R8); // test r8, r8
         let nonnegative = code.jump(Some(0x9));
-        code.group(0xff, RDI, 1); // dec rdi
-        code.raw(&[0xc6, 0x07, b'-']); // mov byte ptr [rdi], '-'
+        code.group(0xff, bytes, 1); // dec
+        code.store_byte_imm(bytes, b'-');
         code.patch(nonnegative, code.pos())?;
     }
     code.lea(RDX, RBP, scratch + INTEGER_CAPACITY);
-    code.alu(0x29, RDX, RDI); // sub rdx, rdi
+    code.alu(0x29, RDX, bytes); // end - start
     Ok(())
 }
 
@@ -88,38 +231,56 @@ fn float(
     ty: Ty,
     value: i32,
     scratch: i32,
+    bytes: u8,
     data: &mut Data,
-    relocs: &mut Vec<elf::Reloc>,
+    relocs: &mut Vec<Reloc>,
 ) {
     let double = ty == Ty::F64;
-    let (name, format) = if double {
-        ("strfromd", &b"%.17g\0"[..])
+    let format = if double {
+        b"%.17g\0".as_slice()
     } else {
-        ("strfromf", &b"%.9g\0"[..])
+        b"%.9g\0".as_slice()
     };
-    code.lea(RDI, RBP, scratch);
-    code.imm(RSI, FLOAT_CAPACITY as u64);
-    address(code, RDX, format, data, relocs);
-    code.xmm_load(0, RBP, value, double);
-    call(code, name, relocs);
+    if bytes == R9 {
+        code.lea(RCX, RBP, scratch);
+        code.imm(RDX, FLOAT_CAPACITY as u64);
+        address(code, R8, format, data, relocs);
+        code.xmm_load(3, RBP, value, double);
+        if !double {
+            code.f32_to_f64(3);
+        }
+        // Windows variadic FP arguments use both XMM and integer registers.
+        code.xmm_to_reg(R9, 3, true);
+        call(code, "__mingw_snprintf", relocs);
+    } else {
+        code.lea(RDI, RBP, scratch);
+        code.imm(RSI, FLOAT_CAPACITY as u64);
+        address(code, RDX, format, data, relocs);
+        code.xmm_load(0, RBP, value, double);
+        call(code, if double { "strfromd" } else { "strfromf" }, relocs);
+    }
 
     // Treat negative and truncated returns alike: write zero bytes.
     code.alu(0x31, RDX, RDX); // xor rdx, rdx
     code.raw(&[0x83, 0xf8, FLOAT_CAPACITY as u8]); // cmp eax, 64
     code.raw(&[0x0f, 0x42, 0xd0]); // cmovb edx, eax
-    code.lea(RDI, RBP, scratch);
+    code.lea(bytes, RBP, scratch);
 }
 
-fn address(code: &mut Code, dst: u8, bytes: &[u8], data: &mut Data, relocs: &mut Vec<elf::Reloc>) {
-    relocs.push(elf::Reloc {
-        offset: code.rip(dst, false),
-        target: elf::Target::Data(data.intern(bytes)),
+fn address(code: &mut Code, dst: u8, bytes: &[u8], data: &mut Data, relocs: &mut Vec<Reloc>) {
+    relocs.push(Reloc {
+        offset: if code.mode32 {
+            code.absolute(dst)
+        } else {
+            code.rip(dst, false)
+        },
+        target: Target::Data(data.intern(bytes)),
     });
 }
 
-fn call(code: &mut Code, name: &'static str, relocs: &mut Vec<elf::Reloc>) {
-    relocs.push(elf::Reloc {
+fn call(code: &mut Code, name: &'static str, relocs: &mut Vec<Reloc>) {
+    relocs.push(Reloc {
         offset: code.call(),
-        target: elf::Target::Call(name),
+        target: Target::Call(name),
     });
 }

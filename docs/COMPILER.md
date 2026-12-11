@@ -1,78 +1,60 @@
 # Bootstrap compiler
 
-1. `syntax` tokenizes and parses bounded UTF-8 input into a spanned AST.
-2. `modules` loads sibling `.tk` files and resolves imported public calls.
-   The merged AST retains a source map for rendering downstream diagnostics.
-3. `semantic` resolves functions and lexical bindings, infers local types and
-   checks signatures. It builds typed expressions while lowering statements
-   into Tick's own CFG. There is no separately serialized HIR.
-4. `ir` defines block-local assignments/evaluations, explicit control-flow
-   edges, typed expressions, and integer contracts. It has no Cranelift
-   dependency. Integer literals cover all implemented scalar encodings.
-5. `range` computes and replays the forward safety analysis before any
-   release-only transformation.
-6. `optimize` folds and propagates integer/boolean constants within blocks,
-   simplifies literal identities, and reduces proved power-of-two
-   multiplication to shifts. It folds branches, removes unreachable CFG
-   operations, eliminates dead pure assignments via bounded backward
-   liveness, and traces direct calls from the entry to discard uncalled
-   program/module functions. Calls are conservatively effectful. No
-   floating-point expressions are reassociated or constant-folded.
-7. `backend/native` selects instructions directly from the typed CFG.
-   Locals have frame homes; expression results use an accumulator and a
-   two-register temporary pool. A live operand spills to a reusable frame
-   slot under register pressure or across a potentially calling subtree.
-   Each function reserves its aligned high-water frame size. Forward edges
-   are patched as rel32.
-8. `backend/x86` handles byte encodings; `backend/abi` independently places
-   integer and SSE parameters, stack overflow arguments, and returns.
-   The `main` shim and libc boundary follow System V AMD64. Private Tick
-   calls flatten text and optional values into scalar parts; they use a
-   hidden result pointer for optional text and are not public C-aggregate
-   ABI contracts. Calls maintain 16-byte stack alignment.
-9. `backend/elf` writes deterministic little-endian ELF64 objects with
-   `.text`, `.rodata`, `.symtab`, `.rela.text`, and a non-executable-stack
-   marker. Local calls/data use PC-relative relocations; libc calls and
-   `stdout` use PLT and GOT relocations. The system `cc` driver links the
-   object; no assembly or other intermediary source is emitted.
+1. `syntax` parses bounded UTF-8 to a spanned AST. `modules` loads sibling
+   sources, resolves imports, and preserves a diagnostic source map.
+2. `semantic` resolves and types functions and lexical bindings, using the
+   target's pointer width, and lowers to Tick's own CFG (`ir`). Assignments,
+   evaluation, branches, returns and contracts are explicit. No codegen
+   framework types enter the IR.
+3. `range` computes and replays the mandatory safety proof. `optimize`
+   rewrites the verified IR only; see the [pass registry](OPTIMIZATIONS.md).
+4. The x86 selector (`backend/native`) uses a scalar accumulator, per-target
+   caller-saved temporaries and reusable spill slots. AArch64 selection
+   (`backend/arm64`) has separate encodings, argument banks and frame
+   lowering. It stages nested operands and calls in reusable frame slots.
+   `backend/x86` and `backend/a64` produce bytes and patch local branches.
+   SLP legality and the unsigned reciprocal proof are shared; encoding is not.
+5. x86 argument classes, placement and call frames live in `backend/abi`.
+   AArch64 uses AAPCS64 integer/FP argument banks and an independent indirect
+   result register. Private Tick calls flatten text and optional scalars;
+   this is not a C aggregate ABI. The public boundaries are the C entry
+   shim and runtime calls. Platform-specific setup, alignment, shadow
+   space, large Windows frames and Windows x64 unwind are described in
+   [target support](TARGETS.md).
+6. `backend/elf` and `backend/coff` serialize deterministic objects with
+   text, read-only literals, symbols and format/architecture-specific
+   relocations. A system GCC-compatible driver handles final linking. No
+   assembly source is generated. System/runtime libraries are not constrained
+   by Tick's own instruction selector.
 
-The runtime boundary is small: text literals are object data, integer
-formatting is emitted as native code, and console output uses system libc.
-Floating output uses the glibc `strfromf`/`strfromd` functions. No Tick program
-can declare foreign functions yet. No user-level pointer operations enter
-this boundary.
+The runtime boundary handles immutable static UTF-8 views, formatting, and
+console writes. The 64-bit Linux backends use glibc `strfromf`/`strfromd`
+for floating output; 32-bit Linux uses `snprintf` with an exactly promoted
+`f32`. Windows uses MinGW formatting and CRT `_write` in binary mode.
+There are no user-level pointers, heap operations, or foreign declarations.
 
-The sole executable target is x86-64 GNU/Linux. Native `generic` and
-`x86-64-v1` target the original x86-64 baseline, including scalar SSE/SSE2.
-`x86-64-v2` and `x86-64-v3` allow wider instruction sets, but the selector
-currently chooses only v1 instructions under every profile, including
-`native`. This is compatibility, not CPU tuning: a Ryzen 5 5600H can run
-the output, but gets no Zen-specific scheduling or AVX2 code. The feature
-ceiling applies to Tick-generated instructions, not to the system toolchain
-or libc. No v4, cross-linking, overrides, parallel builds, or LTO.
-`--release` enables the post-verification Tick passes.
+The optional `cranelift-reference` Cargo feature provides the beta.1 backend
+for explicit differential testing on x86-64 GNU/Linux; the default compiler
+never depends on or falls back to it.
 
-With `cranelift-reference`, the former lowering remains available for
-explicit differential tests (`--backend cranelift`); only that backend's
-`native` uses host feature detection. The default executable neither links
-against Cranelift nor falls back to it.
-
-### Design references
+## Design references
 
 [QBE](https://c9x.me/compile/) separates spill decisions from register
-allocation; Tick borrows that separation of concerns, not QBE's SSA or
-allocator. [Cranelift](https://cranelift.dev/) motivates using allocator and
-backend validation; here the former backend is an independent comparison
-point. [LLVM's code generation guide](https://llvm.org/docs/CodeGenerator.html)
-describes the distinction between selection, allocation and encoding;
-Tick uses direct functions instead of a reusable machine IR.
-[Chibicc](https://github.com/rui314/chibicc) illustrates simple frame and
-overflow-argument handling; Tick emits bytes, not Chibicc's assembly.
-The [AMD64 psABI](https://gitlab.com/x86-psABIs/x86-64-ABI) is the reference
-for register classes, stack alignment, feature levels and ELF relocations.
-No code from these projects was imported into the new backend.
+allocation; Tick has a smaller direct selector, not QBE's SSA allocator.
+[LLVM's passes](https://llvm.org/docs/Passes.html) and
+[vectorizer notes](https://llvm.org/docs/Vectorizers.html) distinguish
+analysis, CFG rewrites, SLP, and loop vectorization. Tick implements a
+small SLP pattern only. [egg](https://github.com/egraphs-good/egg) is a
+reference for bounded rewrite exploration, not a dependency or an
+implemented Tick pass. [libdivide](https://libdivide.com/) is a reference
+for reciprocal division; Tick uses its own subset proof and scalar
+fallback. ABI references include the
+[x86-64 psABI](https://gitlab.com/x86-psABIs/x86-64-ABI),
+[Arm ABI](https://github.com/ARM-software/abi-aa),
+[Microsoft x64](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention),
+[Windows ARM64](https://learn.microsoft.com/en-us/cpp/build/arm64-windows-abi-conventions)
+and [PE/COFF](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format).
 
-When extending the language, add AST and IR coverage first, define the
-safety transfer and contracts, then lower the operation and test it in both
-build profiles. Do not use a backend type or instruction as evidence that a
-Tick type is sound or supported.
+When extending the language, define the type and safety rules in the
+frontend first. Add backend coverage in baseline and optimized profiles;
+do not treat the existence of an encoding as a safety proof.

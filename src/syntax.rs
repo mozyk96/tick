@@ -1169,7 +1169,7 @@ fn main() {}
             program.functions[0].body[0].kind,
             StmtKind::Return(Some(_))
         ));
-        crate::range::verify(&crate::semantic::lower(program).unwrap()).unwrap();
+        crate::range::verify(&crate::semantic::lower(program, 64).unwrap()).unwrap();
         assert!(parse("fn f() -> i32 { return 1 }").is_err());
     }
 
@@ -1239,7 +1239,7 @@ fn main() {}
                 .iter()
                 .all(|stmt| matches!(stmt.kind, StmtKind::Let { mutable: false, .. }))
         );
-        crate::range::verify(&crate::semantic::lower(program).unwrap()).unwrap();
+        crate::range::verify(&crate::semantic::lower(program, 64).unwrap()).unwrap();
         for initializer in [
             "n",
             "1 + 2",
@@ -1255,7 +1255,7 @@ fn main() {}
         }
         assert!(parse("const mut n = 1").is_err());
         assert_eq!(
-            crate::semantic::lower(parse("const n = 1\nn = 2").unwrap())
+            crate::semantic::lower(parse("const n = 1\nn = 2").unwrap(), 64)
                 .err()
                 .unwrap()
                 .code,
@@ -1327,7 +1327,7 @@ fn first(): u8 { return 0 }
 fn last(): u8 { return 255 }
 for i in first()..=last() { continue }
 for i in 0..last() { print(i) }";
-        let ir = crate::semantic::lower(parse(source).unwrap()).unwrap();
+        let ir = crate::semantic::lower(parse(source).unwrap(), 64).unwrap();
         crate::range::verify(&ir).unwrap();
         let function = &ir.functions[ir.entry];
         let [Op::Set(_, start), Op::Set(_, end)] = &function.blocks[0].ops[..] else {
@@ -1349,7 +1349,7 @@ for i in 0..last() { print(i) }";
             ("for i in 0..1 { continue\nprint(i) }", "E208"),
         ] {
             assert_eq!(
-                crate::semantic::lower(parse(source).unwrap())
+                crate::semantic::lower(parse(source).unwrap(), 64)
                     .err()
                     .unwrap()
                     .code,
@@ -1366,10 +1366,11 @@ for i in 0..last() { print(i) }";
             "let a: i64 = 9223372036854775807\nfor i in a..=a { print(i) }",
             "for i in 3..1 { print(1 / 0) }",
         ] {
-            let ir = crate::semantic::lower(parse(source).unwrap()).unwrap();
+            let ir = crate::semantic::lower(parse(source).unwrap(), 64).unwrap();
             crate::range::verify(&ir).unwrap_or_else(|error| panic!("{source}: {error:?}"));
         }
-        let ir = crate::semantic::lower(parse("for i in 3..=3 { print(1 / 0) }").unwrap()).unwrap();
+        let ir =
+            crate::semantic::lower(parse("for i in 3..=3 { print(1 / 0) }").unwrap(), 64).unwrap();
         assert_eq!(crate::range::verify(&ir).unwrap_err().code, "E303");
     }
 

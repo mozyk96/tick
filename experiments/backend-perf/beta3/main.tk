@@ -1,0 +1,11 @@
+use module(work)
+
+fn main() {
+    let mut i: u32[0..2500000] = 0
+    let mut total: u64 = 0
+    while i < 2500000 {
+        total = (total + work::step(i & 65535, i & 127)) & 4294967295
+        i = i + 1
+    }
+    print(total)
+}
