@@ -27,6 +27,7 @@ executables. Linux x86-64 is the first self-hosting target.
 | Module loader and diagnostics | Tick ports are present and Stage 0 checks them. Filesystem identity and complete diagnostic parity remain open. |
 | Declarations and IR types | Module-local and qualified symbol lookup, public visibility, by-value record layouts and text slots, function signatures, entry rules, integer and array contracts. The flattened IR type definitions build with Stage 0. |
 | Expression lowering | Stage 0 checks `bootstrap/lower_expr.tk`. It contains binding lookup, contextual typing, literal and operator lowering, record construction and field access, calls and region borrows, print templates, optional expressions, intrinsics, and array initializers. It emits typed nodes and argument indices into caller-owned arenas. Function-body integration and end-to-end expression behavior remain unverified. |
+| Function-body lowering | `bootstrap/lower_body.tk` lowers parameters, hidden argument locals, straight-line bindings, assignments, expression statements and returns into caller-owned IR arenas. A native Stage 0 conformance probe covers this subset and its storage limit. It rejects unsupported statements; owned-value cleanup and range analysis are not yet implemented, and this path is not connected to emission. |
 | Float literals | Tick decimal-to-IEEE conversion emits binary32 and binary64 bit patterns. A native Stage 0 probe passed cases for normal values, subnormal values, midpoint rounding, overflow, and underflow. |
 | Native host interfaces | Stage 0 implements `arg_count` and `arg_at` and supports shell-free `process_run` on Linux x86-64. |
 | Encoding and object formats | Partial x86 field and ELF32/ELF64/COFF header ports. |
@@ -38,16 +39,11 @@ duplicate parameters, and entry-point diagnostics.
 
 ### Remaining work, in dependency order
 
-1. **Next implementation step:** Add the function-body driver in
-   `bootstrap/`. Walk each signature from `semantic::declarations`,
-   seed the function's binding chain and local contracts from its
-   parameters, then lower its AST body using `lower_expr::initializer`
-   and `lower_expr::expression`. Allocate the first IR block and wire
-   straight-line lets, expression statements, and returns before adding
-   branches, loops, optional destructuring, and scoped cleanup. Connect
-   the existing argument ABI and UTF-8 validation function when assembling
-   the program. Port mandatory range analysis before enabling emission.
-   Expression borrow checks and diagnostics still need parity validation.
+1. **Next implementation step:** Extend `bootstrap/lower_body.tk` with
+   branches, loops, optional destructuring, lexical scopes and owned-value
+   cleanup. Connect the existing argument ABI and UTF-8 validation function
+   when assembling the program. Port mandatory range analysis before enabling
+   emission. Validate expression borrow checks and diagnostics against Stage 0.
 2. Port the optimization passes, CPU profiles, ABI lowering and register
    allocation. Finish Linux x86-64 instruction generation, ELF writing,
    linker orchestration, and runtime lowering.
@@ -78,6 +74,12 @@ or solver was integrated into Tick. The proposed
 approval of the unresolved-case policy before integration.
 
 ## Validation
+
+The straight-line body probe was built and run on Linux x86-64 with
+`target/debug/tick build bootstrap/lower_body_conformance.tk --release`.
+It checks successful lowering, immutable and unknown assignments, duplicate
+bindings, unreachable statements, unsupported control flow, and aggregate
+storage limits.
 
 Recorded before the pause:
 
