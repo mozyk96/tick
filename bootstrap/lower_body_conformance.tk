@@ -37,12 +37,24 @@ fn check(source: text, expected_error: text, heap_text: bool): bool {
         let failure = err else { continue }
         return text_util::text_eq(failure.code, expected_error)
     }
+    let order_test = text_util::text_eq(expected_error, "order")
     let borrowed_test = text_util::text_eq(expected_error, "borrowed")
     let cleanup_test = text_util::text_eq(expected_error, "cleanup")
     let void_cleanup_test = text_util::text_eq(expected_error, "void_cleanup")
-    if !text_util::text_eq(expected_error, "") && !cleanup_test && !void_cleanup_test && !borrowed_test { return false }
+    if !text_util::text_eq(expected_error, "") && !cleanup_test && !void_cleanup_test && !borrowed_test && !order_test { return false }
     let fun = array_get(functions, 0) else { return false }
     let block = array_get(blocks, fun.block_start) else { return false }
+    if order_test {
+        if block.op_count != 5 || block.term != ir::term_return() { return false }
+        let fourth = checked_add(block.op_start, 3) else { return false }
+        let fifth = checked_add(block.op_start, 4) else { return false }
+        let first_op = array_get(ops, fourth) else { return false }
+        let second_op = array_get(ops, fifth) else { return false }
+        let first_drop = array_get(exprs, first_op.expr) else { return false }
+        let second_drop = array_get(exprs, second_op.expr) else { return false }
+        return first_drop.kind == ir::k_array_drop() && first_drop.buf.local == 3 &&
+            second_drop.kind == ir::k_array_drop() && second_drop.buf.local == 2
+    }
     if borrowed_test { return block.term == ir::term_return() && block.op_count == 0 }
     if cleanup_test || void_cleanup_test {
         let expected_ops: usize = if void_cleanup_test { 2 } else { 3 }
@@ -74,6 +86,7 @@ fn main(): i32 {
     if !check("fn f(): text {{\n let a = \"hello\"\n return a\n}}\nfn main(): i32 {{ return 0 }}", "cleanup", true) { return 10 }
     if !check("fn f(a: text[]): i32 {{ return 0 }}\nfn main(): i32 {{ return 0 }}", "borrowed", true) { return 11 }
     if !check("struct Box {{ value: text }}\nfn f(): i32 {{\n let a = Box(\"hello\")\n return 1\n}}\nfn main(): i32 {{ return 0 }}", "cleanup", true) { return 12 }
+    if !check("fn main(): i32 {{\n let a: i32[] = array_new()\n let b: i32[] = array_new()\n return 0\n}}", "order", false) { return 13 }
     print("body lowering conformance passed")
     return 0
 }
