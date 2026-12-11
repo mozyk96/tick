@@ -29,8 +29,62 @@ fn check_storage(m: loader::Module, node: syntax_expr::Node, pointer_bits: u8,
     return none
 }
 
+// Match Stage 0 ownership: growable arrays always own storage, while text
+// and records containing text are managed only when heap text is enabled.
+fn managed(ty: ir::Ty, heap_text: bool, layouts: semantic::Layout[]): bool {
+    if !heap_text { return false }
+    let inner = ir::ty_inner(ty) else { return managed_value(ty, layouts) }
+    return managed_value(inner, layouts)
+}
+
+fn managed_value(ty: ir::Ty, layouts: semantic::Layout[]): bool {
+    if ty.kind == ir::ty_kind_text() { return true }
+    if ty.kind != ir::ty_kind_record() { return false }
+    let layout = array_get(layouts, ty.id) else { return false }
+    return layout.meta.slot_count != 0
+}
+
+fn owns(ty: ir::Ty, heap_text: bool, layouts: semantic::Layout[]): bool {
+    if ty.kind == ir::ty_kind_array() && ty.access == ir::access_local() {
+        if ty.len == 0 { return true }
+        let element = ir::ty_inner(ty) else { return false }
+        return managed(element, heap_text, layouts)
+    }
+    return managed(ty, heap_text, layouts)
+}
+
+fn cleanup(m: loader::Module, node: syntax_expr::Node, heap_text: bool,
+    layouts: semantic::Layout[], contracts: ir::Contract[], local_start: usize,
+    local_count: usize, exprs: mut ir::IrExpr[], ops: mut ir::IrOp[]): diag::Diag? {
+    let mut cursor = local_count
+    while cursor != 0 {
+        cursor = cursor - 1
+        let index = checked_add(local_start, cursor) else { return internal(m, node) }
+        let c = array_get(contracts, index) else { return internal(m, node) }
+        let ty = c.ty
+        if !owns(ty, heap_text, layouts) { continue }
+        let mut kind = ir::k_drop_local()
+        let mut buf = ir::Buffer(0, 0, false)
+        let mut extra = ty
+        if ty.kind == ir::ty_kind_array() {
+            let element = ir::ty_inner(ty) else { return internal(m, node) }
+            kind = ir::k_array_drop()
+            buf = ir::Buffer(cursor, ty.len, false)
+            extra = element
+        }
+        let value = ir::IrExpr(ir::ty_void(), kind, 0, false, m.id, node.start, node.end,
+            cursor, 0, 0, 0, 0, 0.0, "", buf, extra)
+        let emitted = lower_expr::emit(exprs, value)
+        if semantic::has_error(emitted.error) { return emitted.error }
+        if !array_push(ops, ir::IrOp(ir::op_eval(), 0, emitted.value.id)) {
+            return some(semantic::allocation(m.id, node))
+        }
+    }
+    return none
+}
+
 pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8,
-    process_args: bool, has_validator: bool, validator: usize,
+    process_args: bool, heap_text: bool, has_validator: bool, validator: usize,
     tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
     declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
     signatures: semantic::Signature[], params: semantic::Parameter[],
@@ -140,6 +194,26 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8,
                     term_expr = 0
                 }
             }
+            let owned_count = checked_sub(array_len(contracts), local_start) else { return internal(m, stmt) }
+            let mut has_owned = false
+            for i in 0..owned_count {
+                let index = checked_add(local_start, i) else { return internal(m, stmt) }
+                let c = array_get(contracts, index) else { return internal(m, stmt) }
+                if owns(c.ty, heap_text, layouts) { has_owned = true }
+            }
+            if has_owned && sig.result.ty.kind != ir::ty_kind_void() {
+                let temporary = owned_count
+                if !array_push(contracts, ir::contract_from_ty(sig.result.ty)) ||
+                    !array_push(ops, ir::IrOp(ir::op_set(), temporary, term_expr)) {
+                    return some(semantic::allocation(m.id, stmt))
+                }
+                let moved = lower_expr::emit(exprs, ir::expression(sig.result.ty, ir::k_move_local(), 0,
+                    m.id, stmt.start, stmt.end, temporary, 0, 0, 0, ""))
+                if semantic::has_error(moved.error) { return moved.error }
+                term_expr = moved.value.id
+            }
+            let dropped = cleanup(m, stmt, heap_text, layouts, contracts, local_start, owned_count, exprs, ops)
+            if semantic::has_error(dropped) { return dropped }
             term = ir::term_return()
             returned = true
             continue
@@ -148,7 +222,12 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8,
     }
     let budget_error = check_storage(m, decl.node, pointer_bits, contracts, local_start)
     if semantic::has_error(budget_error) { return budget_error }
-    if !returned && sig.result.ty.kind == ir::ty_kind_void() { term = ir::term_return() }
+    if !returned && sig.result.ty.kind == ir::ty_kind_void() {
+        let count = checked_sub(array_len(contracts), local_start) else { return internal(m, body) }
+        let dropped = cleanup(m, body, heap_text, layouts, contracts, local_start, count, exprs, ops)
+        if semantic::has_error(dropped) { return dropped }
+        term = ir::term_return()
+    }
     let op_count = checked_sub(array_len(ops), op_start) else { return internal(m, body) }
     if !array_push(blocks, ir::IrBlock(op_start, op_count, term, term_expr, 0, 0, false)) { return some(semantic::allocation(m.id, body)) }
     let count = checked_sub(array_len(contracts), local_start) else { return internal(m, decl.node) }

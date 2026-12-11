@@ -27,7 +27,7 @@ executables. Linux x86-64 is the first self-hosting target.
 | Module loader and diagnostics | Tick ports are present and Stage 0 checks them. Filesystem identity and complete diagnostic parity remain open. |
 | Declarations and IR types | Module-local and qualified symbol lookup, public visibility, by-value record layouts and text slots, function signatures, entry rules, integer and array contracts. The flattened IR type definitions build with Stage 0. |
 | Expression lowering | Stage 0 checks `bootstrap/lower_expr.tk`. It contains binding lookup, contextual typing, literal and operator lowering, record construction and field access, calls and region borrows, print templates, optional expressions, intrinsics, and array initializers. It emits typed nodes and argument indices into caller-owned arenas. Function-body integration and end-to-end expression behavior remain unverified. |
-| Function-body lowering | `bootstrap/lower_body.tk` lowers parameters, hidden argument locals, straight-line bindings, assignments, expression statements and returns into caller-owned IR arenas. A native Stage 0 conformance probe covers this subset and its storage limit. It rejects unsupported statements; owned-value cleanup and range analysis are not yet implemented, and this path is not connected to emission. |
+| Function-body lowering | `bootstrap/lower_body.tk` lowers parameters, hidden argument locals, straight-line bindings, assignments, expression statements and returns into caller-owned IR arenas. A native Stage 0 conformance probe covers this subset and its storage limit. It emits reverse-order cleanup for owned straight-line locals and preserves return values across cleanup. It rejects unsupported control flow; scoped cleanup and range analysis are not yet implemented, and this path is not connected to emission. |
 | Float literals | Tick decimal-to-IEEE conversion emits binary32 and binary64 bit patterns. A native Stage 0 probe passed cases for normal values, subnormal values, midpoint rounding, overflow, and underflow. |
 | Native host interfaces | Stage 0 implements `arg_count` and `arg_at` and supports shell-free `process_run` on Linux x86-64. |
 | Encoding and object formats | Partial x86 field and ELF32/ELF64/COFF header ports. |
@@ -75,11 +75,10 @@ approval of the unresolved-case policy before integration.
 
 ## Validation
 
-The straight-line body probe was built and run on Linux x86-64 with
+The straight-line body and owned cleanup probe was built and run on Linux x86-64 with
 `target/debug/tick build bootstrap/lower_body_conformance.tk --release`.
 It checks successful lowering, immutable and unknown assignments, duplicate
-bindings, unreachable statements, unsupported control flow, and aggregate
-storage limits.
+bindings, unreachable statements, unsupported control flow, aggregate storage limits, and array/text cleanup. The Stage 0 aggregate range-analysis work limit was raised from one to four million for the growing bootstrap; the focused fail-closed budget test passed.
 
 Recorded before the pause:
 

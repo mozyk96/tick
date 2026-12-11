@@ -11,7 +11,9 @@ const TRUE: u8 = 2;
 const BOTH: u8 = FALSE | TRUE;
 const WIDEN_AFTER: u8 = 8;
 const STATE_LIMIT: usize = 250_000;
-const WORK_LIMIT: usize = 1_000_000;
+// The self-hosting frontend exceeds one million aggregate work units; keep
+// a finite fail-closed budget while allowing the bootstrap to be analyzed.
+const WORK_LIMIT: usize = 4_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Value {
