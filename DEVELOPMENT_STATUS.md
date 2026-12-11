@@ -16,21 +16,34 @@ See [target support](docs/TARGETS.md) for the matrix, ABI and CPU limitations.
 No LTO, PGO, general loop vectorization, Cortex-specific profiles, or general
 ownership features are claimed. Unsupported targets and options are errors.
 
-## Bootstrap status
+## Bootstrap status — beta.4 completion gate not met
 
 The Rust Stage 0 tool supports `text_len` and bounds-checked `text_byte`,
 checked non-escaping frame byte buffers (`zero_bytes`, `buffer_len`,
 `buffer_byte`, `buffer_set`, `write_bytes`, `read_bytes`, and
 `u8[N]`/`mut u8[N]` parameters), and a minimal checked file layer
-(`file_open`, `file_read`, `file_write`, `file_close`) on all four targets.
-Paths are NUL-terminated frame buffers; no user-level pointer or heap
-operation is exposed. Tick also ports the ELF64, ELF32 and COFF object-header
-writers byte-for-byte, the beta.3 x86 encoding probe, and the lexer's
-digit-and-separator loop. It does not build a complete compiler written in
-Tick. Stages 1 and 2 have not begun; the canonical compiler still lives in
-Rust. See the [bootstrap notes](bootstrap/README.md) for the exact blockers
-and [roadmap](docs/ROADMAP.md) for the gates. The usual system linker and
-platform C runtime dependencies are unchanged.
+(`file_open`, `file_read`, `file_write`, `file_close`) across the existing
+Linux and Windows targets. `file_read` and `file_write` now support checked
+buffer offsets and lengths. Tick code has a chunked binary transport module,
+the ELF64, ELF32 and COFF header writers, the beta.3 x86 encoding fragment,
+and the lexer's digit-and-separator loop.
+
+| Gate | Status |
+|---|---|
+| Stage 0 builds complete Tick compiler | Not met. Rust Stage 0 builds the Tick fragments and transport module, not a compiler. |
+| Stage 1 compiles itself | Not available. |
+| Stage 2 recompiles itself and builds programs without Rust | Not available. |
+
+The Rust lexer/parser, AST and semantic analysis, type and safety checks,
+IR, optimizer, register allocation and CPU selection, native x86 and
+AArch64 emission, full object writing, linking, CLI, TKC/TKS and runtime
+lowering remain canonical. The immediate blockers are owned growable
+collections and text, compiler records and fixed arrays beyond frame byte
+buffers, loans/cleanup, arguments, and process/linker invocation. There
+are no user-level heap allocations, pointers, or descriptor ownership.
+Rust/Cargo are still needed to build the compiler; normal linking and
+startup still use a system linker/driver and the platform CRT. See the
+[bootstrap instructions](bootstrap/README.md) and [roadmap](docs/ROADMAP.md).
 
 See [beta.2 versus beta.3 measurements](experiments/backend-perf/README.md#beta3-comparison)
 for historical compiler measurements. No compiler performance comparison
@@ -41,20 +54,29 @@ was run for beta.4.
 The [isolated pilot](experiments/safety-synthesis/README.md) ran to completion
 as detached PID 45175. It verified exact ordinary-memory access guards in
 86 of 100 synthetic finite domains; 14 domains contained no safe state.
-The run recorded 425 oracle-validated mutations. There is no real-source
-corpus or holdout evaluation yet, and these results are not a general
-safety proof. No rule or experiment dependency was integrated into Tick.
-The local run lives at `build/tss-beta4-pilot/`; checkpoints, logs, actual
-configuration and results are also retained in the research archive.
+The run recorded 425 oracle-validated mutations. The
+[source-derived follow-up](experiments/safety-synthesis/real/README.md)
+completed with 100 safe base contracts, 126 unsafe abstract mutations and
+13 unknown controls. The isolated OpenBSD/Zephyr holdout had 30 safe, 38
+unsafe and 4 unknown; there were no false-safe or false-unsafe predictions
+on the verified labels. The six-atom guard was synthesized with SMT CEGIS
+and checked in both directions over the single-access integer model.
+It is not a general C/Rust safety proof. Artifacts, provenance, logs and
+checkpoints are preserved at `build/tss-beta4-real/`. No experimental rule
+or solver was integrated into Tick. The proposed
+[beta.5 interface](docs/BETA5_SAFETY_INTERFACE.md) requires Stage 2 and
+approval of the unresolved-case policy before integration.
 
 ## Validation
 
-`cargo fmt --check`, `cargo check --locked --all-targets`, and
-`cargo clippy --locked --all-targets -- -D warnings` passed. `cargo test
---locked` passed 65 tests with all four cross-runner pairs enabled (QEMU
-AArch64/i386 and Wine x86-64/WoW64). The feature-enabled `checked_file_io`,
-`beta4_checked_text_and_lexer_fragment` and
-`cargo test --locked --features cranelift-reference --test beta2_native
-reference` tests passed.
-The research pilot's three tests passed via `python3 -B -m unittest -v`
-from `experiments/safety-synthesis/`.
+The earlier beta.4 baseline executed the four cross-runner pairs (QEMU
+AArch64/i386 and Wine x86-64/WoW64). For the current change, the Stage 0
+file I/O and binary stream ran on Linux x86-64, and file-transfer objects
+were emitted for all five existing target triples. The target-specific
+runtime checks were not rerun without their linkers and runners.
+`cargo fmt --check`, `cargo check --locked --all-targets`,
+`cargo clippy --locked --all-targets -- -D warnings`, and
+`cargo test --locked` (66 tests, cross-runtime cases gated) passed.
+The focused `checked_file_io` test also passed with `cranelift-reference`.
+The research pilot and source-derived follow-up passed three and four
+unit tests respectively.

@@ -3,7 +3,7 @@
 Goals below are not compiler switches. See [development status](../DEVELOPMENT_STATUS.md)
 for what runs today.
 
-## Beta.4: prerequisites for a compiler written in Tick
+## Beta.4: complete self-hosting and prepare verified safety research
 
 1. **Places, ownership and cleanup:** represent initialized, moved and
    borrowed places in the CFG. Start with lexical, non-escaping shared and
@@ -23,7 +23,9 @@ for what runs today.
    and short read/write handling. Make TKC/TKS available to the Tick CLI
    without calling the Rust implementation at runtime. Beta.4 starts this
    with frame-buffer open/read/write/close over NUL-terminated paths;
-   arguments, process control and linker invocation remain to be designed.
+   offsets and counts now support chunked binary transfers without padding
+   output. Arguments, process control and linker invocation remain to be
+   designed.
 4. **Port and validate:** migrate lexer, parser, resolution and diagnostics,
    CFG and range verification, optimization, x86 byte emission, ABI, ELF,
    linking and CLI. Port against the Rust behavior and regression fixtures.
@@ -39,7 +41,17 @@ constitute Stage 1.
 The higher bootstrap stages must run without Rust, LLVM or Cranelift at
 runtime; an external system linker is still allowed.
 
-## Later ecosystem work
+## Beta.5: validated memory-safety analysis in Tick
+
+After Stage 2, develop beta.5 in Tick using the beta.4 compiler. Start from
+the [proposed safety boundary](BETA5_SAFETY_INTERFACE.md); do not integrate
+that interface or the research rules before independently validating them
+against the production memory model and approving the unresolved-case policy.
+
+## Later 1.0.0 betas
+
+- CLI, `check`, `fmt`, standard library, platform and library-authoring
+  APIs, installers and documentation. See [future language directions](FUTURE_LANGUAGE.md).
 
 - Full memory-safety research and advanced Smart Compiler techniques,
   including interprocedural proofs, whole-program and packaged-library
@@ -54,4 +66,15 @@ runtime; an external system linker is still allowed.
 - `tick add`, deterministic dependency resolution and lockfiles, GitHub-based
   indexes and custom repositories. Define how dependencies and targets
   participate in reachability before optimizing across library boundaries.
-- Low-level graphics, Glide, source translation and reverse engineering.
+
+## Stable 1.0.0
+
+Comprehensive testing, security audits, reproducible benchmarks and release
+preparation. Documentation and progressive tutorials should be available
+in English, Ukrainian, Russian, French, German and Polish.
+
+## 1.1 and later
+
+1.1: Glide, advanced Smart Memory, Smart Code Analysis and Tick
+Optimization Synthesis. 1.2 and later: Android and additional ecosystem
+expansion.
