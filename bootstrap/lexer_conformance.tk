@@ -1,10 +1,10 @@
 use module(lexer)
 
-fn lexeme(source: text, start: usize, code: u32, stop: usize): bool {
+fn lexeme(source: text, start: usize, code: u8, stop: usize): bool {
     let step = lexer::next(source, start)
-    if lexer::kind(step) == code && lexer::end(step) == stop { return true }
-    let actual = lexer::kind(step)
-    let end = lexer::end(step)
+    if step.kind == code && step.end == stop { return true }
+    let actual = step.kind
+    let end = step.end
     print("at {start}: expected ({code}, {stop}), got ({actual}, {end})")
     return false
 }
@@ -69,7 +69,7 @@ fn operators(): bool {
         lexeme("&=", 0, 182, 2) && lexeme("|=", 0, 183, 2) &&
         lexeme("^=", 0, 184, 2) && lexeme("<<=", 0, 185, 3) &&
         lexeme(">>=", 0, 186, 3) && lexeme(":", 0, 58, 1) &&
-        lexeme(".", 0, 224, 1) && lexeme(";", 0, 224, 1)
+        lexeme(".", 0, 46, 1) && lexeme(";", 0, 224, 1)
 }
 
 fn strings(): bool {

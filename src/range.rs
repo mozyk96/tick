@@ -342,6 +342,16 @@ impl Eval<'_> {
                 }
                 Value::from_contract(callee.return_contract)
             }
+            Kind::Record(fields) => {
+                for field in fields {
+                    self.expr(field, state)?;
+                }
+                Value::Other
+            }
+            Kind::Field(record, _) => {
+                self.expr(record, state)?;
+                Value::from_ty(e.ty)
+            }
             Kind::Print(parts) => {
                 for part in parts {
                     self.expr(part, state)?;

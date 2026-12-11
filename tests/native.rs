@@ -102,6 +102,60 @@ fn native_elf_and_optimization_equivalence() {
 }
 
 #[test]
+fn record_construction_calls_and_field_checks() {
+    let tmp = Scratch::new();
+    let source = r#"
+struct Pair {
+    left: i32
+    right: i32
+}
+struct Node {
+    pair: Pair
+    name: text
+    score: f32
+}
+struct Flag { value: bool }
+fn make(left: i32): Node {
+    return Node(Pair(left, 2), "node", 1.25)
+}
+fn forward(left: i32): Node {
+    return make(left)
+}
+fn read(node: Node): i32 {
+    print(node.name)
+    print(node.score)
+    return node.pair.left
+}
+fn flag(): Flag = Flag(true)
+fn main(): i32 {
+    let mut pair = Pair(3, 4)
+    pair = Pair(pair.right, pair.left)
+    if flag().value {
+        print(pair.left)
+        print(pair.right)
+    }
+    return read(forward(7))
+}
+"#;
+    for (name, release) in [("debug", false), ("release", true)] {
+        let exe = tmp.join(name);
+        tick::compile(source, &exe, "generic", release).unwrap();
+        let output = Command::new(exe).output().unwrap();
+        assert_eq!(output.status.code(), Some(7));
+        assert_eq!(output.stdout, b"4\n3\nnode\n1.25\n");
+    }
+    for (source, code) in [
+        ("struct Bad { child: Bad }", "E225"),
+        ("struct Bad {\nchild: u8\nchild: u8\n}", "E225"),
+        ("struct A { x: u8 }\nprint(A(1).missing)", "E225"),
+        ("struct A { x: u8 }\nfn f(n: u8): u8 = A(n + 1).x", "E305"),
+    ] {
+        let error = tick::check(source).expect_err("expected a diagnostic");
+        assert_eq!(error.code, code, "{error:?}");
+    }
+}
+
+#[test]
 fn static_failures_are_diagnostic() {
     let cases = [
         (

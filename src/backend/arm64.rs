@@ -554,6 +554,29 @@ impl Lower<'_> {
                 self.store(dest, A);
             }
             Kind::Local(i) => self.copy(self.locals[*i], dest, abi::parts(e.ty).len()),
+            Kind::Record(fields) => {
+                let slot = self.value_slot(e.ty)?;
+                let mut offset = slot;
+                for field in fields {
+                    self.value(field, offset)?;
+                    offset += i32::from(field.ty.words()) * 8;
+                }
+                self.copy(slot, dest, usize::from(e.ty.words()));
+            }
+            Kind::Field(record, offset) => {
+                let slot = if let Kind::Local(i) = record.kind {
+                    self.locals[i]
+                } else {
+                    let slot = self.value_slot(record.ty)?;
+                    self.value(record, slot)?;
+                    slot
+                };
+                self.copy(
+                    slot + i32::from(*offset) * 8,
+                    dest,
+                    usize::from(e.ty.words()),
+                );
+            }
             Kind::None => {
                 for i in 0..abi::parts(e.ty).len() as i32 {
                     self.store(dest + i * 8, ZR);
@@ -794,6 +817,8 @@ impl Lower<'_> {
                 }
             }
             Kind::Call(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
             | Kind::Select(..)
             | Kind::IsSome(_)
             | Kind::Payload(_)

@@ -135,6 +135,11 @@ fn abi_types(ty: Ty) -> Result<&'static [Type], String> {
         Ty::F64 => Ok(&[types::F64]),
         Ty::Text => Ok(&[PTR, PTR]),
         Ty::ByteRef { .. } => Ok(&[PTR]),
+        Ty::Record { words, .. } => {
+            const PARTS: [Type; crate::ir::MAX_RECORD_WORDS as usize] =
+                [PTR; crate::ir::MAX_RECORD_WORDS as usize];
+            Ok(&PARTS[..usize::from(words)])
+        }
         Ty::Optional(OptionalTy::Text) => Ok(&[types::I8, PTR, PTR]),
         Ty::Optional(OptionalTy::Int { bits: 8, .. }) => Ok(&[types::I8, types::I8]),
         Ty::Optional(OptionalTy::Int { bits: 16, .. }) => Ok(&[types::I8, types::I16]),
@@ -553,6 +558,52 @@ impl Lowering<'_, '_> {
                     .map(|&var| self.builder.use_var(var))
                     .collect());
             }
+            Kind::Record(fields) => {
+                let mut parts = Vec::new();
+                for field in fields {
+                    let values = self.expr(field, locals)?;
+                    for (value, &ty) in values.into_iter().zip(abi_types(field.ty)?) {
+                        let (value, ty) = match ty {
+                            types::F32 => (
+                                self.builder
+                                    .ins()
+                                    .bitcast(types::I32, MemFlagsData::new(), value),
+                                types::I32,
+                            ),
+                            types::F64 => (
+                                self.builder
+                                    .ins()
+                                    .bitcast(types::I64, MemFlagsData::new(), value),
+                                types::I64,
+                            ),
+                            _ => (value, ty),
+                        };
+                        parts.push(if ty == PTR {
+                            value
+                        } else {
+                            self.builder.ins().uextend(PTR, value)
+                        });
+                    }
+                }
+                return Ok(parts);
+            }
+            Kind::Field(record, offset) => {
+                let parts = self.expr(record, locals)?;
+                let offset = usize::from(*offset);
+                let mut values = Vec::new();
+                for (&value, &ty) in parts[offset..].iter().zip(abi_types(expr.ty)?) {
+                    values.push(match ty {
+                        types::F32 => {
+                            let bits = self.builder.ins().ireduce(types::I32, value);
+                            self.builder.ins().bitcast(ty, MemFlagsData::new(), bits)
+                        }
+                        types::F64 => self.builder.ins().bitcast(ty, MemFlagsData::new(), value),
+                        PTR => value,
+                        _ => self.builder.ins().ireduce(ty, value),
+                    });
+                }
+                return Ok(values);
+            }
             Kind::Call(index, args) => {
                 let mut values = Vec::new();
                 for arg in args {
@@ -920,6 +971,7 @@ impl Lowering<'_, '_> {
             Ty::Bytes(_) | Ty::ByteRef { .. } => {
                 return Err("cannot print a buffer directly".into());
             }
+            Ty::Record { .. } => return Err("cannot print a structure directly".into()),
         };
         self.fwrite_stdout(ptr, len);
         Ok(())

@@ -11,6 +11,7 @@ pub enum Ty {
     Text,
     Bytes(u32),
     ByteRef { len: u32, writable: bool },
+    Record { id: usize, words: u16 },
     Optional(OptionalTy),
     Void,
 }
@@ -33,6 +34,7 @@ impl fmt::Display for Ty {
             Self::ByteRef { len, writable } => {
                 write!(f, "{}u8[{len}]", if *writable { "mut " } else { "" })
             }
+            Self::Record { id, .. } => write!(f, "structure #{id}"),
             Self::Optional(_) => write!(f, "{}?", self.inner().expect("optional type")),
             Self::Void => f.write_str("void"),
         }
@@ -43,6 +45,8 @@ pub const I32: Ty = Ty::Int {
     signed: true,
     bits: 32,
 };
+
+pub const MAX_RECORD_WORDS: u16 = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Interval {
@@ -82,6 +86,16 @@ impl fmt::Display for Interval {
 }
 
 impl Ty {
+    pub fn words(self) -> u16 {
+        match self {
+            Self::Void | Self::Bytes(_) => 0,
+            Self::Text | Self::Optional(OptionalTy::Int { .. }) => 2,
+            Self::Optional(OptionalTy::Text) => 3,
+            Self::Record { words, .. } => words,
+            _ => 1,
+        }
+    }
+
     pub fn optional(self) -> Option<Self> {
         Some(Self::Optional(match self {
             Self::Int { signed, bits } => OptionalTy::Int { signed, bits },
@@ -189,6 +203,8 @@ pub enum Kind {
     },
     FileClose(Box<Expr>),
     Local(usize),
+    Record(Vec<Expr>),
+    Field(Box<Expr>, u16),
     Call(usize, Vec<Expr>),
     Print(Vec<Expr>),
     Convert(Box<Expr>),

@@ -19,12 +19,13 @@ The following notation omits optional whitespace and comment productions.
 `NL+` means one or more newlines.
 
 ```text
-file       := (import | declaration | stmt) separated by NL+
+file       := (import | record | declaration | stmt) separated by NL+
 import     := "use" "module" "(" name ")"
+record     := "struct" name "{" (name ":" type) separated by NL+ "}"
 declaration:= ["pub"] "fn" name "(" parameters? ")" [":" type]
               (block | "=" expr)
 parameters := (name ":" type) ("," name ":" type)* ","?
-type       := scalar ["[" signed-integer ".." signed-integer "]" | "?"]
+type       := name | scalar ["[" signed-integer ".." signed-integer "]" | "?"]
 block      := "{" (stmt separated by NL+)? "}"
 stmt       := "let" ["mut"] name [":" type] "=" expr ["else" block]
             | "const" name [":" type] "=" literal
@@ -34,7 +35,7 @@ stmt       := "let" ["mut"] name [":" type] "=" expr ["else" block]
             | "while" expr block | "loop" block
             | "for" name "in" expr (".." | "..=") expr block
             | "break" | "continue" | expr
-expr       := literal | name | call | "(" expr ")"
+expr       := literal | name | call | "(" expr ")" | expr "." name
             | prefix expr | expr infix expr
             | "if" expr "{" expr "}" "else" ("{" expr "}" | if-expr)
 call       := [name "::"] name "(" (expr ("," expr)* ","?)? ")"
@@ -68,6 +69,32 @@ the same file can call one another without qualification. Dependencies
 cannot contain executable top-level statements or their own `main`.
 Repeated declarations/imports and circular imports are diagnosed.
 `use lib(...)` and package manifests with dependencies remain unsupported.
+
+### Structures
+
+```tick
+struct Token {
+    kind: u8
+    end: usize
+}
+
+fn stop(token: Token): usize {
+    return token.end
+}
+
+print(stop(Token(3, 7)))
+```
+
+Structure names and constructors are local to their file. A public function
+may accept or return its file's structure values; callers can use an
+inferred value and read its fields. The constructor takes one argument per
+field in declaration order, evaluating left to right. Field access binds
+more tightly than infix operators. Structures are copied by value. Fields
+are read-only; a mutable binding may be assigned a whole replacement
+value. Structures may contain scalars other than `void`, supported scalar
+options, and other structures. Range-constrained fields, empty structures,
+and recursive by-value layouts are rejected. The limit is 128 machine-word
+slots per structure, counting nested fields and multiword scalars.
 
 ## Expressions and types
 
@@ -200,7 +227,7 @@ semantics. The original backend is the default; CPU selection does not
 change the grammar, integer proofs, or floating-point comparisons. A NaN
 compares unordered (`!=` is true; `==`, `<`, `<=`, `>`, and `>=` are false).
 
-There are no structures, user-defined methods, enums, generics, interfaces,
+There are no user-defined methods, enums, generics, interfaces,
 arrays, vectors, complex numbers, lists, `char`, `i128`/`u128`, `f16`/`f128`,
 reference creation, raw pointers, user-written `unsafe`, async, or FFI.
 The bootstrap does not parse these constructs as successful stand-ins.

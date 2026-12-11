@@ -54,6 +54,11 @@ pub(super) fn parts(ty: Ty) -> &'static [Class] {
         Ty::F64 => &[F64],
         Ty::Text | Ty::Optional(OptionalTy::Int { .. }) => &[Int, Int],
         Ty::Optional(OptionalTy::Text) => &[Int, Int, Int],
+        Ty::Record { words, .. } => {
+            const RECORD_PARTS: [Class; crate::ir::MAX_RECORD_WORDS as usize] =
+                [Class::Int; crate::ir::MAX_RECORD_WORDS as usize];
+            &RECORD_PARTS[..usize::from(words)]
+        }
     }
 }
 

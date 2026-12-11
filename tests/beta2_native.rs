@@ -1124,7 +1124,7 @@ fn ownership_requiring_syntax_still_fails_closed() {
     for source in [
         "fn main() { let value = 1\n let reference = &value\n print(reference) }\n",
         "fn main() { let values = [1, 2]\n print(values) }\n",
-        "struct Owner { value: i32 }\nfn main() {}\n",
+        "struct Owner { value: Owner }\nfn main() {}\n",
     ] {
         assert!(tick::check(source).is_err(), "unsupported: {source}");
     }

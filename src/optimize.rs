@@ -239,7 +239,7 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
                     expr(arg, visit);
                 }
             }
-            Kind::Print(parts) => {
+            Kind::Print(parts) | Kind::Record(parts) => {
                 for part in parts {
                     expr(part, visit);
                 }
@@ -250,6 +250,7 @@ fn visit_calls(function: &mut Function, mut visit: impl FnMut(&mut usize)) {
             | Kind::IsSome(a)
             | Kind::Payload(a)
             | Kind::BufferByte(_, a)
+            | Kind::Field(a, _)
             | Kind::Unary(_, a) => expr(a, visit),
             Kind::Checked(_, a, b)
             | Kind::Binary(_, a, b)
@@ -398,13 +399,15 @@ fn has_effect(expr: &Expr) -> bool {
         | Kind::FileOpen(..)
         | Kind::FileTransfer { .. }
         | Kind::FileClose(_) => true,
+        Kind::Record(fields) => fields.iter().any(has_effect),
         Kind::TextLen(arg)
         | Kind::Convert(arg)
         | Kind::Some(arg)
         | Kind::IsSome(arg)
         | Kind::Payload(arg)
         | Kind::BufferByte(_, arg)
-        | Kind::Unary(_, arg) => has_effect(arg),
+        | Kind::Unary(_, arg)
+        | Kind::Field(arg, _) => has_effect(arg),
         Kind::Checked(_, lhs, rhs) | Kind::Binary(_, lhs, rhs) | Kind::TextByte(lhs, rhs) => {
             has_effect(lhs) || has_effect(rhs)
         }
@@ -450,7 +453,7 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
             }
         }
         Kind::Local(local) => live[*local] = true,
-        Kind::Call(_, args) | Kind::Print(args) => {
+        Kind::Call(_, args) | Kind::Print(args) | Kind::Record(args) => {
             for arg in args {
                 mark_reads(arg, live);
             }
@@ -460,7 +463,8 @@ fn mark_reads(expr: &Expr, live: &mut [bool]) {
         | Kind::Some(arg)
         | Kind::IsSome(arg)
         | Kind::Payload(arg)
-        | Kind::Unary(_, arg) => mark_reads(arg, live),
+        | Kind::Unary(_, arg)
+        | Kind::Field(arg, _) => mark_reads(arg, live),
         Kind::Checked(_, lhs, rhs) | Kind::Binary(_, lhs, rhs) | Kind::TextByte(lhs, rhs) => {
             mark_reads(lhs, live);
             mark_reads(rhs, live);
@@ -521,7 +525,7 @@ impl Folder<'_> {
                 }
                 None
             }
-            Kind::Print(parts) => {
+            Kind::Print(parts) | Kind::Record(parts) => {
                 for part in parts {
                     self.fold(part, known);
                 }
@@ -531,6 +535,7 @@ impl Folder<'_> {
             | Kind::IsSome(a)
             | Kind::Payload(a)
             | Kind::TextLen(a)
+            | Kind::Field(a, _)
             | Kind::BufferByte(_, a) => {
                 self.fold(a, known);
                 None

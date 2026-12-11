@@ -578,6 +578,27 @@ impl Lower<'_> {
                 self.store(dest, RAX);
             }
             Kind::Local(index) => self.copy(self.locals[*index], dest, count),
+            Kind::Record(fields) => {
+                // Stage every field before overwriting a possibly aliased
+                // destination, e.g. pair = Pair(pair.right, pair.left).
+                let slot = self.value_slot(expr.ty)?;
+                let mut offset = slot;
+                for field in fields {
+                    self.expr(field, offset)?;
+                    offset += i32::from(field.ty.words()) * word;
+                }
+                self.copy(slot, dest, count);
+            }
+            Kind::Field(record, offset) => {
+                let source = if let Kind::Local(index) = record.kind {
+                    self.locals[index]
+                } else {
+                    let slot = self.value_slot(record.ty)?;
+                    self.expr(record, slot)?;
+                    slot
+                };
+                self.copy(source + i32::from(*offset) * word, dest, count);
+            }
             Kind::None => {
                 self.code.alu(0x31, RAX, RAX);
                 for part in 0..count as i32 {
@@ -873,6 +894,8 @@ impl Lower<'_> {
             }
             Kind::Call(..)
             | Kind::Select(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
             | Kind::IsSome(_)
             | Kind::Payload(_)
             | Kind::TextLen(_)

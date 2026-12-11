@@ -150,7 +150,7 @@ fn validate_narrow(program: &ir::Program) -> Result<(), Diag> {
     fn expr(e: &Expr) -> Result<(), Diag> {
         ty(e.ty, &e.span)?;
         match &e.kind {
-            Kind::Print(args) | Kind::Call(_, args) => {
+            Kind::Print(args) | Kind::Call(_, args) | Kind::Record(args) => {
                 for arg in args {
                     expr(arg)?;
                 }
@@ -159,6 +159,7 @@ fn validate_narrow(program: &ir::Program) -> Result<(), Diag> {
             | Kind::IsSome(a)
             | Kind::Payload(a)
             | Kind::Convert(a)
+            | Kind::Field(a, _)
             | Kind::Unary(_, a) => expr(a)?,
             Kind::Binary(_, a, b) | Kind::Checked(_, a, b) => {
                 expr(a)?;

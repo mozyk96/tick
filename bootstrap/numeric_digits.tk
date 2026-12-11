@@ -5,14 +5,18 @@ fn is_digit(byte: u8, radix: u8): bool {
     return (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)
 }
 
+struct DigitRun {
+    end: usize
+    complete: bool
+}
+
 // Preserve the stopping offset on failure for the numeric diagnostic span.
-// The low bit indicates whether the run ended on a digit.
-pub fn scan_digit_run(source: text, start: usize, radix: u8, saw_first: bool): u32 {
+pub fn scan_digit_run(source: text, start: usize, radix: u8, saw_first: bool): DigitRun {
     let mut pos = start
     let mut saw_digit = saw_first
     let length = text_len(source)
-    if length > 1048576 || start > length { return 0 }
-    if radix != 2 && radix != 10 && radix != 16 { return 0 }
+    if start > length { return DigitRun(0, false) }
+    if radix != 2 && radix != 10 && radix != 16 { return DigitRun(0, false) }
     while pos < length {
         let byte = text_byte(source, pos) else { break }
         if is_digit(byte, radix) {
@@ -23,22 +27,11 @@ pub fn scan_digit_run(source: text, start: usize, radix: u8, saw_first: bool): u
         }
         pos += 1
     }
-    if pos > 1048576 { return 0 }
-    let end = u32(pos) << 1
-    if saw_digit { return end | 1 }
-    return end
-}
-
-pub fn digit_end(run: u32): usize {
-    return usize(run >> 1)
-}
-
-pub fn has_digits(run: u32): bool {
-    return (run & 1) != 0
+    return DigitRun(pos, saw_digit)
 }
 
 pub fn scan_digits(source: text, start: usize, radix: u8, saw_first: bool): usize? {
     let run = scan_digit_run(source, start, radix, saw_first)
-    if !has_digits(run) { return none }
-    return some(digit_end(run))
+    if !run.complete { return none }
+    return some(run.end)
 }

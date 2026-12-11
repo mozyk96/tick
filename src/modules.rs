@@ -329,6 +329,7 @@ impl Loader {
 
         let mut program = Program {
             imports: Vec::new(),
+            records: Vec::new(),
             functions: Vec::new(),
             body: Vec::new(),
         };
@@ -339,6 +340,9 @@ impl Loader {
                 imports: &module.imports,
                 symbols: &symbols,
             };
+            for record in &mut module.program.records {
+                resolver.record(record);
+            }
             for function in &mut module.program.functions {
                 resolver
                     .function(function)
@@ -347,6 +351,7 @@ impl Loader {
             resolver
                 .block(&mut module.program.body)
                 .map_err(|diag| sources.error(diag))?;
+            program.records.append(&mut module.program.records);
             program.functions.append(&mut module.program.functions);
             program.body.append(&mut module.program.body);
         }
@@ -377,11 +382,32 @@ fn shift(span: &mut Span, base: usize) {
 struct Symbol {
     flat_name: String,
     public: bool,
+    record: bool,
 }
 
 impl Module {
     fn symbols(&self, base: usize) -> Result<BTreeMap<String, Symbol>, Diag> {
         let mut symbols = BTreeMap::new();
+        for record in &self.program.records {
+            let name = &record.name;
+            let symbol = Symbol {
+                flat_name: self
+                    .alias
+                    .as_ref()
+                    .map_or_else(|| name.clone(), |alias| format!("{alias}::{name}")),
+                public: false,
+                record: true,
+            };
+            if crate::semantic::reserved_record_name(name)
+                || symbols.insert(name.clone(), symbol).is_some()
+            {
+                return Err(Diag::new(
+                    "E225",
+                    shifted(&record.span, base),
+                    format!("duplicate or reserved structure `{name}`"),
+                ));
+            }
+        }
         for function in &self.program.functions {
             let name = &function.name;
             let symbol = Symbol {
@@ -390,6 +416,7 @@ impl Module {
                     None => name.clone(),
                 },
                 public: function.public,
+                record: false,
             };
             if builtin(name) || symbols.insert(name.clone(), symbol).is_some() {
                 return Err(Diag::new(
@@ -411,14 +438,35 @@ struct Resolver<'a> {
 }
 
 impl Resolver<'_> {
+    fn type_ast(&self, ty: &mut crate::syntax::TypeAst) {
+        shift(&mut ty.span, self.base);
+        let optional = ty.name.ends_with('?');
+        let name = ty.name.strip_suffix('?').unwrap_or(&ty.name);
+        if let Some(symbol) = self.symbols[self.index].get(name).filter(|s| s.record) {
+            ty.name.clone_from(&symbol.flat_name);
+            if optional {
+                ty.name.push('?');
+            }
+        }
+    }
+
+    fn record(&self, record: &mut crate::syntax::Record) {
+        shift(&mut record.span, self.base);
+        for (_, ty, span) in &mut record.fields {
+            self.type_ast(ty);
+            shift(span, self.base);
+        }
+        record.name = self.symbols[self.index][&record.name].flat_name.clone();
+    }
+
     fn function(&self, function: &mut Function) -> Result<(), Diag> {
         shift(&mut function.span, self.base);
         for (_, ty, span) in &mut function.params {
-            shift(&mut ty.span, self.base);
+            self.type_ast(ty);
             shift(span, self.base);
         }
         if let Some(ty) = &mut function.ret {
-            shift(&mut ty.span, self.base);
+            self.type_ast(ty);
         }
         function.name = self.symbols[self.index][&function.name].flat_name.clone();
         self.block(&mut function.body)
@@ -430,7 +478,7 @@ impl Resolver<'_> {
             match &mut statement.kind {
                 StmtKind::Let { ty, value, .. } => {
                     if let Some(ty) = ty {
-                        shift(&mut ty.span, self.base);
+                        self.type_ast(ty);
                     }
                     self.expression(value)?;
                 }
@@ -441,7 +489,7 @@ impl Resolver<'_> {
                     ..
                 } => {
                     if let Some(ty) = ty {
-                        shift(&mut ty.span, self.base);
+                        self.type_ast(ty);
                     }
                     self.expression(value)?;
                     self.block(otherwise)?;
@@ -490,7 +538,9 @@ impl Resolver<'_> {
                     self.expression(argument)?;
                 }
             }
-            ExprKind::Unary(_, operand) => self.expression(operand)?,
+            ExprKind::Unary(_, operand) | ExprKind::Field(operand, _) => {
+                self.expression(operand)?
+            }
             ExprKind::Binary(_, left, right) => {
                 self.expression(left)?;
                 self.expression(right)?;

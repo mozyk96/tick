@@ -3,8 +3,16 @@ use crate::diagnostic::{Diag, Span};
 #[derive(Debug, Clone)]
 pub struct Program {
     pub imports: Vec<(String, Span)>,
+    pub records: Vec<Record>,
     pub functions: Vec<Function>,
     pub body: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Record {
+    pub name: String,
+    pub fields: Vec<(String, TypeAst, Span)>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +96,7 @@ pub enum ExprKind {
     Text(String),
     None,
     Name(String),
+    Field(Box<Expr>, String),
     Call(String, Vec<Expr>),
     Unary(Un, Box<Expr>),
     Binary(Bin, Box<Expr>, Box<Expr>),
@@ -177,6 +186,7 @@ enum Kind {
     PathSeparator,
     Comma,
     Question,
+    Dot,
     Range,
     RangeInclusive,
     Newline,
@@ -240,6 +250,7 @@ impl Lexer<'_> {
                         Kind::Range
                     }
                 }
+                '.' => Kind::Dot,
                 '+' => self.operator(Bin::Add),
                 '-' => self.operator(Bin::Sub),
                 '*' if self.eat('*') => self.operator(Bin::Pow),
@@ -578,6 +589,7 @@ impl Parser {
     fn program(&mut self) -> Result<Program, Diag> {
         let mut program = Program {
             imports: Vec::new(),
+            records: Vec::new(),
             functions: Vec::new(),
             body: Vec::new(),
         };
@@ -585,6 +597,13 @@ impl Parser {
         while !self.at(&Kind::Eof) {
             if self.at(&Kind::Use) {
                 program.imports.push(self.module_import()?);
+            } else if matches!(&self.current().kind, Kind::Ident(name) if name == "struct")
+                && matches!(
+                    self.tokens.get(self.pos + 1).map(|token| &token.kind),
+                    Some(Kind::Ident(_))
+                )
+            {
+                program.records.push(self.record()?);
             } else if matches!(self.current().kind, Kind::Fn | Kind::Pub) {
                 program.functions.push(self.function()?);
             } else {
@@ -593,6 +612,28 @@ impl Parser {
             self.finish_statement()?;
         }
         Ok(program)
+    }
+
+    fn record(&mut self) -> Result<Record, Diag> {
+        let start = self.bump().start;
+        let (name, _) = self.ident()?;
+        self.expect(&Kind::LeftBrace, "'{' after structure name")?;
+        self.newlines();
+        let mut fields = Vec::new();
+        while !self.at(&Kind::RightBrace) {
+            let (field, span) = self.ident()?;
+            self.expect(&Kind::Colon, "':' after field name")?;
+            let ty = self.type_ast(false)?;
+            let span = span.start..ty.span.end;
+            fields.push((field, ty, span));
+            self.finish_statement()?;
+        }
+        let end = self.bump().end;
+        Ok(Record {
+            name,
+            fields,
+            span: start..end,
+        })
     }
 
     fn module_import(&mut self) -> Result<(String, Span), Diag> {
@@ -892,6 +933,17 @@ impl Parser {
         loop {
             if soft_newlines {
                 self.newlines();
+            }
+            if self.eat(&Kind::Dot).is_some() {
+                self.newlines();
+                let (field, span) = self.ident()?;
+                let start = left.expr.span.start;
+                left = ParsedExpr::new(
+                    ExprKind::Field(Box::new(left.expr), field),
+                    start..span.end,
+                    left.depth,
+                )?;
+                continue;
             }
             if self.at(&Kind::Question) {
                 return Err(Diag::new(

@@ -11,7 +11,7 @@ The compiler migration should not implement unrelated library features.
   existing expression bodies for source compatibility; this is not a new
   syntax direction.
 - Keep unified `text`, `bool`, the existing explicit and range-constrained
-  numeric types, and plan for `char`, simple structures, fixed arrays and
+  numeric types and simple structures, and plan for `char`, fixed arrays and
   dynamic collections. Ownership and access control must not require manual
   lifetime annotations, classes, inheritance or an unchecked escape hatch.
 - Plan named function arguments, default parameter values, conditions used

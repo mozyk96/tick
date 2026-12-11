@@ -8,7 +8,150 @@ struct Signature {
     ret: Contract,
 }
 
+struct RecordLayout<'a> {
+    ty: Ty,
+    fields: Vec<(&'a str, Ty, u16)>,
+}
+
+struct Records<'a> {
+    names: HashMap<&'a str, usize>,
+    layouts: Vec<RecordLayout<'a>>,
+}
+
+fn record_layout<'a>(
+    id: usize,
+    declarations: &'a [syntax::Record],
+    names: &HashMap<&str, usize>,
+    layouts: &mut [Option<RecordLayout<'a>>],
+    active: &mut Vec<usize>,
+    pointer_bits: u8,
+) -> Result<Ty, Diag> {
+    if let Some(layout) = &layouts[id] {
+        return Ok(layout.ty);
+    }
+    let declaration = &declarations[id];
+    let invalid = |message| Diag::new("E225", declaration.span.clone(), message);
+    if active.contains(&id) {
+        return Err(invalid("structure contains itself by value"));
+    }
+    if active.len() == 64 || declaration.fields.len() > usize::from(ir::MAX_RECORD_WORDS) {
+        return Err(invalid("structure layout exceeds the bootstrap size limit"));
+    }
+    active.push(id);
+    let mut fields: Vec<(&str, Ty, u16)> = Vec::new();
+    let mut words = 0;
+    for (name, field, span) in &declaration.fields {
+        if fields
+            .iter()
+            .any(|(previous, ..)| *previous == name.as_str())
+        {
+            return Err(Diag::new(
+                "E225",
+                span.clone(),
+                format!("duplicate structure field `{name}`"),
+            ));
+        }
+        if field.range.is_some() {
+            return Err(Diag::new(
+                "E225",
+                field.span.clone(),
+                "structure fields do not support range contracts yet",
+            ));
+        }
+        let ty = if let Some(&other) = names.get(field.name.as_str()) {
+            record_layout(other, declarations, names, layouts, active, pointer_bits)?
+        } else {
+            contract(field, false, pointer_bits)?.ty
+        };
+        if pointer_bits == 32
+            && matches!(
+                ty,
+                Ty::F64
+                    | Ty::Int { bits: 64, .. }
+                    | Ty::Optional(ir::OptionalTy::Int { bits: 64, .. })
+            )
+        {
+            return Err(Diag::new(
+                "E_TARGET_TYPE",
+                field.span.clone(),
+                format!("structure field type {ty} is not implemented on i686"),
+            ));
+        }
+        fields.push((name.as_str(), ty, words));
+        words += ty.words();
+        if words > ir::MAX_RECORD_WORDS {
+            return Err(invalid("structure layout exceeds the bootstrap size limit"));
+        }
+    }
+    if words == 0 {
+        return Err(invalid("structure must have at least one field"));
+    }
+    active.pop();
+    let ty = Ty::Record { id, words };
+    layouts[id] = Some(RecordLayout { ty, fields });
+    Ok(ty)
+}
+
+impl<'a> Records<'a> {
+    fn new(declarations: &'a [syntax::Record], pointer_bits: u8) -> Result<Self, Diag> {
+        let mut names = HashMap::new();
+        for (id, record) in declarations.iter().enumerate() {
+            if reserved_record_name(&record.name)
+                || names.insert(record.name.as_str(), id).is_some()
+            {
+                return Err(Diag::new(
+                    "E225",
+                    record.span.clone(),
+                    format!("duplicate or reserved structure `{}`", record.name),
+                ));
+            }
+        }
+        let mut layouts: Vec<_> = (0..declarations.len()).map(|_| None).collect();
+        let mut active = Vec::new();
+        for id in 0..declarations.len() {
+            record_layout(
+                id,
+                declarations,
+                &names,
+                &mut layouts,
+                &mut active,
+                pointer_bits,
+            )?;
+        }
+        Ok(Self {
+            names,
+            layouts: layouts.into_iter().map(Option::unwrap).collect(),
+        })
+    }
+
+    fn contract(
+        &self,
+        ast: &syntax::TypeAst,
+        void: bool,
+        pointer_bits: u8,
+    ) -> Result<Contract, Diag> {
+        if ast.range.is_none()
+            && ast.buffer.is_none()
+            && let Some(&id) = self.names.get(ast.name.as_str())
+        {
+            return Ok(self.layouts[id].ty.into());
+        }
+        contract(ast, void, pointer_bits)
+    }
+
+    fn field(&self, ty: Ty, name: &str) -> Option<(Ty, u16)> {
+        let Ty::Record { id, .. } = ty else {
+            return None;
+        };
+        self.layouts[id]
+            .fields
+            .iter()
+            .find_map(|&(field, ty, offset)| (field == name).then_some((ty, offset)))
+    }
+}
+
 pub fn lower(mut ast: syntax::Program, pointer_bits: u8) -> Result<ir::Program, Diag> {
+    let records = Records::new(&ast.records, pointer_bits)?;
     let entry = if let Some(i) = ast.functions.iter().position(|f| f.name == "main") {
         if let Some(stmt) = ast.body.first() {
             return Err(Diag::new(
@@ -34,7 +177,10 @@ pub fn lower(mut ast: syntax::Program, pointer_bits: u8) -> Result<ir::Program, 
     let mut names = HashMap::new();
     let mut signatures = Vec::new();
     for (i, f) in ast.functions.iter().enumerate() {
-        if builtin(&f.name) || names.insert(f.name.as_str(), i).is_some() {
+        if builtin(&f.name)
+            || records.names.contains_key(f.name.as_str())
+            || names.insert(f.name.as_str(), i).is_some()
+        {
             return Err(Diag::new(
                 "E202",
                 f.span.clone(),
@@ -60,13 +206,12 @@ pub fn lower(mut ast: syntax::Program, pointer_bits: u8) -> Result<ir::Program, 
                         "buffer parameter needs a length in 1..4096 and cannot be optional",
                     ));
                 }
-                contract(t, false, pointer_bits)
+                records.contract(t, false, pointer_bits)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let ret = f
-            .ret
-            .as_ref()
-            .map_or(Ok(Ty::Void.into()), |t| contract(t, true, pointer_bits))?;
+        let ret = f.ret.as_ref().map_or(Ok(Ty::Void.into()), |t| {
+            records.contract(t, true, pointer_bits)
+        })?;
         if i == entry && (!params.is_empty() || !matches!(ret.ty, Ty::Void | ir::I32)) {
             return Err(Diag::new(
                 "E203",
@@ -80,7 +225,7 @@ pub fn lower(mut ast: syntax::Program, pointer_bits: u8) -> Result<ir::Program, 
         .functions
         .iter()
         .zip(&signatures)
-        .map(|(f, sig)| Lower::function(f, sig, &names, &signatures, pointer_bits))
+        .map(|(f, sig)| Lower::function(f, sig, &names, &signatures, &records, pointer_bits))
         .collect::<Result<_, _>>()?;
     Ok(ir::Program { functions, entry })
 }
@@ -157,6 +302,12 @@ pub(crate) fn builtin(name: &str) -> bool {
     integer_type(name, 64).is_some()
         || checked_operator(name).is_some()
         || matches!(name, "print" | "some")
+}
+
+pub(crate) fn reserved_record_name(name: &str) -> bool {
+    builtin(name)
+        || local_intrinsic(name).is_some()
+        || matches!(name, "main" | "bool" | "void" | "f32" | "f64" | "text")
 }
 
 pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
@@ -236,6 +387,7 @@ struct Binding {
 struct Lower<'a> {
     names: &'a HashMap<&'a str, usize>,
     signatures: &'a [Signature],
+    records: &'a Records<'a>,
     blocks: Vec<Block>,
     contracts: Vec<Contract>,
     scope: Vec<HashMap<&'a str, Binding>>,
@@ -251,11 +403,13 @@ impl<'a> Lower<'a> {
         sig: &Signature,
         names: &'a HashMap<&'a str, usize>,
         signatures: &'a [Signature],
+        records: &'a Records<'a>,
         pointer_bits: u8,
     ) -> Result<ir::Function, Diag> {
         let mut this = Self {
             names,
             signatures,
+            records,
             blocks: Vec::new(),
             contracts: Vec::new(),
             scope: vec![HashMap::new()],
@@ -377,7 +531,7 @@ impl<'a> Lower<'a> {
                 } => {
                     let annotation = ty
                         .as_ref()
-                        .map(|t| contract(t, false, self.pointer_bits))
+                        .map(|t| self.records.contract(t, false, self.pointer_bits))
                         .transpose()?;
                     let value = if let ExprKind::Call(callee, args) = &value.kind
                         && self.intrinsic(callee) == Some("zero_bytes")
@@ -466,7 +620,7 @@ impl<'a> Lower<'a> {
                 } => {
                     let annotation = ty
                         .as_ref()
-                        .map(|t| contract(t, false, self.pointer_bits))
+                        .map(|t| self.records.contract(t, false, self.pointer_bits))
                         .transpose()?;
                     let expected = annotation
                         .map(|c| {
@@ -713,6 +867,7 @@ impl<'a> Lower<'a> {
     fn hint(&self, e: &syntax::Expr) -> Option<Ty> {
         match &e.kind {
             ExprKind::Name(name) => self.lookup(name).map(|b| self.contracts[b.local].ty),
+            ExprKind::Field(base, name) => self.records.field(self.hint(base)?, name).map(|f| f.0),
             ExprKind::Call(name, args) => {
                 if name == "some" {
                     args.first()
@@ -724,6 +879,12 @@ impl<'a> Lower<'a> {
                         .optional()
                 } else {
                     integer_type(name, self.pointer_bits)
+                        .or_else(|| {
+                            self.records
+                                .names
+                                .get(name.as_str())
+                                .map(|&i| self.records.layouts[i].ty)
+                        })
                         .or_else(|| {
                             self.names
                                 .get(name.as_str())
@@ -807,6 +968,29 @@ impl<'a> Lower<'a> {
                 }
                 node(self.contracts[i].ty, Kind::Local(i), span)
             }
+            ExprKind::Field(base, name) => {
+                let base = self.expr(base, None)?;
+                let (ty, offset) = self.records.field(base.ty, name).ok_or_else(|| {
+                    Diag::new(
+                        "E225",
+                        span.clone(),
+                        format!("no field `{name}` on `{}`", base.ty),
+                    )
+                })?;
+                node(ty, Kind::Field(Box::new(base), offset), span)
+            }
+            ExprKind::Call(name, args) if self.records.names.contains_key(name.as_str()) => {
+                let layout = &self.records.layouts[self.records.names[name.as_str()]];
+                if args.len() != layout.fields.len() {
+                    return Err(arity(name, layout.fields.len(), args.len(), span));
+                }
+                let fields = args
+                    .iter()
+                    .zip(&layout.fields)
+                    .map(|(arg, &(_, ty, _))| self.expr(arg, Some(ty)))
+                    .collect::<Result<_, _>>()?;
+                node(layout.ty, Kind::Record(fields), span)
+            }
             ExprKind::Call(name, args) if name == "print" => {
                 if args.len() != 1 {
                     return Err(arity(name, 1, args.len(), span));
@@ -830,8 +1014,10 @@ impl<'a> Lower<'a> {
                     vec![self.expr(arg, None)?]
                 };
                 for part in &parts {
-                    if matches!(part.ty, Ty::Void | Ty::Bytes(_) | Ty::ByteRef { .. })
-                        || part.ty.inner().is_some()
+                    if matches!(
+                        part.ty,
+                        Ty::Void | Ty::Bytes(_) | Ty::ByteRef { .. } | Ty::Record { .. }
+                    ) || part.ty.inner().is_some()
                     {
                         return Err(Diag::new(
                             "E209",

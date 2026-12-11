@@ -3,8 +3,8 @@ use module(lexer_unicode)
 
 // A cursor step scans one lexeme, including trivia. The caller supplies its
 // start offset; the result carries the end offset and an internal kind code.
-// This fits in u32 even on i686 (Stage 0's source limit is 1 MiB). Text and
-// identifier payloads are source spans, to be materialized by the frontend.
+// Text and identifier payloads are source spans, to be materialized by the
+// frontend.
 //
 // Single-character kinds use their ASCII byte. Other kinds:
 //   0 EOF, 1 trivia, 2 identifier, 3 integer, 4 float, 5 text
@@ -17,18 +17,15 @@ use module(lexer_unicode)
 //   227 unterminated text, 228 bad escape, 229 unterminated comment,
 //   230 comment depth limit, 231 invalid cursor or source size
 
-pub fn kind(step: u32): u32 {
-    return step & 255
-}
-
-pub fn end(step: u32): usize {
-    return usize(step >> 8)
+struct Token {
+    kind: u8
+    end: usize
 }
 
 // Stage 0 points bad escapes at the backslash rather than the opening quote.
-pub fn diagnostic_start(source: text, start: usize, step: u32): usize {
-    if kind(step) != 228 { return start }
-    let stop = end(step)
+pub fn diagnostic_start(source: text, start: usize, step: Token): usize {
+    if step.kind != 228 { return start }
+    let stop = step.end
     if stop <= start || stop == 0 { return start }
     let mut escaped = stop - 1
     while escaped > start {
@@ -43,9 +40,9 @@ pub fn diagnostic_start(source: text, start: usize, step: u32): usize {
     return start
 }
 
-fn step_at(stop: usize, code: u8): u32 {
-    if stop > 1048576 { return 231 }
-    return (u32(stop) << 8) | u32(code)
+fn step_at(stop: usize, code: u8): Token {
+    if stop > 1048576 { return Token(231, 0) }
+    return Token(code, stop)
 }
 
 fn at(source: text, pos: usize, expected: u8): bool {
@@ -133,7 +130,7 @@ fn ident_kind(source: text, start: usize, stop: usize): u8 {
     return 2
 }
 
-fn line_comment(source: text, first: usize): u32 {
+fn line_comment(source: text, first: usize): Token {
     let mut pos = first
     while pos <= 1048576 {
         let byte = text_byte(source, pos) else { break }
@@ -143,7 +140,7 @@ fn line_comment(source: text, first: usize): u32 {
     return step_at(pos, 1)
 }
 
-fn block_comment(source: text, first: usize): u32 {
+fn block_comment(source: text, first: usize): Token {
     let mut pos = first
     let mut depth: u8 = 1
     let mut code: u8 = 1
@@ -194,7 +191,7 @@ pub fn text_scalar_end(source: text, pos: usize): usize? {
     return some(pos + 1 + scalar_width(escaped))
 }
 
-fn quoted_text(source: text, first: usize): u32 {
+fn quoted_text(source: text, first: usize): Token {
     let mut pos = first
     while pos <= 1048576 {
         let byte = text_byte(source, pos) else { break }
@@ -211,8 +208,8 @@ fn quoted_text(source: text, first: usize): u32 {
     return step_at(pos, 227)
 }
 
-fn number(source: text, first: usize, zero: bool): u32 {
-    if first > 1048576 { return 231 }
+fn number(source: text, first: usize, zero: bool): Token {
+    if first > 1048576 { return Token(231, 0) }
     let mut pos = first
     let mut radix: u8 = 10
     if zero && at(source, pos, 120) {
@@ -220,33 +217,33 @@ fn number(source: text, first: usize, zero: bool): u32 {
         pos += 1
     } else if zero && at(source, pos, 98) {
         radix = 2
-        if pos > 1048576 { return 231 }
+        if pos > 1048576 { return Token(231, 0) }
         pos += 1
     }
     let digits = numeric_digits::scan_digit_run(source, pos, radix, radix == 10)
-    if !numeric_digits::has_digits(digits) {
-        return step_at(numeric_digits::digit_end(digits), 225)
+    if !digits.complete {
+        return step_at(digits.end, 225)
     }
-    pos = numeric_digits::digit_end(digits)
+    pos = digits.end
     let mut code: u8 = 3
     if radix == 10 {
-        if pos > 1048576 { return 231 }
+        if pos > 1048576 { return Token(231, 0) }
         if at(source, pos, 46) && ascii_digit(source, pos + 1) {
             let fraction = numeric_digits::scan_digit_run(source, pos + 1, 10, false)
-            pos = numeric_digits::digit_end(fraction)
-            if !numeric_digits::has_digits(fraction) { return step_at(pos, 225) }
+            pos = fraction.end
+            if !fraction.complete { return step_at(pos, 225) }
             code = 4
         }
         if at(source, pos, 101) || at(source, pos, 69) {
-            if pos > 1048576 { return 231 }
+            if pos > 1048576 { return Token(231, 0) }
             pos += 1
             if at(source, pos, 43) || at(source, pos, 45) {
-                if pos > 1048576 { return 231 }
+                if pos > 1048576 { return Token(231, 0) }
                 pos += 1
             }
             let exponent = numeric_digits::scan_digit_run(source, pos, 10, false)
-            pos = numeric_digits::digit_end(exponent)
-            if !numeric_digits::has_digits(exponent) { return step_at(pos, 225) }
+            pos = exponent.end
+            if !exponent.complete { return step_at(pos, 225) }
             code = 4
         }
     }
@@ -255,17 +252,17 @@ fn number(source: text, first: usize, zero: bool): u32 {
     return step_at(pos, code)
 }
 
-fn operator(source: text, first: usize[0..1048576], plain: u8, compound: u8): u32 {
+fn operator(source: text, first: usize[0..1048576], plain: u8, compound: u8): Token {
     if at(source, first, 61) { return step_at(first + 1, compound) }
     return step_at(first, plain)
 }
 
-pub fn next(source: text, start: usize): u32 {
+pub fn next(source: text, start: usize): Token {
     let length = text_len(source)
-    if length > 1048576 || start > length { return 231 }
-    if start > 1048576 { return 231 }
+    if length > 1048576 || start > length { return Token(231, 0) }
+    if start > 1048576 { return Token(231, 0) }
     let ch = text_byte(source, start) else { return step_at(start, 0) }
-    if start == 1048576 { return 231 }
+    if start == 1048576 { return Token(231, 0) }
     let pos: usize[0..1048576] = start + 1
     if ch == 32 || ch == 9 { return step_at(pos, 1) }
     if ch == 10 { return step_at(pos, 10) }
@@ -295,6 +292,7 @@ pub fn next(source: text, start: usize): u32 {
         if at(source, after, 61) { return step_at(after + 1, 162) }
         return step_at(after, 161)
     }
+    if ch == 46 { return step_at(pos, ch) }
     if ch == 43 { return operator(source, pos, ch, 176) }
     if ch == 45 { return operator(source, pos, ch, 177) }
     if ch == 42 {
@@ -330,7 +328,7 @@ pub fn next(source: text, start: usize): u32 {
     return step_at(start + scalar_width(scalar), 224)
 }
 
-fn operator_pair(source: text, first: usize[0..1048576], byte: u8, plain: u8, pair: u8): u32 {
+fn operator_pair(source: text, first: usize[0..1048576], byte: u8, plain: u8, pair: u8): Token {
     if at(source, first, byte) { return step_at(first + 1, pair) }
     return step_at(first, plain)
 }

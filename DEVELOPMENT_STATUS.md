@@ -30,11 +30,13 @@ and a cursor-based lexer for existing Tick syntax. The lexer scans
 immutable UTF-8 text into byte spans, including comments, operators,
 keywords, identifiers, and numeric and quoted literals. It does not yet
 load a compilation unit from disk, build a token collection, or feed a
-Tick parser.
+Tick parser. Stage 0 now supports simple by-value structures, which the
+Tick lexer uses for token and digit-run results.
 
 The lexer conformance executable passes on x86-64 GNU/Linux. Stage 0
-also accepts its source for i686 Linux, AArch64 Linux, and both supported
-Windows targets; those executables were not linked or run for this checkpoint.
+also emits relocatable objects for i686 Linux, AArch64 Linux, and both
+supported Windows targets; those objects were not linked or run for this
+checkpoint.
 
 | Gate | Status |
 |---|---|
@@ -55,13 +57,10 @@ startup still use a system linker/driver and the platform CRT. See the
 
 ### Self-hosting migration checkpoint
 
-1. Specify the approved record/array surface. The immediate implementation
-   step is a Stage 0 token record that replaces the packed cursor result
-   in `bootstrap/lexer.tk`, then use general fixed arrays for parser
-   tables. `docs/FUTURE_LANGUAGE.md` approves the direction but does not
-   specify record declaration, initialization, or field access, or general
-   array initialization and element access. Do not choose new syntax by
-   implication.
+1. Use the approved structures for real compiler values (started with
+   `Token` and `DigitRun`). Next implement `T[N]` / `mut T[N]` and
+   `array_fill`, checked `array_get`, and checked `array_set`; use them
+   for parser tables. Keep byte-buffer spelling and behavior unchanged.
 2. Define checked growable storage and text construction, then ownership,
    loans, allocation failure and deterministic cleanup. Use those facilities
    for source loading, token collection, decoded text and the AST.

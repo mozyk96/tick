@@ -45,6 +45,7 @@ pub(super) fn write(
         Ty::Optional(_) => return Err("cannot print an optional value".into()),
         Ty::Void => return Err("cannot print a void value".into()),
         Ty::Bytes(_) | Ty::ByteRef { .. } => return Err("cannot print a buffer directly".into()),
+        Ty::Record { .. } => return Err("cannot print a structure directly".into()),
     }
 
     if windows {
