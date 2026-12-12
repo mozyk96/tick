@@ -1,4 +1,4 @@
-// Linux file and argv runtime lowering. Each bounds failure produces the
+// AMD64 file and argv runtime lowering. Each bounds failure produces the
 // absent or false value specified by the corresponding Tick intrinsic.
 use module(elf_object)
 use module(ir)
@@ -19,7 +19,7 @@ fn from_signed(code: mut u8[], dest: i32): bool {
         x86_code::store(code, 5, dest, 0)
 }
 
-pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool,
+pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let length = buf.len
     if length == 0 || length > 4096 { return false }
@@ -28,10 +28,25 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
     let third = x86_frame::a2(windows)
     let delta: u64 = if windows { 769 } else { 577 }
     let mode: u64 = if windows { 384 } else { 420 }
-    let name = if windows { "_open" } else { "open" }
+    let name = if windows { "_wopen" } else { "open" }
     if !x86_array::address(code, first, place, buf.indirect) ||
         !x86_code::load_byte(code, 0, first, i32(length) - 1) || !x86_code::alu(code, 133, 0, 0) { return false }
     let invalid = x86_code::jump(code, some(u8(5))) else { return false }
+    let mut invalid_utf8 = invalid
+    if windows {
+        // A terminated UTF-8 path needs at most one UTF-16 unit per byte.
+        let wide = x86_frame::slot(frame, (i32(length) * 2 + 7) & -8) else { return false }
+        if !x86_frame::reserve_outgoing(frame, 48) ||
+            !x86_code::mov(code, 8, first) || !x86_code::imm(code, 9, 4294967295) ||
+            !x86_code::lea(code, 0, 5, wide) || !x86_code::store(code, 4, 32, 0) ||
+            !x86_code::imm(code, 0, u64(length)) || !x86_code::store(code, 4, 40, 0) ||
+            !x86_code::imm(code, 1, 65001) || !x86_code::imm(code, 2, 8) ||
+            !x86_runtime::call(code, relocs, "MultiByteToWideChar") ||
+            !x86_code::norm(code, 0, 32, false) || !x86_code::alu(code, 133, 0, 0) { return false }
+        let conversion_failed = x86_code::jump(code, some(u8(4))) else { return false }
+        invalid_utf8 = conversion_failed
+        if !x86_code::lea(code, first, 5, wide) { return false }
+    }
     if !x86_code::load(code, 0, 5, create) || !x86_code::alu(code, 133, 0, 0) ||
         !x86_code::set(code, 5, 0) || !x86_code::imm(code, second, delta) ||
         !x86_code::imul(code, second, 0) || !x86_code::imm(code, third, mode) { return false }
@@ -39,7 +54,8 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
     if !x86_code::alu(code, 49, 0, 0) || !x86_runtime::call(code, relocs, name) ||
         !x86_code::norm(code, 0, 32, true) { return false }
     let done = x86_code::jump(code, none) else { return false }
-    return x86_code::patch_jump(code, invalid, array_len(code)) &&
+    return (!windows || x86_code::patch_jump(code, invalid_utf8, array_len(code))) &&
+        x86_code::patch_jump(code, invalid, array_len(code)) &&
         x86_code::imm(code, 0, 18446744073709551615) &&
         x86_code::patch_jump(code, done, array_len(code)) && from_signed(code, dest)
 }

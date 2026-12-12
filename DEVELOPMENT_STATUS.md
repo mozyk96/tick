@@ -12,6 +12,7 @@ The complete Tick-written bootstrap compiler builds and recursively rebuilds on 
 | SDK | Existing commands and formats retained, with target-aware compilation, linker/sysroot overrides and per-technology TKC settings. |
 
 See [target support](docs/TARGETS.md) for the matrix, ABI and CPU limitations.
+See [known issues](KNOWN_ISSUES.md) for deferred secondary-target limitations.
 No LTO, PGO, general loop vectorization, Cortex-specific profiles, or general
 ownership features are claimed. Unsupported targets and options are errors.
 
@@ -192,18 +193,28 @@ text) remains unimplemented on i686 and is rejected with
 and managed-* fixtures therefore stop at that diagnostic; all other
 i686 fixtures pass.
 
-### Remaining work, in dependency order
+### Revised beta.4 release gate
 
-1. Port the managed/owned text runtime (argv, `text_from_utf8`, record
-   and array text slots, retain/release cleanup) to i686. Records,
-   optionals, aggregate arrays, growable arrays and packed byte fills
-   already pass under QEMU and Win32 Wine.
-2. Verify native Windows-host project filesystem operations and linking
-   under Wine; host-target defaults and explicit-target object emission
-   are validated. Canonical filesystem identity and broad differential
-   diagnostics in the CLI remain open.
-3. Re-run the integrated native and cross-target matrix after any
-   further backend change.
+Linux x86-64 and Windows x86-64 are the primary targets. The i686
+managed-text port and secondary-target optimization parity are deferred.
+
+- Linux x86-64 passed `bootstrap/verify_linux_bootstrap.sh`, including
+  independent Stage 2 and 3 objects with empty PATH, byte-identical
+  optimized executables, frontend and TKC/TKS conformance, and the
+  project scaffold, check, run, build, test and clean workflow.
+- Windows x86-64 cross-links and runs under Wine. A Windows-hosted Tick
+  compiler emitted an AMD64 COFF object using its default target. Its
+  self-build reaches `E_MODULE_IO` at the first import because the
+  module loader uses Linux path tests and procfs descriptor identity.
+  The standard CLI also needs native Windows project filesystem
+  operations before independent self-compilation and host-linking
+  reproducibility can be verified.
+- Win64 `file_open` now converts UTF-8 paths with
+  `MultiByteToWideChar` and calls `_wopen`. The bounds and NUL checks
+  still run before opening a file. The Linux and Windows hosts emitted
+  identical COFF for `bootstrap/windows_file_conformance.tk`. Wine
+  verified UTF-8 filename creation, binary readback and rejection of an
+  invalid UTF-8 path.
 
 ## Experimental Tick Safety Synthesis
 
