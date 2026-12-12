@@ -1133,7 +1133,7 @@ pub fn object(program: ir::Program, platform: Platform, contracts: ir::Contract[
     let entry = elf_object::SymbolRange(start, size)
     let unwind: coff_object::Unwind[] = array_new()
     let written = if platform.windows { coff_object::object(true, out, code, data, symbols, unwind, entry, coff_object::Unwind(0, 0), refs) }
-        else { elf_object::object(elf_object::i686(), out, code, data, symbols, entry, refs) }
+        else { elf_object::object(elf_object::i686(), out, code, data, symbols, entry, none, refs) }
     if !written { return some(internal) }
     return none
 }

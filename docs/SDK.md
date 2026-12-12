@@ -89,6 +89,16 @@ fail after replacing part of the file. `sys::run` passes arguments
 directly to an executable and returns its exit status or `none` if it
 cannot execute it.
 
+### Linux x86-64 kernel I/O
+
+On Linux x86-64, `file_open`, `file_read`, `file_write`, `file_close`,
+and `read_bytes` use direct system calls. For binary output in a
+standalone program, use `file_write` with descriptor 1 and handle short
+writes. If the emitted object has no external runtime references,
+`tick build` and `tick run` use a kernel entry point and link the
+executable without libc. The bootstrap verifier exercises this path
+with `bootstrap/linux_syscall_conformance.tk`.
+
 ### Local modules
 
 `use module(player)` loads `player.tk` from the same directory as the file

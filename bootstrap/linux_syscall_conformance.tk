@@ -1,0 +1,28 @@
+// The Linux verifier links this fixture with no CRT or libc.
+fn main(): i32 {
+    if arg_count() != 2 { return 1 }
+    let mut bytes = zero_bytes(8)
+    let read = read_bytes(bytes) else { return 2 }
+    if read != 4 { return 3 }
+    let mut path = zero_bytes(8)
+    // "io.bin" and two terminating NUL bytes.
+    if !buffer_set(path, 0, 105) || !buffer_set(path, 1, 111) ||
+        !buffer_set(path, 2, 46) || !buffer_set(path, 3, 98) ||
+        !buffer_set(path, 4, 105) || !buffer_set(path, 5, 110) { return 4 }
+    let output = file_open(path, true) else { return 5 }
+    let wrote = file_write(output, bytes, 0, 4)
+    if !file_close(output) { return 6 }
+    let written = wrote else { return 7 }
+    if written != 4 { return 8 }
+    let input = file_open(path, false) else { return 9 }
+    let too_long = file_read(input, bytes, 7, 2)
+    let loaded = file_read(input, bytes, 1, 4)
+    if !file_close(input) { return 10 }
+    let present = loaded else { return 11 }
+    if present != 4 { return 12 }
+    let _invalid = too_long else {
+        let sent = file_write(1, bytes, 1, 4) else { return 13 }
+        return if sent == 4 { 0 } else { 14 }
+    }
+    return 15
+}

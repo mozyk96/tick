@@ -113,6 +113,11 @@ pub fn rip(code: mut u8[], dst: u8[0..15], load_value: bool): usize? {
     return displacement_field(code)
 }
 
+// Linux AMD64 syscall number in RAX. The instruction clobbers RCX and R11.
+pub fn syscall(code: mut u8[], number: u64): bool {
+    return imm(code, 0, number) && array_push(code, 15) && array_push(code, 5)
+}
+
 pub fn call(code: mut u8[]): usize? {
     if !array_push(code, 232) { return none }
     return displacement_field(code)

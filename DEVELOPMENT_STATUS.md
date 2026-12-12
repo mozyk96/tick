@@ -17,8 +17,15 @@ Both compilers resolve explicit SDK source imports through
 `TICK_STDLIB`. Project modules take precedence, and SDK siblings resolve
 within the SDK. The first `math`, `text` and `sys` modules passed the
 primary-target bootstrap verifiers, including integer boundary values,
-UTF-8 byte slicing and bounded file I/O through Unicode paths. The
-portable `sys` functions use the existing runtime and CRT linkage.
+UTF-8 byte slicing and bounded file I/O through Unicode paths.
+
+The Linux x86-64 file operations and standard-input reads now use raw
+kernel syscalls. The native driver links programs whose objects have
+no external runtime references as position-independent executables with
+no dynamic interpreter, library dependencies or runtime relocations.
+The focused fixture round-tripped binary data and exercised argument
+count and bounds checks. Managed text, heap arrays, buffered output and
+process services still use CRT facilities.
 
 Pending design decisions include argument binding and default evaluation
 rules, the external declaration and export forms for the C ABI, typed

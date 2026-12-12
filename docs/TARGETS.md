@@ -61,8 +61,14 @@ tick build example.tk --target x86_64-pc-windows-gnu -o example.exe
 wine ./example.exe
 ```
 
-Install the target GCC driver, startup objects, and development libraries
-(glibc for Linux, MinGW-w64 CRT/import libraries for Windows).
+Install a GNU-compatible driver for the target. Windows needs
+MinGW-w64 CRT and import libraries. On Linux x86-64, the Tick driver links
+without startup objects or libc when the generated object has no
+external runtime references. These builds are position-independent and
+have no ELF interpreter or needed shared library. The compiler emits a
+weak kernel entry point for compatible objects. Programs using features
+such as managed text, heap arrays, buffered output, or subprocess
+execution still need the CRT and appropriate development libraries.
 `TICK_LINKER` overrides the driver path; `TICK_SYSROOT` optionally supplies
 `--sysroot`. A missing driver is distinguished from a failed link, and the
 linker's diagnostics are retained. `tick build` does not require an emulator.

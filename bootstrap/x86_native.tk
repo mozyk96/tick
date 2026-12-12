@@ -334,9 +334,43 @@ fn entry(program: ir::Program, main: ir::IrFunction, windows: bool, code: mut u8
     return some(coff_object::Unwind(u32(size), 11))
 }
 
+fn needs_crt(relocs: elf_object::Reloc[]): bool {
+    for i in 0..array_len(relocs) {
+        let reloc = array_get(relocs, i) else { return true }
+        if reloc.kind != 1 && reloc.kind != 2 { return true }
+    }
+    return false
+}
+
+fn kernel_entry(program: ir::Program, main: ir::IrFunction, code: mut u8[],
+    relocs: mut elf_object::Reloc[]): elf_object::SymbolRange? {
+    let start = array_len(code)
+    // Linux enters with argc, argv[0], argv[1], ... at the aligned RSP.
+    if !x86_code::alu(code, 49, 5, 5) { return none }
+    if program.process_args {
+        if !x86_code::load(code, 7, 4, 0) || !x86_code::alu(code, 133, 7, 7) { return none }
+        let empty = x86_code::jump(code, some(u8(4))) else { return none }
+        if !x86_code::lea(code, 7, 7, -1) || !x86_code::patch_jump(code, empty, array_len(code)) ||
+            !x86_code::lea(code, 6, 4, 16) { return none }
+    }
+    let call = x86_code::call(code) else { return none }
+    if !array_push(relocs, elf_object::function_reloc(call, program.entry)) { return none }
+    if main.ret.kind == ir::ty_kind_void() {
+        if !x86_code::alu(code, 49, 7, 7) { return none }
+    } else if !x86_code::mov(code, 7, 0) { return none }
+    if !x86_code::syscall(code, 231) || !array_push(code, 15) || !array_push(code, 11) { return none }
+    let size = checked_sub(array_len(code), start) else { return none }
+    return some(elf_object::SymbolRange(start, size))
+}
+
+pub struct ObjectResult {
+    error: diag::Diag?
+    kernel_entry: bool
+}
+
 pub fn object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cpu, layouts: semantic::Layout[], slots: u16[], contracts: ir::Contract[], blocks: ir::IrBlock[],
     ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[], functions: ir::IrFunction[],
-    out: mut u8[], report: mut usize[]): diag::Diag? {
+    out: mut u8[], report: mut usize[]): ObjectResult {
     let internal = diag::make(0, "E_INTERNAL", 0, 0, "invalid x86-64 object arena or object allocation failed")
     let mut code: u8[] = array_new()
     let mut data: u8[] = array_new()
@@ -344,23 +378,29 @@ pub fn object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cp
     let mut symbols: elf_object::SymbolRange[] = array_new()
     let mut unwind: coff_object::Unwind[] = array_new()
     for i in 0..array_len(functions) {
-        let f = array_get(functions, i) else { return some(internal) }
+        let f = array_get(functions, i) else { return ObjectResult(some(internal), false) }
         let start = array_len(code)
         let frame = function(i, f, program.heap_text, passes, windows, cpu, layouts, slots, contracts, blocks, ops, exprs, args, code, data, relocs, report) else {
-            return some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable x86-64 function"))
+            return ObjectResult(some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable x86-64 function")), false)
         }
-        let size = checked_sub(array_len(code), start) else { return some(internal) }
-        if !array_push(symbols, elf_object::SymbolRange(start, size)) || !array_push(unwind, frame) { return some(internal) }
+        let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false) }
+        if !array_push(symbols, elf_object::SymbolRange(start, size)) || !array_push(unwind, frame) { return ObjectResult(some(internal), false) }
     }
-    let main = array_get(functions, program.entry) else { return some(internal) }
+    let main = array_get(functions, program.entry) else { return ObjectResult(some(internal), false) }
     let start = array_len(code)
-    let main_unwind = entry(program, main, windows, code, relocs) else { return some(internal) }
-    let size = checked_sub(array_len(code), start) else { return some(internal) }
+    let main_unwind = entry(program, main, windows, code, relocs) else { return ObjectResult(some(internal), false) }
+    let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false) }
     let extent = elf_object::SymbolRange(start, size)
-    let written = if windows { coff_object::object(false, out, code, data, symbols, unwind, extent, main_unwind, relocs) }
-        else { elf_object::object(elf_object::amd64(), out, code, data, symbols, extent, relocs) }
-    if !written {
-        return some(internal)
+    let has_kernel_entry = !windows && !needs_crt(relocs)
+    let mut kernel: elf_object::SymbolRange? = none
+    if has_kernel_entry {
+        let start = kernel_entry(program, main, code, relocs) else { return ObjectResult(some(internal), false) }
+        kernel = some(start)
     }
-    return none
+    let written = if windows { coff_object::object(false, out, code, data, symbols, unwind, extent, main_unwind, relocs) }
+        else { elf_object::object(elf_object::amd64(), out, code, data, symbols, extent, kernel, relocs) }
+    if !written {
+        return ObjectResult(some(internal), false)
+    }
+    return ObjectResult(none, has_kernel_entry)
 }

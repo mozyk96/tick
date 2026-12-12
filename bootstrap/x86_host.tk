@@ -156,6 +156,23 @@ fn windows_find(operation: usize, buf: ir::Buffer, place: i32,
         x86_code::patch_jump(code, done, array_len(code))
 }
 
+// RDI initially holds the checked path. openat takes AT_FDCWD, the path,
+// open flags and creation mode in RDI, RSI, RDX and R10.
+fn linux_open(create: i32, code: mut u8[]): bool {
+    return x86_code::mov(code, 6, 7) &&
+        x86_code::imm(code, 7, 18446744073709551516) && // AT_FDCWD (-100)
+        x86_code::load(code, 0, 5, create) && x86_code::alu(code, 133, 0, 0) &&
+        x86_code::set(code, 5, 0) && x86_code::imm(code, 2, 577) && // O_WRONLY | O_CREAT | O_TRUNC
+        x86_code::imul(code, 2, 0) && x86_code::imm(code, 10, 420) && // 0644
+        x86_code::syscall(code, 257)
+}
+
+fn raw_transfer(write: bool, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if !windows { return x86_code::syscall(code, if write { 1 } else { 0 }) }
+    let name = if write { "_write" } else { "_read" }
+    return x86_runtime::call(code, relocs, name) && x86_code::norm(code, 0, 32, true)
+}
+
 pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool, module_read: bool, operation: usize, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if operation >= 8 && buf.len < 600 { return false }
@@ -170,9 +187,6 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
     let first = x86_frame::a0(windows)
     let second = x86_frame::a1(windows)
     let third = x86_frame::a2(windows)
-    let delta: u64 = if windows { 769 } else { 577 }
-    let mode: u64 = if windows { 384 } else { 420 }
-    let name = if windows { "_wopen" } else { "open" }
     if !x86_array::address(code, first, place, buf.indirect) ||
         !x86_code::load_byte(code, 0, first, i32(length) - 1) || !x86_code::alu(code, 133, 0, 0) { return false }
     let invalid = x86_code::jump(code, some(u8(5))) else { return false }
@@ -213,14 +227,14 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
         if !windows_path_call(operation, code, relocs) { return false }
     } else if windows && module_read {
         if !windows_regular_file(buf, place, false, frame, code, relocs) { return false }
-    } else {
+    } else if windows {
         if !x86_code::load(code, 0, 5, create) || !x86_code::alu(code, 133, 0, 0) ||
-            !x86_code::set(code, 5, 0) || !x86_code::imm(code, second, delta) ||
-            !x86_code::imul(code, second, 0) || !x86_code::imm(code, third, mode) { return false }
-        if windows && !x86_code::lea(code, second, second, 32768) { return false }
-        if !x86_code::alu(code, 49, 0, 0) || !x86_runtime::call(code, relocs, name) ||
+            !x86_code::set(code, 5, 0) || !x86_code::imm(code, second, 769) ||
+            !x86_code::imul(code, second, 0) || !x86_code::imm(code, third, 384) { return false }
+        if !x86_code::lea(code, second, second, 32768) { return false }
+        if !x86_code::alu(code, 49, 0, 0) || !x86_runtime::call(code, relocs, "_wopen") ||
             !x86_code::norm(code, 0, 32, true) { return false }
-    }
+    } else if !linux_open(create, code) { return false }
     let done = x86_code::jump(code, none) else { return false }
     return (!windows || x86_code::patch_jump(code, invalid_utf8, array_len(code))) &&
         x86_code::patch_jump(code, invalid, array_len(code)) &&
@@ -236,14 +250,12 @@ pub fn transfer(buf: ir::Buffer, place: i32, write: bool, fd: i32, offset: i32, 
     if !x86_code::alu(code, 41, 2, 1) || !x86_code::load(code, 0, 5, count) ||
         !x86_code::alu(code, 57, 2, 0) { return false }
     let too_many = x86_code::jump(code, some(u8(2))) else { return false }
-    let name = if windows { if write { "_write" } else { "_read" } }
-        else { if write { "write" } else { "read" } }
     let first = x86_frame::a0(windows)
     let second = x86_frame::a1(windows)
     let third = x86_frame::a2(windows)
     if !x86_code::mov(code, third, 0) || !x86_array::address(code, second, place, buf.indirect) ||
         !x86_code::alu(code, 1, second, 1) || !x86_code::load(code, first, 5, fd) ||
-        !x86_runtime::call(code, relocs, name) || !x86_code::norm(code, 0, 32, true) { return false }
+        !raw_transfer(write, windows, code, relocs) { return false }
     let done = x86_code::jump(code, none) else { return false }
     let invalid = array_len(code)
     return x86_code::patch_jump(code, outside, invalid) && x86_code::patch_jump(code, too_many, invalid) &&
@@ -252,9 +264,10 @@ pub fn transfer(buf: ir::Buffer, place: i32, write: bool, fd: i32, offset: i32, 
 }
 
 pub fn file_close(fd: i32, dest: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
-    let name = if windows { "_close" } else { "close" }
-    return x86_code::load(code, x86_frame::a0(windows), 5, fd) && x86_runtime::call(code, relocs, name) &&
-        x86_code::norm(code, 0, 32, true) && x86_code::alu(code, 133, 0, 0) &&
+    if !x86_code::load(code, x86_frame::a0(windows), 5, fd) { return false }
+    let closed = if windows { x86_runtime::call(code, relocs, "_close") && x86_code::norm(code, 0, 32, true) }
+        else { x86_code::syscall(code, 3) }
+    return closed && x86_code::alu(code, 133, 0, 0) &&
         x86_code::set(code, 4, 0) && x86_code::store(code, 5, dest, 0)
 }
 
@@ -278,11 +291,9 @@ pub fn stdio(buf: ir::Buffer, place: i32, write: bool, dest: i32, windows: bool,
 
 fn read_stdin(buf: ir::Buffer, place: i32, windows: bool, code: mut u8[],
     relocs: mut elf_object::Reloc[]): bool {
-    let name = if windows { "_read" } else { "read" }
     return x86_code::imm(code, x86_frame::a0(windows), 0) &&
         x86_array::address(code, x86_frame::a1(windows), place, buf.indirect) &&
-        x86_code::imm(code, x86_frame::a2(windows), u64(buf.len)) && x86_runtime::call(code, relocs, name) &&
-        x86_code::norm(code, 0, 32, true)
+        x86_code::imm(code, x86_frame::a2(windows), u64(buf.len)) && raw_transfer(false, windows, code, relocs)
 }
 
 pub fn text_from_utf8(buf: ir::Buffer, place: i32, validate: usize, dest: i32, windows: bool,

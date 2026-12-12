@@ -38,10 +38,15 @@ fn report(error: diag::Diag, modules: loader::Module[]): i32 {
     return 1
 }
 
-fn compile(input: text, output: text, check_only: bool, settings: Settings): i32 {
+struct Compilation {
+    status: i32
+    kernel_entry: bool
+}
+
+fn compile(input: text, output: text, check_only: bool, settings: Settings): Compilation {
     let source = source_loader::read_path(input) else {
         print("error: cannot read source {input}")
-        return 1
+        return Compilation(1, false)
     }
     let mut modules: loader::Module[] = array_new()
     let mut imports: loader::ImportEdge[] = array_new()
@@ -49,8 +54,8 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings): i32
     let mut nodes: syntax_expr::Node[] = array_new()
     let loaded = loader::load_project(input, source, modules, imports, tokens, nodes)
     if semantic::has_error(loaded) {
-        let error = loaded else { return 1 }
-        return report(error, modules)
+        let error = loaded else { return Compilation(1, false) }
+        return Compilation(report(error, modules), false)
     }
 
     let mut layouts: semantic::Layout[] = array_new()
@@ -64,37 +69,37 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings): i32
     let lowered = lower_program::lower(if settings.small { 32 } else { 64 }, settings.windows && !settings.small, modules, imports, tokens, nodes, layouts, slots,
         contracts, exprs, args, ops, blocks, functions)
     if semantic::has_error(lowered.error) {
-        let error = lowered.error else { return 1 }
-        return report(error, modules)
+        let error = lowered.error else { return Compilation(1, false) }
+        return Compilation(report(error, modules), false)
     }
-    if check_only { return 0 }
+    if check_only { return Compilation(0, false) }
     let mut report_counts: usize[] = array_new()
     for _i in 0..9 {
-        if !array_push(report_counts, 0) { return 1 }
+        if !array_push(report_counts, 0) { return Compilation(1, false) }
     }
     if !optimize::run(settings.passes, functions, blocks, ops, exprs, args, report_counts) {
         print("error: native optimization failed")
-        return 1
+        return Compilation(1, false)
     }
     let mut bytes: u8[] = array_new()
     let emitted = emit_object(lowered.program, settings, layouts, slots, contracts, blocks,
         ops, exprs, args, functions, report_counts, bytes)
-    if semantic::has_error(emitted) {
-        let error = emitted else { return 1 }
-        return report(error, modules)
+    if semantic::has_error(emitted.error) {
+        let error = emitted.error else { return Compilation(1, false) }
+        return Compilation(report(error, modules), false)
     }
-    if settings.explain && !optimize::explain(settings.passes, report_counts) { return 1 }
-    if !host_io::write_file(output, bytes) { return 1 }
-    return 0
+    if settings.explain && !optimize::explain(settings.passes, report_counts) { return Compilation(1, false) }
+    if !host_io::write_file(output, bytes) { return Compilation(1, false) }
+    return Compilation(0, emitted.kernel_entry)
 }
 
 fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layout[], slots: u16[],
     contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: mut ir::IrExpr[],
-    args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): diag::Diag? {
+    args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): x86_native::ObjectResult {
     let mut selected: ir::IrFunction[] = array_new()
     if (settings.passes & 16) != 0 {
         let pruned = optimize::prune(program, functions, blocks, ops, exprs, args, selected, report_counts) else {
-            return some(diag::make(0, "E_INTERNAL", 0, 0, "failed to remap called functions"))
+            return x86_native::ObjectResult(some(diag::make(0, "E_INTERNAL", 0, 0, "failed to remap called functions")), false)
         }
         return target_object(pruned, settings, layouts, slots, contracts, blocks, ops, exprs, args, selected, report_counts, bytes)
     }
@@ -103,13 +108,19 @@ fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layo
 
 fn target_object(program: ir::Program, settings: Settings, layouts: semantic::Layout[], slots: u16[],
     contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[],
-    args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): diag::Diag? {
-    if settings.arm { return aarch64_native::object(program, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts) }
-    if settings.small { return i686_native::object(program, i686_native::Platform(settings.windows, settings.cpu.features), contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts) }
+    args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): x86_native::ObjectResult {
+    if settings.arm {
+        let result = aarch64_native::object(program, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts)
+        return x86_native::ObjectResult(result, false)
+    }
+    if settings.small {
+        let result = i686_native::object(program, i686_native::Platform(settings.windows, settings.cpu.features), contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts)
+        return x86_native::ObjectResult(result, false)
+    }
     return x86_native::object(program, settings.windows, settings.passes, settings.cpu, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, report_counts)
 }
 
-fn link(object: text, executable: text, settings: Settings): bool {
+fn link(object: text, executable: text, settings: Settings, kernel_entry: bool): bool {
     let mut args: text[] = array_new()
     let sysroot = host_io::environment("TICK_SYSROOT")
     if !linker_sysroot(sysroot, args) { return false }
@@ -117,6 +128,8 @@ fn link(object: text, executable: text, settings: Settings): bool {
     if settings.windows {
         if !array_push(args, "-Wl,--nxcompat,--dynamicbase") || !array_push(args, "-static-libgcc") { return false }
     } else {
+        if kernel_entry && (!array_push(args, "-nostdlib") || !array_push(args, "-pie") ||
+            !array_push(args, "-Wl,--no-dynamic-linker")) { return false }
         if settings.small && !array_push(args, "-no-pie") { return false }
         if !array_push(args, "-Wl,-z,noexecstack") { return false }
     }
@@ -210,8 +223,8 @@ fn compile_and_link(input: text, directory: text, output: text?, run: bool, prog
     let object = explicit_path(object_path) else { return 1 }
     let program = explicit_path(program_path) else { return 1 }
     let compiled = compile(input, object, false, settings)
-    if compiled != 0 { return compiled }
-    if !link(object, program, settings) { return 1 }
+    if compiled.status != 0 { return compiled.status }
+    if !link(object, program, settings, compiled.kernel_entry) { return 1 }
     if run {
         let exit = process_run(program, program_args) else { return 1 }
         return exit
@@ -407,7 +420,7 @@ fn command(name: text, count: usize): i32 {
     }
     let settings = Settings(passes | located.settings.passes, explain || located.settings.explain, cpu, windows, small, arm)
     if check {
-        let status = compile(source, "", true, settings)
+        let status = compile(source, "", true, settings).status
         if status == 0 { print("checked {source}") }
         return status
     }
@@ -647,7 +660,7 @@ fn main(): i32 {
             windows = windows_target(target) || small_windows(target)
             if !windows && !small && !arm && !linux_target(target) { return usage() }
         }
-        return compile(input, output, false, Settings(0, false, x86_cpu::Cpu(0, false), windows, small, arm))
+        return compile(input, output, false, Settings(0, false, x86_cpu::Cpu(0, false), windows, small, arm)).status
     }
     return command(name, count)
 }

@@ -182,8 +182,16 @@ fn section_header(out: mut u8[], section: Section, name: u32, small: bool): bool
         object_bytes::le(out, section.entry_size, 8)
 }
 
+fn weak_start(symbols: mut u8[], strings: mut u8[], small: bool, code_size: usize, start: SymbolRange?): bool {
+    let extent = start else { return true }
+    if !valid_range(extent, code_size) { return false }
+    let name = push_string(strings, "_start") else { return false }
+    let _symbol = push_symbol(symbols, small, name, 34, 1, extent) else { return false } // STB_WEAK | STT_FUNC
+    return true
+}
+
 pub fn object(machine: u8, out: mut u8[], code: mut u8[], data: u8[], functions: SymbolRange[], main: SymbolRange,
-    relocs: Reloc[]): bool {
+    start: SymbolRange?, relocs: Reloc[]): bool {
     if array_len(out) != 0 || !valid_range(main, array_len(code)) { return false }
     let small = machine == i686()
     if !small && machine != amd64() && machine != aarch64() { return false }
@@ -210,6 +218,7 @@ pub fn object(machine: u8, out: mut u8[], code: mut u8[], data: u8[], functions:
     }
     let label = push_string(strings, "main") else { return false }
     let first_global = push_symbol(symbols, small, label, 18, 1, main) else { return false }
+    if !weak_start(symbols, strings, small, array_len(code), start) { return false }
     if !relocations(machine, relocs, code, array_len(data), array_len(functions), strings, symbols, rela) {
         return false
     }

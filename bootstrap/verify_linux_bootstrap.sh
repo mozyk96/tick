@@ -51,6 +51,21 @@ env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_sys_
 "$linker" "$work/stdlib-sys.o" -o "$work/stdlib-sys"
 "$work/stdlib-sys" "$work/$(printf '\320\226').txt" "$work/math"
 
+"$work/stage2" build bootstrap/linux_syscall_conformance.tk -o "$work/kernel-io"
+LC_ALL=C readelf -W -l "$work/kernel-io" > "$work/kernel-io.headers"
+LC_ALL=C readelf -W -d "$work/kernel-io" > "$work/kernel-io.dynamic"
+LC_ALL=C readelf -W -r "$work/kernel-io" > "$work/kernel-io.relocations"
+if grep -F 'INTERP' "$work/kernel-io.headers" || grep -F '(NEEDED)' "$work/kernel-io.dynamic"; then exit 1; fi
+grep -Eq 'FLAGS_1.*[[:space:]]PIE([[:space:]]|$)' "$work/kernel-io.dynamic"
+grep -F 'There are no relocations' "$work/kernel-io.relocations" > /dev/null
+(
+    cd "$work"
+    printf 'A\000B\377' > kernel.in
+    ./kernel-io first second < kernel.in > kernel.out
+    cmp kernel.in kernel.out
+    cmp kernel.in io.bin
+)
+
 # Exercise the standard driver after independent object reproduction.
 "$work/stage2" build bootstrap/compiler.tk --release -o "$work/stage3-release"
 "$work/stage3" build bootstrap/compiler.tk --release -o "$work/stage4-release"
