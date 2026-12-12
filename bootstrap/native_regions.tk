@@ -1,8 +1,9 @@
-// Shared layout rules for native byte regions.
+// Shared layout rules for native array regions and aggregates.
 use module(ir)
 
-fn byte_elements(ty: ir::Ty): bool {
-    return ty.elem_kind == ir::ty_kind_int() && !ty.elem_signed && ty.elem_bits == 8
+fn supported_array(ty: ir::Ty): bool {
+    let elem = ir::ty_inner(ty) else { return false }
+    return array_element(elem)
 }
 
 pub fn single_word(ty: ir::Ty): bool {
@@ -10,10 +11,15 @@ pub fn single_word(ty: ir::Ty): bool {
         ty.kind == ir::ty_kind_f32() || ty.kind == ir::ty_kind_f64()
 }
 
+pub fn array_element(ty: ir::Ty): bool {
+    return single_word(ty) || ty.kind == ir::ty_kind_text() ||
+        (ty.kind == ir::ty_kind_record() && ty.words != 0)
+}
+
 fn growable(ty: ir::Ty): bool {
     if ty.kind != ir::ty_kind_array() || ty.len != 0 { return false }
     let elem = ir::ty_inner(ty) else { return false }
-    return single_word(elem)
+    return array_element(elem)
 }
 
 pub fn wide_words(ty: ir::Ty): u16 {
@@ -24,13 +30,20 @@ pub fn wide_words(ty: ir::Ty): u16 {
 pub fn storage(ty: ir::Ty, word: u32[4..8]): u32 {
     if growable(ty) && ty.access == ir::access_local() { return 3 * word }
     if ty.kind == ir::ty_kind_bytes() { return ty.len }
-    if ty.kind == ir::ty_kind_array() && ty.access == ir::access_local() && byte_elements(ty) { return ty.len }
+    if ty.kind == ir::ty_kind_array() && ty.access == ir::access_local() {
+        let elem = ir::ty_inner(ty) else { return 0 }
+        if !array_element(elem) { return 0 }
+        let stride = ir::ty_array_stride(elem, word)
+        let size = checked_mul(u64(ty.len), stride) else { return 0 }
+        if size > 4294967295 { return 0 }
+        return u32(size)
+    }
     return 0
 }
 
 pub fn borrowed(ty: ir::Ty): bool {
     return ty.kind == ir::ty_kind_byte_ref() ||
-        (ty.kind == ir::ty_kind_array() && ty.access != ir::access_local() && (growable(ty) || (ty.len != 0 && byte_elements(ty))))
+        (ty.kind == ir::ty_kind_array() && ty.access != ir::access_local() && supported_array(ty))
 }
 
 pub fn end_of_region(depth: i32, ty: ir::Ty, word: u32[4..8], wide: bool): i32? {

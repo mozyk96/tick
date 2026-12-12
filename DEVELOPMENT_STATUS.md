@@ -139,6 +139,11 @@ forwarded result. The current independently rebuilt Stage 2 and Stage 3
 objects match at SHA-256
 `19ade885c4c1c4a211b9e49b16c7649af512ab1a808261d483b88b69b57660bc`.
 
+Fixed and growable arrays can also hold aggregate elements. A fixture
+with record constructors, borrowed growable arrays, indexed
+replacement, fixed-array fill, absent reads and static text elements
+matched Linux AMD64 under both QEMU targets and Win32 Wine.
+
 ### Remaining work, in dependency order
 
 1. Extend the i686 and AArch64 scalar backends through the full private

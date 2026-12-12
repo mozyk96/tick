@@ -372,6 +372,69 @@ fn region_address(local: usize, reg: u8[0..7], code: mut u8[]): bool {
     return frame_word(code, 139, reg, offset)
 }
 
+fn array_data(buf: ir::Buffer, code: mut u8[], failures: mut usize[]): bool {
+    if !region_address(buf.local, 1, code) { return false }
+    if buf.len == 0 {
+        if !instruction(code, 59, 65) || !array_push(code, 4) { return false }
+    } else if !immediate(code, 61, u64(buf.len)) { return false }
+    let absent = x86_code::jump(code, some(u8(3))) else { return false }
+    return array_push(failures, absent) && (buf.len != 0 || instruction(code, 139, 9))
+}
+
+fn index_address(code: mut u8[], stride: u64): bool {
+    return immediate(code, 186, stride) && sse(code, 0, 175, 194) && instruction(code, 1, 193)
+}
+
+fn array_get_wide(e: ir::IrExpr, depth: i32, dest: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    let ty = ir::ty_inner(e.ty) else { return false }
+    let stride = ir::ty_array_stride(ty, 4)
+    let mut failures: usize[] = array_new()
+    if !native_regions::array_element(ty) || stride <= 4 ||
+        !expression(e.a, depth, exprs, args, code, refs, passes, report, data, platform) ||
+        !array_data(e.buf, code, failures) { return false }
+    let payload = checked_add(dest, 4) else { return false }
+    if !index_address(code, stride) || !copy_pointer_to_stack(code, ir::ty_words(ty), 0, payload) ||
+        !immediate(code, 184, 1) || !stack_word(code, 137, 0, dest) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    let absent = array_get(failures, 0) else { return false }
+    return x86_code::patch_jump(code, absent, array_len(code)) && zero_wide(ir::ty_words(e.ty), dest, code) &&
+        x86_code::patch_jump(code, done, array_len(code))
+}
+
+fn assign_element(e: ir::IrExpr, ty: ir::Ty, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    let words = ir::ty_words(ty)
+    let area = i32(words) * 4 + 4
+    let nested = checked_add(depth, area) else { return false }
+    let mut failures: usize[] = array_new()
+    if !reserve(code, area) || !expression(e.a, nested, exprs, args, code, refs, passes, report, data, platform) ||
+        !outgoing(code, 137, 0) || !store_value(e.b, nested, 4, exprs, args, code, refs, passes, report, data, platform) ||
+        !outgoing(code, 139, 0) || !array_data(e.buf, code, failures) ||
+        !index_address(code, ir::ty_array_stride(ty, 4)) || !copy_stack_to_pointer(code, words, 4) ||
+        !immediate(code, 184, 1) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    let absent = array_get(failures, 0) else { return false }
+    return x86_code::patch_jump(code, absent, array_len(code)) && instruction(code, 49, 192) &&
+        x86_code::patch_jump(code, done, array_len(code)) && stack_adjust(code, -area)
+}
+
+fn fill_array(op: ir::IrOp, value: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    let ty = ir::ty_inner(value.ty) else { return false }
+    let stride = ir::ty_array_stride(ty, 4)
+    if stride <= 1 || stride > 4096 || value.ty.len > 4096 { return false }
+    let words = ir::ty_words(ty)
+    let size = i32(words) * 4
+    let nested = checked_add(depth, size) else { return false }
+    if !reserve(code, size) || !store_value(value.a, nested, 0, exprs, args, code, refs, passes, report, data, platform) ||
+        !region_address(op.local, 1, code) { return false }
+    for _i in 0..value.ty.len {
+        if !copy_stack_to_pointer(code, words, 0) || !pointer_word(code, 141, 1, 1, i32(stride)) { return false }
+    }
+    return stack_adjust(code, -size)
+}
+
 fn array_store(code: mut u8[], ty: ir::Ty): bool {
     if ir::ty_array_stride(ty, 4) == 1 { return instruction(code, 136, 4) && array_push(code, 10) }
     return instruction(code, 137, 4) && array_push(code, 138)
@@ -380,14 +443,15 @@ fn array_store(code: mut u8[], ty: ir::Ty): bool {
 fn grow_array(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
     let value = array_get(exprs, e.a) else { return false }
-    if e.buf.len != 0 || !native_regions::single_word(value.ty) || !scalar(value.ty) { return false }
+    if e.buf.len != 0 || !native_regions::array_element(value.ty) { return false }
     let align = checked_sub(8, depth) else { return false }
-    let area = 32 + (align & 15)
+    let spill = (i32(ir::ty_words(value.ty)) * 4 + 15) & -16
+    let area = 32 + spill + (align & 15)
     let nested = checked_add(depth, area) else { return false }
     let stride = ir::ty_array_stride(value.ty, 4)
     let bound = checked_div(u64(1073741823), stride) else { return false }
-    if !reserve(code, area) || !expression(e.a, nested, exprs, args, code, refs, passes, report, data, platform) ||
-        !outgoing(code, 137, 16) || !region_address(e.buf.local, 1, code) ||
+    if !reserve(code, area) || !store_value(e.a, nested, 16, exprs, args, code, refs, passes, report, data, platform) ||
+        !region_address(e.buf.local, 1, code) ||
         !instruction(code, 139, 65) || !array_push(code, 4) || !instruction(code, 139, 81) ||
         !array_push(code, 8) || !instruction(code, 57, 208) { return false }
     let room = x86_code::jump(code, some(u8(2))) else { return false }
@@ -396,12 +460,12 @@ fn grow_array(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], cod
     if !instruction(code, 1, 210) { return false }
     let nonzero = x86_code::jump(code, some(u8(5))) else { return false }
     if !immediate(code, 186, 1) || !x86_code::patch_jump(code, nonzero, array_len(code)) ||
-        !stack_word(code, 137, 2, 20) || !immediate(code, 184, stride) || !sse(code, 0, 175, 194) ||
+        !stack_word(code, 137, 2, 12) || !immediate(code, 184, stride) || !sse(code, 0, 175, 194) ||
         !outgoing(code, 137, 4) || !instruction(code, 139, 1) || !outgoing(code, 137, 0) ||
         !x86_runtime::call(code, refs, "realloc") || !instruction(code, 133, 192) { return false }
     let failed = x86_code::jump(code, some(u8(4))) else { return false }
     if !region_address(e.buf.local, 1, code) || !instruction(code, 137, 1) ||
-        !stack_word(code, 139, 2, 20) || !instruction(code, 137, 81) || !array_push(code, 8) ||
+        !stack_word(code, 139, 2, 12) || !instruction(code, 137, 81) || !array_push(code, 8) ||
         !x86_code::patch_jump(code, room, array_len(code)) || !append_element(e.buf.local, value.ty, code) { return false }
     let done = x86_code::jump(code, none) else { return false }
     let failure_at = array_len(code)
@@ -410,9 +474,17 @@ fn grow_array(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], cod
 }
 
 fn append_element(local: usize, ty: ir::Ty, code: mut u8[]): bool {
-    return outgoing(code, 139, 16) && instruction(code, 139, 17) && instruction(code, 139, 73) &&
-        array_push(code, 4) && array_store(code, ty) && region_address(local, 2, code) &&
-        array_push(code, 65) && instruction(code, 137, 74) && array_push(code, 4) && immediate(code, 184, 1)
+    let stride = ir::ty_array_stride(ty, 4)
+    if stride == 1 {
+        if !outgoing(code, 139, 16) || !instruction(code, 139, 17) || !instruction(code, 139, 73) ||
+            !array_push(code, 4) || !array_store(code, ty) { return false }
+    } else {
+        if !instruction(code, 139, 65) || !array_push(code, 4) || !instruction(code, 139, 9) ||
+            !index_address(code, stride) || !copy_stack_to_pointer(code, ir::ty_words(ty), 16) ||
+            !region_address(local, 1, code) || !instruction(code, 139, 73) || !array_push(code, 4) { return false }
+    }
+    return region_address(local, 2, code) && array_push(code, 65) && instruction(code, 137, 74) &&
+        array_push(code, 4) && immediate(code, 184, 1)
 }
 
 fn array_drop(buf: ir::Buffer, depth: i32, code: mut u8[], refs: mut elf_object::Reloc[]): bool {
@@ -426,7 +498,7 @@ fn array_drop(buf: ir::Buffer, depth: i32, code: mut u8[], refs: mut elf_object:
 fn region_read(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
     let ty = ir::ty_inner(e.ty) else { return false }
-    if !native_regions::single_word(ty) || !scalar(ty) { return false }
+    if !native_regions::array_element(ty) || ir::ty_words(ty) != 1 || !representable(ty) { return false }
     if !expression(e.a, depth, exprs, args, code, refs, passes, report, data, platform) ||
         !region_address(e.buf.local, 1, code) { return false }
     if e.buf.len == 0 {
@@ -446,7 +518,11 @@ fn region_read(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], co
 fn region_write(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
     let value = array_get(exprs, e.b) else { return false }
-    if !native_regions::single_word(value.ty) || !scalar(value.ty) { return false }
+    if !native_regions::array_element(value.ty) { return false }
+    if !native_regions::single_word(value.ty) {
+        return assign_element(e, value.ty, depth, exprs, args, code, refs, passes, report, data, platform)
+    }
+    if !scalar(value.ty) { return false }
     let nested = checked_add(depth, 4) else { return false }
     if !expression(e.a, depth, exprs, args, code, refs, passes, report, data, platform) || !array_push(code, 80) ||
         !expression(e.b, nested, exprs, args, code, refs, passes, report, data, platform) ||
@@ -671,6 +747,9 @@ fn wide_into(e: ir::IrExpr, depth: i32, dest: i32, exprs: ir::IrExpr[], args: us
         return store_value(e.a, depth, payload, exprs, args, code, refs, passes, report, data, platform) &&
             immediate(code, 184, 1) && stack_word(code, 137, 0, dest)
     }
+    if kind == ir::k_array_get() {
+        return array_get_wide(e, depth, dest, exprs, args, code, refs, passes, report, data, platform)
+    }
     if kind == ir::k_none() { return zero_wide(words, dest, code) }
     if kind == ir::k_payload() || kind == ir::k_field() {
         return project_wide(e, depth, some(dest), exprs, args, code, refs, passes, report, data, platform)
@@ -869,6 +948,12 @@ fn branch(code: mut u8[], fixups: mut Fixup[], cc: u8?, block: usize): bool {
 
 fn init_region(op: ir::IrOp, value: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    if value.kind == ir::k_array_fill() {
+        let ty = ir::ty_inner(value.ty) else { return false }
+        if ir::ty_array_stride(ty, 4) != 1 {
+            return fill_array(op, value, depth, exprs, args, code, refs, passes, report, data, platform)
+        }
+    }
     let align = checked_sub(8, depth) else { return false }
     let area = 16 + (align & 15)
     let nested = checked_add(depth, area) else { return false }

@@ -361,6 +361,62 @@ fn region_address(local: usize, reg: u8, code: mut u8[]): bool {
     return a64_code::memory(code, true, reg, 29, offset)
 }
 
+fn index_address(code: mut u8[], stride: u64, index: u8): bool {
+    // madd x9, xIndex, x10, x2
+    return a64_code::imm(code, 10, stride) && a64_code::rrr(code, 2600470528, 9, index, 10)
+}
+
+fn array_get_wide(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[]): bool {
+    let ty = ir::ty_inner(e.ty) else { return false }
+    let stride = ir::ty_array_stride(ty, 8)
+    if !native_regions::array_element(ty) || stride <= 8 ||
+        !expression(e.a, exprs, args, code, refs, passes, report, data) ||
+        !array_address(e.buf, code) || !a64_code::compare(code, 0, 4) { return false }
+    let absent = a64_code::jump(code, some(u8(2))) else { return false }
+    let payload = checked_add(dest, 8) else { return false }
+    if !index_address(code, stride, 0) || !copy_words(code, ir::ty_words(ty), 0, 9, payload, 31) ||
+        !a64_code::imm(code, 0, 1) || !a64_code::memory(code, false, 0, 31, dest) { return false }
+    let done = a64_code::jump(code, none) else { return false }
+    return a64_code::patch(code, absent, array_len(code)) && zero_wide(ir::ty_words(e.ty), dest, code) &&
+        a64_code::patch(code, done, array_len(code))
+}
+
+fn assign_element(e: ir::IrExpr, ty: ir::Ty, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[]): bool {
+    let words = ir::ty_words(ty)
+    let size = checked_add(words, 2) else { return false }
+    let area = acquire_stack(code, size) else { return false }
+    if !expression(e.a, exprs, args, code, refs, passes, report, data) ||
+        !a64_code::memory(code, false, 0, 31, 0) ||
+        !store_value(e.b, 16, exprs, args, code, refs, passes, report, data) ||
+        !a64_code::memory(code, true, 3, 31, 0) ||
+        !array_address(e.buf, code) || !a64_code::compare(code, 3, 4) { return false }
+    let absent = a64_code::jump(code, some(u8(2))) else { return false }
+    if !index_address(code, ir::ty_array_stride(ty, 8), 3) || !copy_words(code, words, 16, 31, 0, 9) ||
+        !a64_code::imm(code, 0, 1) { return false }
+    let done = a64_code::jump(code, none) else { return false }
+    return a64_code::patch(code, absent, array_len(code)) && a64_code::mov(code, 0, 31) &&
+        a64_code::patch(code, done, array_len(code)) && a64_code::address(code, 31, 31, area)
+}
+
+fn fill_array(op: ir::IrOp, value: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[]): bool {
+    let ty = ir::ty_inner(value.ty) else { return false }
+    let stride = ir::ty_array_stride(ty, 8)
+    if stride <= 1 || stride > 4096 || value.ty.len > 4096 { return false }
+    let words = ir::ty_words(ty)
+    let size = acquire_stack(code, words) else { return false }
+    if !store_value(value.a, 0, exprs, args, code, refs, passes, report, data) ||
+        !region_address(op.local, 9, code) { return false }
+    for i in 0..value.ty.len {
+        if i > 4096 { return false }
+        let dest = i32(i) * i32(stride)
+        if !copy_words(code, words, 0, 31, dest, 9) { return false }
+    }
+    return a64_code::address(code, 31, 31, size)
+}
+
 fn array_address(buf: ir::Buffer, code: mut u8[]): bool {
     if !region_address(buf.local, 2, code) { return false }
     if buf.len != 0 { return a64_code::imm(code, 4, u64(buf.len)) }
@@ -374,12 +430,13 @@ fn array_store(code: mut u8[], ty: ir::Ty): bool {
 fn grow_array(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[]): bool {
     let value = array_get(exprs, e.a) else { return false }
-    if e.buf.len != 0 || !native_regions::single_word(value.ty) { return false }
+    if e.buf.len != 0 || !native_regions::array_element(value.ty) { return false }
     let stride = ir::ty_array_stride(value.ty, 8)
     let limit: u64 = 4611686018427387903
     let bound = checked_div(limit, stride) else { return false }
-    if !a64_code::reserve(code, 16) || !expression(e.a, exprs, args, code, refs, passes, report, data) ||
-        !a64_code::memory(code, false, 0, 31, 0) || !region_address(e.buf.local, 2, code) ||
+    let size = checked_add(ir::ty_words(value.ty), 2) else { return false }
+    let area = acquire_stack(code, size) else { return false }
+    if !store_value(e.a, 16, exprs, args, code, refs, passes, report, data) || !region_address(e.buf.local, 2, code) ||
         !a64_code::memory(code, true, 3, 2, 8) || !a64_code::memory(code, true, 4, 2, 16) ||
         !a64_code::compare(code, 3, 4) { return false }
     let room = a64_code::jump(code, some(u8(3))) else { return false }
@@ -398,20 +455,24 @@ fn grow_array(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     let failure_at = array_len(code)
     return a64_code::patch(code, failed, failure_at) && a64_code::patch(code, too_large, failure_at) &&
         a64_code::mov(code, 0, 31) && a64_code::patch(code, done, array_len(code)) &&
-        a64_code::address(code, 31, 31, 16)
+        a64_code::address(code, 31, 31, area)
 }
 
 fn append_element(ty: ir::Ty, code: mut u8[]): bool {
-    return a64_code::mov(code, 5, 2) && a64_code::memory(code, true, 3, 5, 8) &&
-        a64_code::memory(code, true, 2, 5, 0) && a64_code::memory(code, true, 0, 31, 0) &&
-        array_store(code, ty) && a64_code::address(code, 3, 3, 1) &&
-        a64_code::memory(code, false, 3, 5, 8) && a64_code::imm(code, 0, 1)
+    if !a64_code::mov(code, 5, 2) || !a64_code::memory(code, true, 3, 5, 8) ||
+        !a64_code::memory(code, true, 2, 5, 0) { return false }
+    let stride = ir::ty_array_stride(ty, 8)
+    if stride == 1 {
+        if !a64_code::memory(code, true, 0, 31, 16) || !array_store(code, ty) { return false }
+    } else if !index_address(code, stride, 3) || !copy_words(code, ir::ty_words(ty), 16, 31, 0, 9) { return false }
+    return a64_code::address(code, 3, 3, 1) && a64_code::memory(code, false, 3, 5, 8) &&
+        a64_code::imm(code, 0, 1)
 }
 
 fn region_read(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[]): bool {
     let ty = ir::ty_inner(e.ty) else { return false }
-    if !native_regions::single_word(ty) { return false }
+    if !native_regions::array_element(ty) || ir::ty_words(ty) != 1 { return false }
     if !expression(e.a, exprs, args, code, refs, passes, report, data) ||
         !array_address(e.buf, code) || !a64_code::compare(code, 0, 4) { return false }
     let absent = a64_code::jump(code, some(u8(2))) else { return false }
@@ -425,12 +486,11 @@ fn region_read(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[]
 
 fn region_write(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[]): bool {
-    if !expression(e.a, exprs, args, code, refs, passes, report, data) ||
-        !a64_code::word(code, 4162785248) || !expression(e.b, exprs, args, code, refs, passes, report, data) ||
-        !a64_code::word(code, 4165011427) || !a64_code::imm(code, 2, u64(e.buf.len)) ||
-        !a64_code::compare(code, 3, 2) { return false }
     let value = array_get(exprs, e.b) else { return false }
-    if !native_regions::single_word(value.ty) { return false }
+    if !native_regions::array_element(value.ty) { return false }
+    if !native_regions::single_word(value.ty) {
+        return assign_element(e, value.ty, exprs, args, code, refs, passes, report, data)
+    }
     if !expression(e.a, exprs, args, code, refs, passes, report, data) ||
         !a64_code::word(code, 4162785248) || !expression(e.b, exprs, args, code, refs, passes, report, data) ||
         !a64_code::word(code, 4165011427) || !array_address(e.buf, code) ||
@@ -595,6 +655,7 @@ fn wide_into(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], code:
         return store_value(e.a, payload, exprs, args, code, refs, passes, report, data) &&
             a64_code::imm(code, 0, 1) && a64_code::memory(code, false, 0, 31, dest)
     }
+    if kind == ir::k_array_get() { return array_get_wide(e, dest, exprs, args, code, refs, passes, report, data) }
     if kind == ir::k_none() { return zero_wide(words, dest, code) }
     if kind == ir::k_payload() || kind == ir::k_field() {
         return project_wide(e, some(dest), exprs, args, code, refs, passes, report, data)
@@ -889,6 +950,10 @@ fn print_values(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], data: mut u8[
 fn init_region(op: ir::IrOp, value: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[]): bool {
     if value.kind == ir::k_array_fill() {
+        let ty = ir::ty_inner(value.ty) else { return false }
+        if ir::ty_array_stride(ty, 8) != 1 {
+            return fill_array(op, value, exprs, args, code, refs, passes, report, data)
+        }
         if !expression(value.a, exprs, args, code, refs, passes, report, data) ||
             !a64_code::mov(code, 1, 0) { return false }
     } else if (value.kind != ir::k_zero_bytes() && value.kind != ir::k_array_new()) || !a64_code::mov(code, 1, 31) { return false }
