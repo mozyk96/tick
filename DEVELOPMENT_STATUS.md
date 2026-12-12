@@ -80,7 +80,7 @@ Windows host target selection, project filesystem operations and native
 Windows execution remain open.
 
 The current Linux Stage 2 and Stage 3 compiler objects match, with SHA-256
-`15c77b2c4f4a0c37f46b40f25295641fce6e5ce78c90028fab742da4c0a437ba`.
+`05149640c7b775c2762ac17b1d100feede4eec1d816825dc2416d454ff9e33e9`.
 
 The Stage 0 reciprocal-division algorithm is shared by the Tick selectors
 for AMD64, i686 and AArch64. The quotient and remainder fixture at the
@@ -215,6 +215,15 @@ managed-text port and secondary-target optimization parity are deferred.
   identical COFF for `bootstrap/windows_file_conformance.tk`. Wine
   verified UTF-8 filename creation, binary readback and rejection of an
   invalid UTF-8 path.
+- The Linux-hosted driver linked a Windows x86-64 executable using
+  `TICK_LINKER` with a Zig MinGW adapter. Wine ran the executable
+  successfully. Missing drivers and nonzero linker exits now report the
+  configured driver and, when available, its exit status.
+- The Linux and Win64 optimized programs matched an unoptimized Linux
+  baseline for unsigned quotient and remainder at `u64::MAX`, forwarded
+  record results, and a tail call that swaps two live arguments. Each
+  optimized build reported two fast divisions, one forwarded result and
+  one tail-call transformation.
 
 ## Experimental Tick Safety Synthesis
 

@@ -123,8 +123,15 @@ fn link(object: text, executable: text, settings: Settings): bool {
     if !array_push(args, "-o") || !array_push(args, executable) { return false }
     let fallback = linker_driver(settings, host_io::host_target())
     let driver = with_default(host_io::environment("TICK_LINKER"), fallback)
-    let status = process_run(driver, args) else { return false }
-    return status == 0
+    let status = process_run(driver, args) else {
+        print("error: could not start linker {driver}. Install its target toolchain or set TICK_LINKER")
+        return false
+    }
+    if status != 0 {
+        print("error: linker {driver} exited with status {status}")
+        return false
+    }
+    return true
 }
 
 fn linker_driver(settings: Settings, host: text): text {
@@ -204,10 +211,7 @@ fn compile_and_link(input: text, directory: text, output: text?, run: bool, prog
     let program = explicit_path(program_path) else { return 1 }
     let compiled = compile(input, object, false, settings)
     if compiled != 0 { return compiled }
-    if !link(object, program, settings) {
-        print("error: Linux x86-64 linker driver failed")
-        return 1
-    }
+    if !link(object, program, settings) { return 1 }
     if run {
         let exit = process_run(program, program_args) else { return 1 }
         return exit
