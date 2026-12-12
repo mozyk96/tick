@@ -111,8 +111,7 @@ scope cleanup. Both QEMU targets and Win32 Wine matched Linux AMD64.
 One- and two-word records now pass by value on i686 and AArch64.
 Fixtures covered nested field selection, an optional one-word record,
 a floating-point field and a record containing a static text view.
-Both QEMU targets and Win32 Wine matched Linux AMD64. Larger records
-and their hidden-result ABI remain open.
+Both QEMU targets and Win32 Wine matched Linux AMD64.
 
 The Tick CLI accepts the reference's inline build option spellings.
 A Linux fixture checked inline backend, profile, optimization, target,
@@ -133,7 +132,12 @@ The i686 backends pass larger records and optionals by value and return
 them through the reference's hidden cdecl result pointer. A nested-record
 fixture with aliased assignment, text fields and optional results passed
 under QEMU and Wine. The Linux run with `--memory-opt` forwarded the
-caller's hidden result pointer and reported one transformation.
+caller's hidden result pointer and reported one transformation. The
+AArch64 backend passed the same fixture with a stack-spilled argument
+and AAPCS64's x8 hidden result. Its `--memory-opt` report counted one
+forwarded result. The current independently rebuilt Stage 2 and Stage 3
+objects match at SHA-256
+`19ade885c4c1c4a211b9e49b16c7649af512ab1a808261d483b88b69b57660bc`.
 
 ### Remaining work, in dependency order
 
