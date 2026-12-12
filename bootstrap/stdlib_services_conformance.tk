@@ -1,0 +1,49 @@
+use lib(std(net))
+use lib(std(sync))
+use lib(std(testing))
+use lib(std(time))
+
+fn send_packet(to: net::Socket): bool {
+    let mut bytes = zero_bytes(4096)
+    if !buffer_set(bytes, 0, 65) || !buffer_set(bytes, 1, 0) || !buffer_set(bytes, 2, 66) { return false }
+    let sent = net::send(to, bytes, 0, 3) else { return false }
+    if sent != 3 { return false }
+    let invalid = net::send(to, bytes, 4095, 2) else { return true }
+    return false
+}
+
+fn receive_packet(from: net::Socket): bool {
+    let mut bytes = zero_bytes(4096)
+    let mut total: usize = 0
+    while total < 3 {
+        let count = net::receive(from, bytes, total, 3 - total) else { return false }
+        if count == 0 || count > 3 - total { return false }
+        let next = checked_add(total, count) else { return false }
+        total = next
+    }
+    let a = buffer_byte(bytes, 0) else { return false }
+    let b = buffer_byte(bytes, 1) else { return false }
+    let c = buffer_byte(bytes, 2) else { return false }
+    return a == 65 && b == 0 && c == 66
+}
+
+fn main(): i32 {
+    let initial = time::monotonic_millis() else { return 1 }
+    if !testing::check(time::sleep_millis(5), "sleep") { return 2 }
+    let current = time::monotonic_millis() else { return 3 }
+    if current < initial { return 4 }
+    let lock = sync::semaphore(1) else { return 5 }
+    if !sync::wait(lock) || !sync::signal(lock) || !sync::wait(lock) || !sync::close(lock) { return 6 }
+    let ip = net::IPv4(127, 0, 0, 1)
+    let server = net::listen(ip, 0) else { return 7 }
+    let port = net::local_port(server) else { return 11 }
+    let client = net::connect(ip, port) else { return 8 }
+    let connection = net::accept(server) else { return 9 }
+    let sent = send_packet(client)
+    let received = if sent { receive_packet(connection) } else { false }
+    let closed_client = net::close(client)
+    let closed_connection = net::close(connection)
+    let closed_server = net::close(server)
+    if !testing::check(sent && received && closed_client && closed_connection && closed_server, "TCP loopback") { return 10 }
+    return 0
+}

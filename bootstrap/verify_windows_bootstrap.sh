@@ -40,6 +40,12 @@ printf '42\n' | cmp - "$work/alias.out"
 "$runner" "$work/win-stage2.exe" emit-object bootstrap/result_conformance.tk "$work/result.o"
 "$linker" "$work/result.o" -o "$work/result.exe"
 "$runner" "$work/result.exe" 'owned Ж'
+"$runner" "$work/win-stage2.exe" emit-object bootstrap/collections_conformance.tk "$work/collections.o"
+"$linker" "$work/collections.o" -o "$work/collections.exe"
+"$runner" "$work/collections.exe" owned
+"$runner" "$work/win-stage2.exe" emit-object bootstrap/conversions_conformance.tk "$work/conversions.o"
+"$linker" "$work/conversions.o" -o "$work/conversions.exe"
+"$runner" "$work/conversions.exe"
 "$runner" "$work/win-stage2.exe" emit-library-object bootstrap/package_export.tk "$work/library-win.o"
 "$runner" "$work/win-stage2.exe" emit-library-object bootstrap/package_export.tk "$work/library-linux.o" --target x86_64-unknown-linux-gnu
 "$runner" "$work/win-stage2.exe" pack arithmetic 1.2.3 bootstrap/package_interface.tk "$work/library.tkl" \
@@ -53,15 +59,16 @@ printf '42\n' | cmp - "$work/alias.out"
     cp ../library-main.tk src/main.tk
     "$runner" "$compiler" add ../library.tkl
     "$runner" "$compiler" check
+    "$runner" "$compiler" check src/main.tk
     if [ -n "${WIN_TICK_LINKER:-}" ]; then
         TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$compiler" run --release
     fi
 )
-"$linker" -c bootstrap/ffi_conformance.c -o "$work/ffi-helper.o"
+"$linker" -fno-sanitize=all -c bootstrap/ffi_conformance.c -o "$work/ffi-helper.o"
 "$runner" "$work/win-stage2.exe" emit-object bootstrap/ffi_conformance.tk "$work/ffi.o"
 "$linker" "$work/ffi.o" "$work/ffi-helper.o" -o "$work/ffi.exe"
 "$runner" "$work/ffi.exe"
-"$linker" -c bootstrap/aggregate_abi_conformance.c -o "$work/aggregate-helper.o"
+"$linker" -fno-sanitize=all -c bootstrap/aggregate_abi_conformance.c -o "$work/aggregate-helper.o"
 "$runner" "$work/win-stage2.exe" emit-object bootstrap/aggregate_abi_conformance.tk "$work/aggregate.o"
 "$linker" "$work/aggregate.o" "$work/aggregate-helper.o" -o "$work/aggregate.exe"
 "$runner" "$work/aggregate.exe"
@@ -85,6 +92,12 @@ TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib
 TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib_crypto_conformance.tk "$work/stdlib-crypto.o"
 "$linker" "$work/stdlib-crypto.o" -lbcrypt -o "$work/stdlib-crypto.exe"
 "$runner" "$work/stdlib-crypto.exe"
+TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib_services_conformance.tk "$work/stdlib-services.o"
+"$linker" "$work/stdlib-services.o" -lws2_32 -o "$work/stdlib-services.exe"
+timeout 15 "$runner" "$work/stdlib-services.exe"
+if [ -n "${WIN_TICK_LINKER:-}" ]; then
+    TICK_STDLIB=stdlib TICK_LINKER="$WIN_TICK_LINKER" timeout 15 "$runner" "$work/win-stage2.exe" run bootstrap/stdlib_services_conformance.tk --release
+fi
 TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib_sys_conformance.tk "$work/stdlib-sys.o"
 "$linker" "$work/stdlib-sys.o" -o "$work/stdlib-sys.exe"
 "$runner" "$work/stdlib-sys.exe" "$work/$(printf '\320\226').txt" "$work/math.exe"

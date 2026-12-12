@@ -1,0 +1,23 @@
+// Blocking counting semaphores on Linux and Windows x86-64.
+pub struct Semaphore {
+    handle: usize
+}
+
+// Each successful open must be closed once, after all waiters have finished.
+pub fn semaphore(initial: u32): Semaphore? {
+    if initial > 2147483647 { return none }
+    let handle = __tick_semaphore_new(usize(initial)) else { return none }
+    return some(Semaphore(handle))
+}
+
+pub fn wait(semaphore: Semaphore): bool {
+    return __tick_semaphore_wait(semaphore.handle)
+}
+
+pub fn signal(semaphore: Semaphore): bool {
+    return __tick_semaphore_signal(semaphore.handle)
+}
+
+pub fn close(semaphore: Semaphore): bool {
+    return __tick_semaphore_close(semaphore.handle)
+}

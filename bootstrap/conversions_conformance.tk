@@ -1,0 +1,29 @@
+fn narrow_fail(value: i64): bool {
+    let invalid = checked_u8(value) else { return true }
+    return false
+}
+
+fn float_fail(value: f64): bool {
+    let invalid = checked_i8(value) else { return true }
+    return false
+}
+
+fn main(): i32 {
+    let result = checked_u8(u64(255)) else { return 1 }
+    if result != 255 || !narrow_fail(256) || !narrow_fail(-1) { return 2 }
+    let signed = checked_i64(i64(-9223372036854775808)) else { return 3 }
+    if signed != -9223372036854775808 { return 4 }
+    let narrowed = checked_i8(-127.75) else { return 5 }
+    if narrowed != -127 || !float_fail(128.0) || !float_fail(-129.0) { return 6 }
+    let zero: f64 = 0.0
+    if !float_fail(zero / zero) || !float_fail(1.0 / zero) || !float_fail(-1.0 / zero) { return 7 }
+    let large = checked_u64(18446744073709549568.0) else { return 8 }
+    if large != 18446744073709549568 { return 9 }
+    if f64(large) != 18446744073709549568.0 { return 10 }
+    let width = f32(16777217)
+    if f64(width) != 16777216.0 { return 11 }
+    let float: f32 = 1.25
+    let integral = checked_u8(float * 4.0) else { return 12 }
+    if integral != 5 { return 13 }
+    return 0
+}

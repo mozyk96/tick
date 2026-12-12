@@ -24,8 +24,11 @@ pub fn evaluate(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool,
     if test.tag != 9 { return 0 }
     if test.op == 168 || test.op == 169 {
         let left = condition(m, windows, pointer_bits, amd64, test.a, tokens, nodes)
+        if left == 3 { return 3 }
+        if test.op == 168 && left == 1 { return 1 }
+        if test.op == 169 && left == 2 { return 2 }
         let right = condition(m, windows, pointer_bits, amd64, test.b, tokens, nodes)
-        if left == 3 || right == 3 { return 3 }
+        if right == 3 { return 3 }
         if left == 0 || right == 0 { return 0 }
         if test.op == 168 && (left == 1 || right == 1) { return 1 }
         if test.op == 169 && (left == 2 || right == 2) { return 2 }

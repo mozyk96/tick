@@ -45,7 +45,7 @@ fn report(error: diag::Diag, modules: loader::Module[]): i32 {
 struct Compilation {
     status: i32
     kernel_entry: bool
-    bcrypt: bool
+    system_libraries: u8
 }
 
 fn compile_only(input: text, output: text, check_only: bool, settings: Settings): i32 {
@@ -57,7 +57,7 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings, scra
     artifacts: mut text[]): Compilation {
     let source = source_loader::read_path(input) else {
         print("error: cannot read source {input}")
-        return Compilation(1, false, false)
+        return Compilation(1, false, 0)
     }
     let mut modules: loader::Module[] = array_new()
     let mut imports: loader::ImportEdge[] = array_new()
@@ -66,19 +66,19 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings, scra
     let mut dependencies: tkl::Dependency[] = array_new()
     if !packages::dependencies(settings.package_root, dependencies) {
         print("error: invalid project dependencies or tick.lock")
-        return Compilation(1, false, false)
+        return Compilation(1, false, 0)
     }
     let mut library_data: u8[] = array_new()
     let mut link_inputs: tkl::LinkInput[] = array_new()
     let loaded = loader::load_with_packages(input, source, modules, imports, tokens, nodes,
         tkl::target(settings.windows, settings.small, settings.arm), dependencies, library_data, link_inputs)
     if semantic::has_error(loaded) {
-        let error = loaded else { return Compilation(1, false, false) }
-        return Compilation(report(error, modules), false, false)
+        let error = loaded else { return Compilation(1, false, 0) }
+        return Compilation(report(error, modules), false, 0)
     }
     if settings.library && !loader::library_source(modules, tokens, nodes) {
         print("error: a library source requires export fn declarations and cannot contain an entry point")
-        return Compilation(1, false, false)
+        return Compilation(1, false, 0)
     }
 
     let mut layouts: semantic::Layout[] = array_new()
@@ -92,33 +92,38 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings, scra
     let lowered = lower_program::lower(if settings.small { 32 } else { 64 }, settings.windows, !settings.small && !settings.arm, modules, imports, tokens, nodes, layouts, slots,
         contracts, exprs, args, ops, blocks, functions)
     if semantic::has_error(lowered.error) {
-        let error = lowered.error else { return Compilation(1, false, false) }
-        return Compilation(report(error, modules), false, false)
+        let error = lowered.error else { return Compilation(1, false, 0) }
+        return Compilation(report(error, modules), false, 0)
     }
-    if check_only { return Compilation(0, false, false) }
+    if check_only { return Compilation(0, false, 0) }
     let mut report_counts: usize[] = array_new()
     for _i in 0..9 {
-        if !array_push(report_counts, 0) { return Compilation(1, false, false) }
+        if !array_push(report_counts, 0) { return Compilation(1, false, 0) }
     }
     if !optimize::run(settings.passes, functions, blocks, ops, exprs, args, report_counts) {
         print("error: native optimization failed")
-        return Compilation(1, false, false)
+        return Compilation(1, false, 0)
     }
     let mut bytes: u8[] = array_new()
     let program = ir::Program(lowered.program.entry, lowered.program.heap_text, lowered.program.process_args, settings.library)
     let emitted = emit_object(program, settings, layouts, slots, contracts, blocks,
         ops, exprs, args, functions, report_counts, bytes)
     if semantic::has_error(emitted.error) {
-        let error = emitted.error else { return Compilation(1, false, false) }
-        return Compilation(report(error, modules), false, false)
+        let error = emitted.error else { return Compilation(1, false, 0) }
+        return Compilation(report(error, modules), false, 0)
     }
-    if settings.explain && !optimize::explain(settings.passes, report_counts) { return Compilation(1, false, false) }
-    if array_len(link_inputs) != 0 && !packages::extract(scratch, library_data, link_inputs, artifacts) {
+    if settings.explain && !optimize::explain(settings.passes, report_counts) { return Compilation(1, false, 0) }
+    if text_len(scratch) != 0 && array_len(link_inputs) != 0 && !packages::extract(scratch, library_data, link_inputs, artifacts) {
         print("error: cannot extract target library objects")
-        return Compilation(1, false, false)
+        return Compilation(1, false, 0)
     }
-    if !host_io::write_file(output, bytes) { return Compilation(1, false, false) }
-    return Compilation(0, emitted.kernel_entry, emitted.bcrypt)
+    if !host_io::write_file(output, bytes) { return Compilation(1, false, 0) }
+    return Compilation(0, emitted.kernel_entry, emitted.system_libraries)
+}
+
+fn package_root(root: text): text {
+    let found = project::locate_manifest_from(root) else { return "" }
+    return found
 }
 
 fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layout[], slots: u16[],
@@ -127,7 +132,7 @@ fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layo
     let mut selected: ir::IrFunction[] = array_new()
     if (settings.passes & 16) != 0 {
         let pruned = optimize::prune(program, functions, blocks, ops, exprs, args, selected, report_counts) else {
-            return x86_native::ObjectResult(some(diag::make(0, "E_INTERNAL", 0, 0, "failed to remap called functions")), false, false)
+            return x86_native::ObjectResult(some(diag::make(0, "E_INTERNAL", 0, 0, "failed to remap called functions")), false, 0)
         }
         return target_object(pruned, settings, layouts, slots, contracts, blocks, ops, exprs, args, selected, report_counts, bytes)
     }
@@ -139,16 +144,16 @@ fn target_object(program: ir::Program, settings: Settings, layouts: semantic::La
     args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): x86_native::ObjectResult {
     if settings.arm {
         let result = aarch64_native::object(program, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts)
-        return x86_native::ObjectResult(result, false, false)
+        return x86_native::ObjectResult(result, false, 0)
     }
     if settings.small {
         let result = i686_native::object(program, i686_native::Platform(settings.windows, settings.cpu.features), contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts)
-        return x86_native::ObjectResult(result, false, false)
+        return x86_native::ObjectResult(result, false, 0)
     }
     return x86_native::object(program, settings.windows, settings.passes, settings.cpu, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, report_counts)
 }
 
-fn link(object: text, executable: text, libraries: text[], settings: Settings, compiled: Compilation): bool {
+fn link(object: text, executable: text, libraries: text[], settings: Settings, compiled: Compilation, packaged: bool): bool {
     let mut args: text[] = array_new()
     let sysroot = host_io::environment("TICK_SYSROOT")
     if !linker_sysroot(sysroot, args) { return false }
@@ -166,7 +171,8 @@ fn link(object: text, executable: text, libraries: text[], settings: Settings, c
         let input = explicit_path(path) else { return false }
         if !array_push(args, input) { return false }
     }
-    if compiled.bcrypt && !array_push(args, "-lbcrypt") { return false }
+    if settings.windows && (packaged || (compiled.system_libraries & 1) != 0) && !array_push(args, "-lbcrypt") { return false }
+    if settings.windows && (packaged || (compiled.system_libraries & 2) != 0) && !array_push(args, "-lws2_32") { return false }
     if !array_push(args, "-o") || !array_push(args, executable) { return false }
     let fallback = linker_driver(settings, host_io::host_target())
     let driver = with_default(host_io::environment("TICK_LINKER"), fallback)
@@ -312,7 +318,7 @@ fn compile_and_link(input: text, directory: text, output: text?, run: bool, prog
         let path = array_get(libraries, i) else { return 1 }
         if !array_push(inputs, path) { return 1 }
     }
-    if !link(object, program, inputs, settings, compiled) {
+    if !link(object, program, inputs, settings, compiled, array_len(extracted) != 0) {
         write_status("linking failed", started, none)
         return 1
     }
@@ -525,9 +531,9 @@ fn command(name: text, count: usize): i32 {
         print("error: unsupported CPU or host features for {architecture_name}")
         return 1
     }
-    let package_root = if located.manifest { located.root } else { "" }
+    let dependencies = if located.manifest { located.root } else { package_root(located.root) }
     let settings = Settings(passes | located.settings.passes, explain || located.settings.explain,
-        cpu, windows, small, arm, package_root, false)
+        cpu, windows, small, arm, dependencies, false)
     if check {
         let status = compile_only(source, "", true, settings)
         if status == 0 { print("checked {source}") }
@@ -753,7 +759,7 @@ fn main(): i32 {
     let name = arg_at(0) else { return 2 }
     if text_util::text_eq(name, "--version") || text_util::text_eq(name, "-V") || text_util::text_eq(name, "version") {
         if count != 1 { return usage() }
-        print("tick 1.0.0-beta.4")
+        print("tick 1.0.0-beta.5")
         return 0
     }
     if text_util::text_eq(name, "--help") || text_util::text_eq(name, "-h") || text_util::text_eq(name, "help") {
@@ -810,7 +816,7 @@ fn main(): i32 {
         }
         let passes: u16 = if library { 16 } else { 0 }
         return compile_only(input, output, false, Settings(passes, false, x86_cpu::Cpu(0, false),
-            windows, small, arm, "", library))
+            windows, small, arm, package_root(text_util::path_dir(input)), library))
     }
     return command(name, count)
 }

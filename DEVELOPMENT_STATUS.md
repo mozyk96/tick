@@ -1,6 +1,11 @@
-# Development status — 1.0.0-beta.5 in progress
+# Development status — 1.0.0-beta.5
 
 The local `v1.0.0-beta.4` tag records the primary-target release checkpoint.
+The beta.5 Linux and Win64 bootstrap suites passed, including native
+Win64 linking under Wine, package workflows, C ABI probes, and SDK
+services. Independent rebuilds of the final source produced identical
+objects on each primary target. The locked Rust suite passed 71 tests.
+
 Beta.5 adds contextual `use module(name) as alias` in both compilers.
 The Linux and Win64 bootstrap verifiers exercised qualified function and
 public type access through two aliases to the same file. Stage 0 and
@@ -87,6 +92,14 @@ passed local installation and linking. A Linux Git fixture resolved a
 GitHub-format tag URL to a commit and recorded it in TKC and `tick.lock`.
 The bootstrap module limit is 80. The source-size and import-depth
 limits remain in force.
+
+The primary targets support growable-array capacity and pop, including
+ownership transfer for managed elements. Numeric casts include explicit
+floating-point conversions and checked integer destinations. The SDK
+adds blocking IPv4 TCP sockets, counting semaphores, sleep, process
+IDs, square root, and test assertions. Linux uses direct socket, event,
+sleep, and process-ID syscalls. Module and package reads validate the
+opened file with `openat` and `fstat` without following the final symlink.
 
 The Tick-written compiler independently rebuilds on Linux x86-64 and Windows x86-64 under Wine. The Rust reference serves as Stage 0 for bootstrapping and recovery.
 

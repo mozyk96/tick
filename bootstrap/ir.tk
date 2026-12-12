@@ -41,6 +41,7 @@ pub fn bin_or(): u8 = 18
 pub fn un_neg(): u8 = 1
 pub fn un_not(): u8 = 2
 pub fn un_bit_not(): u8 = 3
+pub fn un_sqrt(): u8 = 4
 
 // IR expression kinds
 pub fn k_int(): u8 = 1
@@ -87,6 +88,9 @@ pub fn k_select(): u8 = 41
 pub fn k_clock(): u8 = 45
 pub fn k_native_call(): u8 = 46
 pub fn k_function_ref(): u8 = 47
+pub fn k_array_pop(): u8 = 48
+pub fn k_array_capacity(): u8 = 49
+pub fn k_checked_convert(): u8 = 50
 
 // Op kinds
 pub fn op_set(): u8 = 1

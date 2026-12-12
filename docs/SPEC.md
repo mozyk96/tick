@@ -1,4 +1,4 @@
-# Tick language — implemented grammar (1.0.0-beta.4)
+# Tick language — implemented grammar (1.0.0-beta.5)
 
 Tick files are UTF-8 and use `.tk`. Keywords are case sensitive. Identifiers
 start with `_` or an alphabetic Unicode scalar and continue with `_` or
@@ -158,7 +158,11 @@ or signedness do not implicitly convert; integer casts use a type name as
 a function, e.g. `u16(x)`, and require a proof that the value fits.
 Floating literals round to their representation; non-finite literals
 are diagnosed. Floating arithmetic and comparisons follow IEEE scalar
-semantics. No implicit int/float or float-width conversions are provided.
+semantics. On Linux and Windows x86-64, `f32(x)` and `f64(x)` explicitly
+convert integer and floating-point values. A checked integer conversion
+such as `checked_u16(x)` returns an optional value. For floats it accepts
+finite inputs from the destination minimum up to the exclusive power-of-two
+upper bound and truncates toward zero.
 
 Integer constraints such as `u8[0..100]` include both endpoints. They are
 contracts on bindings, parameters and return values, not separate machine
@@ -237,7 +241,9 @@ creates an empty array; the type annotation is required. `array_len(a)`
 returns the current element count as `usize` (the fixed length for `T[N]`).
 `array_push(a, value): bool` appends on success and leaves the array unchanged
 if capacity arithmetic or allocation fails. `array_get` and `array_set`
-check the current length. A growable `u8[]` is not a fixed byte buffer and
+check the current length. On the primary targets, `array_capacity(a)` returns
+the allocated element count, and `array_pop(a)` takes the last element or
+returns `none` when empty. A growable `u8[]` is not a fixed byte buffer and
 cannot be passed to the fixed-buffer file primitives.
 
 The owner is the declaring binding. Growable arrays cannot be copied,
@@ -266,6 +272,12 @@ left unless noted):
 | Bitwise OR | `\|` |
 | Logical AND | `&&` |
 | Logical OR | `\|\|` |
+
+`elif` and `else if` have the same semantics for statements and expressions.
+Target tests such as `if target.os == linux` and `if target.arch == x86_64`
+select their branch during compilation. Target tests support equality,
+inequality, and boolean combinations of target tests. Only the selected
+branch is type checked and emitted.
 
 `&&`, `||`, and conditional expressions are lazy. Other operands are
 evaluated left to right. Call arguments are evaluated in parameter order.
@@ -304,8 +316,34 @@ fn report(divisor: u8) {
 `let ... else` unwraps the initializer on success. A fallback must transfer
 control out of the binding site with `return`, `break`, or `continue`; it
 cannot see the new binding. Standalone optional expression statements are
-rejected. Typed errors, an error binding after `else`, and postfix propagation
-with `?` are not implemented.
+rejected.
+
+### Typed errors
+
+A function returning `Result<T, E>` returns `T` for success and uses
+`return error(value)` with an `E` value for failure. It can also return
+an existing value of the same Result type.
+
+```tick
+fn positive(value: i32): Result<i32, text> {
+    if value > 0 { return value }
+    return error("expected a positive value")
+}
+
+fn main(): i32 {
+    let number = positive(42) else error cause {
+        print(cause)
+        return 1
+    }
+    print(number)
+    return 0
+}
+```
+
+The error binding is visible in the fallback, which must return, break,
+or continue. The success binding is visible after the fallback.
+`Result<void, E>` accepts a bare `return` for success. Use `let _` to
+handle its error without introducing a success binding.
 
 ## Implementation boundary
 
@@ -314,7 +352,7 @@ semantics. The original backend is the default; CPU selection does not
 change the grammar, integer proofs, or floating-point comparisons. A NaN
 compares unordered (`!=` is true; `==`, `<`, `<=`, `>`, and `>=` are false).
 
-There are no user-defined methods, enums, generics, interfaces,
+There are no user-defined methods, enums, generic declarations, interfaces,
 complex numbers, `char`, `i128`/`u128`, `f16`/`f128`,
 reference creation, raw pointers, user-written `unsafe`, or async.
 The bootstrap does not parse these constructs as successful stand-ins.

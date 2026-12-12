@@ -1,4 +1,16 @@
-// Exact integer helpers. Optional results report overflow or an invalid range.
+// Numeric helpers. Optional results report overflow or an invalid input.
+pub fn abs_f64(value: f64): f64 {
+    if value == 0.0 { return 0.0 }
+    return if value < 0.0 { -value } else { value }
+}
+
+pub fn sqrt_f64(value: f64): f64? {
+    if target.arch == x86_64 {
+        if value >= 0.0 { return some(__tick_sqrt_f64(value)) }
+    }
+    return none
+}
+
 pub fn min_i64(left: i64, right: i64): i64 {
     return if left < right { left } else { right }
 }

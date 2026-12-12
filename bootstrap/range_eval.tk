@@ -77,7 +77,8 @@ fn checked(op: u8, lhs: range_state::Value, rhs: range_state::Value, ty: ir::Ty)
 
 fn uses_buffer(kind: u8): bool {
     return (kind >= ir::k_array_len() && kind <= ir::k_file_transfer()) ||
-        kind == ir::k_process_run() || kind == ir::k_text_from_utf8()
+        kind == ir::k_process_run() || kind == ir::k_text_from_utf8() ||
+        kind == ir::k_array_pop() || kind == ir::k_array_capacity()
 }
 
 pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
@@ -106,7 +107,8 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         let buffer = array_get(state, e.buf.local) else { return internal(e) }
         if strict && buffer.kind == 0 { return fail(e, "E302", "buffer is not definitely initialized") }
         if kind == ir::k_array_len() || kind == ir::k_array_drop() || kind == ir::k_text_from_utf8() ||
-            kind == ir::k_write_bytes() || kind == ir::k_borrow_bytes() { return Result(top, none) }
+            kind == ir::k_write_bytes() || kind == ir::k_borrow_bytes() ||
+            kind == ir::k_array_pop() || kind == ir::k_array_capacity() { return Result(top, none) }
         if kind == ir::k_read_bytes() {
             return Result(range_state::optional(3, int_bounds(0, u64(e.buf.len))), none)
         }
@@ -163,7 +165,11 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         if strict { return fail(e, "E306", "could not prove the optional value is present") }
         return Result(top, none)
     }
-    if kind == ir::k_convert() { return fit(e, lhs.value, ir::contract_from_ty(e.ty), strict) }
+    if kind == ir::k_checked_convert() { return Result(top, none) }
+    if kind == ir::k_convert() {
+        if e.ty.kind == ir::ty_kind_f32() || e.ty.kind == ir::ty_kind_f64() { return Result(top, none) }
+        return fit(e, lhs.value, ir::contract_from_ty(e.ty), strict)
+    }
     if kind == ir::k_unary() {
         if e.op == ir::un_not() { return Result(range_state::boolean(range_int::invert(range_state::truth(lhs.value))), none) }
         if lhs.value.kind != 1 { return Result(top, none) }

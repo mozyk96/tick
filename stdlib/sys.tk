@@ -9,6 +9,9 @@ pub fn argument(index: usize): text? {
     return arg_at(index)
 }
 
+pub fn process_id(): u32? {
+    return if target.arch == x86_64 { some(__tick_process_id()) } else { none }
+}
 pub fn run(program: text, arguments: text[]): i32? {
     return process_run(program, arguments)
 }

@@ -410,6 +410,7 @@ pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
             | "file_open"
             | "__tick_open_module"
             | "__tick_host_win64"
+            | "__tick_regular_open_supported"
             | "__tick_clock"
             | "__tick_sdk_clock"
             | "__tick_random"
@@ -1596,7 +1597,9 @@ impl<'a> Lower<'a> {
                             span,
                         )
                     }
-                    ("__tick_host_win64", []) => node(Ty::Bool, Kind::Bool(false), span),
+                    ("__tick_host_win64" | "__tick_regular_open_supported", []) => {
+                        node(Ty::Bool, Kind::Bool(false), span)
+                    }
                     ("__tick_open_module", [path]) => node(
                         index_ty.optional().expect("usize is optional"),
                         Kind::FileOpen(
@@ -1704,7 +1707,10 @@ impl<'a> Lower<'a> {
                                 | "__tick_win_find_next"
                                 | "__tick_win_find_close"
                                 | "__tick_random" => 1,
-                                "__tick_host_win64" | "__tick_clock" | "__tick_sdk_clock" => 0,
+                                "__tick_host_win64"
+                                | "__tick_regular_open_supported"
+                                | "__tick_clock"
+                                | "__tick_sdk_clock" => 0,
                                 "file_open" | "process_run" => 2,
                                 "buffer_set" => 3,
                                 _ => 2,

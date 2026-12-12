@@ -8,7 +8,70 @@ pub fn class(ty: ir::Ty): u8 {
     return 0
 }
 
+fn unsigned_to_float(code: mut u8[], double: bool): bool {
+    if !x86_code::alu(code, 133, 0, 0) { return false }
+    let fits = x86_code::jump(code, some(u8(9))) else { return false }
+    // Preserve a sticky low bit before converting the halved input.
+    if !x86_code::mov(code, 1, 0) || !x86_code::group(code, 131, 1, 4) || !array_push(code, 1) ||
+        !x86_code::group(code, 209, 0, 5) || !x86_code::alu(code, 9, 0, 1) ||
+        !x86_code::int_to_float(code, double) || !x86_code::fp(code, 88, 0, 0, double) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, fits, array_len(code)) && x86_code::int_to_float(code, double) &&
+        x86_code::patch_jump(code, done, array_len(code))
+}
+
+pub fn cast(code: mut u8[], source: ir::Ty, target: ir::Ty): bool {
+    let prior = class(source)
+    let class = class(target)
+    if class == 0 { return false }
+    if prior == class { return true }
+    let double = class == 2
+    if prior != 0 {
+        if !x86_code::reg_to_xmm(code, 0, 0, prior == 2) || !x86_code::fp(code, 90, 0, 0, prior == 2) { return false }
+    } else if source.kind != ir::ty_kind_int() {
+        return false
+    } else if source.signed || source.bits < 64 {
+        if !x86_code::int_to_float(code, double) { return false }
+    } else if !unsigned_to_float(code, double) { return false }
+    return x86_code::xmm_to_reg(code, 0, 0, double)
+}
+
+fn power_bits(power: u8): u64 = (u64(power) + 1023) << 52
+
+fn comparison_constant(code: mut u8[], bits: u64): bool {
+    return x86_code::imm(code, 0, bits) && x86_code::reg_to_xmm(code, 1, 0, true) &&
+        x86_code::fp_cmp(code, 0, 1, true)
+}
+
+pub fn checked_integer(code: mut u8[], source: ir::Ty, target: ir::Ty, failures: mut usize[]): bool {
+    let prior = class(source)
+    if prior == 0 || target.bits == 0 || target.bits > 64 { return false }
+    if !x86_code::reg_to_xmm(code, 0, 0, prior == 2) { return false }
+    if prior == 1 && !x86_code::fp(code, 90, 0, 0, false) { return false }
+    let signed_power = checked_sub(target.bits, 1) else { return false }
+    let power = if target.signed { signed_power } else { target.bits }
+    let upper = power_bits(power)
+    let lower = if target.signed { upper | 9223372036854775808 } else { 0 }
+    if !comparison_constant(code, lower) { return false }
+    let below = x86_code::jump(code, some(u8(2))) else { return false } // below or unordered
+    if !array_push(failures, below) || !comparison_constant(code, upper) { return false }
+    let above = x86_code::jump(code, some(u8(3))) else { return false }
+    if !array_push(failures, above) { return false }
+    if target.signed || target.bits < 64 { return x86_code::truncate_f64(code) }
+    if !comparison_constant(code, power_bits(63)) { return false }
+    let fits = x86_code::jump(code, some(u8(2))) else { return false }
+    if !x86_code::fp(code, 92, 0, 1, true) || !x86_code::truncate_f64(code) ||
+        !x86_code::imm(code, 1, 9223372036854775808) || !x86_code::alu(code, 49, 0, 1) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, fits, array_len(code)) && x86_code::truncate_f64(code) &&
+        x86_code::patch_jump(code, done, array_len(code))
+}
+
 pub fn unary(code: mut u8[], op: u8, double: bool): bool {
+    if op == ir::un_sqrt() {
+        return x86_code::reg_to_xmm(code, 0, 0, double) && x86_code::fp(code, 81, 0, 0, double) &&
+            x86_code::xmm_to_reg(code, 0, 0, double)
+    }
     let sign: u64 = if double { 9223372036854775808 } else { 2147483648 }
     return op == ir::un_neg() && x86_code::imm(code, 1, sign) && x86_code::alu(code, 49, 0, 1)
 }

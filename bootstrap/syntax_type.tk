@@ -18,11 +18,19 @@ fn numeric(tokens: lexer::Lexeme[], pos: usize): usize {
 
 struct TypeParse {
     parsed: syntax_expr::Parsed
-    pending_close: bool
+    // Characters remaining in a split >>, >>=, or >= token.
+    tail: u8
 }
 
 fn type_error(code: u8, token: lexer::Lexeme): TypeParse {
-    return TypeParse(syntax_expr::diagnostic(code, token), false)
+    return TypeParse(syntax_expr::diagnostic(code, token), 0)
+}
+
+pub fn assignment(parsed: syntax_expr::Parsed, token: lexer::Lexeme): bool {
+    if token.token.kind == 61 { return true }
+    if token.token.kind != 167 && token.token.kind != 186 { return false }
+    let equals = checked_sub(token.token.end, 1) else { return false }
+    return parsed.end == equals && parsed.end > token.start
 }
 
 fn function_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], name: usize,
@@ -50,7 +58,7 @@ fn function_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], name: 
     pos = syntax_expr::advance(pos)
     let mut result_node: usize = 0
     let mut end = close.token.end
-    let mut pending = false
+    let mut tail: u8 = 0
     if syntax_expr::token_at(tokens, pos).token.kind == 58 {
         let result = parse_inner(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos)),
             false, false, depth + 1)
@@ -58,18 +66,18 @@ fn function_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], name: 
         result_node = result.parsed.node
         pos = result.parsed.next
         end = result.parsed.end
-        pending = result.pending_close
+        tail = result.tail
     }
     let start = syntax_expr::token_at(tokens, name).start
     let parsed = syntax_expr::append(nodes, syntax_expr::Node(14, 0, start, end,
         parameters.head, result_node, parameters.count, name), pos, 0)
-    return TypeParse(parsed, pending && parsed.error == 0)
+    return TypeParse(parsed, if parsed.error == 0 { tail } else { 0 })
 }
 
 pub fn parse(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize,
     parameter: bool, prefix_mut: bool): syntax_expr::Parsed {
     let result = parse_inner(tokens, nodes, first, parameter, prefix_mut, 0)
-    if result.pending_close {
+    if result.tail == 1 || result.tail == 2 {
         return syntax_expr::diagnostic(21, syntax_expr::token_at(tokens, result.parsed.next))
     }
     return result.parsed
@@ -104,14 +112,14 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
     }
     let mut low: usize = 0
     let mut high: usize = 0
-    let mut pending_close = false
+    let mut tail: u8 = 0
     if syntax_expr::token_at(tokens, pos).token.kind == 60 {
         flags = flags | 32
         let success = parse_inner(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos)),
             false, false, depth + 1)
         if success.parsed.error != 0 { return success }
         let comma = syntax_expr::skip_newlines(tokens, success.parsed.next)
-        if success.pending_close || syntax_expr::token_at(tokens, comma).token.kind != 44 {
+        if success.tail != 0 || syntax_expr::token_at(tokens, comma).token.kind != 44 {
             return type_error(22, syntax_expr::token_at(tokens, comma))
         }
         let failure = parse_inner(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(comma)),
@@ -119,19 +127,23 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
         if failure.parsed.error != 0 { return failure }
         pos = syntax_expr::skip_newlines(tokens, failure.parsed.next)
         let close = syntax_expr::token_at(tokens, pos)
-        if close.token.kind != 62 && close.token.kind != 171 { return type_error(21, close) }
+        if failure.tail == 3 { return type_error(21, close) }
+        if close.token.kind == 171 && failure.tail == 0 { tail = 1 }
+        else if close.token.kind == 186 { tail = if failure.tail == 2 { 3 } else { 2 } }
+        else if close.token.kind == 167 { tail = 3 }
+        else if close.token.kind != 62 && close.token.kind != 171 { return type_error(21, close) }
         end = close.token.end
-        pending_close = close.token.kind == 171 && !failure.pending_close
-        if pending_close {
-            let split = checked_sub(end, 1) else { return type_error(21, close) }
+        if tail != 0 {
+            let remaining: usize = if tail == 2 { 2 } else { 1 }
+            let split = checked_sub(end, remaining) else { return type_error(21, close) }
             end = split
         } else { pos = syntax_expr::advance(pos) }
         let generic = syntax_expr::append(nodes, syntax_expr::Node(13, 0, start, end,
             success.parsed.node, failure.parsed.node, member, name), pos, 0)
-        if generic.error != 0 { return TypeParse(generic, false) }
+        if generic.error != 0 { return TypeParse(generic, 0) }
         member = generic.node
     }
-    if !pending_close && syntax_expr::token_at(tokens, pos).token.kind == 91 {
+    if tail == 0 && syntax_expr::token_at(tokens, pos).token.kind == 91 {
         pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos))
         if syntax_expr::token_at(tokens, pos).token.kind == 93 {
             flags = flags | 4
@@ -161,14 +173,14 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
         pos = syntax_expr::advance(pos)
     }
     if (flags & 2) != 0 && (flags & 12) == 0 {
-        return TypeParse(syntax_expr::Parsed(0, 0, 0, 20, start, end), false)
+        return TypeParse(syntax_expr::Parsed(0, 0, 0, 20, start, end), 0)
     }
     let suffix = syntax_expr::token_at(tokens, pos)
-    if !pending_close && suffix.token.kind == 63 {
+    if tail == 0 && suffix.token.kind == 63 {
         flags = flags | 1
         end = suffix.token.end
         pos = syntax_expr::advance(pos)
     }
     let parsed = syntax_expr::append(nodes, syntax_expr::Node(12, flags, start, end, low, high, member, name), pos, 0)
-    return TypeParse(parsed, pending_close && parsed.error == 0)
+    return TypeParse(parsed, if parsed.error == 0 { tail } else { 0 })
 }

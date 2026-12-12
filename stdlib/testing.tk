@@ -1,0 +1,20 @@
+// Assertions report a failing label and return a status to the test.
+use module(text)
+
+pub fn check(condition: bool, label: text): bool {
+    if condition { return true }
+    print("FAIL: {label}")
+    return false
+}
+
+pub fn equal_i64(actual: i64, expected: i64, label: text): bool {
+    if actual == expected { return true }
+    print("FAIL: {label}. Expected {expected}, got {actual}")
+    return false
+}
+
+pub fn equal_text(actual: text, expected: text, label: text): bool {
+    if text_len(actual) == text_len(expected) && text::starts_with(actual, expected) { return true }
+    print("FAIL: {label}. Expected {expected}, got {actual}")
+    return false
+}

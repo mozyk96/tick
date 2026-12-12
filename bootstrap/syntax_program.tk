@@ -67,7 +67,7 @@ fn named_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: us
     let ty = syntax_type::parse(tokens, nodes, pos, parameter, mutable)
     if ty.error != 0 { return ty }
     let equals = syntax_expr::skip_newlines(tokens, ty.next)
-    if parameter && syntax_expr::token_at(tokens, equals).token.kind == 61 {
+    if parameter && syntax_type::assignment(ty, syntax_expr::token_at(tokens, equals)) {
         let value = syntax_expr::parse(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(equals)), 1, true)
         if value.error != 0 { return value }
         return syntax_expr::append(nodes, syntax_expr::Node(44, 0, name.start, value.end, ty.node, value.node, 0, label), value.next, 0)
@@ -153,6 +153,7 @@ fn function(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[
     let mut result: usize = 0
     let mut end = close.token.end
     let mut end_pos = after_close
+    let mut annotated_assignment = false
     if syntax_expr::token_at(tokens, pos).token.kind == 58 {
         let ty = syntax_type::parse(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos)), false, false)
         if ty.error != 0 { return ty }
@@ -160,13 +161,14 @@ fn function(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[
         end = ty.end
         end_pos = ty.next
         pos = syntax_expr::skip_newlines(tokens, ty.next)
+        annotated_assignment = syntax_type::assignment(ty, syntax_expr::token_at(tokens, pos))
     }
     if (flags & 2) != 0 {
         return syntax_expr::append(nodes, syntax_expr::Node(42, flags | variadic, start, end, parameters.head, result, 0, label), end_pos, 0)
     }
     let tail = syntax_expr::token_at(tokens, pos)
     if tail.token.kind == 61 && result == 0 { return syntax_expr::diagnostic(51, tail) }
-    let body = if tail.token.kind == 61 {
+    let body = if tail.token.kind == 61 || annotated_assignment {
         expression_body(tokens, nodes, pos)
     } else {
         syntax_stmt::block(source, tokens, nodes, pos, 0)

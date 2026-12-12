@@ -140,6 +140,7 @@ pub fn locate_manifest_from(start: text): text? {
         if host_io::path_test("-e", path) || host_io::path_test("-L", path) { return some(root) }
         let parent = text_util::path_join(root, "..") else { return none }
         if !__tick_host_win64() && host_io::same_file(root, parent) { return none }
+        if __tick_host_win64() && !host_io::path_test("-d", parent) { return none }
         root = parent
     }
     return none

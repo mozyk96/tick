@@ -3,6 +3,10 @@ use module(files)
 use module(text) as strings
 
 fn main(): i32 {
+    if target.arch == x86_64 {
+        let pid = sys::process_id() else { return 24 }
+        if pid == 0 { return 25 }
+    }
     if sys::argument_count() != 2 { return 1 }
     let path = sys::argument(0) else { return 2 }
     if !sys::write_text(path, "Grüße\0世界") { return 3 }

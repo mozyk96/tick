@@ -131,9 +131,25 @@ pub fn checked_operator(name: text): u8 {
     return 0
 }
 
+pub fn checked_conversion(name: text, pointer_bits: u8): ir::Ty? {
+    if !text_util::text_starts_with(name, "checked_") { return none }
+    let suffix = text_util::text_slice(name, 8, text_len(name)) else { return none }
+    return integer_type(suffix, pointer_bits)
+}
+
+pub fn float_type(name: text): ir::Ty? {
+    if text_util::text_eq(name, "f32") { return some(ir::ty_f32()) }
+    if text_util::text_eq(name, "f64") { return some(ir::ty_f64()) }
+    return none
+}
+
 fn builtin(name: text): bool {
     let _ty = integer_type(name, 64) else {
-        return checked_operator(name) != 0 || text_util::text_eq(name, "print") || text_util::text_eq(name, "some")
+        let _checked = checked_conversion(name, 64) else {
+            return checked_operator(name) != 0 || text_util::text_eq(name, "print") || text_util::text_eq(name, "some") ||
+                text_util::text_eq(name, "f32") || text_util::text_eq(name, "f64")
+        }
+        return true
     }
     return true
 }
@@ -145,6 +161,7 @@ fn intrinsic(name: text): bool {
         text_util::text_eq(name, "array_fill") || text_util::text_eq(name, "array_new") ||
         text_util::text_eq(name, "array_len") || text_util::text_eq(name, "array_push") ||
         text_util::text_eq(name, "array_get") || text_util::text_eq(name, "array_set") ||
+        text_util::text_eq(name, "array_pop") || text_util::text_eq(name, "array_capacity") ||
         text_util::text_eq(name, "buffer_len") || text_util::text_eq(name, "buffer_byte") ||
         text_util::text_eq(name, "buffer_set") || text_util::text_eq(name, "write_bytes") ||
         text_util::text_eq(name, "read_bytes") || text_util::text_eq(name, "file_open") ||

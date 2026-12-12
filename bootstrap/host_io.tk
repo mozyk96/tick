@@ -207,7 +207,7 @@ fn descriptor_matches(path: text, fd: usize): bool {
 }
 
 pub fn open_regular(path: text): usize? {
-    if __tick_host_win64() {
+    if __tick_regular_open_supported() {
         let mut name = zero_bytes(4096)
         if !fill_path_buffer(path, name) { return none }
         return __tick_open_module(name)

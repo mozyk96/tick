@@ -28,5 +28,9 @@ fn main(): i32 {
     let clamped = m::clamp_i64(-5, -2, 2) else { return 13 }
     if clamped != -2 { return 14 }
     if !absent_signed(m::clamp_i64(0, 2, -2)) { return 15 }
+    if target.arch == x86_64 {
+        let root = m::sqrt_f64(6.25) else { return 16 }
+        if root != 2.5 || m::abs_f64(-4.5) != 4.5 { return 17 }
+    }
     return 0
 }

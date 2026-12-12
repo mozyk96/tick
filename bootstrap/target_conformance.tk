@@ -29,6 +29,7 @@ fn main(): i32 {
         let ignored = arg_at(0)
         return unknown_arch()
     }
+    if target.arch == i686 && unsupported_guard() { return unsupported_body() }
     if false { return 2 } elif value == 0 { return 3 } else if true { return 0 }
     return 4
 }

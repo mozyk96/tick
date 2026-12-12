@@ -441,18 +441,25 @@ fn kernel_entry(program: ir::Program, main: ir::IrFunction, code: mut u8[],
     return some(elf_object::SymbolRange(start, size, ""))
 }
 
-fn needs_bcrypt(relocs: elf_object::Reloc[]): bool {
+fn system_libraries(windows: bool, relocs: elf_object::Reloc[]): u8 {
+    if !windows { return 0 }
+    let mut flags: u8 = 0
     for i in 0..array_len(relocs) {
-        let reloc = array_get(relocs, i) else { return false }
-        if reloc.kind == 3 && text_util::text_eq(reloc.name, "BCryptGenRandom") { return true }
+        let reloc = array_get(relocs, i) else { return flags }
+        if reloc.kind != 3 { continue }
+        let name = reloc.name
+        if text_util::text_eq(name, "BCryptGenRandom") { flags = flags | 1 }
+        if text_util::text_eq(name, "WSAStartup") || text_util::text_eq(name, "closesocket") ||
+            text_util::text_eq(name, "send") || text_util::text_eq(name, "recv") ||
+            text_util::text_eq(name, "getsockname") { flags = flags | 2 }
     }
-    return false
+    return flags
 }
 
 pub struct ObjectResult {
     error: diag::Diag?
     kernel_entry: bool
-    bcrypt: bool
+    system_libraries: u8
 }
 
 pub fn object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cpu, layouts: semantic::Layout[], slots: u16[], contracts: ir::Contract[], blocks: ir::IrBlock[],
@@ -465,13 +472,13 @@ pub fn object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cp
     let mut symbols: elf_object::SymbolRange[] = array_new()
     let mut unwind: coff_object::Unwind[] = array_new()
     for i in 0..array_len(functions) {
-        let f = array_get(functions, i) else { return ObjectResult(some(internal), false, false) }
+        let f = array_get(functions, i) else { return ObjectResult(some(internal), false, 0) }
         let start = array_len(code)
         let frame = function(i, f, program.heap_text, passes, windows, cpu, layouts, slots, contracts, blocks, ops, exprs, args, code, data, relocs, report) else {
-            return ObjectResult(some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable x86-64 function")), false, false)
+            return ObjectResult(some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable x86-64 function")), false, 0)
         }
-        let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false, false) }
-        if !array_push(symbols, elf_object::SymbolRange(start, size, if f.exported { f.name } else { "" })) || !array_push(unwind, frame) { return ObjectResult(some(internal), false, false) }
+        let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false, 0) }
+        if !array_push(symbols, elf_object::SymbolRange(start, size, if f.exported { f.name } else { "" })) || !array_push(unwind, frame) { return ObjectResult(some(internal), false, 0) }
     }
     if program.library {
         let absent = elf_object::SymbolRange(array_len(code), 0, "")
@@ -480,24 +487,24 @@ pub fn object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cp
         } else {
             elf_object::object(elf_object::amd64(), out, code, data, symbols, absent, none, relocs)
         }
-        if !written { return ObjectResult(some(internal), false, false) }
-        return ObjectResult(none, false, windows && needs_bcrypt(relocs))
+        if !written { return ObjectResult(some(internal), false, 0) }
+        return ObjectResult(none, false, system_libraries(windows, relocs))
     }
-    let main = array_get(functions, program.entry) else { return ObjectResult(some(internal), false, false) }
+    let main = array_get(functions, program.entry) else { return ObjectResult(some(internal), false, 0) }
     let start = array_len(code)
-    let main_unwind = entry(program, main, windows, code, relocs) else { return ObjectResult(some(internal), false, false) }
-    let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false, false) }
+    let main_unwind = entry(program, main, windows, code, relocs) else { return ObjectResult(some(internal), false, 0) }
+    let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false, 0) }
     let extent = elf_object::SymbolRange(start, size, "")
     let has_kernel_entry = !windows && !needs_crt(relocs)
     let mut kernel: elf_object::SymbolRange? = none
     if has_kernel_entry {
-        let start = kernel_entry(program, main, code, relocs) else { return ObjectResult(some(internal), false, false) }
+        let start = kernel_entry(program, main, code, relocs) else { return ObjectResult(some(internal), false, 0) }
         kernel = some(start)
     }
     let written = if windows { coff_object::object(false, out, code, data, symbols, unwind, extent, main_unwind, relocs) }
         else { elf_object::object(elf_object::amd64(), out, code, data, symbols, extent, kernel, relocs) }
     if !written {
-        return ObjectResult(some(internal), false, false)
+        return ObjectResult(some(internal), false, 0)
     }
-    return ObjectResult(none, has_kernel_entry, windows && needs_bcrypt(relocs))
+    return ObjectResult(none, has_kernel_entry, system_libraries(windows, relocs))
 }

@@ -8,6 +8,24 @@ pub fn normalize(code: mut u8[], ty: ir::Ty): bool {
     return ty.kind == ir::ty_kind_int() && x86_code::norm(code, 0, ty.bits, ty.signed)
 }
 
+pub fn checked_convert(code: mut u8[], source: ir::Ty, target: ir::Ty, failures: mut usize[]): bool {
+    if source.kind != ir::ty_kind_int() || target.kind != ir::ty_kind_int() { return false }
+    let limits = ir::ty_bounds(target)
+    if source.signed {
+        if target.signed {
+            let magnitude = checked_sub(limits.lo.magnitude, 1) else { return false }
+            if !x86_code::imm(code, 1, ~magnitude) || !x86_code::alu(code, 57, 0, 1) { return false }
+        } else if !x86_code::alu(code, 133, 0, 0) { return false }
+        let low: u8[0..15] = if target.signed { 12 } else { 8 }
+        let below = x86_code::jump(code, some(low)) else { return false }
+        if !array_push(failures, below) { return false }
+    }
+    if !x86_code::imm(code, 1, limits.hi.magnitude) || !x86_code::alu(code, 57, 0, 1) { return false }
+    let high: u8[0..15] = if source.signed && target.signed { 15 } else { 7 }
+    let above = x86_code::jump(code, some(high)) else { return false }
+    return array_push(failures, above) && normalize(code, target)
+}
+
 pub fn divide(code: mut u8[], op: u8, signed: bool): bool {
     if signed {
         if !array_push(code, 72) || !array_push(code, 153) || !x86_code::group(code, 247, 1, 7) {

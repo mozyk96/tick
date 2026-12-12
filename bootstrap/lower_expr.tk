@@ -391,7 +391,13 @@ fn direct_call_hint(ctx: ExprContext, node: syntax_expr::Node, name: text, token
             if intrinsic != 0 {
                 return intrinsic_hint(ctx, node, intrinsic, tokens, nodes, bindings)
             }
-            return semantic::integer_type(name, ctx.pointer_bits)
+            let floating = semantic::float_type(name)
+            let ty = floating else {
+                let checked = semantic::checked_conversion(name, ctx.pointer_bits)
+                let integer = checked else { return semantic::integer_type(name, ctx.pointer_bits) }
+                return ir::ty_optional(integer)
+            }
+            return some(ty)
         }
         if symbol.node.tag == 43 {
             let layout = array_get(layouts, symbol.id) else { return none }
@@ -940,6 +946,32 @@ fn print_template(ctx: ExprContext, node: syntax_expr::Node, arg: syntax_expr::N
     return emit_node(ctx, node, exprs, ir::ty_void(), ir::k_print(), 0, start, count, 0, 0)
 }
 
+fn explicit_cast(name: text, pointer_bits: u8): ir::Ty? {
+    let floating = semantic::float_type(name)
+    let target = floating else {
+        let integer = semantic::checked_conversion(name, pointer_bits) else { return none }
+        return ir::ty_optional(integer)
+    }
+    return some(target)
+}
+
+fn numeric_cast(ctx: ExprContext, node: syntax_expr::Node, name: text, destination: ir::Ty,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
+    declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
+    signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    if node.b != 1 { return arity(ctx, node, name, 1) }
+    if !ctx.amd64 { return error(ctx, node, "E_TARGET", "this numeric conversion requires Linux or Windows x86-64") }
+    let argument = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
+    let value = expression(ctx, argument.a, none, tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+    if semantic::has_error(value.error) { return value }
+    if !numeric(value.value.ty) { return error(ctx, node, "E224", "numeric conversions require an integer or floating-point operand") }
+    if ir::ty_eq(destination, value.value.ty) { return value }
+    let kind = if destination.kind == ir::ty_kind_opt() { ir::k_checked_convert() } else { ir::k_convert() }
+    return emit_node(ctx, node, exprs, destination, kind, 0, value.value.id, 0, 0, 0)
+}
+
 fn builtin(ctx: ExprContext, node: syntax_expr::Node, name: text, expected: ir::Ty?,
     tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
     declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
@@ -966,6 +998,20 @@ fn builtin(ctx: ExprContext, node: syntax_expr::Node, name: text, expected: ir::
         let ty = ir::ty_optional(lhs.value.ty) else { return oom(ctx, node) }
         return emit_node(ctx, node, exprs, ty, ir::k_checked(), checked, lhs.value.id, rhs.value.id, 0, 0)
     }
+    let cast = explicit_cast(name, ctx.pointer_bits)
+    let ty = cast else {
+        return remaining_builtin(ctx, node, name, expected, tokens, nodes, imports, declarations, layouts,
+            fields, signatures, params, bindings, exprs, args)
+    }
+    return numeric_cast(ctx, node, name, ty, tokens, nodes, imports, declarations, layouts,
+        fields, signatures, params, bindings, exprs, args)
+}
+
+fn remaining_builtin(ctx: ExprContext, node: syntax_expr::Node, name: text, expected: ir::Ty?,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
+    declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
+    signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): Result {
     let wrap = text_util::text_eq(name, "some")
     let print_call = text_util::text_eq(name, "print")
     let conversion = semantic::integer_type(name, ctx.pointer_bits)
@@ -1000,7 +1046,12 @@ fn builtin(ctx: ExprContext, node: syntax_expr::Node, name: text, expected: ir::
     }
     if node.b != 1 { return arity(ctx, node, name, 1) }
     let first = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
-    let current = expression(ctx, first.a, none, tokens, nodes, imports, declarations,
+    let argument = child(ctx.source, nodes, first.a) else { return oom(ctx, node) }
+    let negative = argument.tag == 8 && argument.op == 45
+    let literal = if negative { child(ctx.source, nodes, argument.a) } else { some(argument) }
+    let operand = literal else { return oom(ctx, node) }
+    let hint = if operand.tag == 3 { some(target) } else { none }
+    let current = expression(ctx, first.a, hint, tokens, nodes, imports, declarations,
         layouts, fields, signatures, params, bindings, exprs, args)
     if semantic::has_error(current.error) { return current }
     if current.value.ty.kind != ir::ty_kind_int() {
@@ -1027,12 +1078,29 @@ fn host_buffer_operation(name: text): usize {
     if text_util::text_eq(name, "__tick_win_find_close") { return 10 }
     if text_util::text_eq(name, "__tick_random") { return 11 }
     if text_util::text_eq(name, "__tick_win_move") { return 12 }
+    if text_util::text_eq(name, "__tick_tcp_connect") { return 13 }
+    if text_util::text_eq(name, "__tick_tcp_listen") { return 14 }
+    return 0
+}
+
+fn host_scalar_operation(name: text): u8 {
+    if text_util::text_eq(name, "__tick_tcp_close") { return 1 }
+    if text_util::text_eq(name, "__tick_tcp_accept") { return 2 }
+    if text_util::text_eq(name, "__tick_sleep_millis") { return 3 }
+    if text_util::text_eq(name, "__tick_semaphore_new") { return 4 }
+    if text_util::text_eq(name, "__tick_semaphore_wait") { return 5 }
+    if text_util::text_eq(name, "__tick_semaphore_signal") { return 6 }
+    if text_util::text_eq(name, "__tick_semaphore_close") { return 7 }
     return 0
 }
 
 pub fn intrinsic_kind(name: text): u8 {
-    if text_util::text_eq(name, "__tick_clock") || text_util::text_eq(name, "__tick_sdk_clock") { return ir::k_clock() }
-    if text_util::text_eq(name, "__tick_host_win64") { return intrinsic_host_win64() }
+    if text_util::text_eq(name, "__tick_clock") || text_util::text_eq(name, "__tick_sdk_clock") ||
+        text_util::text_eq(name, "__tick_process_id") { return ir::k_clock() }
+    if text_util::text_eq(name, "__tick_sqrt_f64") { return ir::k_unary() }
+    if text_util::text_eq(name, "__tick_host_win64") || text_util::text_eq(name, "__tick_regular_open_supported") {
+        return intrinsic_host_win64()
+    }
     if text_util::text_eq(name, "arg_count") { return intrinsic_arg_count() }
     if text_util::text_eq(name, "arg_at") { return ir::k_arg_at() }
     if text_util::text_eq(name, "array_fill") { return ir::k_array_fill() }
@@ -1041,6 +1109,8 @@ pub fn intrinsic_kind(name: text): u8 {
     if text_util::text_eq(name, "array_get") { return ir::k_array_get() }
     if text_util::text_eq(name, "array_set") { return ir::k_array_set() }
     if text_util::text_eq(name, "array_push") { return ir::k_array_push() }
+    if text_util::text_eq(name, "array_pop") { return ir::k_array_pop() }
+    if text_util::text_eq(name, "array_capacity") { return ir::k_array_capacity() }
     if text_util::text_eq(name, "text_len") { return ir::k_text_len() }
     if text_util::text_eq(name, "text_from_utf8") { return ir::k_text_from_utf8() }
     if text_util::text_eq(name, "text_byte") { return ir::k_text_byte() }
@@ -1050,10 +1120,12 @@ pub fn intrinsic_kind(name: text): u8 {
     if text_util::text_eq(name, "write_bytes") { return ir::k_write_bytes() }
     if text_util::text_eq(name, "read_bytes") { return ir::k_read_bytes() }
     if text_util::text_eq(name, "file_open") || text_util::text_eq(name, "__tick_open_module") || host_buffer_operation(name) != 0 { return ir::k_file_open() }
-    if text_util::text_eq(name, "file_read") || text_util::text_eq(name, "file_write") {
+    if text_util::text_eq(name, "file_read") || text_util::text_eq(name, "file_write") ||
+        text_util::text_eq(name, "__tick_tcp_recv") || text_util::text_eq(name, "__tick_tcp_send") ||
+        text_util::text_eq(name, "__tick_tcp_address") {
         return ir::k_file_transfer()
     }
-    if text_util::text_eq(name, "file_close") { return ir::k_file_close() }
+    if text_util::text_eq(name, "file_close") || host_scalar_operation(name) != 0 { return ir::k_file_close() }
     if text_util::text_eq(name, "process_run") { return ir::k_process_run() }
     if text_util::text_eq(name, "zero_bytes") { return ir::k_zero_bytes() }
     return 0
@@ -1102,8 +1174,13 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
     }
     let open_module = kind == ir::k_file_open() && text_util::text_eq(name, "__tick_open_module")
     let host_operation = host_buffer_operation(name)
+    if !ctx.amd64 && (text_util::text_starts_with(name, "__tick_tcp_") || host_scalar_operation(name) != 0) {
+        return error(ctx, node, "E_TARGET", "this SDK host operation requires Linux or Windows x86-64")
+    }
     if kind == ir::k_file_transfer() {
-        if node.b != 2 && node.b != 4 {
+        if text_util::text_eq(name, "__tick_tcp_address") {
+            if node.b != 2 { return arity(ctx, node, name, 2) }
+        } else if node.b != 2 && node.b != 4 {
             return error(ctx, node, "E223", "`file_read` and `file_write` expect 2 or 4 arguments")
         }
     } else {
@@ -1116,32 +1193,56 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
         return emit_node(ctx, node, exprs, index_ty, ir::k_local(), 0, ctx.argc, 0, 0, 0)
     }
     if kind == intrinsic_host_win64() {
-        return emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, if ctx.windows && ctx.amd64 { 1 } else { 0 })
+        let available = ctx.amd64 && (ctx.windows || text_util::text_eq(name, "__tick_regular_open_supported"))
+        return emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, if available { 1 } else { 0 })
     }
     if kind == ir::k_clock() {
+        if text_util::text_eq(name, "__tick_process_id") {
+            if !ctx.amd64 { return error(ctx, node, "E_TARGET", "process IDs require Linux or Windows x86-64") }
+            return emit_node(ctx, node, exprs, ir::ty_int(false, 32), kind, 1, 0, 0, 0, 0)
+        }
         let ty = ir::ty_optional(ir::ty_usize(64)) else { return oom(ctx, node) }
         if ctx.amd64 { return emit_node(ctx, node, exprs, ty, kind, 0, 0, 0, 0, 0) }
         if text_util::text_eq(name, "__tick_clock") { return emit_node(ctx, node, exprs, ty, ir::k_none(), 0, 0, 0, 0, 0) }
         return error(ctx, node, "E_TARGET", "the SDK monotonic clock requires Linux or Windows x86-64")
     }
     let first = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
+    if kind == ir::k_unary() {
+        if !ctx.amd64 { return error(ctx, node, "E_TARGET", "square root requires Linux or Windows x86-64") }
+        let value = expression(ctx, first.a, some(ir::ty_f64()), tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+        if semantic::has_error(value.error) { return value }
+        return emit_node(ctx, node, exprs, ir::ty_f64(), kind, ir::un_sqrt(), value.value.id, 0, 0, 0)
+    }
     if kind == ir::k_text_len() || kind == ir::k_text_byte() || kind == ir::k_file_close() ||
         kind == ir::k_arg_at() || kind == ir::k_file_transfer() || kind == ir::k_process_run() {
         return scalar_intrinsic(ctx, node, name, kind, first, tokens, nodes, imports, declarations,
             layouts, fields, signatures, params, bindings, exprs, args)
     }
     let array = kind == ir::k_array_len() || kind == ir::k_array_get() ||
-        kind == ir::k_array_set() || kind == ir::k_array_push()
+        kind == ir::k_array_set() || kind == ir::k_array_push() ||
+        kind == ir::k_array_pop() || kind == ir::k_array_capacity()
     let write = kind == ir::k_array_set() || kind == ir::k_array_push() ||
-        kind == ir::k_buffer_set() || kind == ir::k_read_bytes() || host_operation >= 6
+        kind == ir::k_array_pop() || kind == ir::k_buffer_set() || kind == ir::k_read_bytes() ||
+        (host_operation >= 6 && host_operation <= 11)
     let buffer_node = child(ctx.source, nodes, first.a) else { return oom(ctx, node) }
     let buf = region(ctx, buffer_node, tokens, bindings, write, !array && kind != ir::k_text_from_utf8())
     if semantic::has_error(buf.error) { return Result(Value(0, ir::ty_void()), buf.error) }
-    if kind == intrinsic_buffer_len() || (kind == ir::k_array_len() && buf.buffer.len != 0) {
+    if kind == intrinsic_buffer_len() ||
+        ((kind == ir::k_array_len() || kind == ir::k_array_capacity()) && buf.buffer.len != 0) {
         return emit_node(ctx, node, exprs, index_ty, ir::k_int(), 0, 0, 0, 0, u64(buf.buffer.len))
     }
     if kind == ir::k_array_len() {
         return buffer_value(ctx, node, exprs, index_ty, kind, buf.buffer, 0, 0, 0, false)
+    }
+    if kind == ir::k_array_pop() || kind == ir::k_array_capacity() {
+        if !ctx.amd64 { return error(ctx, node, "E_TARGET", "this growable-array operation requires Linux or Windows x86-64") }
+        if kind == ir::k_array_capacity() {
+            return buffer_value(ctx, node, exprs, index_ty, kind, buf.buffer, 0, 0, 0, false)
+        }
+        if buf.buffer.len != 0 { return error(ctx, node, "E223", "array_pop requires a growable array") }
+        let ty = ir::ty_optional(buf.element) else { return oom(ctx, node) }
+        return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, 0, 0, 0, false)
     }
     if kind == ir::k_write_bytes() {
         return buffer_value(ctx, node, exprs, ir::ty_bool(), kind, buf.buffer, 0, 0, 0, false)
@@ -1160,7 +1261,9 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
     }
     if open_module || host_operation != 0 {
         let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
-        if host_operation == 11 {
+        if host_operation == 13 || host_operation == 14 {
+            if buf.buffer.len != 16 { return error(ctx, node, "E223", "IPv4 socket addresses require a 16-byte buffer") }
+        } else if host_operation == 11 {
             if !ctx.amd64 { return error(ctx, node, "E_TARGET", "the SDK entropy source requires Linux or Windows x86-64") }
             if buf.buffer.len > 256 { return error(ctx, node, "E223", "the entropy buffer must be at most 256 bytes") }
         } else if host_operation != 0 && !(ctx.windows && ctx.amd64) {
@@ -1216,7 +1319,12 @@ fn scalar_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind:
         return emit_node(ctx, node, exprs, index_ty, kind, 0, lhs.value.id, 0, 0, 0)
     }
     if kind == ir::k_file_close() {
-        return emit_node(ctx, node, exprs, ir::ty_bool(), kind, 0, lhs.value.id, 0, 0, 0)
+        let op = host_scalar_operation(name)
+        if op == 2 || op == 4 {
+            let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
+            return emit_node(ctx, node, exprs, ty, kind, op, lhs.value.id, 0, 0, 0)
+        }
+        return emit_node(ctx, node, exprs, ir::ty_bool(), kind, op, lhs.value.id, 0, 0, 0)
     }
     if kind == ir::k_arg_at() {
         if !ctx.process_args || !ctx.has_validator { return error(ctx, node, "E_INTERNAL", "missing argument runtime support") }
@@ -1242,9 +1350,12 @@ fn scalar_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind:
         let ty = ir::ty_optional(ir::ty_i32()) else { return oom(ctx, node) }
         return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, lhs.value.id, 0, 0, false)
     }
-    let write = text_util::text_eq(name, "file_write")
+    let network = text_util::text_starts_with(name, "__tick_tcp_")
+    let address = text_util::text_eq(name, "__tick_tcp_address")
+    let write = text_util::text_eq(name, "file_write") || text_util::text_eq(name, "__tick_tcp_send")
     let buf = region(ctx, buffer_node, tokens, bindings, !write, true)
     if semantic::has_error(buf.error) { return Result(Value(0, ir::ty_void()), buf.error) }
+    if address && buf.buffer.len != 16 { return error(ctx, node, "E223", "IPv4 socket addresses require a 16-byte buffer") }
     let mut offset = Result(Value(0, index_ty), none)
     let mut count = Result(Value(0, index_ty), none)
     if node.b == 2 {
@@ -1262,6 +1373,10 @@ fn scalar_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind:
     if semantic::has_error(offset.error) { return offset }
     if semantic::has_error(count.error) { return count }
     let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
+    if network {
+        return emit(exprs, ir::IrExpr(ty, kind, if address { 2 } else { 1 }, write, ctx.source.id, node.start, node.end,
+            lhs.value.id, offset.value.id, count.value.id, 0, 0, 0.0, "", buf.buffer, ir::ty_void()))
+    }
     return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, lhs.value.id, offset.value.id, count.value.id, write)
 }
 

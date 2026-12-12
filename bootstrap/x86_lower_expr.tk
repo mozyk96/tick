@@ -72,11 +72,8 @@ fn scalar_operands(lhs: ir::IrExpr, rhs: ir::IrExpr, held: usize,
         x86_code::mov(code, 1, 0) && x86_code::load(code, 0, 5, spill) && x86_frame::reset(frame, mark)
 }
 
-fn convert(source_class: u8, target: ir::Ty, code: mut u8[]): bool {
-    if source_class == 1 && target.kind == ir::ty_kind_f64() {
-        return x86_code::reg_to_xmm(code, 0, 0, false) &&
-            x86_code::fp(code, 90, 0, 0, false) && x86_code::xmm_to_reg(code, 0, 0, true)
-    }
+fn convert(source: ir::Ty, target: ir::Ty, code: mut u8[]): bool {
+    if x86_float::class(target) != 0 { return x86_float::cast(code, source, target) }
     return x86_integer::normalize(code, target)
 }
 
@@ -87,7 +84,7 @@ fn scalar(e: ir::IrExpr, held: usize, exprs: ir::IrExpr[], locals: i32[],
     let class = x86_float::class(lhs.ty)
     if e.kind == ir::k_unary() || e.kind == ir::k_convert() {
         if !scalar(lhs, held, exprs, locals, frame, code) { return false }
-        if e.kind == ir::k_convert() { return convert(class, e.ty, code) }
+        if e.kind == ir::k_convert() { return convert(lhs.ty, e.ty, code) }
         if class == 0 { return x86_integer::unary(code, e.op, e.ty) }
         return x86_float::unary(code, e.op, class == 2)
     }
@@ -351,7 +348,10 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
     let heap = state.heap_text
     let kind = e.kind
     let words = x86_frame::part_count(e.ty)
-    if kind == ir::k_clock() { return x86_host::monotonic_millis(dest, state.windows, frame, code, relocs) }
+    if kind == ir::k_clock() {
+        if e.op == 1 { return x86_host::process_id(dest, state.windows, code, relocs) }
+        return x86_host::monotonic_millis(dest, state.windows, frame, code, relocs)
+    }
     if kind == ir::k_function_ref() {
         let offset = x86_code::rip(code, 0, false) else { return false }
         return array_push(relocs, elf_object::function_reloc(offset, e.c)) && x86_code::store(code, 5, dest, 0)
@@ -385,6 +385,7 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
             x86_array::fill(e.ty, value.ty, source, dest, heap, state.windows, layouts, slots, code, relocs)
     }
     if kind == ir::k_array_len() || kind == ir::k_array_drop() || kind == ir::k_borrow_bytes() ||
+        kind == ir::k_array_capacity() || kind == ir::k_array_pop() ||
         kind == ir::k_array_get() || kind == ir::k_array_set() || kind == ir::k_array_push() ||
         kind == ir::k_buffer_byte() || kind == ir::k_buffer_set() {
         return array_operation(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs)
@@ -436,18 +437,19 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
         (kind == ir::k_binary() && (e.op == ir::bin_and() || e.op == ir::bin_or())) {
         return alternate(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs)
     }
-    if kind == ir::k_unary() || kind == ir::k_convert() {
+    if kind == ir::k_unary() || kind == ir::k_convert() || kind == ir::k_checked_convert() {
         let inner = array_get(exprs, e.a) else { return false }
         let class = x86_float::class(inner.ty)
         if class == 0 && inner.ty.kind != ir::ty_kind_int() && inner.ty.kind != ir::ty_kind_bool() { return false }
         let source = x86_frame::slot(frame, 8) else { return false }
         if !emit(e.a, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
             !x86_code::load(code, 0, 5, source) { return false }
+        if kind == ir::k_checked_convert() { return checked_cast(inner.ty, e.ty, dest, code) }
         if kind == ir::k_unary() {
             if class != 0 {
                 if !x86_float::unary(code, e.op, class == 2) { return false }
             } else if !x86_integer::unary(code, e.op, e.ty) { return false }
-        } else if !convert(class, e.ty, code) { return false }
+        } else if !convert(inner.ty, e.ty, code) { return false }
         return x86_code::store(code, 5, dest, 0)
     }
     if kind == ir::k_binary() || kind == ir::k_checked() {
@@ -464,6 +466,23 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
             x86_code::store(code, 5, dest, 0)
     }
     return false
+}
+
+fn checked_cast(source: ir::Ty, ty: ir::Ty, dest: i32, code: mut u8[]): bool {
+    let target = ir::ty_inner(ty) else { return false }
+    let payload = x86_frame::part(dest, 1) else { return false }
+    let mut failures: usize[] = array_new()
+    let emitted = if source.kind == ir::ty_kind_int() { x86_integer::checked_convert(code, source, target, failures) }
+        else { x86_float::checked_integer(code, source, target, failures) }
+    if !emitted || !x86_code::store(code, 5, payload, 0) || !x86_code::imm(code, 0, 1) ||
+        !x86_code::store(code, 5, dest, 0) { return false }
+    let success = x86_code::jump(code, none) else { return false }
+    let failed = array_len(code)
+    for i in 0..array_len(failures) {
+        let jump = array_get(failures, i) else { return false }
+        if !x86_code::patch_jump(code, jump, failed) { return false }
+    }
+    return x86_frame::clear(code, dest, 2) && x86_code::patch_jump(code, success, array_len(code))
 }
 
 
@@ -504,9 +523,14 @@ fn array_operation(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[],
     if kind == ir::k_array_drop() {
         return x86_array::drop(e.buf, place, e.extra_ty, heap, state.windows, layouts, slots, frame, code, relocs)
     }
-    if kind == ir::k_array_len() {
-        return x86_array::address(code, 1, place, e.buf.indirect) && x86_code::load(code, 0, 1, 8) &&
+    if kind == ir::k_array_len() || kind == ir::k_array_capacity() {
+        let offset: i32 = if kind == ir::k_array_len() { 8 } else { 16 }
+        return x86_array::address(code, 1, place, e.buf.indirect) && x86_code::load(code, 0, 1, offset) &&
             x86_code::store(code, 5, dest, 0)
+    }
+    if kind == ir::k_array_pop() {
+        let element = ir::ty_inner(e.ty) else { return false }
+        return x86_array::pop(e.buf, place, element, dest, code)
     }
     let first = array_get(exprs, e.a) else { return false }
     let source = x86_frame::value_slot(frame, first.ty) else { return false }
@@ -534,7 +558,10 @@ fn host_operation(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], 
     if kind == ir::k_arg_at() || kind == ir::k_file_close() {
         let index = x86_frame::slot(frame, 8) else { return false }
         if !emit(e.a, index, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
-        if kind == ir::k_file_close() { return x86_host::file_close(index, dest, windows, code, relocs) }
+        if kind == ir::k_file_close() {
+            if e.op != 0 { return x86_host::scalar_operation(e.op, index, dest, windows, frame, code, relocs) }
+            return x86_host::file_close(index, dest, windows, code, relocs)
+        }
         let argc = array_get(locals, e.b) else { return false }
         let argv = array_get(locals, e.c) else { return false }
         return x86_host::argument(index, argc, argv, e.d, dest, windows, frame, code, relocs)
@@ -549,9 +576,10 @@ fn host_operation(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], 
     let first = x86_frame::slot(frame, 8) else { return false }
     if !emit(e.a, first, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
     if kind == ir::k_file_open() { return x86_host::file_open(e.buf, place, first, dest, windows, e.flag, e.b, frame, code, relocs) }
+    if e.op == 2 { return x86_host::socket_address(e.buf, place, first, dest, windows, frame, code, relocs) }
     let offset = x86_frame::slot(frame, 8) else { return false }
     let count = x86_frame::slot(frame, 8) else { return false }
     return emit(e.b, offset, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
         emit(e.c, count, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
-        x86_host::transfer(e.buf, place, e.flag, first, offset, count, dest, windows, code, relocs)
+        x86_host::transfer(e.buf, place, e.flag, e.op == 1, first, offset, count, dest, windows, code, relocs)
 }

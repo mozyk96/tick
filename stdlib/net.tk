@@ -1,0 +1,59 @@
+// Blocking TCP over IPv4 on Linux and Windows x86-64.
+pub struct IPv4 {
+    a: u8
+    b: u8
+    c: u8
+    d: u8
+}
+
+pub struct Socket {
+    handle: usize
+}
+
+fn address(ip: IPv4, port: u16, bytes: mut u8[16]): bool {
+    return buffer_set(bytes, 0, 2) && buffer_set(bytes, 2, u8(port >> 8)) &&
+        buffer_set(bytes, 3, u8(port & 255)) && buffer_set(bytes, 4, ip.a) &&
+        buffer_set(bytes, 5, ip.b) && buffer_set(bytes, 6, ip.c) && buffer_set(bytes, 7, ip.d)
+}
+
+pub fn connect(ip: IPv4, port: u16): Socket? {
+    let mut bytes = zero_bytes(16)
+    if !address(ip, port, bytes) { return none }
+    let fd = __tick_tcp_connect(bytes) else { return none }
+    return some(Socket(fd))
+}
+
+pub fn listen(ip: IPv4, port: u16): Socket? {
+    let mut bytes = zero_bytes(16)
+    if !address(ip, port, bytes) { return none }
+    let fd = __tick_tcp_listen(bytes) else { return none }
+    return some(Socket(fd))
+}
+
+pub fn local_port(socket: Socket): u16? {
+    let mut bytes = zero_bytes(16)
+    let _success = __tick_tcp_address(socket.handle, bytes) else { return none }
+    let family = buffer_byte(bytes, 0) else { return none }
+    let family_high = buffer_byte(bytes, 1) else { return none }
+    if family != 2 || family_high != 0 { return none }
+    let high = buffer_byte(bytes, 2) else { return none }
+    let low = buffer_byte(bytes, 3) else { return none }
+    return some((u16(high) << 8) | u16(low))
+}
+pub fn accept(listener: Socket): Socket? {
+    let fd = __tick_tcp_accept(listener.handle) else { return none }
+    return some(Socket(fd))
+}
+
+// A successful receive of zero bytes with a nonzero count indicates EOF.
+pub fn receive(socket: Socket, bytes: mut u8[4096], offset: usize, count: usize): usize? {
+    return __tick_tcp_recv(socket.handle, bytes, offset, count)
+}
+
+pub fn send(socket: Socket, bytes: u8[4096], offset: usize, count: usize): usize? {
+    return __tick_tcp_send(socket.handle, bytes, offset, count)
+}
+
+pub fn close(socket: Socket): bool {
+    return __tick_tcp_close(socket.handle)
+}

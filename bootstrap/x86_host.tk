@@ -5,18 +5,30 @@ use module(ir)
 use module(x86_array)
 use module(x86_code)
 use module(x86_frame)
+use module(x86_network)
 use module(x86_runtime)
 use module(x86_text)
+use module(x86_wait)
 
 fn from_signed(code: mut u8[], dest: i32): bool {
-    let payload = x86_frame::part(dest, 1) else { return false }
     if !x86_code::alu(code, 133, 0, 0) { return false }
-    let failed = x86_code::jump(code, some(u8(8))) else { return false }
+    return optional_result(code, 8, dest)
+}
+
+fn optional_result(code: mut u8[], error_cc: u8[0..15], dest: i32): bool {
+    let payload = x86_frame::part(dest, 1) else { return false }
+    let failed = x86_code::jump(code, some(error_cc)) else { return false }
     if !x86_code::store(code, 5, payload, 0) || !x86_code::imm(code, 0, 1) { return false }
     let done = x86_code::jump(code, none) else { return false }
     return x86_code::patch_jump(code, failed, array_len(code)) && x86_code::alu(code, 49, 0, 0) &&
         x86_code::store(code, 5, payload, 0) && x86_code::patch_jump(code, done, array_len(code)) &&
         x86_code::store(code, 5, dest, 0)
+}
+
+fn handle_result(code: mut u8[], windows: bool, dest: i32): bool {
+    if !windows { return from_signed(code, dest) }
+    return x86_code::imm(code, 11, 18446744073709551615) && x86_code::alu(code, 57, 0, 11) &&
+        optional_result(code, 4, dest)
 }
 
 // RCX holds the UTF-16 path. Validate the opened object and transfer the
@@ -168,6 +180,31 @@ fn linux_open(create: i32, code: mut u8[]): bool {
         x86_code::syscall(code, 257)
 }
 
+fn linux_regular(frame: mut x86_frame::Frame[], code: mut u8[]): bool {
+    let handle = x86_frame::slot(frame, 8) else { return false }
+    let stat = x86_frame::slot(frame, 144) else { return false }
+    if !x86_code::mov(code, 6, 7) || !x86_code::imm(code, 7, 18446744073709551516) ||
+        !x86_code::imm(code, 2, 657408) || // O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK
+        !x86_code::syscall(code, 257) || !x86_code::alu(code, 133, 0, 0) { return false }
+    let unavailable = x86_code::jump(code, some(u8(8))) else { return false }
+    if !x86_code::store(code, 5, handle, 0) || !x86_code::mov(code, 7, 0) ||
+        !x86_code::lea(code, 6, 5, stat) || !x86_code::syscall(code, 5) ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    let failed_stat = x86_code::jump(code, some(u8(5))) else { return false }
+    let mode = checked_add(stat, 24) else { return false }
+    if !x86_code::load_width(code, 0, 5, mode, 4) || !x86_code::imm(code, 1, 61440) ||
+        !x86_code::alu(code, 33, 0, 1) || !x86_code::imm(code, 1, 32768) ||
+        !x86_code::alu(code, 57, 0, 1) { return false }
+    let irregular = x86_code::jump(code, some(u8(5))) else { return false }
+    if !x86_code::load(code, 0, 5, handle) { return false }
+    let opened = x86_code::jump(code, none) else { return false }
+    let close = array_len(code)
+    return x86_code::patch_jump(code, failed_stat, close) && x86_code::patch_jump(code, irregular, close) &&
+        x86_code::load(code, 7, 5, handle) && x86_code::syscall(code, 3) &&
+        x86_code::patch_jump(code, unavailable, array_len(code)) && x86_code::imm(code, 0, 18446744073709551615) &&
+        x86_code::patch_jump(code, opened, array_len(code))
+}
+
 fn raw_transfer(write: bool, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if !windows { return x86_code::syscall(code, if write { 1 } else { 0 }) }
     let name = if write { "_write" } else { "_read" }
@@ -221,9 +258,18 @@ pub fn monotonic_millis(dest: i32, windows: bool, frame: mut x86_frame::Frame[],
         x86_code::patch_jump(code, done, array_len(code))
 }
 
+pub fn process_id(dest: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let emitted = if windows { x86_runtime::call(code, relocs, "GetCurrentProcessId") && x86_code::norm(code, 0, 32, false) }
+        else { x86_code::syscall(code, 39) }
+    return emitted && x86_code::store(code, 5, dest, 0)
+}
+
 pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool, module_read: bool, operation: usize, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if operation == 11 { return entropy(buf, place, dest, windows, code, relocs) }
+    if operation == 13 || operation == 14 {
+        return x86_network::open(buf, place, operation == 14, windows, frame, code, relocs) && handle_result(code, windows, dest)
+    }
     if operation >= 8 && buf.len < 600 { return false }
     if operation == 7 && buf.len < 52 { return false }
     if windows && (operation == 9 || operation == 10) {
@@ -285,6 +331,8 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
         if !x86_code::lea(code, second, second, 32768) { return false }
         if !x86_code::alu(code, 49, 0, 0) || !x86_runtime::call(code, relocs, "_wopen") ||
             !x86_code::norm(code, 0, 32, true) { return false }
+    } else if module_read {
+        if !linux_regular(frame, code) { return false }
     } else if !linux_open(create, code) { return false }
     let done = x86_code::jump(code, none) else { return false }
     return (!windows || x86_code::patch_jump(code, invalid_utf8, array_len(code))) &&
@@ -293,7 +341,7 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
         x86_code::patch_jump(code, done, array_len(code)) && from_signed(code, dest)
 }
 
-pub fn transfer(buf: ir::Buffer, place: i32, write: bool, fd: i32, offset: i32, count: i32,
+pub fn transfer(buf: ir::Buffer, place: i32, write: bool, network: bool, fd: i32, offset: i32, count: i32,
     dest: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if !x86_code::load(code, 1, 5, offset) || !x86_code::imm(code, 2, u64(buf.len)) ||
         !x86_code::alu(code, 57, 2, 1) { return false }
@@ -305,8 +353,10 @@ pub fn transfer(buf: ir::Buffer, place: i32, write: bool, fd: i32, offset: i32, 
     let second = x86_frame::a1(windows)
     let third = x86_frame::a2(windows)
     if !x86_code::mov(code, third, 0) || !x86_array::address(code, second, place, buf.indirect) ||
-        !x86_code::alu(code, 1, second, 1) || !x86_code::load(code, first, 5, fd) ||
-        !raw_transfer(write, windows, code, relocs) { return false }
+        !x86_code::alu(code, 1, second, 1) || !x86_code::load(code, first, 5, fd) { return false }
+    let transferred = if network { x86_network::transfer(write, windows, code, relocs) }
+        else { raw_transfer(write, windows, code, relocs) }
+    if !transferred { return false }
     let done = x86_code::jump(code, none) else { return false }
     let invalid = array_len(code)
     return x86_code::patch_jump(code, outside, invalid) && x86_code::patch_jump(code, too_many, invalid) &&
@@ -314,6 +364,19 @@ pub fn transfer(buf: ir::Buffer, place: i32, write: bool, fd: i32, offset: i32, 
         x86_code::patch_jump(code, done, array_len(code)) && from_signed(code, dest)
 }
 
+pub fn scalar_operation(op: u8, fd: i32, dest: i32, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if op == 1 { return x86_network::close(fd, dest, windows, code, relocs) }
+    if op == 2 { return x86_network::accept(fd, windows, frame, code, relocs) && handle_result(code, windows, dest) }
+    if op == 3 { return x86_wait::sleep_millis(fd, dest, windows, frame, code, relocs) }
+    if op == 4 { return x86_wait::semaphore(fd, windows, code, relocs) && handle_result(code, windows, dest) }
+    return op <= 7 && x86_wait::semaphore_use(op, fd, dest, windows, frame, code, relocs)
+}
+
+pub fn socket_address(buf: ir::Buffer, place: i32, fd: i32, dest: i32, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    return x86_network::local_address(buf, place, fd, windows, frame, code, relocs) && from_signed(code, dest)
+}
 pub fn file_close(fd: i32, dest: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if !x86_code::load(code, x86_frame::a0(windows), 5, fd) { return false }
     let closed = if windows { x86_runtime::call(code, relocs, "_close") && x86_code::norm(code, 0, 32, true) }

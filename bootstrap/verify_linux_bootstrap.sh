@@ -41,6 +41,8 @@ env -i PATH= "$work/stage2" emit-object bootstrap/arguments_conformance.tk "$wor
 "$work/arguments"
 "$work/stage2" run bootstrap/target_conformance.tk
 "$work/stage2" run bootstrap/result_conformance.tk --release -- 'owned Ж'
+"$work/stage2" run bootstrap/collections_conformance.tk --release -- owned
+"$work/stage2" run bootstrap/conversions_conformance.tk --release
 
 "$linker" -c bootstrap/ffi_conformance.c -o "$work/ffi-helper.o"
 ar rcs "$work/ffi helper.a" "$work/ffi-helper.o"
@@ -61,6 +63,7 @@ env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_text
 "$work/stdlib-text"
 TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_bytes_conformance.tk
 TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_crypto_conformance.tk --release
+TICK_STDLIB=stdlib timeout 15 "$work/stage2" run bootstrap/stdlib_services_conformance.tk --release
 env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_sys_conformance.tk "$work/stdlib-sys.o"
 "$linker" "$work/stdlib-sys.o" -o "$work/stdlib-sys"
 "$work/stdlib-sys" "$work/$(printf '\320\226').txt" "$work/math"
@@ -115,6 +118,7 @@ cmp "$work/stage3-release" "$work/stage4-release"
     if "$work/stage2" check; then exit 1; fi
     "$work/stage2" add "$work/library.tkl"
     "$work/stage2" check
+    "$work/stage2" check src/main.tk
 )
 
 sha256sum "$work/stage2.o" "$work/stage3.o"

@@ -202,6 +202,20 @@ fn dependency(named: text, packages: tkl::Dependency[]): tkl::Dependency? {
     return none
 }
 
+fn within_source_limit(source: text, modules: Module[]): bool {
+    let mut total = text_len(source)
+    for i in 0..array_len(modules) {
+        let loaded = array_get(modules, i) else { return false }
+        let combined = checked_add(total, text_len(loaded.source)) else { return false }
+        total = combined
+    }
+    return total <= 4194304
+}
+
+fn source_limit_error(mod_id: usize, decl: ImportDecl): diag::Diag {
+    return diag::make(mod_id, "E_MODULE_LIMIT", decl.start, decl.end, "project source exceeds 4 MiB")
+}
+
 fn package_import(mod_id: usize, decl: ImportDecl, target: u8, packages: tkl::Dependency[],
     library_data: mut u8[], link_inputs: mut tkl::LinkInput[], modules: mut Module[],
     imports: mut ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[]): diag::Diag? {
@@ -222,6 +236,7 @@ fn package_import(mod_id: usize, decl: ImportDecl, target: u8, packages: tkl::De
         }
         let id = array_len(modules)
         if id >= module_limit() { return some(diag::make(mod_id, "E_MODULE_LIMIT", decl.start, decl.end, "project exceeds 80 modules")) }
+        if !within_source_limit(header.interface, modules) { return some(source_limit_error(mod_id, decl)) }
         let error = parse_into(id, dep.name, dep.path, header.interface, modules, tokens, nodes)
         let _error = error else {
             let library = array_get(modules, id) else { return some(invalid) }
@@ -370,19 +385,7 @@ fn load_module_recursive(
                 }
                 return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, msg))
             }
-            let mut new_total = text_len(dep_source)
-            for j in 0..array_len(modules) {
-                let loaded = array_get(modules, j) else {
-                    return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing module"))
-                }
-                let combined = checked_add(new_total, text_len(loaded.source)) else {
-                    return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project size overflow"))
-                }
-                new_total = combined
-            }
-            if new_total > 4194304 {
-                return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project source exceeds 4 MiB"))
-            }
+            if !within_source_limit(dep_source, modules) { return some(source_limit_error(mod_id, declaration)) }
             let new_id = array_len(modules)
             let err = parse_into(new_id, iname, dep_path, dep_source, modules, tokens, nodes)
             let _has_err = err else {

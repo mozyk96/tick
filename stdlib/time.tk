@@ -2,3 +2,7 @@
 pub fn monotonic_millis(): u64? {
     return __tick_sdk_clock()
 }
+
+pub fn sleep_millis(duration: u32): bool {
+    return __tick_sleep_millis(usize(duration))
+}

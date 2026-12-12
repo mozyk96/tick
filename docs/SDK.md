@@ -75,21 +75,24 @@ $env:TICK_STDLIB = (Resolve-Path .\stdlib).Path
 tick run bootstrap/math_conformance.tk
 ```
 
-Import library modules with `use module(math)` or
-`use module(text) as strings`. The compiler searches for a sibling source
-file first, then the configured SDK directory. SDK modules resolve their
-own imports from the SDK directory. The compiler loads only explicit
-imports and their dependencies.
+Import SDK modules with `use lib(std(math))` or `use lib(std(text)) as strings`.
+`use module(math)` also searches the configured SDK directory after looking
+for a sibling source file. SDK modules resolve their own imports from the
+SDK directory.
 
 | Module | Available functions |
 |---|---|
-| `math` | `gcd`, `lcm`, `isqrt`, `pow_u64`, `abs_i64`, `min_i64`, `max_i64`, `clamp_i64` |
+| `math` | `gcd`, `lcm`, `isqrt`, `pow_u64`, `abs_i64`, `min_i64`, `max_i64`, `clamp_i64`, `abs_f64`, `sqrt_f64` |
 | `text` | `starts_with`, `ends_with`, `find`, `slice_bytes`, `concat`, `scalar_at`, `scalar_count` |
 | `bytes` | `equal`, `find`, `append` |
 | `files` | `read_text`, `write_text`, `read_bytes`, `write_bytes` |
-| `sys` | `argument_count`, `argument`, `run`, `read_text`, `write_text` |
-| `time` | `monotonic_millis` on the Tick-written Linux and Windows x86-64 compiler |
+| `sys` | `argument_count`, `argument`, `run`, `process_id`, `read_text`, `write_text` |
+| `time` | `monotonic_millis`, `sleep_millis` |
 | `entropy` | `fill` on the Tick-written Linux and Windows x86-64 compiler |
+| `crypto` | `sha256`, `write_sha256`, `random_bytes` |
+| `net` | Blocking IPv4 TCP `listen`, `local_port`, `connect`, `accept`, `receive`, `send`, `close` |
+| `sync` | Counting semaphore creation, wait, signal, and close |
+| `testing` | `check`, `equal_i64`, `equal_text` |
 
 `math::isqrt` rounds down. Optional numeric results report overflow or
 an invalid bound. Text search and slice positions are UTF-8 byte offsets.
@@ -104,6 +107,12 @@ or truncates a file and reports I/O failure with `false`. A write can
 fail after replacing part of the file. `sys::run` passes arguments
 directly to an executable and returns its exit status or `none` if it
 cannot execute it.
+
+The Tick compiler supports the time, crypto, TCP, and semaphore host
+services on Linux and Windows x86-64. TCP sends and receives report the
+number of bytes transferred. A receive of zero with a nonzero request
+means end of stream. Close each opened socket once. A TCP listener
+created with port zero can query the assigned port through `local_port`.
 
 ### Linux x86-64 kernel I/O
 

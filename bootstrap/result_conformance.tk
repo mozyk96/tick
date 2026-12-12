@@ -12,12 +12,14 @@ fn produce(ok: bool, input: text): Result<text, Problem> {
     return input
 }
 
-fn relay(result: Result<text, Problem>): Result<text, Problem> = result
+fn relay(result: Result<text, Problem>): Result<text, Problem>=result
 
 fn nested(ok: bool): Result<i32, Result<text, Problem>> {
     if ok { return 42 }
     return error(produce(false, "nested"))
 }
+
+fn relay_nested(value: Result<i32, Result<text, Problem>>): Result<i32, Result<text, Problem>>=value
 
 fn maybe(ok: bool): Result<i32?, i32> {
     if ok { return some(22) }
@@ -42,7 +44,8 @@ fn nested_failure(): i32 {
 
 fn main(): i32 {
     let arg = arg_at(0) else { return 1 }
-    let boxed = Box(produce(true, arg))
+    let result:Result<text, Problem>=produce(true, arg)
+    let boxed = Box(result)
     let out: text = relay(boxed.result) else error problem { return problem.code }
     if text_len(out) != text_len(arg) { return 2 }
     for i in 0..4 {
@@ -52,7 +55,7 @@ fn main(): i32 {
         }
         return 4
     }
-    let code = nested(true) else error inner { return 5 }
+    let code = relay_nested(nested(true)) else error inner { return 5 }
     if code != 42 { return 6 }
     if nested_failure() != 0 { return 14 }
     let choice: i32? = maybe(true) else error cause { return cause }

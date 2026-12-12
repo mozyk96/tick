@@ -201,6 +201,16 @@ pub fn fp(code: mut u8[], opcode: u8, dst: u8[0..15], src: u8[0..15], double: bo
     return scalar_opcode(code, opcode, dst, src, double) && array_push(code, x86_fields::modrm(3, dst, src))
 }
 
+pub fn int_to_float(code: mut u8[], double: bool): bool {
+    return array_push(code, if double { 242 } else { 243 }) && rex(code, true, 0, 0, false) &&
+        array_push(code, 15) && array_push(code, 42) && array_push(code, 192)
+}
+
+pub fn truncate_f64(code: mut u8[]): bool {
+    return array_push(code, 242) && rex(code, true, 0, 0, false) &&
+        array_push(code, 15) && array_push(code, 44) && array_push(code, 192)
+}
+
 pub fn fp_cmp(code: mut u8[], lhs: u8[0..15], rhs: u8[0..15], double: bool): bool {
     if double && !array_push(code, 102) { return false }
     return rex(code, false, lhs, rhs, false) && array_push(code, 15) && array_push(code, 46) &&

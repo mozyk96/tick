@@ -1,0 +1,74 @@
+// AMD64 host operations for portable durations and counting semaphores.
+use module(elf_object)
+use module(x86_code)
+use module(x86_frame)
+use module(x86_runtime)
+
+pub fn sleep_millis(input: i32, dest: i32, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let first = x86_frame::a0(windows)
+    if !x86_code::load(code, first, 5, input) || !x86_code::imm(code, 0, 4294967294) ||
+        !x86_code::alu(code, 57, first, 0) { return false }
+    let invalid = x86_code::jump(code, some(u8(7))) else { return false }
+    if windows {
+        if !x86_runtime::call(code, relocs, "Sleep") || !x86_code::imm(code, 0, 1) { return false }
+    } else {
+        let time = x86_frame::slot(frame, 16) else { return false }
+        let nanos = x86_frame::part(time, 1) else { return false }
+        if !x86_code::mov(code, 0, 7) || !x86_code::imm(code, 1, 1000) ||
+            !x86_code::alu(code, 49, 2, 2) || !x86_code::group(code, 247, 1, 6) ||
+            !x86_code::store(code, 5, time, 0) || !x86_code::imm(code, 1, 1000000) ||
+            !x86_code::imul(code, 2, 1) || !x86_code::store(code, 5, nanos, 2) ||
+            !x86_code::lea(code, 7, 5, time) || !x86_code::imm(code, 6, 0) ||
+            !x86_code::syscall(code, 35) || !x86_code::alu(code, 133, 0, 0) || !x86_code::set(code, 4, 0) {
+            return false
+        }
+    }
+    let done = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, invalid, array_len(code)) && x86_code::imm(code, 0, 0) &&
+        x86_code::patch_jump(code, done, array_len(code)) && x86_code::store(code, 5, dest, 0)
+}
+
+pub fn semaphore(input: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let count: u8[0..15] = if windows { 2 } else { 7 }
+    if !x86_code::load(code, count, 5, input) || !x86_code::imm(code, 0, 2147483647) ||
+        !x86_code::alu(code, 57, count, 0) { return false }
+    let invalid = x86_code::jump(code, some(u8(7))) else { return false }
+    if windows {
+        if !x86_code::imm(code, 1, 0) || !x86_code::mov(code, 8, 0) ||
+            !x86_code::imm(code, 9, 0) || !x86_runtime::call(code, relocs, "CreateSemaphoreW") ||
+            !x86_code::alu(code, 133, 0, 0) { return false }
+    } else {
+        if !x86_code::imm(code, 6, 524289) || !x86_code::syscall(code, 290) ||
+            !x86_code::alu(code, 133, 0, 0) { return false }
+    }
+    let success = x86_code::jump(code, some(if windows { u8(5) } else { u8(9) })) else { return false }
+    return x86_code::patch_jump(code, invalid, array_len(code)) && x86_code::imm(code, 0, 18446744073709551615) &&
+        x86_code::patch_jump(code, success, array_len(code))
+}
+
+pub fn semaphore_use(op: u8, input: i32, dest: i32, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if !x86_code::load(code, x86_frame::a0(windows), 5, input) { return false }
+    if windows {
+        if op == 5 {
+            if !x86_code::imm(code, 2, 4294967295) || !x86_runtime::call(code, relocs, "WaitForSingleObject") { return false }
+        } else if op == 6 {
+            if !x86_code::imm(code, 2, 1) || !x86_code::imm(code, 8, 0) ||
+                !x86_runtime::call(code, relocs, "ReleaseSemaphore") { return false }
+        } else if !x86_runtime::call(code, relocs, "CloseHandle") { return false }
+        let success: u8[0..15] = if op == 5 { 4 } else { 5 }
+        return x86_code::norm(code, 0, 32, false) && x86_code::alu(code, 133, 0, 0) &&
+            x86_code::set(code, success, 0) && x86_code::store(code, 5, dest, 0)
+    }
+    if op == 7 {
+        return x86_code::syscall(code, 3) && x86_code::alu(code, 133, 0, 0) &&
+            x86_code::set(code, 4, 0) && x86_code::store(code, 5, dest, 0)
+    }
+    let value = x86_frame::slot(frame, 8) else { return false }
+    if op == 6 && (!x86_code::imm(code, 0, 1) || !x86_code::store(code, 5, value, 0)) { return false }
+    return x86_code::lea(code, 6, 5, value) && x86_code::imm(code, 2, 8) &&
+        x86_code::syscall(code, if op == 6 { 1 } else { 0 }) &&
+        x86_code::imm(code, 1, 8) && x86_code::alu(code, 57, 0, 1) && x86_code::set(code, 4, 0) &&
+        x86_code::store(code, 5, dest, 0)
+}
