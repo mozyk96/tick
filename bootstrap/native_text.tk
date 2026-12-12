@@ -1,0 +1,51 @@
+// Build the same record text-slot map used by the AMD64 ownership visitor.
+use module(ir)
+use module(semantic)
+
+pub struct TextArea {
+    start: usize
+    count: usize
+    first: usize
+}
+
+pub fn layout(ty: ir::Ty, plan: usize[]): TextArea {
+    let empty = TextArea(0, 0, 0)
+    if array_len(plan) == 0 { return empty }
+    let mut value = ty
+    let mut first: usize = 0
+    if ty.kind == ir::ty_kind_opt() {
+        let inner = ir::ty_inner(ty) else { return empty }
+        value = inner
+        first = 1
+    }
+    if value.kind == ir::ty_kind_text() { return TextArea(0, 1, first) }
+    if value.kind != ir::ty_kind_record() { return empty }
+    let index = checked_add(value.id, 1) else { return empty }
+    let next = checked_add(index, 1) else { return empty }
+    let start = array_get(plan, index) else { return empty }
+    let end = array_get(plan, next) else { return empty }
+    let count = checked_sub(end, start) else { return empty }
+    return TextArea(start, count, first)
+}
+
+pub fn plan(enabled: bool, layouts: semantic::Layout[], slots: u16[], out: mut usize[]): bool {
+    if !enabled { return true }
+    // Slot zero also handles a direct text pointer. The following records
+    // share boundaries into the compact tail of the table.
+    let size = checked_add(array_len(layouts), 2) else { return false }
+    for _i in 0..size {
+        if !array_push(out, 0) { return false }
+    }
+    for i in 0..array_len(layouts) {
+        let index = checked_add(i, 1) else { return false }
+        let value = array_get(layouts, i) else { return false }
+        if !array_set(out, index, array_len(out)) { return false }
+        for j in 0..value.meta.slot_count {
+            let at = checked_add(value.meta.slot_start, j) else { return false }
+            let word = array_get(slots, at) else { return false }
+            if !array_push(out, usize(word)) { return false }
+        }
+    }
+    let end = checked_sub(size, 1) else { return false }
+    return array_set(out, end, array_len(out))
+}

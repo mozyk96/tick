@@ -104,7 +104,7 @@ fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layo
 fn target_object(program: ir::Program, settings: Settings, layouts: semantic::Layout[], slots: u16[],
     contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[],
     args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): diag::Diag? {
-    if settings.arm { return aarch64_native::object(program, contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts) }
+    if settings.arm { return aarch64_native::object(program, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts) }
     if settings.small { return i686_native::object(program, i686_native::Platform(settings.windows, settings.cpu.features), contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts) }
     return x86_native::object(program, settings.windows, settings.passes, settings.cpu, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, report_counts)
 }

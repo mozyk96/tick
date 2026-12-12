@@ -150,6 +150,18 @@ success, failure, a missing program, an embedded NUL, literal spaces in
 arguments and exit 127. AArch64 uses the reference's buffered stdout
 writes, which preserve the same parent and child output order.
 
+The AArch64 backend now owns UTF-8 text, including argv, nullable
+results, record fields and array elements. QEMU matched native AMD64
+on replacement, reference retention, scope cleanup, invalid UTF-8
+and embedded NUL bytes. A quarantined-heap regression confirmed that
+a dropped local clears its text pointer before storage is reused.
+
+The full AArch64 Tick compiler cross-built and executed under QEMU.
+It emitted exactly the same hello object as the Linux AMD64-hosted
+compiler. The QEMU-hosted compiler and its independent rebuild emitted
+byte-identical compiler objects with an empty PATH. SHA-256 is
+`9052a8e613ae700d05ab90a94631bbf014bf426fe1add8a491b63a0551e3b8d8`.
+
 ### Remaining work, in dependency order
 
 1. Extend the i686 and AArch64 scalar backends through the full private
