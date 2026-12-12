@@ -178,8 +178,9 @@ fn native_function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8
         if !array_push(contracts, hidden) || !array_push(contracts, hidden) { return oom }
     }
     let count = checked_sub(array_len(contracts), locals) else { return oom }
-    let call = lower_expr::emit(exprs, ir::expression(sig.result.ty, ir::k_native_call(), 0,
-        m.id, decl.node.start, decl.node.end, arguments, sig.count, 0, 0, decl.name))
+    let variadic: u8 = if (decl.node.op & 8) != 0 { 1 } else { 0 }
+    let call = lower_expr::emit(exprs, ir::expression(sig.result.ty, ir::k_native_call(), variadic,
+        m.id, decl.node.start, decl.node.end, arguments, sig.count, decl.id, u64(sig.count), decl.name))
     if semantic::has_error(call.error) { return call.error }
     let block = array_len(blocks)
     let op_start = array_len(ops)

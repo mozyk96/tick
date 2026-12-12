@@ -661,6 +661,7 @@ fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::D
     signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
     exprs: mut ir::IrExpr[], args: mut usize[]): Result {
     let record = symbol.node.tag == 43
+    let variadic = !record && (symbol.node.op & 8) != 0
     let mut first: usize = 0
     let mut count: usize = 0
     let mut result = ir::ty_void()
@@ -676,8 +677,11 @@ fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::D
         result = sig.result.ty
     }
     if record && node.op != 0 { return error(ctx, node, "E224", "named arguments require a function") }
-    if node.b > count || (record && node.b != count) { return arity(ctx, node, symbol.name, count) }
-    let remap = !record && (node.op != 0 || node.b != count)
+    if (!variadic && node.b > count) || (record && node.b != count) { return arity(ctx, node, symbol.name, count) }
+    if variadic && node.b > count && node.op != 0 {
+        return error(ctx, node, "E_FFI", "variadic arguments require a positional call")
+    }
+    let remap = !record && (node.op != 0 || node.b < count)
     let mut mapped: usize[] = array_new()
     if remap {
         let error = bind_arguments(ctx, node, first, count, tokens, nodes, params, mapped)
@@ -745,7 +749,27 @@ fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::D
         if semantic::has_error(value.error) { return value }
         if !array_push(lowered, value.value.id) { return oom(ctx, node) }
     }
-    if !record && ctx.process_args && (symbol.node.op & 4) == 0 {
+    if variadic {
+        for _i in count..node.b {
+            let link = child(ctx.source, nodes, next) else { return oom(ctx, node) }
+            next = link.b
+            let arg = expression(ctx, link.a, none, tokens, nodes, imports, declarations,
+                layouts, fields, signatures, params, bindings, exprs, args)
+            if semantic::has_error(arg.error) { return arg }
+            let ty = arg.value.ty
+            let mut promoted = ty
+            if ty.kind == ir::ty_kind_f32() { promoted = ir::ty_f64() }
+            else if ty.kind == ir::ty_kind_bool() || (ty.kind == ir::ty_kind_int() && ty.bits < 32) {
+                promoted = ir::ty_i32()
+            } else if ty.kind != ir::ty_kind_int() && ty.kind != ir::ty_kind_f64() {
+                return error(ctx, link, "E_FFI", "variadic arguments require scalar C ABI values")
+            }
+            let value = if ir::ty_eq(promoted, ty) { arg }
+                else { emit_node(ctx, link, exprs, promoted, ir::k_convert(), 0, arg.value.id, 0, 0, 0) }
+            if semantic::has_error(value.error) { return value }
+            if !array_push(lowered, value.value.id) { return oom(ctx, node) }
+        }
+    } else if !record && ctx.process_args && (symbol.node.op & 4) == 0 {
         let index_ty = ir::ty_usize(ctx.pointer_bits)
         let argc = emit_node(ctx, node, exprs, index_ty, ir::k_local(), 0, ctx.argc, 0, 0, 0)
         if semantic::has_error(argc.error) { return argc }
@@ -758,6 +782,10 @@ fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::D
     for i in 0..length {
         let arg = array_get(lowered, i) else { return oom(ctx, node) }
         if !array_push(args, arg) { return oom(ctx, node) }
+    }
+    if variadic {
+        return emit(exprs, ir::expression(result, ir::k_native_call(), 1, ctx.source.id,
+            node.start, node.end, start, length, symbol.id, u64(count), symbol.name))
     }
     let kind = if record { ir::k_record() } else { ir::k_call() }
     return emit_node(ctx, node, exprs, result, kind, 0, start, length, symbol.id, 0)

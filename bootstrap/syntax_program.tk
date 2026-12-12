@@ -7,7 +7,7 @@ use module(syntax_type)
 // a=alias token or 0, op=module 0, SDK 1, packaged library 2);
 // 42 function (label=name, a=parameter-list head, b=return type or 0,
 // c=body, op=public); 43 record (label=name, a=field-list head, b=count,
-// op flags: public=1, external=2, export=4); 44 field or parameter (label=name, a=type, b=default or 0). Function
+// op flags: public=1, external=2, export=4, variadic=8); 44 field or parameter (label=name, a=type, b=default or 0). Function
 // a=0 denotes no parameters; nonempty lists terminate with a link to 0.
 // Errors 48..51: fn, module, colon, required expression-body result type.
 
@@ -123,7 +123,19 @@ fn function(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[
     if paren.token.kind != 40 { return syntax_expr::diagnostic(4, paren) }
     let mut pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(open))
     let mut parameters = syntax_expr::Chain(0, 0, 0)
+    let mut variadic: u8 = 0
     while syntax_expr::token_at(tokens, pos).token.kind != 41 {
+        let current = syntax_expr::token_at(tokens, pos)
+        if current.token.kind == 161 {
+            let dot = syntax_expr::advance(pos)
+            let last = syntax_expr::token_at(tokens, dot)
+            if (flags & 2) == 0 || parameters.count == 0 || last.token.kind != 46 || current.token.end != last.start {
+                return syntax_expr::diagnostic(52, current)
+            }
+            variadic = 8
+            pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(dot))
+            break
+        }
         let value = named_type(tokens, nodes, pos, true)
         if value.error != 0 { return value }
         let linked = syntax_expr::link(nodes, parameters, value) else {
@@ -150,7 +162,7 @@ fn function(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[
         pos = syntax_expr::skip_newlines(tokens, ty.next)
     }
     if (flags & 2) != 0 {
-        return syntax_expr::append(nodes, syntax_expr::Node(42, flags, start, end, parameters.head, result, 0, label), end_pos, 0)
+        return syntax_expr::append(nodes, syntax_expr::Node(42, flags | variadic, start, end, parameters.head, result, 0, label), end_pos, 0)
     }
     let tail = syntax_expr::token_at(tokens, pos)
     if tail.token.kind == 61 && result == 0 { return syntax_expr::diagnostic(51, tail) }

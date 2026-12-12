@@ -19,3 +19,18 @@ int8_t fixture_call(int8_t n, double value, int32_t a, int32_t b, int32_t c, int
 double fixture_float(float a, double b) {
     return a + b;
 }
+
+#include <stdarg.h>
+
+int fixture_variadic(double base, int count, ...) {
+    if (base != 0.5 || count != 8) return 1;
+    va_list args;
+    va_start(args, count);
+    int result = 0;
+    for (int i = 1; i <= count; ++i) {
+        if (va_arg(args, double) != i + 0.25) result = 2;
+        if (va_arg(args, int) != i - 3) result = 3;
+    }
+    va_end(args);
+    return result;
+}

@@ -130,26 +130,13 @@ fn syntax_diag(mod_id: usize, parsed: syntax_expr::Parsed): diag::Diag {
     if code == 49 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected module or lib after use") }
     if code == 50 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a colon before the type") }
     if code == 51 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expression-bodied functions require a result type") }
+    if code == 52 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "ellipsis requires an extern function with fixed parameters") }
     return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "invalid syntax")
 }
 
-fn descriptor_matches(path: text, fd: usize): bool {
-    let number = text_util::u64_to_text(u64(fd)) else { return false }
-    let opened = text_util::text_cat("/proc/self/fd/", number) else { return false }
-    return host_io::path_test("-f", opened) && host_io::same_file(path, opened)
-}
-
 fn read_dependency(path: text): text? {
-    if __tick_host_win64() {
-        let mut name = zero_bytes(4096)
-        if !host_io::fill_path_buffer(path, name) { return none }
-        let fd = __tick_open_module(name) else { return none }
-        let result = source_loader::read_text(fd)
-        if !file_close(fd) { return none }
-        return result
-    }
-    let fd = source_loader::open_path(path) else { return none }
-    let result = if descriptor_matches(path, fd) { source_loader::read_text(fd) } else { none }
+    let fd = host_io::open_regular(path) else { return none }
+    let result = source_loader::read_text(fd)
     if !file_close(fd) { return none }
     return result
 }
@@ -276,10 +263,6 @@ fn load_module_recursive(
         let dep_id = find_module_by_path(modules, dep_path) else {
             if array_len(modules) >= 64 {
                 return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project exceeds 64 modules"))
-            }
-            if !__tick_host_win64() && (host_io::path_test("-L", dep_path) || !host_io::path_test("-f", dep_path)) {
-                return some(diag::make(mod_id, "E_MODULE_IO", istart, iend,
-                    "expected a regular module file without a symbolic link"))
             }
             let dep_source = read_dependency(dep_path) else {
                 let msg = text_util::text_cat3("cannot read module `", dep_path, "`") else {

@@ -71,6 +71,14 @@ fn scalar_operands(lhs: ir::IrExpr, rhs: ir::IrExpr, held: usize,
         x86_code::mov(code, 1, 0) && x86_code::load(code, 0, 5, spill) && x86_frame::reset(frame, mark)
 }
 
+fn convert(source_class: u8, target: ir::Ty, code: mut u8[]): bool {
+    if source_class == 1 && target.kind == ir::ty_kind_f64() {
+        return x86_code::reg_to_xmm(code, 0, 0, false) &&
+            x86_code::fp(code, 90, 0, 0, false) && x86_code::xmm_to_reg(code, 0, 0, true)
+    }
+    return x86_integer::normalize(code, target)
+}
+
 fn scalar(e: ir::IrExpr, held: usize, exprs: ir::IrExpr[], locals: i32[],
     frame: mut x86_frame::Frame[], code: mut u8[]): bool {
     if leaf(e) { return x86_slp::load_leaf(e, 0, locals, code) }
@@ -78,7 +86,7 @@ fn scalar(e: ir::IrExpr, held: usize, exprs: ir::IrExpr[], locals: i32[],
     let class = x86_float::class(lhs.ty)
     if e.kind == ir::k_unary() || e.kind == ir::k_convert() {
         if !scalar(lhs, held, exprs, locals, frame, code) { return false }
-        if e.kind == ir::k_convert() { return x86_integer::normalize(code, e.ty) }
+        if e.kind == ir::k_convert() { return convert(class, e.ty, code) }
         if class == 0 { return x86_integer::unary(code, e.op, e.ty) }
         return x86_float::unary(code, e.op, class == 2)
     }
@@ -191,15 +199,17 @@ pub fn call_function(e: ir::IrExpr, dest: i32, forward: i32?, exprs: ir::IrExpr[
     if hidden {
         let pointer = forward else {
             if !x86_code::lea(code, x86_frame::a0(windows), 5, dest) { return false }
-            return invoke(e, dest, hidden, words, stack, argument_parts, code, relocs)
+            return invoke(e, dest, hidden, words, stack, windows, cursor.sse, argument_parts, code, relocs)
         }
         if !x86_code::load(code, x86_frame::a0(windows), 5, pointer) { return false }
     }
-    return invoke(e, dest, hidden, words, stack, argument_parts, code, relocs)
+    return invoke(e, dest, hidden, words, stack, windows, cursor.sse, argument_parts, code, relocs)
 }
 
-fn invoke(e: ir::IrExpr, dest: i32, hidden: bool, words: u16, stack: i32,
+fn invoke(e: ir::IrExpr, dest: i32, hidden: bool, words: u16, stack: i32, windows: bool, sse: usize,
     argument_parts: CallPart[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let external = e.kind == ir::k_native_call()
+    let variadic = external && e.op == 1
     for part in 0..array_len(argument_parts) {
         let arg = array_get(argument_parts, part) else { return false }
         let reg = arg.destination.register
@@ -208,11 +218,14 @@ fn invoke(e: ir::IrExpr, dest: i32, hidden: bool, words: u16, stack: i32,
             if !x86_code::load(code, reg, 5, arg.source) { return false }
         } else if arg.destination.kind == 1 {
             if !x86_code::xmm_load(code, reg, 5, arg.source, arg.class == 2) { return false }
+            if variadic && windows && !x86_code::load(code, x86_frame::windows_argument_register(usize(reg)), 5, arg.source) {
+                return false
+            }
         } else if !x86_code::load(code, 0, 5, arg.source) ||
             !x86_code::store(code, 4, arg.destination.displacement, 0) { return false }
     }
-    let external = e.kind == ir::k_native_call()
     if external {
+        if variadic && !windows && !x86_code::imm(code, 0, u64(sse)) { return false }
         if !x86_runtime::call(code, relocs, e.text_val) { return false }
     } else {
         let field = x86_code::call(code) else { return false }
@@ -346,7 +359,7 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
             if class != 0 {
                 if !x86_float::unary(code, e.op, class == 2) { return false }
             } else if !x86_integer::unary(code, e.op, e.ty) { return false }
-        } else if !x86_integer::normalize(code, e.ty) { return false }
+        } else if !convert(class, e.ty, code) { return false }
         return x86_code::store(code, 5, dest, 0)
     }
     if kind == ir::k_binary() || kind == ir::k_checked() {

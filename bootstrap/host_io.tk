@@ -176,13 +176,37 @@ pub fn create_directory(path: text): bool {
 }
 
 pub fn write_new_text(path: text, value: text): bool {
+    let mut data: u8[] = array_new()
+    if !text_util::bytes_push_text(data, value) { return false }
+    return write_new_file(path, data)
+}
+
+pub fn write_new_file(path: text, data: u8[]): bool {
     let dir = reserve_directory(text_util::path_dir(path), ".tick-write-") else { return false }
     let temp = text_util::path_join(dir, "file") else { return false }
-    let mut data: u8[] = array_new()
-    let written = text_util::bytes_push_text(data, value) && write_file(temp, data) && link_new(temp, path)
+    let written = write_file(temp, data) && link_new(temp, path)
     let removed_file = remove_file(temp)
     let removed_dir = remove_directory(dir)
     return written && removed_file && removed_dir
+}
+
+fn descriptor_matches(path: text, fd: usize): bool {
+    let number = text_util::u64_to_text(u64(fd)) else { return false }
+    let opened = text_util::text_cat("/proc/self/fd/", number) else { return false }
+    return path_test("-f", opened) && same_file(path, opened)
+}
+
+pub fn open_regular(path: text): usize? {
+    if __tick_host_win64() {
+        let mut name = zero_bytes(4096)
+        if !fill_path_buffer(path, name) { return none }
+        return __tick_open_module(name)
+    }
+    if path_test("-L", path) || !path_test("-f", path) { return none }
+    let fd = source_loader::open_path(path) else { return none }
+    if descriptor_matches(path, fd) { return some(fd) }
+    let _closed = file_close(fd)
+    return none
 }
 
 // Linux exposes the inherited environment as NUL-terminated byte strings.

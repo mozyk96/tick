@@ -112,10 +112,18 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
     }
     if kind == ir::k_call() || kind == ir::k_native_call() || kind == ir::k_record() || kind == ir::k_print() {
         let mut param_start: usize = 0
+        let mut param_count: usize = 0
         let mut result = top
-        if kind == ir::k_call() {
+        let variadic = kind == ir::k_native_call() && e.op == 1
+        if kind == ir::k_call() || variadic {
             let callee = array_get(functions, e.c) else { return internal(e) }
-            if callee.param_count != e.b { return internal(e) }
+            if variadic {
+                if e.uval > u64(e.b) || e.uval > u64(callee.param_count) { return internal(e) }
+                param_count = usize(e.uval)
+            } else {
+                if callee.param_count != e.b { return internal(e) }
+                param_count = e.b
+            }
             param_start = callee.param_start
             result = range_state::from_contract(callee.ret_contract)
         }
@@ -124,7 +132,7 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
             let arg = array_get(args, index) else { return internal(e) }
             let value = expression(arg, strict, exprs, args, contracts, functions, state, fuel)
             if semantic::has_error(value.error) { return value }
-            if kind == ir::k_call() {
+            if i < param_count {
                 let param = checked_add(param_start, i) else { return internal(e) }
                 let contract = array_get(contracts, param) else { return internal(e) }
                 let param_expr = array_get(exprs, arg) else { return internal(e) }

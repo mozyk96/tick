@@ -69,7 +69,9 @@ unqualified name. Parameters and results may be integers, `f32` or
 results cannot carry range contracts. Exported functions start with an
 empty Tick process argument vector. Native declarations must match the
 linked function's signature and behavior. The compiler cannot verify C
-code. Function pointer values and variadic native calls are pending.
+code. A C variadic import uses `extern fn name(fixed: T, ...): R` with at
+least one fixed parameter. Additional positional arguments use the C
+default promotions for `f32`, `bool`, and integers narrower than 32 bits.
 
 `break` and `continue` apply to the innermost loop. The integer range loop
 evaluates the lower then upper bound once, with a common integer type.
