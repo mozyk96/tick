@@ -54,8 +54,11 @@ to accommodate the added backend source.
 Stage 1 emitted and linked Linux AArch64 code for `examples/hello.tk`
 and a ten-argument AAPCS64 fixture. QEMU verified the expected output
 and exit status 42, respectively. The fixture exercises eight register
-arguments and two stack arguments. AArch64 aggregate, floating-point,
-runtime and optimization parity remain open.
+arguments and two stack arguments. QEMU also verified f32 arithmetic
+and NaN comparison output and a mixed f64 and integer call exhausting
+both argument banks. The same mixed fixture passed on Win64 under Wine.
+AArch64 aggregate, runtime and optimization parity remain open. Win64
+frontend conformance still reaches the unimplemented process lowering.
 
 ### Remaining work, in dependency order
 
