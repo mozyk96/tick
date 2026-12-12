@@ -1,52 +1,9 @@
-// Rounded-up reciprocal proof from the Stage 0 division selector. The
-// division of the two-word scale by a 64-bit divisor is performed one bit
-// at a time, keeping a single-word remainder strictly below the divisor.
+// AMD64 lowering of rounded-reciprocal unsigned division.
+use module(division)
 use module(ir)
 use module(x86_code)
 
-pub struct Magic {
-    multiplier: u64
-    shift: u8
-}
-
-pub fn magic(divisor: u64): Magic? {
-    if divisor <= 1 { return none }
-    let previous = divisor - 1
-    if (divisor & previous) == 0 { return none }
-    let mut high: u64 = 1
-    let mut shift: u8 = 0
-    let mut cursor = divisor
-    while cursor > 1 {
-        cursor = cursor >> 1
-        let next = checked_add(shift, 1) else { return none }
-        let doubled = checked_add(high, high) else { return none }
-        shift = next
-        high = doubled
-    }
-    let mut remainder = high
-    let mut quotient: u64 = 0
-    for _i in 0..64 {
-        let complement = checked_sub(divisor, remainder) else { return none }
-        let bit: u64 = if remainder >= complement { 1 } else { 0 }
-        let doubled = checked_add(quotient, quotient) else { return none }
-        let next = checked_add(doubled, bit) else { return none }
-        quotient = next
-        if bit == 1 {
-            let reduced = checked_sub(remainder, complement) else { return none }
-            remainder = reduced
-        } else {
-            let value = checked_add(remainder, remainder) else { return none }
-            remainder = value
-        }
-    }
-    if remainder == 0 { return some(Magic(quotient, shift)) }
-    let error = checked_sub(divisor, remainder) else { return none }
-    if error > high { return none }
-    let multiplier = checked_add(quotient, 1) else { return none }
-    return some(Magic(multiplier, shift))
-}
-
-pub fn emit(code: mut u8[], op: u8, divisor: u64, rule: Magic): bool {
+pub fn emit(code: mut u8[], op: u8, divisor: u64, rule: division::Magic): bool {
     let remainder = op == ir::bin_rem()
     if remainder && !x86_code::reg_to_xmm(code, 5, 0, true) { return false }
     if !x86_code::imm(code, 1, rule.multiplier) || !x86_code::group(code, 247, 1, 4) ||

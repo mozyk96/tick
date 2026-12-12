@@ -73,6 +73,12 @@ Windows execution remain open.
 The current Linux Stage 2 and Stage 3 compiler objects match, with SHA-256
 `fc22f14017eb513e8dd53eb3a5f5b854a52b39b6290ba0f274f7cd66631012d6`.
 
+The Stage 0 reciprocal-division algorithm is shared by the Tick selectors
+for AMD64, i686 and AArch64. The quotient and remainder fixture at the
+full unsigned widths passed on Linux AMD64, Linux i686 and AArch64 under
+QEMU, and Win32 under Wine. Reports counted two selected transformations.
+Disassembly confirmed multiply-high instructions.
+
 ### Remaining work, in dependency order
 
 1. Extend the i686 and AArch64 scalar backends through the full private

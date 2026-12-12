@@ -1,6 +1,8 @@
 // AAPCS64 scalar instruction selection for verified Tick IR.
 use module(a64_code)
 use module(diag)
+use module(division)
+use module(opt_fold)
 use module(elf_object)
 use module(ir)
 use module(object_bytes)
@@ -138,7 +140,7 @@ fn stash_argument(target: Argument, shadow: i32, registers: mut Argument[], code
 }
 
 fn arguments(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
-    refs: mut elf_object::Reloc[]): bool {
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     let count = e.b
     if count > 268435420 { return false }
     let shadow = i32(count) * 8
@@ -152,31 +154,40 @@ fn arguments(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
         let id = array_get(args, index) else { return false }
         let value = array_get(exprs, id) else { return false }
         let target = argument(value.ty, cursor) else { return false }
-        if !expression(id, exprs, args, code, refs) || !stash_argument(target, shadow, registers, code) { return false }
+        if !expression(id, exprs, args, code, refs, passes, report) || !stash_argument(target, shadow, registers, code) { return false }
     }
     return load_arguments(registers, code) && call(e.c, code, refs) && a64_code::address(code, 31, 31, area) &&
         (!floating(e.ty) || from_fp(code, 0, 0, e.ty.kind == ir::ty_kind_f64()))
 }
 
 fn conditional(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
-    refs: mut elf_object::Reloc[]): bool {
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     if !a64_code::compare(code, 0, 31) { return false }
     let select = e.kind == ir::k_select()
     let cond: u8 = if !select && e.op == ir::bin_or() { 1 } else { 0 }
     let skip = a64_code::jump(code, some(cond)) else { return false }
-    if !expression(e.b, exprs, args, code, refs) { return false }
+    if !expression(e.b, exprs, args, code, refs, passes, report) { return false }
     if !select { return a64_code::patch(code, skip, array_len(code)) }
     let end = a64_code::jump(code, none) else { return false }
-    return a64_code::patch(code, skip, array_len(code)) && expression(e.c, exprs, args, code, refs) &&
+    return a64_code::patch(code, skip, array_len(code)) && expression(e.c, exprs, args, code, refs, passes, report) &&
         a64_code::patch(code, end, array_len(code))
 }
 
+fn emit_fast_div(op: u8, divisor: u64, rule: division::Magic, code: mut u8[]): bool {
+    let remainder = op == ir::bin_rem()
+    if remainder && !a64_code::mov(code, 2, 0) { return false }
+    if !a64_code::imm(code, 1, rule.multiplier) || !a64_code::rrr(code, 2613083136, 0, 0, 1) ||
+        !a64_code::rr(code, 3544251392 | (u32(rule.shift) << 16), 0, 0) { return false }
+    return !remainder ||
+        (a64_code::imm(code, 1, divisor) && a64_code::rrr(code, 2600503296, 0, 0, 1))
+}
+
 fn expression(id: usize, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
-    refs: mut elf_object::Reloc[]): bool {
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     let e = array_get(exprs, id) else { return false }
     let kind = e.kind
     if kind == ir::k_call() {
-        return (scalar(e.ty) || e.ty.kind == ir::ty_kind_void()) && arguments(e, exprs, args, code, refs)
+        return (scalar(e.ty) || e.ty.kind == ir::ty_kind_void()) && arguments(e, exprs, args, code, refs, passes, report)
     }
     if !scalar(e.ty) { return false }
     if kind == ir::k_int() || kind == ir::k_bool() || kind == ir::k_float() {
@@ -188,7 +199,7 @@ fn expression(id: usize, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     }
     if kind != ir::k_convert() && kind != ir::k_unary() && kind != ir::k_binary() &&
         kind != ir::k_select() { return false }
-    if !expression(e.a, exprs, args, code, refs) { return false }
+    if !expression(e.a, exprs, args, code, refs, passes, report) { return false }
     if kind == ir::k_convert() { return normalize(code, e.ty) }
     if kind == ir::k_unary() {
         if e.op == ir::un_not() { return a64_code::compare(code, 0, 31) && a64_code::set(code, 0, 0) }
@@ -200,10 +211,25 @@ fn expression(id: usize, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
         return e.op == ir::un_bit_not() && a64_code::rrr(code, 2854223872, 0, 31, 0) && normalize(code, e.ty)
     }
     if kind == ir::k_select() || e.op == ir::bin_and() || e.op == ir::bin_or() {
-        return conditional(e, exprs, args, code, refs)
+        return conditional(e, exprs, args, code, refs, passes, report)
     }
     let lhs = array_get(exprs, e.a) else { return false }
-    if !a64_code::word(code, 4162785248) || !expression(e.b, exprs, args, code, refs) ||
+    if (passes & 128) != 0 && lhs.ty.kind == ir::ty_kind_int() && !lhs.ty.signed &&
+        (e.op == ir::bin_div() || e.op == ir::bin_rem()) {
+        let rhs = array_get(exprs, e.b) else { return false }
+        if rhs.kind == ir::k_int() {
+            let rule = division::magic(rhs.uval, 64) else {
+                return integer_fallback(e, lhs, exprs, args, code, refs, passes, report)
+            }
+            return emit_fast_div(e.op, rhs.uval, rule, code) && normalize(code, e.ty) && opt_fold::increment(report, 7)
+        }
+    }
+    return integer_fallback(e, lhs, exprs, args, code, refs, passes, report)
+}
+
+fn integer_fallback(e: ir::IrExpr, lhs: ir::IrExpr, exprs: ir::IrExpr[], args: usize[],
+    code: mut u8[], refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
+    if !a64_code::word(code, 4162785248) || !expression(e.b, exprs, args, code, refs, passes, report) ||
         !a64_code::mov(code, 1, 0) || !a64_code::word(code, 4165011424) { return false }
     if floating(lhs.ty) { return float_binary(code, e.op, lhs.ty.kind == ir::ty_kind_f64()) }
     return binary(code, e.op, lhs.ty.signed) && normalize(code, e.ty)
@@ -276,44 +302,44 @@ fn format_number(ty: ir::Ty, data: mut u8[], code: mut u8[], refs: mut elf_objec
 }
 
 fn print_value(id: usize, exprs: ir::IrExpr[], args: usize[], data: mut u8[], code: mut u8[],
-    refs: mut elf_object::Reloc[]): bool {
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     let value = array_get(exprs, id) else { return false }
     if value.kind == ir::k_text() {
         if !literal_bytes(value.text_val, data, code, refs) { return false }
     } else if value.ty.kind == ir::ty_kind_bool() {
-        if !expression(id, exprs, args, code, refs) || !a64_code::compare(code, 0, 31) { return false }
+        if !expression(id, exprs, args, code, refs, passes, report) || !a64_code::compare(code, 0, 31) { return false }
         let no = a64_code::jump(code, some(u8(0))) else { return false }
         if !literal_bytes("true", data, code, refs) { return false }
         let end = a64_code::jump(code, none) else { return false }
         if !a64_code::patch(code, no, array_len(code)) || !literal_bytes("false", data, code, refs) ||
             !a64_code::patch(code, end, array_len(code)) { return false }
     } else if value.ty.kind == ir::ty_kind_int() || floating(value.ty) {
-        return expression(id, exprs, args, code, refs) && format_number(value.ty, data, code, refs)
+        return expression(id, exprs, args, code, refs, passes, report) && format_number(value.ty, data, code, refs)
     } else { return false }
     return a64_code::imm(code, 0, 1) && external("write", code, refs)
 }
 
 fn print_values(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], data: mut u8[], code: mut u8[],
-    refs: mut elf_object::Reloc[]): bool {
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     for i in 0..e.b {
         let index = checked_add(e.a, i) else { return false }
         let id = array_get(args, index) else { return false }
-        if !print_value(id, exprs, args, data, code, refs) { return false }
+        if !print_value(id, exprs, args, data, code, refs, passes, report) { return false }
     }
     return literal_bytes("\n", data, code, refs) && a64_code::imm(code, 0, 1) && external("write", code, refs)
 }
 
 fn operations(b: ir::IrBlock, ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[],
-    data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     for j in 0..b.op_count {
         let index = checked_add(b.op_start, j) else { return false }
         let op = array_get(ops, index) else { return false }
         let value = array_get(exprs, op.expr) else { return false }
         if op.kind == ir::op_eval() && value.kind == ir::k_print() {
-            if !print_values(value, exprs, args, data, code, refs) { return false }
+            if !print_values(value, exprs, args, data, code, refs, passes, report) { return false }
             continue
         }
-        if !expression(op.expr, exprs, args, code, refs) { return false }
+        if !expression(op.expr, exprs, args, code, refs, passes, report) { return false }
         if op.kind == ir::op_set() {
             let offset = slot(op.local) else { return false }
             if !a64_code::memory(code, false, 0, 29, offset) { return false }
@@ -323,7 +349,7 @@ fn operations(b: ir::IrBlock, ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[
 }
 
 fn function(f: ir::IrFunction, contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[],
-    exprs: ir::IrExpr[], args: usize[], data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    exprs: ir::IrExpr[], args: usize[], data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     if !scalar(f.ret) && f.ret.kind != ir::ty_kind_void() { return false }
     let count = f.local_count
     if count > 268435450 { return false }
@@ -334,14 +360,14 @@ fn function(f: ir::IrFunction, contracts: ir::Contract[], blocks: ir::IrBlock[],
     for i in 0..f.block_count {
         let index = checked_add(f.block_start, i) else { return false }
         let b = array_get(blocks, index) else { return false }
-        if !array_push(labels, array_len(code)) || !operations(b, ops, exprs, args, data, code, refs) { return false }
+        if !array_push(labels, array_len(code)) || !operations(b, ops, exprs, args, data, code, refs, passes, report) { return false }
         if b.term == ir::term_jump() {
             if !branch(code, fixups, none, b.term_a) { return false }
         } else if b.term == ir::term_branch() {
-            if !expression(b.term_expr, exprs, args, code, refs) || !a64_code::compare(code, 0, 31) ||
+            if !expression(b.term_expr, exprs, args, code, refs, passes, report) || !a64_code::compare(code, 0, 31) ||
                 !branch(code, fixups, some(u8(1)), b.term_a) || !branch(code, fixups, none, b.term_b) { return false }
         } else if b.term == ir::term_return() {
-            if f.ret.kind != ir::ty_kind_void() && !expression(b.term_expr, exprs, args, code, refs) { return false }
+            if f.ret.kind != ir::ty_kind_void() && !expression(b.term_expr, exprs, args, code, refs, passes, report) { return false }
             if floating(f.ret) && !to_fp(code, 0, 0, f.ret.kind == ir::ty_kind_f64()) { return false }
             if !a64_code::leave(code) { return false }
         } else if b.term != ir::term_unreachable() || !a64_code::word(code, 3558866944) { return false }
@@ -356,7 +382,7 @@ fn function(f: ir::IrFunction, contracts: ir::Contract[], blocks: ir::IrBlock[],
 }
 
 pub fn object(program: ir::Program, contracts: ir::Contract[], blocks: ir::IrBlock[],
-    ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[], functions: ir::IrFunction[], out: mut u8[]): diag::Diag? {
+    ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[], functions: ir::IrFunction[], out: mut u8[], passes: u16, report: mut usize[]): diag::Diag? {
     let internal = diag::make(0, "E_INTERNAL", 0, 0, "failed to write AArch64 object")
     if program.process_args {
         return some(diag::make(0, "E_BACKEND", 0, 0, "program arguments are not implemented on AArch64"))
@@ -368,7 +394,7 @@ pub fn object(program: ir::Program, contracts: ir::Contract[], blocks: ir::IrBlo
     for i in 0..array_len(functions) {
         let f = array_get(functions, i) else { return some(internal) }
         let start = array_len(code)
-        if !function(f, contracts, blocks, ops, exprs, args, data, code, refs) {
+        if !function(f, contracts, blocks, ops, exprs, args, data, code, refs, passes, report) {
             return some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable AArch64 function"))
         }
         let size = checked_sub(array_len(code), start) else { return some(internal) }
