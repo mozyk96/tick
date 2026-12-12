@@ -1,0 +1,67 @@
+struct Problem {
+    code: i32
+    message: text
+}
+
+struct Box {
+    result: Result<text, Problem>
+}
+
+fn produce(ok: bool, input: text): Result<text, Problem> {
+    if !ok { return error(Problem(17, input)) }
+    return input
+}
+
+fn relay(result: Result<text, Problem>): Result<text, Problem> = result
+
+fn nested(ok: bool): Result<i32, Result<text, Problem>> {
+    if ok { return 42 }
+    return error(produce(false, "nested"))
+}
+
+fn maybe(ok: bool): Result<i32?, i32> {
+    if ok { return some(22) }
+    return none
+}
+
+fn done(ok: bool): Result<void, i32> {
+    if ok { return }
+    return error(41)
+}
+
+fn nested_failure(): i32 {
+    let code = nested(false) else error inner {
+        let value = inner else error problem {
+            if problem.code == 17 && text_len(problem.message) == 6 { return 0 }
+            return 11
+        }
+        return 12
+    }
+    return 13
+}
+
+fn main(): i32 {
+    let arg = arg_at(0) else { return 1 }
+    let boxed = Box(produce(true, arg))
+    let out: text = relay(boxed.result) else error problem { return problem.code }
+    if text_len(out) != text_len(arg) { return 2 }
+    for i in 0..4 {
+        let text = produce(false, arg) else error problem {
+            if problem.code != 17 || text_len(problem.message) != text_len(arg) { return 3 }
+            continue
+        }
+        return 4
+    }
+    let code = nested(true) else error inner { return 5 }
+    if code != 42 { return 6 }
+    if nested_failure() != 0 { return 14 }
+    let choice: i32? = maybe(true) else error cause { return cause }
+    let value = choice else { return 7 }
+    if value != 22 { return 8 }
+    let _ = done(true) else error cause { return cause }
+    let _ = done(false) else error cause {
+        if cause == 41 { return 0 }
+        return 9
+    }
+    return 10
+}

@@ -186,7 +186,7 @@ pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, modules: mut loader::
         if f.tag != 42 { return internal() }
         let decl = semantic::Declaration(validator, mod_id, f, "$valid_utf8")
         let error = semantic::signature(decl, modules, tokens, nodes, imports, declarations,
-            layouts, signatures, params, pointer_bits)
+            layouts, fields, slots, signatures, params, pointer_bits)
         if semantic::has_error(error) { return failed(error) }
     }
 
@@ -202,7 +202,7 @@ pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, modules: mut loader::
         }
         let user = !heap_text || i != validator
         let error = lower_body::function(m, sig, pointer_bits, windows, amd64, process_args && user, heap_text, heap_text,
-            validator, tokens, nodes, imports, declarations, layouts, fields, signatures,
+            validator, tokens, nodes, imports, declarations, layouts, fields, slots, signatures,
             params, bindings, contracts, exprs, args, ops, blocks, functions)
         if semantic::has_error(error) { return failed(error) }
     }

@@ -60,8 +60,11 @@ Target conditions now select a branch before type checking or runtime
 feature discovery. The focused program passed on Linux x86-64 and
 Win64 under Wine, covering `elif`, `else if`, `target.os`, `target.arch`,
 and inactive branches containing unresolved names and host operations.
-Typed errors, function-pointer callbacks, aggregate and variadic ABI
-support, and the `.tkl` package format remain open.
+Typed results now use `Result<T, E>`, ordinary successful returns,
+`return error(value)`, and `let ... else error cause`. Focused Linux
+and Win64 runs covered nested results, optional payloads, managed text
+in both arms, and loop exits from error handlers. Function-pointer
+callbacks, aggregate and variadic ABI support, and `.tkl` remain open.
 
 The Tick-written compiler independently rebuilds on Linux x86-64 and Windows x86-64 under Wine. The Rust reference serves as Stage 0 for bootstrapping and recovery.
 

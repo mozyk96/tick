@@ -8,7 +8,8 @@ use module(syntax_type)
 // 25 while (a=test, b=body); 26 for (label=index, a=low, b=high,
 // c=body, op=inclusive); 27 loop (a=body); 28 expression statement
 // (a=expression); 29 assign (label=name, op=token, a=expression);
-// 30 break; 31 continue. The program parser reserves arena index zero.
+// 30 break; 31 continue; 32 typed fallback (a=block, label=error name).
+// The program parser reserves arena index zero.
 // Errors 32..37: binding name, assignment, nonliteral const, loop `in`,
 // loop range separator, statement separator.
 
@@ -16,7 +17,7 @@ pub fn end_statement(kind: u8): bool {
     return kind == 0 || kind == 10 || kind == 125
 }
 
-pub fn block(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
+pub fn block(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
     let open = syntax_expr::skip_newlines(tokens, first)
     let token = syntax_expr::token_at(tokens, open)
     if token.token.kind != 123 { return syntax_expr::diagnostic(5, token) }
@@ -30,7 +31,7 @@ pub fn block(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usi
                 items.head, items.count, 0, 0), syntax_expr::advance(pos), 0)
         }
         if current.token.kind == 0 { return syntax_expr::diagnostic(6, current) }
-        let item = statement(tokens, nodes, pos, depth + 1)
+        let item = statement(source, tokens, nodes, pos, depth + 1)
         if item.error != 0 { return item }
         let linked = syntax_expr::link(nodes, items, item) else {
             return syntax_expr::diagnostic(10, current)
@@ -56,7 +57,7 @@ fn const_literal(nodes: syntax_expr::Node[], id: usize): bool {
     return false
 }
 
-fn binding(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
+fn binding(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
     let keyword = syntax_expr::token_at(tokens, first)
     if depth > 64 { return syntax_expr::diagnostic(9, keyword) }
     let constant = keyword.token.kind == 133
@@ -87,7 +88,22 @@ fn binding(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize
     let kind: u8 = if constant { 22 } else { 21 }
     let otherwise = syntax_expr::skip_newlines(tokens, value.next)
     if !constant && syntax_expr::token_at(tokens, otherwise).token.kind == 137 {
-        let fallback = block(tokens, nodes, syntax_expr::advance(otherwise), depth)
+        let next = syntax_expr::skip_newlines(tokens, syntax_expr::advance(otherwise))
+        let marker = syntax_expr::token_at(tokens, next)
+        if marker.token.kind == 2 && lexer::spelling(source, marker, "error") {
+            let cause = syntax_expr::skip_newlines(tokens, syntax_expr::advance(next))
+            let identifier = syntax_expr::token_at(tokens, cause)
+            if identifier.token.kind != 2 { return syntax_expr::diagnostic(32, identifier) }
+            let body = block(source, tokens, nodes, syntax_expr::advance(cause), depth)
+            if body.error != 0 { return body }
+            let fallback = syntax_expr::append(nodes, syntax_expr::Node(32, 0, marker.start, body.end,
+                body.node, 0, 0, cause), body.next, 0)
+            if fallback.error != 0 { return fallback }
+            flags = flags | 2
+            return syntax_expr::append(nodes, syntax_expr::Node(kind, flags, keyword.start, body.end,
+                annotation, value.node, fallback.node, name), body.next, 0)
+        }
+        let fallback = block(source, tokens, nodes, next, depth)
         if fallback.error != 0 { return fallback }
         return syntax_expr::append(nodes, syntax_expr::Node(kind, flags, keyword.start, fallback.end,
             annotation, value.node, fallback.node, name), fallback.next, 0)
@@ -96,12 +112,12 @@ fn binding(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize
         annotation, value.node, 0, name), value.next, 0)
 }
 
-fn conditional(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
+fn conditional(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
     let keyword = syntax_expr::token_at(tokens, first)
     if depth > 64 { return syntax_expr::diagnostic(9, keyword) }
     let test = syntax_expr::parse(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(first)), depth + 1, false)
     if test.error != 0 { return test }
-    let yes = block(tokens, nodes, test.next, depth)
+    let yes = block(source, tokens, nodes, test.next, depth)
     if yes.error != 0 { return yes }
     let otherwise = syntax_expr::skip_newlines(tokens, yes.next)
     let branch = syntax_expr::token_at(tokens, otherwise).token.kind
@@ -111,16 +127,16 @@ fn conditional(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
     }
     let next = if branch == 148 { otherwise } else { syntax_expr::skip_newlines(tokens, syntax_expr::advance(otherwise)) }
     let no = if branch == 148 || syntax_expr::token_at(tokens, next).token.kind == 136 {
-        conditional(tokens, nodes, next, depth + 1)
+        conditional(source, tokens, nodes, next, depth + 1)
     } else {
-        block(tokens, nodes, next, depth)
+        block(source, tokens, nodes, next, depth)
     }
     if no.error != 0 { return no }
     return syntax_expr::append(nodes, syntax_expr::Node(24, 0, keyword.start, no.end,
         test.node, yes.node, no.node, 0), no.next, 0)
 }
 
-fn for_loop(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
+fn for_loop(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
     let keyword = syntax_expr::token_at(tokens, first)
     if depth > 64 { return syntax_expr::diagnostic(9, keyword) }
     let name = syntax_expr::advance(first)
@@ -136,18 +152,18 @@ fn for_loop(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usiz
     let inclusive: u8 = if range.token.kind == 162 { 1 } else { 0 }
     let upper = syntax_expr::parse(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(lower.next)), depth + 1, false)
     if upper.error != 0 { return upper }
-    let body = block(tokens, nodes, upper.next, depth)
+    let body = block(source, tokens, nodes, upper.next, depth)
     if body.error != 0 { return body }
     return syntax_expr::append(nodes, syntax_expr::Node(26, inclusive, keyword.start, body.end,
         lower.node, upper.node, body.node, name), body.next, 0)
 }
 
-pub fn statement(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
+pub fn statement(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
     let token = syntax_expr::token_at(tokens, first)
     if depth > 64 { return syntax_expr::diagnostic(9, token) }
     let kind = token.token.kind
     let next = syntax_expr::advance(first)
-    if kind == 132 || kind == 133 { return binding(tokens, nodes, first, depth) }
+    if kind == 132 || kind == 133 { return binding(source, tokens, nodes, first, depth) }
     if kind == 135 {
         if end_statement(syntax_expr::token_at(tokens, next).token.kind) {
             return syntax_expr::append(nodes, syntax_expr::Node(23, 0, token.start, token.token.end, 0, 0, 0, 0), next, 0)
@@ -156,18 +172,18 @@ pub fn statement(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first:
         if value.error != 0 { return value }
         return syntax_expr::append(nodes, syntax_expr::Node(23, 0, token.start, value.end, value.node, 0, 0, 0), value.next, 0)
     }
-    if kind == 136 { return conditional(tokens, nodes, first, depth) }
+    if kind == 136 { return conditional(source, tokens, nodes, first, depth) }
     if kind == 138 {
         let test = syntax_expr::parse(tokens, nodes, syntax_expr::skip_newlines(tokens, next), depth + 1, false)
         if test.error != 0 { return test }
-        let body = block(tokens, nodes, test.next, depth)
+        let body = block(source, tokens, nodes, test.next, depth)
         if body.error != 0 { return body }
         return syntax_expr::append(nodes, syntax_expr::Node(25, 0, token.start, body.end,
             test.node, body.node, 0, 0), body.next, 0)
     }
-    if kind == 139 { return for_loop(tokens, nodes, first, depth) }
+    if kind == 139 { return for_loop(source, tokens, nodes, first, depth) }
     if kind == 141 {
-        let body = block(tokens, nodes, next, depth)
+        let body = block(source, tokens, nodes, next, depth)
         if body.error != 0 { return body }
         return syntax_expr::append(nodes, syntax_expr::Node(27, 0, token.start, body.end, body.node, 0, 0, 0), body.next, 0)
     }

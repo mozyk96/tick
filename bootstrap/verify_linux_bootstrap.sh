@@ -39,6 +39,7 @@ env -i PATH= "$work/stage2" emit-object bootstrap/arguments_conformance.tk "$wor
 "$linker" "$work/arguments.o" -o "$work/arguments"
 "$work/arguments"
 "$work/stage2" run bootstrap/target_conformance.tk
+"$work/stage2" run bootstrap/result_conformance.tk --release -- 'owned Ж'
 
 "$linker" -c bootstrap/ffi_conformance.c -o "$work/ffi-helper.o"
 ar rcs "$work/ffi helper.a" "$work/ffi-helper.o"
