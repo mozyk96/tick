@@ -124,6 +124,11 @@ The two-product fixture reported one transformation on each platform.
 QEMU and the native host produced identical signed results. Disassembly
 showed Advanced SIMD `mul v16.2s` and AMD64 `pmulld`.
 
+The i686 native CPU selection uses BMI1 and BMI2 when available.
+QEMU executed the native and baseline profiles with identical output.
+The native object contained ANDN, SHRX and SARX, and the baseline
+object used the legacy instructions.
+
 ### Remaining work, in dependency order
 
 1. Extend the i686 and AArch64 scalar backends through the full private
