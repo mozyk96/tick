@@ -14,7 +14,7 @@ struct Fixup {
 }
 
 fn scalar(ty: ir::Ty): bool {
-    return ty.kind == ir::ty_kind_bool() || (ty.kind == ir::ty_kind_int() && ty.bits <= 32)
+    return ty.kind == ir::ty_kind_f32() || ty.kind == ir::ty_kind_bool() || (ty.kind == ir::ty_kind_int() && ty.bits <= 32)
 }
 
 fn instruction(code: mut u8[], opcode: u8, modrm: u8): bool {
@@ -72,7 +72,7 @@ fn print_bytes(windows: bool, code: mut u8[], refs: mut elf_object::Reloc[]): bo
 fn print_values(e: ir::IrExpr, depth: i32, windows: bool, exprs: ir::IrExpr[], args: usize[],
     data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[]): bool {
     let align = checked_sub(8, depth) else { return false }
-    let area = 80 + (align & 15)
+    let area = 96 + (align & 15)
     let nested = checked_add(depth, area) else { return false }
     if !reserve(code, area) { return false }
     for i in 0..e.b {
@@ -88,15 +88,21 @@ fn print_values(e: ir::IrExpr, depth: i32, windows: bool, exprs: ir::IrExpr[], a
             let end = x86_code::jump(code, none) else { return false }
             if !x86_code::patch_jump(code, no, array_len(code)) || !literal_bytes("false", data, code, refs) ||
                 !x86_code::patch_jump(code, end, array_len(code)) { return false }
-        } else if value.ty.kind == ir::ty_kind_int() {
-            if !expression(id, nested, exprs, args, code, refs) || !outgoing(code, 137, 12) ||
-                !literal(if value.ty.signed { "%d" } else { "%u" }, data, code, refs) ||
+        } else if value.ty.kind == ir::ty_kind_int() || value.ty.kind == ir::ty_kind_f32() {
+            let floating = value.ty.kind == ir::ty_kind_f32()
+            if !expression(id, nested, exprs, args, code, refs) { return false }
+            if floating {
+                if !sse(code, 102, 110, 192) || !sse(code, 243, 90, 192) ||
+                    !sse(code, 242, 17, 68) || !instruction(code, 36, 12) { return false }
+            } else if !outgoing(code, 137, 12) { return false }
+            let format = if floating { "%.9g" } else if value.ty.signed { "%d" } else { "%u" }
+            if !literal(format, data, code, refs) ||
                 !array_push(data, 0) || !outgoing(code, 137, 8) ||
-                !outgoing(code, 141, 16) || !outgoing(code, 137, 0) ||
+                !outgoing(code, 141, 32) || !outgoing(code, 137, 0) ||
                 !immediate(code, 184, 64) || !outgoing(code, 137, 4) ||
                 !x86_runtime::call(code, refs, if windows { "__mingw_snprintf" } else { "snprintf" }) ||
                 !instruction(code, 49, 210) || !instruction(code, 131, 248) || !array_push(code, 64) ||
-                !array_push(code, 15) || !instruction(code, 66, 208) || !outgoing(code, 141, 16) { return false }
+                !array_push(code, 15) || !instruction(code, 66, 208) || !outgoing(code, 141, 32) { return false }
         } else { return false }
         if !print_bytes(windows, code, refs) { return false }
     }
@@ -104,11 +110,37 @@ fn print_values(e: ir::IrExpr, depth: i32, windows: bool, exprs: ir::IrExpr[], a
 }
 
 fn normalize(code: mut u8[], ty: ir::Ty): bool {
-    if ty.kind == ir::ty_kind_bool() || ty.bits == 32 { return true }
+    if ty.kind == ir::ty_kind_f32() || ty.kind == ir::ty_kind_bool() || ty.bits == 32 { return true }
     if ty.bits != 8 && ty.bits != 16 { return false }
     let word: u8 = if ty.bits == 16 { 1 } else { 0 }
     let opcode: u8 = if ty.signed { 190 } else { 182 }
     return array_push(code, 15) && instruction(code, opcode + word, 192)
+}
+
+fn sse(code: mut u8[], prefix: u8, opcode: u8, modrm: u8): bool {
+    return (prefix == 0 || array_push(code, prefix)) && array_push(code, 15) && instruction(code, opcode, modrm)
+}
+
+fn float_binary(code: mut u8[], op: u8): bool {
+    if !sse(code, 102, 110, 192) || !sse(code, 102, 110, 201) { return false }
+    let mut arithmetic: u8 = 0
+    if op == ir::bin_add() { arithmetic = 88 }
+    else if op == ir::bin_sub() { arithmetic = 92 }
+    else if op == ir::bin_mul() { arithmetic = 89 }
+    else if op == ir::bin_div() { arithmetic = 94 }
+    if arithmetic != 0 { return sse(code, 243, arithmetic, 193) && sse(code, 102, 126, 192) }
+
+    let reversed = op == ir::bin_lt() || op == ir::bin_le()
+    if !sse(code, 0, 46, if reversed { 200 } else { 193 }) { return false }
+    if op == ir::bin_eq() || op == ir::bin_ne() {
+        let eq = op == ir::bin_eq()
+        return sse(code, 0, if eq { 148 } else { 149 }, 192) &&
+            sse(code, 0, if eq { 155 } else { 154 }, 193) &&
+            sse(code, 0, 182, 192) && sse(code, 0, 182, 201) &&
+            instruction(code, if eq { 33 } else { 9 }, 200)
+    }
+    if op == ir::bin_lt() || op == ir::bin_gt() { return set_condition(code, 7) }
+    return (op == ir::bin_le() || op == ir::bin_ge()) && set_condition(code, 3)
 }
 
 fn set_condition(code: mut u8[], condition: u8): bool {
@@ -177,10 +209,12 @@ fn expression(id: usize, depth: i32, exprs: ir::IrExpr[], args: usize[], code: m
     let e = array_get(exprs, id) else { return false }
     let kind = e.kind
     if kind == ir::k_call() {
-        return (scalar(e.ty) || e.ty.kind == ir::ty_kind_void()) && arguments(e, depth, exprs, args, code, refs)
+        if !scalar(e.ty) && e.ty.kind != ir::ty_kind_void() { return false }
+        return arguments(e, depth, exprs, args, code, refs) &&
+            (e.ty.kind != ir::ty_kind_f32() || sse(code, 102, 126, 192))
     }
     if !scalar(e.ty) { return false }
-    if kind == ir::k_int() || kind == ir::k_bool() {
+    if kind == ir::k_int() || kind == ir::k_bool() || kind == ir::k_float() {
         return array_push(code, 184) && object_bytes::le(code, e.uval, 4) && normalize(code, e.ty)
     }
     if kind == ir::k_local() {
@@ -191,6 +225,7 @@ fn expression(id: usize, depth: i32, exprs: ir::IrExpr[], args: usize[], code: m
     if kind == ir::k_convert() { return normalize(code, e.ty) }
     if kind == ir::k_unary() {
         if e.op == ir::un_not() { return instruction(code, 133, 192) && set_condition(code, 4) }
+        if e.op == ir::un_neg() && e.ty.kind == ir::ty_kind_f32() { return immediate(code, 53, 2147483648) }
         if e.op == ir::un_neg() { return instruction(code, 247, 216) && normalize(code, e.ty) }
         return e.op == ir::un_bit_not() && instruction(code, 247, 208) && normalize(code, e.ty)
     }
@@ -205,9 +240,10 @@ fn expression(id: usize, depth: i32, exprs: ir::IrExpr[], args: usize[], code: m
     }
     let lhs = array_get(exprs, e.a) else { return false }
     let nested = checked_add(depth, 4) else { return false }
-    return array_push(code, 80) && expression(e.b, nested, exprs, args, code, refs) &&
-        instruction(code, 137, 193) && array_push(code, 88) && binary(code, e.op, lhs.ty.signed) &&
-        normalize(code, e.ty)
+    if !array_push(code, 80) || !expression(e.b, nested, exprs, args, code, refs) ||
+        !instruction(code, 137, 193) || !array_push(code, 88) { return false }
+    if lhs.ty.kind == ir::ty_kind_f32() { return float_binary(code, e.op) }
+    return binary(code, e.op, lhs.ty.signed) && normalize(code, e.ty)
 }
 
 fn expression_child(id: usize, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
@@ -271,6 +307,7 @@ fn function(f: ir::IrFunction, windows: bool, contracts: ir::Contract[], blocks:
                 !branch(code, fixups, some(u8(5)), b.term_a) || !branch(code, fixups, none, b.term_b) { return false }
         } else if b.term == ir::term_return() {
             if f.ret.kind != ir::ty_kind_void() && !expression(b.term_expr, locals_size, exprs, args, code, refs) { return false }
+            if f.ret.kind == ir::ty_kind_f32() && !sse(code, 102, 110, 192) { return false }
             if !x86_code::leave_ret(code) { return false }
         } else if b.term != ir::term_unreachable() || !instruction(code, 15, 11) { return false }
     }
