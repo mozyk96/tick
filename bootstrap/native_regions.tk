@@ -1,0 +1,45 @@
+// Shared layout rules for native byte regions.
+use module(ir)
+
+fn byte_elements(ty: ir::Ty): bool {
+    return ty.elem_kind == ir::ty_kind_int() && !ty.elem_signed && ty.elem_bits == 8
+}
+
+pub fn storage(ty: ir::Ty): u32 {
+    if ty.kind == ir::ty_kind_bytes() { return ty.len }
+    if ty.kind == ir::ty_kind_array() && ty.access == ir::access_local() && byte_elements(ty) { return ty.len }
+    return 0
+}
+
+pub fn borrowed(ty: ir::Ty): bool {
+    return ty.kind == ir::ty_kind_byte_ref() ||
+        (ty.kind == ir::ty_kind_array() && ty.access != ir::access_local() && ty.len != 0 && byte_elements(ty))
+}
+
+pub fn end_of_region(depth: i32, ty: ir::Ty): i32? {
+    let bytes = storage(ty)
+    if bytes > 2147483632 { return none }
+    return checked_add(depth, i32(bytes))
+}
+
+pub fn frame_depth(f: ir::IrFunction, fixed: i32, align: i32, contracts: ir::Contract[]): i32? {
+    let mut depth = fixed
+    for i in 0..f.local_count {
+        let index = checked_add(f.local_start, i) else { return none }
+        let local = array_get(contracts, index) else { return none }
+        let end = end_of_region(depth, local.ty) else { return none }
+        depth = end
+    }
+    let padded = checked_add(depth, align) else { return none }
+    return some(padded & ~align)
+}
+
+pub fn tail_eligible(call: ir::IrExpr, args: usize[], exprs: ir::IrExpr[]): bool {
+    for i in 0..call.b {
+        let index = checked_add(call.a, i) else { return false }
+        let id = array_get(args, index) else { return false }
+        let e = array_get(exprs, id) else { return false }
+        if e.kind == ir::k_borrow_bytes() && !e.buf.indirect { return false }
+    }
+    return true
+}
