@@ -78,6 +78,9 @@ for AMD64, i686 and AArch64. The quotient and remainder fixture at the
 full unsigned widths passed on Linux AMD64, Linux i686 and AArch64 under
 QEMU, and Win32 under Wine. Reports counted two selected transformations.
 Disassembly confirmed multiply-high instructions.
+A million-iteration self-tail call fixture passed under i686 and AArch64
+QEMU. It swapped live arguments on each iteration and reported one
+selected transformation on each target.
 
 ### Remaining work, in dependency order
 

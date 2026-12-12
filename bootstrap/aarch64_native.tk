@@ -160,6 +160,28 @@ fn arguments(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
         (!floating(e.ty) || from_fp(code, 0, 0, e.ty.kind == ir::ty_kind_f64()))
 }
 
+fn tail_arguments(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
+    let count = e.b
+    if count > 268435420 { return false }
+    let area = (i32(count) * 8 + 15) & -16
+    if !a64_code::reserve(code, area) { return false }
+    for i in 0..count {
+        if i > 268435420 { return false }
+        let index = checked_add(e.a, i) else { return false }
+        let id = array_get(args, index) else { return false }
+        if !expression(id, exprs, args, code, refs, passes, report) ||
+            !a64_code::memory(code, false, 0, 31, i32(i) * 8) { return false }
+    }
+    for i in 0..count {
+        if i > 268435420 { return false }
+        let offset = slot(i) else { return false }
+        if !a64_code::memory(code, true, 0, 31, i32(i) * 8) ||
+            !a64_code::memory(code, false, 0, 29, offset) { return false }
+    }
+    return a64_code::address(code, 31, 31, area)
+}
+
 fn conditional(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     if !a64_code::compare(code, 0, 31) { return false }
@@ -348,7 +370,7 @@ fn operations(b: ir::IrBlock, ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[
     return true
 }
 
-fn function(f: ir::IrFunction, contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[],
+fn function(id: usize, f: ir::IrFunction, contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[],
     exprs: ir::IrExpr[], args: usize[], data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     if !scalar(f.ret) && f.ret.kind != ir::ty_kind_void() { return false }
     let count = f.local_count
@@ -367,7 +389,15 @@ fn function(f: ir::IrFunction, contracts: ir::Contract[], blocks: ir::IrBlock[],
             if !expression(b.term_expr, exprs, args, code, refs, passes, report) || !a64_code::compare(code, 0, 31) ||
                 !branch(code, fixups, some(u8(1)), b.term_a) || !branch(code, fixups, none, b.term_b) { return false }
         } else if b.term == ir::term_return() {
-            if f.ret.kind != ir::ty_kind_void() && !expression(b.term_expr, exprs, args, code, refs, passes, report) { return false }
+            if f.ret.kind != ir::ty_kind_void() {
+                let value = array_get(exprs, b.term_expr) else { return false }
+                if (passes & 32) != 0 && value.kind == ir::k_call() && value.c == id && value.b == f.param_count {
+                    if !tail_arguments(value, exprs, args, code, refs, passes, report) ||
+                        !branch(code, fixups, none, f.block_start) || !opt_fold::increment(report, 5) { return false }
+                    continue
+                }
+                if !expression(b.term_expr, exprs, args, code, refs, passes, report) { return false }
+            }
             if floating(f.ret) && !to_fp(code, 0, 0, f.ret.kind == ir::ty_kind_f64()) { return false }
             if !a64_code::leave(code) { return false }
         } else if b.term != ir::term_unreachable() || !a64_code::word(code, 3558866944) { return false }
@@ -394,7 +424,7 @@ pub fn object(program: ir::Program, contracts: ir::Contract[], blocks: ir::IrBlo
     for i in 0..array_len(functions) {
         let f = array_get(functions, i) else { return some(internal) }
         let start = array_len(code)
-        if !function(f, contracts, blocks, ops, exprs, args, data, code, refs, passes, report) {
+        if !function(i, f, contracts, blocks, ops, exprs, args, data, code, refs, passes, report) {
             return some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable AArch64 function"))
         }
         let size = checked_sub(array_len(code), start) else { return some(internal) }

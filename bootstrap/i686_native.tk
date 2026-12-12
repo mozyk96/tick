@@ -185,7 +185,7 @@ fn call(id: usize, code: mut u8[], refs: mut elf_object::Reloc[]): bool {
     return array_push(refs, elf_object::function_reloc(field, id))
 }
 
-fn arguments(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+fn arguments(e: ir::IrExpr, depth: i32, tail: bool, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     let count = e.b
     if count > 536870908 { return false }
@@ -203,7 +203,20 @@ fn arguments(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code
             !instruction(code, 137, 132) || !array_push(code, 36) ||
             !object_bytes::le(code, u64(i) * 4, 4) { return false }
     }
-    return call(e.c, code, refs) && stack_adjust(code, -area)
+    if tail {
+        if !replace_parameters(count, code) { return false }
+    } else if !call(e.c, code, refs) { return false }
+    return stack_adjust(code, -area)
+}
+
+fn replace_parameters(count: usize, code: mut u8[]): bool {
+    for i in 0..count {
+        if i >= 536870908 { return false }
+        let offset = local_slot(i) else { return false }
+        if !instruction(code, 139, 132) || !array_push(code, 36) ||
+            !object_bytes::le(code, u64(i) * 4, 4) || !frame_word(code, 137, 0, offset) { return false }
+    }
+    return true
 }
 
 fn emit_fast_div(op: u8, divisor: u64, rule: division::Magic, code: mut u8[]): bool {
@@ -223,7 +236,7 @@ fn expression(id: usize, depth: i32, exprs: ir::IrExpr[], args: usize[], code: m
     let kind = e.kind
     if kind == ir::k_call() {
         if !scalar(e.ty) && e.ty.kind != ir::ty_kind_void() { return false }
-        return arguments(e, depth, exprs, args, code, refs, passes, report) &&
+        return arguments(e, depth, false, exprs, args, code, refs, passes, report) &&
             (e.ty.kind != ir::ty_kind_f32() || sse(code, 102, 126, 192))
     }
     if !scalar(e.ty) { return false }
@@ -304,7 +317,7 @@ fn operations(b: ir::IrBlock, locals_size: i32, windows: bool, ops: ir::IrOp[],
     return true
 }
 
-fn function(f: ir::IrFunction, windows: bool, contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[],
+fn function(id: usize, f: ir::IrFunction, windows: bool, contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[],
     exprs: ir::IrExpr[], args: usize[], data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     if !scalar(f.ret) && f.ret.kind != ir::ty_kind_void() { return false }
     let bottom = local_slot(f.local_count) else { return false }
@@ -334,7 +347,15 @@ fn function(f: ir::IrFunction, windows: bool, contracts: ir::Contract[], blocks:
             if !expression(b.term_expr, locals_size, exprs, args, code, refs, passes, report) || !instruction(code, 133, 192) ||
                 !branch(code, fixups, some(u8(5)), b.term_a) || !branch(code, fixups, none, b.term_b) { return false }
         } else if b.term == ir::term_return() {
-            if f.ret.kind != ir::ty_kind_void() && !expression(b.term_expr, locals_size, exprs, args, code, refs, passes, report) { return false }
+            if f.ret.kind != ir::ty_kind_void() {
+                let value = array_get(exprs, b.term_expr) else { return false }
+                if (passes & 32) != 0 && value.kind == ir::k_call() && value.c == id && value.b == f.param_count {
+                    if !arguments(value, locals_size, true, exprs, args, code, refs, passes, report) ||
+                        !branch(code, fixups, none, f.block_start) || !opt_fold::increment(report, 5) { return false }
+                    continue
+                }
+                if !expression(b.term_expr, locals_size, exprs, args, code, refs, passes, report) { return false }
+            }
             if f.ret.kind == ir::ty_kind_f32() && !sse(code, 102, 110, 192) { return false }
             if !x86_code::leave_ret(code) { return false }
         } else if b.term != ir::term_unreachable() || !instruction(code, 15, 11) { return false }
@@ -361,7 +382,7 @@ pub fn object(program: ir::Program, windows: bool, contracts: ir::Contract[], bl
     for i in 0..array_len(functions) {
         let f = array_get(functions, i) else { return some(internal) }
         let start = array_len(code)
-        if !function(f, windows, contracts, blocks, ops, exprs, args, data, code, refs, passes, report) {
+        if !function(i, f, windows, contracts, blocks, ops, exprs, args, data, code, refs, passes, report) {
             return some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable i686 function"))
         }
         let size = checked_sub(array_len(code), start) else { return some(internal) }
