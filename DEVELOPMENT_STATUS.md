@@ -10,6 +10,8 @@ Beta.6 remains open pending its standard-library phase.
 
 4. AMD64 now constructs eligible unmanaged results in place, transfers the first fixed-array initializer reference, and guards frame reuse against owned locals. A self-build with release, memory, bounds and copy passes ran four optimized probes under 16 MiB each, including 20,000 managed fills and aliased record reassignment.
 
+5. Opt-in TICKTKL2 packages carry both AMD64 objects plus source-backed, versioned syntax IR. Closed units require ordered matching export signatures. The loader validates every encoded node against reparsing and reconstructs typed IR in the combined arenas. A mixed TICKTKL1/TICKTKL2 probe reported three inlines, retained an unused export and evaluated an effectful argument once. A corrupt node and mismatched interface were rejected. AMD64 Windows LTO and managed-memory probes ran under Wine.
+
 # Development status — 1.0.0-beta.5
 
 The local `v1.0.0-beta.4` tag records the primary-target release checkpoint.

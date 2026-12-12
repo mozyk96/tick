@@ -3,6 +3,7 @@ use module(ir)
 use module(ir_walk)
 use module(opt_dce)
 use module(opt_fold)
+use module(opt_inline)
 use module(opt_sccp)
 use module(text_util)
 
@@ -17,7 +18,7 @@ pub struct Pass {
     invalidates: text
 }
 
-pub fn count(): usize[1..16] = 11
+pub fn count(): usize[1..16] = 12
 pub fn report_size(): usize = 16
 
 fn technology(i: usize): Pass {
@@ -32,6 +33,7 @@ fn technology(i: usize): Pass {
     if i == 8 { return Pass("simd", 7199, "independence, CPU", "none") }
     if i == 9 { return Pass("bounds-opt", 7199, "TSS v1", "none") }
     if i == 10 { return Pass("copy-prop", 2048, "block copies", "values") }
+    if i == 11 { return Pass("lto", 0, "verified unit bodies", "values, call graph") }
     return Pass("", 0, "", "")
 }
 
@@ -71,6 +73,7 @@ pub fn run(selected: u16, functions: ir::IrFunction[], blocks: mut ir::IrBlock[]
     if !schedule(selected, order) { return false }
     for step in 0..array_len(order) {
         let pass = array_get(order, step) else { return false }
+        if pass == 11 && !opt_inline::run(functions, blocks, exprs, args, report) { return false }
         if pass > 3 && pass != 10 { continue }
         for i in 0..array_len(functions) {
             let f = array_get(functions, i) else { return false }

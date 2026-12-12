@@ -1,0 +1,70 @@
+// Bounded inlining after verification. Only effect-free integer/boolean
+// leaves can be duplicated, reordered or discarded. Never inline adapters.
+use module(ir)
+use module(opt_fold)
+
+fn leaf(e: ir::IrExpr): bool {
+    return (e.ty.kind == ir::ty_kind_int() || e.ty.kind == ir::ty_kind_bool()) &&
+        (e.kind == ir::k_local() || e.kind == ir::k_int() || e.kind == ir::k_bool())
+}
+
+fn substitute(id: usize, call: ir::IrExpr, exprs: ir::IrExpr[], args: usize[]): usize? {
+    let e = array_get(exprs, id) else { return none }
+    if !leaf(e) { return none }
+    if e.kind != ir::k_local() { return some(id) }
+    if e.a >= call.b { return none }
+    let pos = checked_add(call.a, e.a) else { return none }
+    let arg = array_get(args, pos) else { return none }
+    let value = array_get(exprs, arg) else { return none }
+    if !ir::ty_eq(value.ty, e.ty) { return none }
+    return some(arg)
+}
+
+fn candidate(call: ir::IrExpr, f: ir::IrFunction, blocks: ir::IrBlock[],
+    exprs: ir::IrExpr[], args: usize[]): ir::IrExpr? {
+    if f.block_count != 1 || call.b > 8 || f.param_count != call.b ||
+        (call.ty.kind != ir::ty_kind_int() && call.ty.kind != ir::ty_kind_bool()) { return none }
+    let b = array_get(blocks, f.block_start) else { return none }
+    if b.term != ir::term_return() || b.op_count != 0 { return none }
+    for i in 0..call.b {
+        let index = checked_add(call.a, i) else { return none }
+        let arg = array_get(args, index) else { return none }
+        let value = array_get(exprs, arg) else { return none }
+        if !leaf(value) { return none }
+    }
+    let body = array_get(exprs, b.term_expr) else { return none }
+    if !ir::ty_eq(body.ty, call.ty) { return none }
+    if leaf(body) {
+        let id = substitute(b.term_expr, call, exprs, args) else { return none }
+        let value = array_get(exprs, id) else { return none }
+        return some(ir::expression(call.ty, value.kind, 0, call.mod_id, call.start, call.end, value.a, 0, 0, value.uval, ""))
+    }
+    if body.kind != ir::k_binary() { return none }
+    let a = substitute(body.a, call, exprs, args) else { return none }
+    let right = substitute(body.b, call, exprs, args) else { return none }
+    let lhs = array_get(exprs, a) else { return none }
+    let rhs = array_get(exprs, right) else { return none }
+    let value = opt_fold::binary(body, lhs, rhs)
+    if value.kind != 0 {
+        return some(ir::expression(call.ty, value.kind, 0, call.mod_id, call.start, call.end, 0, 0, 0, value.bits, ""))
+    }
+    return some(ir::expression(call.ty, body.kind, body.op, call.mod_id, call.start, call.end, a, right, 0, 0, ""))
+}
+
+pub fn run(functions: ir::IrFunction[], blocks: ir::IrBlock[], exprs: mut ir::IrExpr[],
+    args: usize[], report: mut usize[]): bool {
+    // No expression growth. Revisit short wrappers twice after the first scan.
+    for _round in 0..3 {
+        let mut changed = false
+        for i in 0..array_len(exprs) {
+            let call = array_get(exprs, i) else { return false }
+            if call.kind != ir::k_call() { continue }
+            let f = array_get(functions, call.c) else { return false }
+            let replacement = candidate(call, f, blocks, exprs, args) else { continue }
+            if !array_set(exprs, i, replacement) || !opt_fold::increment(report, 11) { return false }
+            changed = true
+        }
+        if !changed { break }
+    }
+    return true
+}

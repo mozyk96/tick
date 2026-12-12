@@ -216,7 +216,7 @@ fn source_limit_error(mod_id: usize, decl: ImportDecl): diag::Diag {
     return diag::make(mod_id, "E_MODULE_LIMIT", decl.start, decl.end, "project source exceeds 4 MiB")
 }
 
-fn package_import(mod_id: usize, decl: ImportDecl, target: u8, packages: tkl::Dependency[],
+fn package_import(mod_id: usize, decl: ImportDecl, target: u8, lto: bool, packages: tkl::Dependency[],
     library_data: mut u8[], link_inputs: mut tkl::LinkInput[], modules: mut Module[],
     imports: mut ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[]): diag::Diag? {
     let missing = diag::make(mod_id, "E_PACKAGE", decl.start, decl.end, "library is absent from the project dependencies")
@@ -236,6 +236,30 @@ fn package_import(mod_id: usize, decl: ImportDecl, target: u8, packages: tkl::De
         }
         let id = array_len(modules)
         if id >= module_limit() { return some(diag::make(mod_id, "E_MODULE_LIMIT", decl.start, decl.end, "project exceeds 80 modules")) }
+        if lto && text_len(header.unit) != 0 {
+            if !within_source_limit(header.unit, modules) { return some(source_limit_error(mod_id, decl)) }
+            let parsed = parse_into(id, dep.name, dep.path, header.unit, modules, tokens, nodes)
+            let _failed = parsed else {
+                let m = array_get(modules, id) else { return some(invalid) }
+                // Only the validated exported definitions are visible through
+                // the import edge. This unit replaces its entire native object.
+                let root = mod_node(m, nodes, m.prog_node) else { return some(invalid) }
+                let mut next = root.a
+                while next != 0 {
+                    let link = mod_node(m, nodes, next) else { return some(invalid) }
+                    let n = mod_node(m, nodes, link.a) else { return some(invalid) }
+                    if n.tag == 42 && (n.op & 4) != 0 {
+                        let at = checked_add(m.node_start, link.a) else { return some(invalid) }
+                        if !array_set(nodes, at, syntax_expr::Node(n.tag, n.op | 1, n.start, n.end,
+                            n.a, n.b, n.c, n.label)) { return some(invalid) }
+                    }
+                    next = link.b
+                }
+                if !array_push(imports, ImportEdge(mod_id, decl.qualifier, id)) { return some(invalid) }
+                return none
+            }
+            return parsed
+        }
         if !within_source_limit(header.interface, modules) { return some(source_limit_error(mod_id, decl)) }
         let error = parse_into(id, dep.name, dep.path, header.interface, modules, tokens, nodes)
         let _error = error else {
@@ -265,7 +289,7 @@ fn load_module_recursive(
     tokens: mut lexer::Lexeme[],
     nodes: mut syntax_expr::Node[],
     stack: mut usize[],
-    target: u8,
+    target: u8, lto: bool,
     packages: tkl::Dependency[],
     library_data: mut u8[],
     link_inputs: mut tkl::LinkInput[]
@@ -341,7 +365,7 @@ fn load_module_recursive(
             return some(diag::make(mod_id, "E_MODULE_NAME", istart, iend, "a module name must be a single identifier"))
         }
         if declaration.kind == 2 {
-            let error = package_import(mod_id, declaration, target, packages, library_data, link_inputs,
+            let error = package_import(mod_id, declaration, target, lto, packages, library_data, link_inputs,
                 modules, imports, tokens, nodes)
             let _error = error else { continue }
             return error
@@ -396,7 +420,7 @@ fn load_module_recursive(
                     return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "depth overflow"))
                 }
                 let rec_err = load_module_recursive(new_id, false, text_util::path_dir(dep_path), dep_sdk, next_depth,
-                    modules, imports, tokens, nodes, stack, target, packages, library_data, link_inputs)
+                    modules, imports, tokens, nodes, stack, target, lto, packages, library_data, link_inputs)
                 let _has_rec = rec_err else { continue }
                 return rec_err
             }
@@ -480,12 +504,12 @@ pub fn load_project(
     let mut library_data: u8[] = array_new()
     let mut link_inputs: tkl::LinkInput[] = array_new()
     return load_with_packages(entry_path, entry_source, modules, imports, tokens, nodes,
-        0, packages, library_data, link_inputs)
+        0, false, packages, library_data, link_inputs)
 }
 
 pub fn load_with_packages(entry_path: text, entry_source: text, modules: mut Module[],
     imports: mut ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[],
-    target: u8, packages: tkl::Dependency[], library_data: mut u8[], link_inputs: mut tkl::LinkInput[]): diag::Diag? {
+    target: u8, lto: bool, packages: tkl::Dependency[], library_data: mut u8[], link_inputs: mut tkl::LinkInput[]): diag::Diag? {
     let slen = text_len(entry_source)
     if slen > 1048576 {
         return some(diag::make(0, "E_MODULE_LIMIT", 0, 0, "entry source exceeds 1 MiB"))
@@ -495,7 +519,7 @@ pub fn load_with_packages(entry_path: text, entry_source: text, modules: mut Mod
         let dir = text_util::path_dir(entry_path)
         let mut stack: usize[] = array_new()
         return load_module_recursive(0, true, dir, false, 0, modules, imports, tokens, nodes, stack,
-            target, packages, library_data, link_inputs)
+            target, lto, packages, library_data, link_inputs)
     }
     return err
 }

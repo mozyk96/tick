@@ -1,6 +1,7 @@
 // Multi-target Tick library. All lengths are little-endian u32 values.
 // TICKTKL1 fixes the format and the native ABI revision.
 use module(host_io)
+use module(unit_ir)
 use module(object_bytes)
 use module(text_util)
 
@@ -10,6 +11,7 @@ pub struct Header {
     name: text
     version: text
     interface: text
+    unit: text
 }
 
 pub struct Object {
@@ -139,7 +141,8 @@ fn text_at(bytes: u8[], start: usize, length: usize): text? {
 
 pub fn decode(bytes: u8[], objects: mut Object[]): Header? {
     if array_len(objects) != 0 || array_len(bytes) > size_limit() { return none }
-    if !equals(bytes, 0, 4, 0x4b434954) || !equals(bytes, 4, 4, 0x314c4b54) { return none }
+    let portable = equals(bytes, 4, 4, 0x324c4b54)
+    if !equals(bytes, 0, 4, 0x4b434954) || (!portable && !equals(bytes, 4, 4, 0x314c4b54)) { return none }
     let name_len = number(bytes, 8, 4) else { return none }
     let version_len = number(bytes, 12, 4) else { return none }
     let iface_len = number(bytes, 16, 4) else { return none }
@@ -166,8 +169,26 @@ pub fn decode(bytes: u8[], objects: mut Object[]): Header? {
         let next = checked_add(start, length) else { return none }
         pos = next
     }
-    if pos != array_len(bytes) { return none }
-    return some(Header(name, version, interface))
+    if !portable {
+        if pos != array_len(bytes) { return none }
+        return some(Header(name, version, interface, ""))
+    }
+    let length_at = checked_add(pos, 4) else { return none }
+    let length = number(bytes, length_at, 4) else { return none }
+    if length == 0 || length > 1048576 { return none }
+    let start = checked_add(pos, 8) else { return none }
+    let unit = text_at(bytes, start, length) else { return none }
+    let mut canonical: u8[] = array_new()
+    let remaining = checked_sub(array_len(bytes), pos) else { return none }
+    if !unit_ir::encode(unit, canonical) || remaining != array_len(canonical) { return none }
+    for i in 0..remaining {
+        let j = checked_add(pos, i) else { return none }
+        let a = array_get(bytes, j) else { return none }
+        let b = array_get(canonical, i) else { return none }
+        if a != b { return none }
+    }
+    if !unit_ir::matches(unit, interface) { return none }
+    return some(Header(name, version, interface, unit))
 }
 
 pub fn encode_header(header: Header, count: usize, out: mut u8[]): bool {
@@ -175,7 +196,7 @@ pub fn encode_header(header: Header, count: usize, out: mut u8[]): bool {
         count == 0 || count > 2 { return false }
     let size = text_len(header.interface)
     if size == 0 || size > 1048576 { return false }
-    return object_bytes::append_text(out, "TICKTKL1") &&
+    return object_bytes::append_text(out, if text_len(header.unit) == 0 { "TICKTKL1" } else { "TICKTKL2" }) &&
         object_bytes::le(out, u64(text_len(header.name)), 4) &&
         object_bytes::le(out, u64(text_len(header.version)), 4) &&
         object_bytes::le(out, u64(size), 4) && object_bytes::le(out, u64(count), 4) &&

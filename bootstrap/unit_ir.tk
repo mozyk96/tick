@@ -1,0 +1,98 @@
+// TICKTKL2 portable high-level IR v1. Serialize local syntax indices and
+// byte spans, never process pointers, target layouts or proof annotations.
+// Validate against an independent parse before following any supplied index.
+use module(lexer)
+use module(object_bytes)
+use module(syntax_expr)
+use module(syntax_program)
+use module(text_util)
+
+fn field(out: mut u8[], value: usize): bool {
+    return value <= 4294967295 && object_bytes::le(out, u64(value), 4)
+}
+
+pub fn encode(source: text, out: mut u8[]): bool {
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    if !lexer::collect(source, tokens) { return false }
+    let tree = syntax_program::parse(source, tokens, nodes)
+    if tree.error != 0 || array_len(nodes) > 262144 ||
+        !object_bytes::append_text(out, "TIR1") || !field(out, text_len(source)) ||
+        !object_bytes::append_text(out, source) || !field(out, tree.node) || !field(out, array_len(nodes)) { return false }
+    for i in 0..array_len(nodes) {
+        let n = array_get(nodes, i) else { return false }
+        if !array_push(out, n.tag) || !array_push(out, n.op) || !field(out, n.start) || !field(out, n.end) ||
+            !field(out, n.a) || !field(out, n.b) || !field(out, n.c) || !field(out, n.label) { return false }
+    }
+    return true
+}
+
+// Exact ordered signature correspondence, including parameter names and
+// types. Accept only closed units. Private helpers never become imports.
+fn public_items(source: text, interface: bool, items: mut text[]): bool {
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    if !lexer::collect(source, tokens) { return false }
+    let tree = syntax_program::parse(source, tokens, nodes)
+    if tree.error != 0 { return false }
+    let root = array_get(nodes, tree.node) else { return false }
+    let mut next = root.a
+    let mut exported = false
+    while next != 0 {
+        let link = array_get(nodes, next) else { return false }
+        next = link.b
+        let n = array_get(nodes, link.a) else { return false }
+        if n.tag == 43 {
+            if (n.op & 1) == 0 {
+                if interface { return false }
+                continue
+            }
+            let decl = text_util::text_slice(source, n.start, n.end) else { return false }
+            if !array_push(items, decl) { return false }
+            continue
+        }
+        if n.tag != 42 { return false }
+        let label = array_get(tokens, n.label) else { return false }
+        if lexer::spelling(source, label, "main") { return false }
+        if interface {
+            if n.op != 3 { return false }
+        } else {
+            if n.op == 0 { continue }
+            if n.op != 4 && n.op != 5 { return false }
+        }
+        exported = true
+        let mut end = n.end
+        if !interface {
+            if n.b != 0 {
+                let result = array_get(nodes, n.b) else { return false }
+                end = result.end
+            } else {
+                let body = array_get(nodes, n.c) else { return false }
+                let mut pos = n.label
+                while pos < array_len(tokens) {
+                    let tok = array_get(tokens, pos) else { return false }
+                    if tok.start >= body.start { break }
+                    if tok.token.kind == 41 { end = tok.token.end }
+                    let after = checked_add(pos, 1) else { return false }
+                    pos = after
+                }
+            }
+        }
+        let signature = text_util::text_slice(source, label.start, end) else { return false }
+        if !array_push(items, signature) { return false }
+    }
+    return exported
+}
+
+pub fn matches(source: text, interface: text): bool {
+    let mut expected: text[] = array_new()
+    let mut actual: text[] = array_new()
+    if !public_items(interface, true, expected) || !public_items(source, false, actual) ||
+        array_len(expected) != array_len(actual) { return false }
+    for i in 0..array_len(expected) {
+        let a = array_get(expected, i) else { return false }
+        let b = array_get(actual, i) else { return false }
+        if !text_util::text_eq(a, b) { return false }
+    }
+    return true
+}
