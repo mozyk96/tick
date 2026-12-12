@@ -29,7 +29,7 @@ Stage 0 builds the complete Tick compiler into Stage 1 on Linux x86-64. Stage 1 
 | Mandatory range verification | The Tick frontend uses a bounded CFG worklist with widening, edge refinement and strict replay. Native Stage 0 probes cover reachable missing returns, guarded arithmetic, contract violations, checked optionals, and full-width integer boundaries. Safety diagnostic messages and broad differential coverage remain open. |
 | Float literals | Tick decimal-to-IEEE conversion emits binary32 and binary64 bit patterns. A native Stage 0 probe passed cases for normal values, subnormal values, midpoint rounding, overflow, and underflow. |
 | Native host interfaces | The Tick Linux backend implements argv, UTF-8 validation and ownership, growable and fixed arrays, buffer and file I/O, and process execution. Stage 2 uses these paths to build its own source. |
-| Encoding and object formats | The Tick compiler emits Linux x86-64 ELF relocatables with text, data, symbols, and relocations. Baseline code generation covers integer and SSE2 operations, mixed-class calls and returns, control flow, optional values, arrays, text and records. The Tick ELF writer now includes i386 REL and AArch64 RELA serialization. The COFF writer includes AMD64 and i386 serialization, with AMD64 unwind records. Windows x86-64 lowering and CLI target routing are wired. i686 and AArch64 instruction selection remain open. |
+| Encoding and object formats | The Tick compiler emits Linux x86-64 ELF relocatables with text, data, symbols, and relocations. Baseline code generation covers integer and SSE2 operations, mixed-class calls and returns, control flow, optional values, arrays, text and records. The Tick ELF writer now includes i386 REL and AArch64 RELA serialization. The COFF writer includes AMD64 and i386 serialization, with AMD64 unwind records. Windows x86-64 lowering and CLI target routing are wired. i686 and AArch64 have scalar instruction selection checkpoints described below. |
 
 The Linux x86-64 Stage 0 declaration probe loaded an imported Tick file and
 verified public and private record references, optional nested text offsets,
@@ -47,11 +47,19 @@ and i686 aggregate, floating-point, runtime and optimization parity remain open.
 Both compilers use an eight-million-step fail-closed aggregate range budget
 to accommodate the added backend source.
 
+### AArch64 scalar checkpoint
+
+Stage 1 emitted and linked Linux AArch64 code for `examples/hello.tk`
+and a ten-argument AAPCS64 fixture. QEMU verified the expected output
+and exit status 42, respectively. The fixture exercises eight register
+arguments and two stack arguments. AArch64 aggregate, floating-point,
+runtime and optimization parity remain open.
+
 ### Remaining work, in dependency order
 
-1. Port i686 instruction selection against the ELF32 and COFF writers,
-   then port AArch64 instruction selection against the ELF64 writer.
-   Expand Windows x86-64 validation beyond the hello program.
+1. Extend the i686 and AArch64 scalar backends through the full private
+   ABI, runtime and target-specific optimization paths. Expand Windows
+   x86-64 validation beyond the hello program.
 2. Finish CLI and diagnostic parity, including canonical filesystem paths,
    platform-specific linker selection and host-only defaults.
 3. Re-run integrated native and target-matrix validation before calling

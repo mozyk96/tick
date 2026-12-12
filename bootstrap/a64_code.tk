@@ -1,0 +1,95 @@
+// Armv8-A encodings used by the native Linux backend.
+use module(object_bytes)
+
+pub fn word(code: mut u8[], value: u32): bool = object_bytes::le(code, u64(value), 4)
+
+pub fn rrr(code: mut u8[], op: u32, dst: u8, lhs: u8, rhs: u8): bool {
+    return word(code, op | (u32(rhs) << 16) | (u32(lhs) << 5) | u32(dst))
+}
+
+pub fn rr(code: mut u8[], op: u32, dst: u8, src: u8): bool {
+    return word(code, op | (u32(src) << 5) | u32(dst))
+}
+
+pub fn imm(code: mut u8[], reg: u8, value: u64): bool {
+    if !word(code, 3531603968 | (u32(value & 65535) << 5) | u32(reg)) { return false }
+    for i in 1..4 {
+        let half = (value >> (u64(i) * 16)) & 65535
+        if half != 0 && !word(code, 4068474880 | (u32(i) << 21) | (u32(half) << 5) | u32(reg)) {
+            return false
+        }
+    }
+    return true
+}
+
+pub fn mov(code: mut u8[], dst: u8, src: u8): bool = rrr(code, 2852126720, dst, 31, src)
+
+pub fn address(code: mut u8[], dst: u8, base: u8, offset: i32): bool {
+    if offset == -2147483648 { return false }
+    let magnitude = u32(if offset < 0 { -offset } else { offset })
+    if magnitude < 4096 {
+        let op: u32 = if offset < 0 { 3506438144 } else { 2432696320 }
+        return rr(code, op | (magnitude << 10), dst, base)
+    }
+    return imm(code, 17, u64(magnitude)) &&
+        rrr(code, if offset < 0 { 3407896576 } else { 2334154752 }, dst, base, 17)
+}
+
+pub fn memory(code: mut u8[], load: bool, reg: u8, base: u8, offset: i32): bool {
+    if offset >= 0 && offset < 32768 && offset % 8 == 0 {
+        let op: u32 = if load { 4181721088 } else { 4177526784 }
+        return rr(code, op | (u32(offset / 8) << 10), reg, base)
+    }
+    if offset >= -256 && offset < 256 {
+        let op: u32 = if load { 4164943872 } else { 4160749568 }
+        return rr(code, op | (u32(offset & 511) << 12), reg, base)
+    }
+    return address(code, 17, base, offset) && rr(code, if load { 4181721088 } else { 4177526784 }, reg, 17)
+}
+
+pub fn reserve(code: mut u8[], size: i32): bool {
+    if size < 0 { return false }
+    if size < 4096 { return address(code, 31, 31, -size) }
+    return imm(code, 16, u64(size)) &&
+        word(code, 4047504927) && word(code, 1409286307) && word(code, 3510634495) &&
+        word(code, 4177527807) && word(code, 3510634000) && word(code, 402653179) &&
+        word(code, 3408946175)
+}
+
+pub fn compare(code: mut u8[], lhs: u8, rhs: u8): bool = rrr(code, 3942645760, 31, lhs, rhs)
+
+pub fn set(code: mut u8[], dst: u8, cond: u8): bool {
+    return rrr(code, 2592080896 | (u32(cond ^ 1) << 12), dst, 31, 31)
+}
+
+fn has_cond(cond: u8?): bool {
+    let _condition = cond else { return false }
+    return true
+}
+
+pub fn jump(code: mut u8[], cond: u8?): usize? {
+    if has_cond(cond) {
+        let n = cond else { return none }
+        if !word(code, 1409286208 | u32(n ^ 1)) { return none }
+    }
+    let field = array_len(code)
+    if !word(code, 335544320) { return none }
+    return some(field)
+}
+
+pub fn patch(code: mut u8[], at: usize, target: usize): bool {
+    let forward = target >= at
+    let magnitude = if forward { checked_sub(target, at) } else { checked_sub(at, target) }
+    let distance = magnitude else { return false }
+    if distance % 4 != 0 || distance > 134217728 || (forward && distance == 134217728) { return false }
+    let words = distance / 4
+    if words > 33554432 { return false }
+    let bits = if forward { u32(words) } else { u32(67108864 - words) & 67108863 }
+    return object_bytes::patch(code, at, u64(335544320 | bits), 4)
+}
+
+pub fn enter(code: mut u8[]): bool = word(code, 2847898621) && address(code, 29, 31, 0)
+
+pub fn leave(code: mut u8[]): bool {
+    return address(code, 31, 29, 0) && word(code, 2831252477) && word(code, 3596551104)
+}

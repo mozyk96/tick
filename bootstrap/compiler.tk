@@ -16,6 +16,7 @@ use module(tkc)
 use module(tkc_parse)
 use module(x86_native)
 use module(i686_native)
+use module(aarch64_native)
 use module(x86_cpu)
 
 struct Settings {
@@ -24,6 +25,7 @@ struct Settings {
     cpu: x86_cpu::Cpu
     windows: bool
     small: bool
+    arm: bool
 }
 
 fn report(error: diag::Diag, modules: loader::Module[]): i32 {
@@ -102,6 +104,7 @@ fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layo
 fn target_object(program: ir::Program, settings: Settings, layouts: semantic::Layout[], slots: u16[],
     contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[],
     args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): diag::Diag? {
+    if settings.arm { return aarch64_native::object(program, contracts, blocks, ops, exprs, args, functions, bytes) }
     if settings.small { return i686_native::object(program, settings.windows, contracts, blocks, ops, exprs, args, functions, bytes) }
     return x86_native::object(program, settings.windows, settings.passes, settings.cpu, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, report_counts)
 }
@@ -118,7 +121,7 @@ fn link(object: text, executable: text, settings: Settings): bool {
         if !array_push(args, "-Wl,-z,noexecstack") { return false }
     }
     if !array_push(args, "-o") || !array_push(args, executable) { return false }
-    let fallback = if settings.small && !settings.windows { "i686-linux-gnu-gcc" } else if !settings.windows { "cc" } else if settings.small { "i686-w64-mingw32-gcc" } else { "x86_64-w64-mingw32-gcc" }
+    let fallback = if settings.arm { "aarch64-linux-gnu-gcc" } else if settings.small && !settings.windows { "i686-linux-gnu-gcc" } else if !settings.windows { "cc" } else if settings.small { "i686-w64-mingw32-gcc" } else { "x86_64-w64-mingw32-gcc" }
     let driver = with_default(host_io::environment("TICK_LINKER"), fallback)
     let status = process_run(driver, args) else { return false }
     return status == 0
@@ -313,21 +316,22 @@ fn command(name: text, count: usize): i32 {
     if level == 2 || (level == 0 && release) { passes = passes | optimize::legacy() }
     let architecture_name = with_default(architecture, located.settings.cpu)
     let target_name = with_default(target_override, located.settings.target)
+    let arm = arm_linux(target_name)
     let small = small_linux(target_name) || small_windows(target_name)
     let windows = windows_target(target_name) || small_windows(target_name)
-    if !windows && !small && !linux_target(target_name) {
+    if !windows && !small && !arm && !linux_target(target_name) {
         print("error: unsupported native target {target_name}")
         return 1
     }
-    if windows && (run || test) {
+    if (windows || arm) && (run || test) {
         print("error: cannot execute {target_name} on this host")
         return 1
     }
-    let cpu = x86_cpu::select(architecture_name, run || test) else {
+    let cpu = select_cpu(architecture_name, run || test, small, arm) else {
         print("error: unsupported CPU or host features for {architecture_name}")
         return 1
     }
-    let settings = Settings(passes | located.settings.passes, explain || located.settings.explain, cpu, windows, small)
+    let settings = Settings(passes | located.settings.passes, explain || located.settings.explain, cpu, windows, small, arm)
     if check {
         let status = compile(source, "", true, settings)
         if status == 0 { print("checked {source}") }
@@ -340,6 +344,22 @@ fn command(name: text, count: usize): i32 {
     return build(source, located.root, output, run, program_args, settings)
 }
 
+fn select_cpu(name: text, executing: bool, small: bool, arm: bool): x86_cpu::Cpu? {
+    if arm {
+        if text_util::text_eq(name, "generic") || text_util::text_eq(name, "armv8-a") {
+            return some(x86_cpu::Cpu(0, false))
+        }
+        return none
+    }
+    if small {
+        if text_util::text_eq(name, "generic") || text_util::text_eq(name, "i686") {
+            return some(x86_cpu::Cpu(0, false))
+        }
+        if !text_util::text_eq(name, "native") { return none }
+    }
+    return x86_cpu::select(name, executing)
+}
+
 fn with_default(value: text?, fallback: text): text {
     let chosen = value else { return fallback }
     return chosen
@@ -348,6 +368,10 @@ fn with_default(value: text?, fallback: text): text {
 fn windows_target(target: text): bool {
     return text_util::text_eq(target, "x86_64-pc-windows-gnu") ||
         text_util::text_eq(target, "x86_64-w64-mingw32") || text_util::text_eq(target, "x86_64-windows-gnu")
+}
+
+fn arm_linux(target: text): bool {
+    return text_util::text_eq(target, "aarch64-linux-gnu") || text_util::text_eq(target, "aarch64-unknown-linux-gnu")
 }
 
 fn small_linux(target: text): bool {
@@ -482,7 +506,7 @@ fn doctor(): i32 {
     let content = text_util::bytes_push_text(bytes, "fn main() {{}}\n")
     let written = content && host_io::write_file(source, bytes)
     let arguments: text[] = array_new()
-    let settings = Settings(0, false, x86_cpu::Cpu(0, false), false, false)
+    let settings = Settings(0, false, x86_cpu::Cpu(0, false), false, false, false)
     let result = if written { build(source, directory, none, true, arguments, settings) } else { 1 }
     let removed = host_io::remove_file(source)
     let closed = host_io::remove_directory(directory)
@@ -521,15 +545,17 @@ fn main(): i32 {
         if text_util::text_eq(input, output) { return 2 }
         let mut windows = false
         let mut small = false
+        let mut arm = false
         if count == 5 {
             let flag = arg_at(3) else { return usage() }
             let target = arg_at(4) else { return usage() }
             if !text_util::text_eq(flag, "--target") { return usage() }
+            arm = arm_linux(target)
             small = small_linux(target) || small_windows(target)
             windows = windows_target(target) || small_windows(target)
-            if !windows && !small && !linux_target(target) { return usage() }
+            if !windows && !small && !arm && !linux_target(target) { return usage() }
         }
-        return compile(input, output, false, Settings(0, false, x86_cpu::Cpu(0, false), windows, small))
+        return compile(input, output, false, Settings(0, false, x86_cpu::Cpu(0, false), windows, small, arm))
     }
     return command(name, count)
 }
