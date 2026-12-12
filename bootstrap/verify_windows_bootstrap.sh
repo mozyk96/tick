@@ -44,6 +44,10 @@ TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib
 TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib_sys_conformance.tk "$work/stdlib-sys.o"
 "$linker" "$work/stdlib-sys.o" -o "$work/stdlib-sys.exe"
 "$runner" "$work/stdlib-sys.exe" "$work/$(printf '\320\226').txt" "$work/math.exe"
+TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib_host_conformance.tk "$work/stdlib-host.o"
+"$linker" "$work/stdlib-host.o" -lbcrypt -o "$work/stdlib-host.exe"
+"$runner" "$work/stdlib-host.exe"
+
 mkdir "$work/file-run"
 (
     cd "$work/file-run"

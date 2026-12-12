@@ -1,5 +1,10 @@
 use module(text) as strings
 
+fn has_scalar(value: u32?): bool {
+    let _scalar = value else { return false }
+    return true
+}
+
 fn main(): i32 {
     let source = "é\0世界"
     if !strings::starts_with(source, "é\0") || !strings::ends_with(source, "世界") { return 1 }
@@ -14,6 +19,14 @@ fn main(): i32 {
     if text_len(joined) != 7 || !strings::ends_with(joined, "\0界") { return 10 }
     let empty = strings::slice_bytes(source, 9, 9) else { return 11 }
     if text_len(empty) != 0 { return 12 }
+    if strings::scalar_count("é\0世界😀") != 5 || strings::scalar_count("") != 0 { return 13 }
+    let two = strings::scalar_at(source, 0) else { return 14 }
+    let nul = strings::scalar_at(source, 2) else { return 15 }
+    let three = strings::scalar_at(source, 3) else { return 16 }
+    let four = strings::scalar_at("😀", 0) else { return 17 }
+    if two != 233 || nul != 0 || three != 19990 || four != 128512 { return 18 }
+    if has_scalar(strings::scalar_at(source, 1)) { return 19 }
+    if has_scalar(strings::scalar_at(source, 9)) { return 20 }
     let _invalid = strings::slice_bytes(source, 1, 1) else { return 0 }
-    return 13
+    return 21
 }

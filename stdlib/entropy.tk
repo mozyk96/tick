@@ -1,0 +1,11 @@
+// Fill the entire buffer from the platform CSPRNG. On failure, erase its contents.
+pub fn fill(buffer: mut u8[256]): bool {
+    let result = __tick_random(buffer)
+    let _success = result else {
+        for i in usize(0)..usize(256) {
+            if !buffer_set(buffer, i, 0) { return false }
+        }
+        return false
+    }
+    return true
+}

@@ -21,6 +21,7 @@ pub struct ExprContext {
     binding: usize
     pointer_bits: u8
     win64: bool
+    amd64: bool
     process_args: bool
     argc: usize
     argv: usize
@@ -786,8 +787,8 @@ fn intrinsic_arg_count(): u8 = 42
 fn intrinsic_buffer_len(): u8 = 43
 fn intrinsic_host_win64(): u8 = 44
 
-// Private Win64 host operations carried by the bounded path operand.
-fn win_path_operation(name: text): usize {
+// Private host operations carried by the bounded byte-buffer operand.
+fn host_buffer_operation(name: text): usize {
     if text_util::text_eq(name, "__tick_win_attributes") { return 1 }
     if text_util::text_eq(name, "__tick_win_mkdir") { return 2 }
     if text_util::text_eq(name, "__tick_win_rmdir") { return 3 }
@@ -798,10 +799,12 @@ fn win_path_operation(name: text): usize {
     if text_util::text_eq(name, "__tick_win_find_first") { return 8 }
     if text_util::text_eq(name, "__tick_win_find_next") { return 9 }
     if text_util::text_eq(name, "__tick_win_find_close") { return 10 }
+    if text_util::text_eq(name, "__tick_random") { return 11 }
     return 0
 }
 
 pub fn intrinsic_kind(name: text): u8 {
+    if text_util::text_eq(name, "__tick_clock") || text_util::text_eq(name, "__tick_sdk_clock") { return ir::k_clock() }
     if text_util::text_eq(name, "__tick_host_win64") { return intrinsic_host_win64() }
     if text_util::text_eq(name, "arg_count") { return intrinsic_arg_count() }
     if text_util::text_eq(name, "arg_at") { return ir::k_arg_at() }
@@ -819,7 +822,7 @@ pub fn intrinsic_kind(name: text): u8 {
     if text_util::text_eq(name, "buffer_set") { return ir::k_buffer_set() }
     if text_util::text_eq(name, "write_bytes") { return ir::k_write_bytes() }
     if text_util::text_eq(name, "read_bytes") { return ir::k_read_bytes() }
-    if text_util::text_eq(name, "file_open") || text_util::text_eq(name, "__tick_open_module") || win_path_operation(name) != 0 { return ir::k_file_open() }
+    if text_util::text_eq(name, "file_open") || text_util::text_eq(name, "__tick_open_module") || host_buffer_operation(name) != 0 { return ir::k_file_open() }
     if text_util::text_eq(name, "file_read") || text_util::text_eq(name, "file_write") {
         return ir::k_file_transfer()
     }
@@ -837,6 +840,7 @@ fn intrinsic_hint(ctx: ExprContext, node: syntax_expr::Node, kind: u8, tokens: l
     if kind == ir::k_read_bytes() || kind == ir::k_file_open() || kind == ir::k_file_transfer() {
         return ir::ty_optional(index_ty)
     }
+    if kind == ir::k_clock() { return ir::ty_optional(ir::ty_usize(64)) }
     if kind == ir::k_buffer_byte() || kind == ir::k_text_byte() { return ir::ty_optional(ir::ty_u8()) }
     if kind == ir::k_arg_at() || kind == ir::k_text_from_utf8() { return ir::ty_optional(ir::ty_text()) }
     if kind == ir::k_process_run() { return ir::ty_optional(ir::ty_i32()) }
@@ -857,7 +861,7 @@ fn intrinsic_arity(kind: u8): usize {
     if kind == ir::k_array_set() || kind == ir::k_buffer_set() { return 3 }
     if kind == ir::k_text_byte() || kind == ir::k_array_push() || kind == ir::k_array_get() ||
         kind == ir::k_buffer_byte() || kind == ir::k_file_open() || kind == ir::k_process_run() { return 2 }
-    if kind == intrinsic_arg_count() || kind == intrinsic_host_win64() { return 0 }
+    if kind == intrinsic_arg_count() || kind == intrinsic_host_win64() || kind == ir::k_clock() { return 0 }
     return 1
 }
 
@@ -870,13 +874,13 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
         return error(ctx, node, "E223", msg)
     }
     let open_module = kind == ir::k_file_open() && text_util::text_eq(name, "__tick_open_module")
-    let win_path = win_path_operation(name)
+    let host_operation = host_buffer_operation(name)
     if kind == ir::k_file_transfer() {
         if node.b != 2 && node.b != 4 {
             return error(ctx, node, "E223", "`file_read` and `file_write` expect 2 or 4 arguments")
         }
     } else {
-        let count = if open_module || win_path != 0 { 1 } else { intrinsic_arity(kind) }
+        let count = if open_module || host_operation != 0 { 1 } else { intrinsic_arity(kind) }
         if node.b != count { return arity(ctx, node, name, count) }
     }
     let index_ty = ir::ty_usize(ctx.pointer_bits)
@@ -887,6 +891,12 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
     if kind == intrinsic_host_win64() {
         return emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, if ctx.win64 { 1 } else { 0 })
     }
+    if kind == ir::k_clock() {
+        let ty = ir::ty_optional(ir::ty_usize(64)) else { return oom(ctx, node) }
+        if ctx.amd64 { return emit_node(ctx, node, exprs, ty, kind, 0, 0, 0, 0, 0) }
+        if text_util::text_eq(name, "__tick_clock") { return emit_node(ctx, node, exprs, ty, ir::k_none(), 0, 0, 0, 0, 0) }
+        return error(ctx, node, "E_TARGET", "the SDK monotonic clock requires Linux or Windows x86-64")
+    }
     let first = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
     if kind == ir::k_text_len() || kind == ir::k_text_byte() || kind == ir::k_file_close() ||
         kind == ir::k_arg_at() || kind == ir::k_file_transfer() || kind == ir::k_process_run() {
@@ -896,7 +906,7 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
     let array = kind == ir::k_array_len() || kind == ir::k_array_get() ||
         kind == ir::k_array_set() || kind == ir::k_array_push()
     let write = kind == ir::k_array_set() || kind == ir::k_array_push() ||
-        kind == ir::k_buffer_set() || kind == ir::k_read_bytes() || win_path >= 6
+        kind == ir::k_buffer_set() || kind == ir::k_read_bytes() || host_operation >= 6
     let buffer_node = child(ctx.source, nodes, first.a) else { return oom(ctx, node) }
     let buf = region(ctx, buffer_node, tokens, bindings, write, !array && kind != ir::k_text_from_utf8())
     if semantic::has_error(buf.error) { return Result(Value(0, ir::ty_void()), buf.error) }
@@ -921,12 +931,17 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
         let ty = ir::ty_optional(ir::ty_text()) else { return oom(ctx, node) }
         return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, ctx.validator, 0, 0, false)
     }
-    if open_module || win_path != 0 {
+    if open_module || host_operation != 0 {
         let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
-        if win_path != 0 && !ctx.win64 { return emit_node(ctx, node, exprs, ty, ir::k_none(), 0, 0, 0, 0, 0) }
+        if host_operation == 11 {
+            if !ctx.amd64 { return error(ctx, node, "E_TARGET", "the SDK entropy source requires Linux or Windows x86-64") }
+            if buf.buffer.len > 256 { return error(ctx, node, "E223", "the entropy buffer must be at most 256 bytes") }
+        } else if host_operation != 0 && !ctx.win64 {
+            return emit_node(ctx, node, exprs, ty, ir::k_none(), 0, 0, 0, 0, 0)
+        }
         let create = emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, 0)
         if semantic::has_error(create.error) { return create }
-        return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, create.value.id, win_path, 0, true)
+        return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, create.value.id, host_operation, 0, true)
     }
     let second = child(ctx.source, nodes, first.b) else { return oom(ctx, node) }
     let mut expected = index_ty

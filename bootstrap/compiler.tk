@@ -41,12 +41,13 @@ fn report(error: diag::Diag, modules: loader::Module[]): i32 {
 struct Compilation {
     status: i32
     kernel_entry: bool
+    bcrypt: bool
 }
 
 fn compile(input: text, output: text, check_only: bool, settings: Settings): Compilation {
     let source = source_loader::read_path(input) else {
         print("error: cannot read source {input}")
-        return Compilation(1, false)
+        return Compilation(1, false, false)
     }
     let mut modules: loader::Module[] = array_new()
     let mut imports: loader::ImportEdge[] = array_new()
@@ -54,8 +55,8 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings): Com
     let mut nodes: syntax_expr::Node[] = array_new()
     let loaded = loader::load_project(input, source, modules, imports, tokens, nodes)
     if semantic::has_error(loaded) {
-        let error = loaded else { return Compilation(1, false) }
-        return Compilation(report(error, modules), false)
+        let error = loaded else { return Compilation(1, false, false) }
+        return Compilation(report(error, modules), false, false)
     }
 
     let mut layouts: semantic::Layout[] = array_new()
@@ -66,31 +67,31 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings): Com
     let mut ops: ir::IrOp[] = array_new()
     let mut blocks: ir::IrBlock[] = array_new()
     let mut functions: ir::IrFunction[] = array_new()
-    let lowered = lower_program::lower(if settings.small { 32 } else { 64 }, settings.windows && !settings.small, modules, imports, tokens, nodes, layouts, slots,
+    let lowered = lower_program::lower(if settings.small { 32 } else { 64 }, settings.windows && !settings.small, !settings.small && !settings.arm, modules, imports, tokens, nodes, layouts, slots,
         contracts, exprs, args, ops, blocks, functions)
     if semantic::has_error(lowered.error) {
-        let error = lowered.error else { return Compilation(1, false) }
-        return Compilation(report(error, modules), false)
+        let error = lowered.error else { return Compilation(1, false, false) }
+        return Compilation(report(error, modules), false, false)
     }
-    if check_only { return Compilation(0, false) }
+    if check_only { return Compilation(0, false, false) }
     let mut report_counts: usize[] = array_new()
     for _i in 0..9 {
-        if !array_push(report_counts, 0) { return Compilation(1, false) }
+        if !array_push(report_counts, 0) { return Compilation(1, false, false) }
     }
     if !optimize::run(settings.passes, functions, blocks, ops, exprs, args, report_counts) {
         print("error: native optimization failed")
-        return Compilation(1, false)
+        return Compilation(1, false, false)
     }
     let mut bytes: u8[] = array_new()
     let emitted = emit_object(lowered.program, settings, layouts, slots, contracts, blocks,
         ops, exprs, args, functions, report_counts, bytes)
     if semantic::has_error(emitted.error) {
-        let error = emitted.error else { return Compilation(1, false) }
-        return Compilation(report(error, modules), false)
+        let error = emitted.error else { return Compilation(1, false, false) }
+        return Compilation(report(error, modules), false, false)
     }
-    if settings.explain && !optimize::explain(settings.passes, report_counts) { return Compilation(1, false) }
-    if !host_io::write_file(output, bytes) { return Compilation(1, false) }
-    return Compilation(0, emitted.kernel_entry)
+    if settings.explain && !optimize::explain(settings.passes, report_counts) { return Compilation(1, false, false) }
+    if !host_io::write_file(output, bytes) { return Compilation(1, false, false) }
+    return Compilation(0, emitted.kernel_entry, emitted.bcrypt)
 }
 
 fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layout[], slots: u16[],
@@ -99,7 +100,7 @@ fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layo
     let mut selected: ir::IrFunction[] = array_new()
     if (settings.passes & 16) != 0 {
         let pruned = optimize::prune(program, functions, blocks, ops, exprs, args, selected, report_counts) else {
-            return x86_native::ObjectResult(some(diag::make(0, "E_INTERNAL", 0, 0, "failed to remap called functions")), false)
+            return x86_native::ObjectResult(some(diag::make(0, "E_INTERNAL", 0, 0, "failed to remap called functions")), false, false)
         }
         return target_object(pruned, settings, layouts, slots, contracts, blocks, ops, exprs, args, selected, report_counts, bytes)
     }
@@ -111,16 +112,16 @@ fn target_object(program: ir::Program, settings: Settings, layouts: semantic::La
     args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): x86_native::ObjectResult {
     if settings.arm {
         let result = aarch64_native::object(program, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts)
-        return x86_native::ObjectResult(result, false)
+        return x86_native::ObjectResult(result, false, false)
     }
     if settings.small {
         let result = i686_native::object(program, i686_native::Platform(settings.windows, settings.cpu.features), contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts)
-        return x86_native::ObjectResult(result, false)
+        return x86_native::ObjectResult(result, false, false)
     }
     return x86_native::object(program, settings.windows, settings.passes, settings.cpu, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, report_counts)
 }
 
-fn link(object: text, executable: text, settings: Settings, kernel_entry: bool): bool {
+fn link(object: text, executable: text, settings: Settings, compiled: Compilation): bool {
     let mut args: text[] = array_new()
     let sysroot = host_io::environment("TICK_SYSROOT")
     if !linker_sysroot(sysroot, args) { return false }
@@ -128,11 +129,12 @@ fn link(object: text, executable: text, settings: Settings, kernel_entry: bool):
     if settings.windows {
         if !array_push(args, "-Wl,--nxcompat,--dynamicbase") || !array_push(args, "-static-libgcc") { return false }
     } else {
-        if kernel_entry && (!array_push(args, "-nostdlib") || !array_push(args, "-pie") ||
+        if compiled.kernel_entry && (!array_push(args, "-nostdlib") || !array_push(args, "-pie") ||
             !array_push(args, "-Wl,--no-dynamic-linker")) { return false }
         if settings.small && !array_push(args, "-no-pie") { return false }
         if !array_push(args, "-Wl,-z,noexecstack") { return false }
     }
+    if compiled.bcrypt && !array_push(args, "-lbcrypt") { return false }
     if !array_push(args, "-o") || !array_push(args, executable) { return false }
     let fallback = linker_driver(settings, host_io::host_target())
     let driver = with_default(host_io::environment("TICK_LINKER"), fallback)
@@ -217,16 +219,63 @@ fn has_text(value: text?): bool {
 
 fn program_name(settings: Settings): text = if settings.windows { "program.exe" } else { "program" }
 
+fn elapsed_millis(started: u64?): u64? {
+    let start = started else { return none }
+    let finish = __tick_clock() else { return none }
+    return checked_sub(finish, start)
+}
+
+fn write_status(message: text, started: u64?, exit: i32?) {
+    let mut bytes: u8[] = array_new()
+    if !text_util::bytes_push_text(bytes, message) { return }
+    if has_status(exit) {
+        let status = exit else { return }
+        if !array_push(bytes, 32) || !text_util::bytes_push_i64(bytes, i64(status)) { return }
+    }
+    let elapsed = elapsed_millis(started)
+    if has_time(elapsed) {
+        let ms = elapsed else { return }
+        if !text_util::bytes_push_text(bytes, " (") ||
+            !text_util::bytes_push_u64(bytes, ms) ||
+            !text_util::bytes_push_text(bytes, " ms)") { return }
+    }
+    if !array_push(bytes, 10) { return }
+    let _written = host_io::write_fd_all(2, bytes)
+}
+
+fn has_status(value: i32?): bool {
+    let _status = value else { return false }
+    return true
+}
+
+fn has_time(value: u64?): bool {
+    let _time = value else { return false }
+    return true
+}
+
 fn compile_and_link(input: text, directory: text, output: text?, run: bool, program_args: text[], settings: Settings): i32 {
     let object_path = text_util::path_join(directory, "program.o") else { return 1 }
     let program_path = text_util::path_join(directory, program_name(settings)) else { return 1 }
     let object = explicit_path(object_path) else { return 1 }
     let program = explicit_path(program_path) else { return 1 }
+    let started = __tick_clock()
     let compiled = compile(input, object, false, settings)
-    if compiled.status != 0 { return compiled.status }
-    if !link(object, program, settings, compiled.kernel_entry) { return 1 }
+    if compiled.status != 0 {
+        write_status("compilation failed", started, none)
+        return compiled.status
+    }
+    if !link(object, program, settings, compiled) {
+        write_status("linking failed", started, none)
+        return 1
+    }
+    write_status("build completed", started, none)
     if run {
-        let exit = process_run(program, program_args) else { return 1 }
+        let running = __tick_clock()
+        let exit = process_run(program, program_args) else {
+            write_status("error: could not start the compiled program", running, none)
+            return 1
+        }
+        write_status("program exited with status", running, some(exit))
         return exit
     }
     let destination = output else {

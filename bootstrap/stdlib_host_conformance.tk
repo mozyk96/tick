@@ -1,0 +1,15 @@
+use module(time)
+use module(entropy)
+
+fn main(): i32 {
+    let before = time::monotonic_millis() else { return 1 }
+    let mut bytes = zero_bytes(256)
+    if !entropy::fill(bytes) { return 2 }
+    let after = time::monotonic_millis() else { return 3 }
+    if after < before { return 4 }
+    for i in usize(0)..usize(256) {
+        let byte = buffer_byte(bytes, i) else { return 5 }
+        if byte != 0 { return 0 }
+    }
+    return 6
+}

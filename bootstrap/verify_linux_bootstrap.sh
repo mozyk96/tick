@@ -50,6 +50,12 @@ env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_text
 env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_sys_conformance.tk "$work/stdlib-sys.o"
 "$linker" "$work/stdlib-sys.o" -o "$work/stdlib-sys"
 "$work/stdlib-sys" "$work/$(printf '\320\226').txt" "$work/math"
+TICK_STDLIB=stdlib "$work/stage2" build bootstrap/stdlib_host_conformance.tk -o "$work/stdlib-host"
+"$work/stdlib-host"
+if readelf -l "$work/stdlib-host" | grep -q INTERP; then
+    exit 1
+fi
+
 
 "$work/stage2" build bootstrap/linux_syscall_conformance.tk -o "$work/kernel-io"
 LC_ALL=C readelf -W -l "$work/kernel-io" > "$work/kernel-io.headers"

@@ -173,8 +173,56 @@ fn raw_transfer(write: bool, windows: bool, code: mut u8[], relocs: mut elf_obje
     return x86_runtime::call(code, relocs, name) && x86_code::norm(code, 0, 32, true)
 }
 
+fn entropy(buf: ir::Buffer, place: i32, dest: i32, windows: bool,
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if buf.len == 0 || buf.len > 256 { return false }
+    if windows {
+        if !x86_code::imm(code, 1, 0) || !x86_array::address(code, 2, place, buf.indirect) ||
+            !x86_code::imm(code, 8, u64(buf.len)) || !x86_code::imm(code, 9, 2) ||
+            !x86_runtime::call(code, relocs, "BCryptGenRandom") ||
+            !x86_code::norm(code, 0, 32, false) || !x86_code::alu(code, 133, 0, 0) { return false }
+    } else {
+        if !x86_array::address(code, 7, place, buf.indirect) ||
+            !x86_code::imm(code, 6, u64(buf.len)) || !x86_code::imm(code, 2, 0) ||
+            !x86_code::syscall(code, 318) || !x86_code::imm(code, 1, u64(buf.len)) ||
+            !x86_code::alu(code, 57, 0, 1) { return false }
+    }
+    return x86_code::set(code, 4, 0) && x86_code::imm(code, 1, 1) &&
+        x86_code::alu(code, 41, 0, 1) && from_signed(code, dest)
+}
+
+pub fn monotonic_millis(dest: i32, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let payload = x86_frame::part(dest, 1) else { return false }
+    if windows {
+        return x86_runtime::call(code, relocs, "GetTickCount64") &&
+            x86_code::store(code, 5, payload, 0) && x86_code::imm(code, 0, 1) &&
+            x86_code::store(code, 5, dest, 0)
+    }
+    let timespec = x86_frame::slot(frame, 16) else { return false }
+    let nanos = x86_frame::part(timespec, 1) else { return false }
+    if !x86_code::imm(code, 7, 1) || !x86_code::lea(code, 6, 5, timespec) ||
+        !x86_code::syscall(code, 228) || !x86_code::alu(code, 133, 0, 0) { return false }
+    let unavailable = x86_code::jump(code, some(u8(5))) else { return false }
+    if !x86_code::load(code, 0, 5, timespec) || !x86_code::imm(code, 1, 1000) ||
+        !x86_code::group(code, 247, 1, 4) || !x86_code::alu(code, 133, 2, 2) { return false }
+    let too_large = x86_code::jump(code, some(u8(5))) else { return false }
+    if !x86_code::mov(code, 8, 0) || !x86_code::load(code, 0, 5, nanos) ||
+        !x86_code::imm(code, 1, 1000000) || !x86_code::group(code, 247, 1, 6) ||
+        !x86_code::alu(code, 1, 0, 8) { return false }
+    let carry = x86_code::jump(code, some(u8(2))) else { return false }
+    if !x86_code::store(code, 5, payload, 0) || !x86_code::imm(code, 0, 1) ||
+        !x86_code::store(code, 5, dest, 0) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    let failure = array_len(code)
+    return x86_code::patch_jump(code, unavailable, failure) && x86_code::patch_jump(code, too_large, failure) &&
+        x86_code::patch_jump(code, carry, failure) && x86_frame::clear(code, dest, 2) &&
+        x86_code::patch_jump(code, done, array_len(code))
+}
+
 pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool, module_read: bool, operation: usize, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if operation == 11 { return entropy(buf, place, dest, windows, code, relocs) }
     if operation >= 8 && buf.len < 600 { return false }
     if operation == 7 && buf.len < 52 { return false }
     if windows && (operation == 9 || operation == 10) {

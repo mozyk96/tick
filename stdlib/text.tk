@@ -57,3 +57,32 @@ pub fn concat(left: text, right: text): text? {
     if !append(bytes, left, 0, text_len(left)) || !append(bytes, right, 0, text_len(right)) { return none }
     return text_from_utf8(bytes)
 }
+
+// Return the scalar at a UTF-8 byte boundary.
+pub fn scalar_at(value: text, start: usize): u32? {
+    let first = text_byte(value, start) else { return none }
+    if first < 128 { return some(u32(first)) }
+    if first < 192 { return none }
+
+    let width: usize = if first < 224 { 2 } else { if first < 240 { 3 } else { 4 } }
+    let mask: u8 = if width == 2 { 31 } else { if width == 3 { 15 } else { 7 } }
+    let mut scalar = u32(first & mask)
+    for i in usize(1)..width {
+        let index = checked_add(start, i) else { return none }
+        let next = text_byte(value, index) else { return none }
+        scalar = ((scalar & 0x1fffff) << 6) | u32(next & 63)
+    }
+    return some(scalar)
+}
+
+pub fn scalar_count(value: text): usize {
+    let mut count: usize = 0
+    for i in 0..text_len(value) {
+        let byte = text_byte(value, i) else { break }
+        if (byte & 192) != 128 {
+            let next = checked_add(count, 1) else { break }
+            count = next
+        }
+    }
+    return count
+}

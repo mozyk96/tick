@@ -75,12 +75,17 @@ imports and their dependencies.
 | Module | Available functions |
 |---|---|
 | `math` | `gcd`, `lcm`, `isqrt`, `pow_u64`, `abs_i64`, `min_i64`, `max_i64`, `clamp_i64` |
-| `text` | `starts_with`, `ends_with`, `find`, `slice_bytes`, `concat` |
+| `text` | `starts_with`, `ends_with`, `find`, `slice_bytes`, `concat`, `scalar_at`, `scalar_count` |
 | `sys` | `argument_count`, `argument`, `run`, `read_text`, `write_text` |
+| `time` | `monotonic_millis` on the Tick-written Linux and Windows x86-64 compiler |
+| `entropy` | `fill` on the Tick-written Linux and Windows x86-64 compiler |
 
 `math::isqrt` rounds down. Optional numeric results report overflow or
 an invalid bound. Text search and slice positions are UTF-8 byte offsets.
 `text::slice_bytes` requires the two endpoints to be UTF-8 boundaries.
+`text::scalar_at` returns the Unicode scalar at a byte offset and returns
+`none` at a continuation byte or outside the string. `text::scalar_count`
+counts Unicode scalars, so a grapheme can contribute several scalars.
 
 `sys::read_text(path, max_bytes)` returns `none` on I/O errors, invalid
 UTF-8, or when the file exceeds the byte limit. `sys::write_text` creates
@@ -205,3 +210,11 @@ must be UTF-8 and are limited to 1 MiB per file.
 For all commands and flags, see `tick --help`. See [the language
 specification](SPEC.md) and [TKC format documentation](TKC.md) for implemented
 syntax and limitations.
+
+
+`time::monotonic_millis()` returns a millisecond reading suitable for
+measuring elapsed intervals or `none` when the clock fails. The origin
+is platform-defined. `entropy::fill(buffer)` fills a writable `u8[256]`
+from the operating system and clears it on failure. Linux uses direct
+syscalls for both services. Windows object-only builds using entropy
+need `-lbcrypt` when linked manually. The Tick driver adds it automatically.

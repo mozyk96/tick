@@ -1,0 +1,4 @@
+// Monotonic time for measuring elapsed intervals on Linux and Windows x86-64.
+pub fn monotonic_millis(): u64? {
+    return __tick_sdk_clock()
+}

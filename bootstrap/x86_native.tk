@@ -1,3 +1,4 @@
+use module(text_util)
 // Baseline instruction selection from a verified CFG to an AMD64 ELF object.
 use module(diag)
 use module(coff_object)
@@ -363,9 +364,18 @@ fn kernel_entry(program: ir::Program, main: ir::IrFunction, code: mut u8[],
     return some(elf_object::SymbolRange(start, size))
 }
 
+fn needs_bcrypt(relocs: elf_object::Reloc[]): bool {
+    for i in 0..array_len(relocs) {
+        let reloc = array_get(relocs, i) else { return false }
+        if reloc.kind == 3 && text_util::text_eq(reloc.name, "BCryptGenRandom") { return true }
+    }
+    return false
+}
+
 pub struct ObjectResult {
     error: diag::Diag?
     kernel_entry: bool
+    bcrypt: bool
 }
 
 pub fn object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cpu, layouts: semantic::Layout[], slots: u16[], contracts: ir::Contract[], blocks: ir::IrBlock[],
@@ -378,29 +388,29 @@ pub fn object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cp
     let mut symbols: elf_object::SymbolRange[] = array_new()
     let mut unwind: coff_object::Unwind[] = array_new()
     for i in 0..array_len(functions) {
-        let f = array_get(functions, i) else { return ObjectResult(some(internal), false) }
+        let f = array_get(functions, i) else { return ObjectResult(some(internal), false, false) }
         let start = array_len(code)
         let frame = function(i, f, program.heap_text, passes, windows, cpu, layouts, slots, contracts, blocks, ops, exprs, args, code, data, relocs, report) else {
-            return ObjectResult(some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable x86-64 function")), false)
+            return ObjectResult(some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable x86-64 function")), false, false)
         }
-        let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false) }
-        if !array_push(symbols, elf_object::SymbolRange(start, size)) || !array_push(unwind, frame) { return ObjectResult(some(internal), false) }
+        let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false, false) }
+        if !array_push(symbols, elf_object::SymbolRange(start, size)) || !array_push(unwind, frame) { return ObjectResult(some(internal), false, false) }
     }
-    let main = array_get(functions, program.entry) else { return ObjectResult(some(internal), false) }
+    let main = array_get(functions, program.entry) else { return ObjectResult(some(internal), false, false) }
     let start = array_len(code)
-    let main_unwind = entry(program, main, windows, code, relocs) else { return ObjectResult(some(internal), false) }
-    let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false) }
+    let main_unwind = entry(program, main, windows, code, relocs) else { return ObjectResult(some(internal), false, false) }
+    let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false, false) }
     let extent = elf_object::SymbolRange(start, size)
     let has_kernel_entry = !windows && !needs_crt(relocs)
     let mut kernel: elf_object::SymbolRange? = none
     if has_kernel_entry {
-        let start = kernel_entry(program, main, code, relocs) else { return ObjectResult(some(internal), false) }
+        let start = kernel_entry(program, main, code, relocs) else { return ObjectResult(some(internal), false, false) }
         kernel = some(start)
     }
     let written = if windows { coff_object::object(false, out, code, data, symbols, unwind, extent, main_unwind, relocs) }
         else { elf_object::object(elf_object::amd64(), out, code, data, symbols, extent, kernel, relocs) }
     if !written {
-        return ObjectResult(some(internal), false)
+        return ObjectResult(some(internal), false, false)
     }
-    return ObjectResult(none, has_kernel_entry)
+    return ObjectResult(none, has_kernel_entry, windows && needs_bcrypt(relocs))
 }

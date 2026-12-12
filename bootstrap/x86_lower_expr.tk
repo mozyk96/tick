@@ -248,6 +248,7 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
     let heap = state.heap_text
     let kind = e.kind
     let words = x86_frame::part_count(e.ty)
+    if kind == ir::k_clock() { return x86_host::monotonic_millis(dest, state.windows, frame, code, relocs) }
     if kind == ir::k_int() || kind == ir::k_bool() || kind == ir::k_float() {
         return x86_code::imm(code, 0, e.uval) && x86_code::store(code, 5, dest, 0)
     }

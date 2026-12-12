@@ -33,7 +33,7 @@ fn check(source: text, expected_error: text, heap_text: bool): bool {
     for i in 0..array_len(signatures) {
         let sig = array_get(signatures, i) else { return false }
         let m = array_get(modules, sig.declaration.mod_id) else { return false }
-        let err = lower_body::function(m, sig, 64, false, true, heap_text, false, 0, tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, contracts, exprs, args, ops, blocks, functions)
+        let err = lower_body::function(m, sig, 64, false, true, true, heap_text, false, 0, tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, contracts, exprs, args, ops, blocks, functions)
         let failure = err else { continue }
         return text_util::text_eq(failure.code, expected_error)
     }

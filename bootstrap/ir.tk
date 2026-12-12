@@ -83,6 +83,7 @@ pub fn k_checked(): u8 = 38
 pub fn k_unary(): u8 = 39
 pub fn k_binary(): u8 = 40
 pub fn k_select(): u8 = 41
+pub fn k_clock(): u8 = 45
 
 // Op kinds
 pub fn op_set(): u8 = 1

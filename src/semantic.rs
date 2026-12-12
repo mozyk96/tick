@@ -410,6 +410,9 @@ pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
             | "file_open"
             | "__tick_open_module"
             | "__tick_host_win64"
+            | "__tick_clock"
+            | "__tick_sdk_clock"
+            | "__tick_random"
             | "__tick_win_attributes"
             | "__tick_win_mkdir"
             | "__tick_win_rmdir"
@@ -1248,6 +1251,9 @@ impl<'a> Lower<'a> {
                                 | "__tick_host_win64",
                             ) => Some(Ty::Bool),
                             Some("process_run") => crate::ir::I32.optional(),
+                            Some("__tick_clock" | "__tick_sdk_clock") => {
+                                integer_type("u64", self.pointer_bits).and_then(Ty::optional)
+                            }
                             Some("array_get") => args
                                 .first()
                                 .and_then(|array| self.array_operand(array, false).ok())
@@ -1572,6 +1578,22 @@ impl<'a> Lower<'a> {
                             span,
                         )
                     }
+                    ("__tick_clock" | "__tick_sdk_clock", []) => node(
+                        integer_type("u64", self.pointer_bits)
+                            .expect("known type")
+                            .optional()
+                            .expect("u64 is optional"),
+                        Kind::None,
+                        span,
+                    ),
+                    ("__tick_random", [buffer]) => {
+                        self.buffer_operand(buffer, true)?;
+                        node(
+                            index_ty.optional().expect("usize is optional"),
+                            Kind::None,
+                            span,
+                        )
+                    }
                     ("__tick_host_win64", []) => node(Ty::Bool, Kind::Bool(false), span),
                     ("__tick_open_module", [path]) => node(
                         index_ty.optional().expect("usize is optional"),
@@ -1677,8 +1699,9 @@ impl<'a> Lower<'a> {
                                 | "__tick_win_info"
                                 | "__tick_win_find_first"
                                 | "__tick_win_find_next"
-                                | "__tick_win_find_close" => 1,
-                                "__tick_host_win64" => 0,
+                                | "__tick_win_find_close"
+                                | "__tick_random" => 1,
+                                "__tick_host_win64" | "__tick_clock" | "__tick_sdk_clock" => 0,
                                 "file_open" | "process_run" => 2,
                                 "buffer_set" => 3,
                                 _ => 2,

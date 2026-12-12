@@ -27,6 +27,21 @@ The focused fixture round-tripped binary data and exercised argument
 count and bounds checks. Managed text, heap arrays, buffered output and
 process services still use CRT facilities.
 
+The native AMD64 compiler now exposes monotonic milliseconds and OS
+entropy. Linux uses `clock_gettime` and `getrandom` syscalls. Win64 uses
+`GetTickCount64` and `BCryptGenRandom`, and the Tick driver links bcrypt
+when its generated object references the provider. Native build and run
+status goes to stderr, with elapsed time when available. The Rust
+bootstrap supplies unavailable results for the new host operations.
+The text SDK now counts and decodes Unicode scalars at UTF-8 byte
+boundaries. Parser diagnostics describe the expected syntax at the
+source span.
+
+Both bootstrap verifiers passed, with byte-identical independent compiler
+objects on each primary target. The SDK fixture ran without a dynamic
+interpreter on Linux. It also ran under Wine through the Win64 Tick
+driver with automatic bcrypt linking. The locked Rust test suite passed.
+
 Pending design decisions include argument binding and default evaluation
 rules, the external declaration and export forms for the C ABI, typed
 error propagation, the public target-selection syntax, and the `.tkl`
