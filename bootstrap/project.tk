@@ -27,7 +27,7 @@ pub struct Input {
 }
 
 fn defaults(entry: text): Settings {
-    return Settings(entry, "generic", "x86_64-unknown-linux-gnu", false, true, 0, false)
+    return Settings(entry, "generic", host_io::host_target(), false, true, 0, false)
 }
 
 fn failure(message: text): Input {
@@ -111,7 +111,7 @@ fn load(root: text): Input {
     }
     let build = object(root_value, "build", values, members)
     let cpu = string(build, "cpu", "generic", values, members)
-    let target = string(build, "target", "x86_64-unknown-linux-gnu", values, members)
+    let target = string(build, "target", host_io::host_target(), values, members)
     let profiles = object(root_value, "profiles", values, members)
     let debug = profile(profiles, "debug", 0, values, members)
     let release = profile(profiles, "release", 3, values, members)
@@ -179,8 +179,10 @@ pub fn scaffold(root: text, name: text, create_root: bool): bool {
         return false
     }
     if !host_io::mkdir_p(src) || !host_io::mkdir_p(tests) || !host_io::mkdir_p(build) { return false }
-    let manifest = text_util::text_cat3("project: {{name: \"", name,
-        "\", version: \"0.1.0\", entry: \"src/main.tk\"}}\nbuild: {{target: \"x86_64-unknown-linux-gnu\", cpu: \"generic\"}}\nprofiles: {{debug: {{optimization: 0}}, release: {{optimization: 3}}}}") else { return false }
+    let build_line = text_util::text_cat3("build: {{target: \"", host_io::host_target(), "\", cpu: \"generic\"}}\n") else { return false }
+    let header = text_util::text_cat3(name, "\", version: \"0.1.0\", entry: \"src/main.tk\"}}\n", build_line) else { return false }
+    let manifest = text_util::text_cat3("project: {{name: \"", header,
+        "profiles: {{debug: {{optimization: 0}}, release: {{optimization: 3}}}}") else { return false }
     let mut values: tkc_parse::Value[] = array_new()
     let mut members: tkc_parse::Member[] = array_new()
     let parsed = tkc::parse(manifest, values, members)

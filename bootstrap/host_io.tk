@@ -173,3 +173,41 @@ fn environment_key(key: text, bytes: u8[], start: usize, end: usize): bool {
     }
     return true
 }
+
+// /proc/self/exe describes the running native program, including a Linux
+// guest executed by QEMU user mode. Windows has no procfs ELF image.
+fn elf_host(): text? {
+    let mut path = zero_bytes(4096)
+    if !fill_path_buffer("/proc/self/exe", path) { return none }
+    let file = file_open(path, false) else { return none }
+    let count = file_read(file, path, 0, 20)
+    if !file_close(file) { return none }
+    let size = count else { return none }
+    if size != 20 { return none }
+    let magic = buffer_byte(path, 0) else { return none }
+    let e = buffer_byte(path, 1) else { return none }
+    let l = buffer_byte(path, 2) else { return none }
+    let f = buffer_byte(path, 3) else { return none }
+    let endian = buffer_byte(path, 5) else { return none }
+    let low = buffer_byte(path, 18) else { return none }
+    let high = buffer_byte(path, 19) else { return none }
+    if magic != 127 || e != 69 || l != 76 || f != 70 || endian != 1 || high != 0 { return none }
+    if low == 183 { return some("aarch64-unknown-linux-gnu") }
+    if low == 3 { return some("i686-unknown-linux-gnu") }
+    if low == 62 { return some("x86_64-unknown-linux-gnu") }
+    return none
+}
+
+pub fn host_target(): text {
+    // Wine may expose procfs from its Unix host, so check the NT device
+    // namespace before interpreting the running ELF image.
+    let mut path = zero_bytes(4096)
+    if fill_path_buffer("\\\\.\\NUL", path) && windows_device(path) { return "x86_64-pc-windows-gnu" }
+    let elf = elf_host() else { return "x86_64-unknown-linux-gnu" }
+    return elf
+}
+
+fn windows_device(path: u8[4096]): bool {
+    let handle = file_open(path, false) else { return false }
+    return file_close(handle)
+}

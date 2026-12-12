@@ -121,10 +121,28 @@ fn link(object: text, executable: text, settings: Settings): bool {
         if !array_push(args, "-Wl,-z,noexecstack") { return false }
     }
     if !array_push(args, "-o") || !array_push(args, executable) { return false }
-    let fallback = if settings.arm { "aarch64-linux-gnu-gcc" } else if settings.small && !settings.windows { "i686-linux-gnu-gcc" } else if !settings.windows { "cc" } else if settings.small { "i686-w64-mingw32-gcc" } else { "x86_64-w64-mingw32-gcc" }
+    let fallback = linker_driver(settings, host_io::host_target())
     let driver = with_default(host_io::environment("TICK_LINKER"), fallback)
     let status = process_run(driver, args) else { return false }
     return status == 0
+}
+
+fn linker_driver(settings: Settings, host: text): text {
+    if settings.windows {
+        if settings.small { return if small_windows(host) { "gcc" } else { "i686-w64-mingw32-gcc" } }
+        return if windows_target(host) { "gcc" } else { "x86_64-w64-mingw32-gcc" }
+    }
+    if settings.small { return if small_linux(host) { "cc" } else { "i686-linux-gnu-gcc" } }
+    if settings.arm { return if arm_linux(host) { "cc" } else { "aarch64-linux-gnu-gcc" } }
+    return if linux_target(host) { "cc" } else { "x86_64-linux-gnu-gcc" }
+}
+
+fn can_execute(target: text, host: text): bool {
+    if windows_target(target) { return windows_target(host) }
+    if small_windows(target) { return small_windows(host) || windows_target(host) }
+    if arm_linux(target) { return arm_linux(host) }
+    if small_linux(target) { return small_linux(host) || linux_target(host) }
+    return linux_target(host)
 }
 
 fn linker_sysroot(value: text?, args: mut text[]): bool {
@@ -375,7 +393,7 @@ fn command(name: text, count: usize): i32 {
         print("error: unsupported native target {target_name}")
         return 1
     }
-    if (windows || arm) && (run || test) {
+    if (run || test) && !can_execute(target_name, host_io::host_target()) {
         print("error: cannot execute {target_name} on this host")
         return 1
     }
@@ -558,7 +576,9 @@ fn doctor(): i32 {
     let content = text_util::bytes_push_text(bytes, "fn main() {{}}\n")
     let written = content && host_io::write_file(source, bytes)
     let arguments: text[] = array_new()
-    let settings = Settings(0, false, x86_cpu::Cpu(0, false), false, false, false)
+    let host = host_io::host_target()
+    let settings = Settings(0, false, x86_cpu::Cpu(0, false), windows_target(host) || small_windows(host),
+        small_linux(host) || small_windows(host), arm_linux(host))
     let result = if written { build(source, directory, none, true, arguments, settings) } else { 1 }
     let removed = host_io::remove_file(source)
     let closed = host_io::remove_directory(directory)
@@ -609,9 +629,10 @@ fn main(): i32 {
         let input = arg_at(1) else { return 2 }
         let output = arg_at(2) else { return 2 }
         if text_util::text_eq(input, output) { return 2 }
-        let mut windows = false
-        let mut small = false
-        let mut arm = false
+        let host = host_io::host_target()
+        let mut windows = windows_target(host) || small_windows(host)
+        let mut small = small_linux(host) || small_windows(host)
+        let mut arm = arm_linux(host)
         if count == 5 {
             let flag = arg_at(3) else { return usage() }
             let target = arg_at(4) else { return usage() }
