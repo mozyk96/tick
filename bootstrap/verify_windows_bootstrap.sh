@@ -34,6 +34,14 @@ printf '42\n' | cmp - "$work/alias.out"
 "$runner" "$work/win-stage2.exe" emit-object bootstrap/arguments_conformance.tk "$work/arguments.o"
 "$linker" "$work/arguments.o" -o "$work/arguments.exe"
 "$runner" "$work/arguments.exe"
+"$linker" -c bootstrap/ffi_conformance.c -o "$work/ffi-helper.o"
+"$runner" "$work/win-stage2.exe" emit-object bootstrap/ffi_conformance.tk "$work/ffi.o"
+"$linker" "$work/ffi.o" "$work/ffi-helper.o" -o "$work/ffi.exe"
+"$runner" "$work/ffi.exe"
+if [ -n "${WIN_TICK_LINKER:-}" ]; then
+    TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$work/win-stage2.exe" run bootstrap/ffi_conformance.tk --release --link="$work/ffi-helper.o"
+fi
+
 "$runner" "$work/win-stage2.exe" emit-object bootstrap/text_escape_conformance.tk "$work/text-escape.o"
 "$linker" "$work/text-escape.o" -o "$work/text-escape.exe"
 "$runner" "$work/text-escape.exe" 'Ж 😀 "quote"' '' > "$work/text-escape.out"

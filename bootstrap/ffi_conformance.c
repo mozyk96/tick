@@ -1,0 +1,21 @@
+#include <stdint.h>
+
+extern int8_t tick_compute(int8_t, double, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
+
+static int32_t marked;
+
+void fixture_mark(void) {
+    marked = 1;
+}
+
+int32_t fixture_marked(void) {
+    return marked;
+}
+
+int8_t fixture_call(int8_t n, double value, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f, int32_t g) {
+    return tick_compute(n, value, a, b, c, d, e, f, g);
+}
+
+double fixture_float(float a, double b) {
+    return a + b;
+}

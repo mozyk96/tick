@@ -121,7 +121,7 @@ fn target_object(program: ir::Program, settings: Settings, layouts: semantic::La
     return x86_native::object(program, settings.windows, settings.passes, settings.cpu, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, report_counts)
 }
 
-fn link(object: text, executable: text, settings: Settings, compiled: Compilation): bool {
+fn link(object: text, executable: text, libraries: text[], settings: Settings, compiled: Compilation): bool {
     let mut args: text[] = array_new()
     let sysroot = host_io::environment("TICK_SYSROOT")
     if !linker_sysroot(sysroot, args) { return false }
@@ -129,10 +129,15 @@ fn link(object: text, executable: text, settings: Settings, compiled: Compilatio
     if settings.windows {
         if !array_push(args, "-Wl,--nxcompat,--dynamicbase") || !array_push(args, "-static-libgcc") { return false }
     } else {
-        if compiled.kernel_entry && (!array_push(args, "-nostdlib") || !array_push(args, "-pie") ||
+        if compiled.kernel_entry && array_len(libraries) == 0 && (!array_push(args, "-nostdlib") || !array_push(args, "-pie") ||
             !array_push(args, "-Wl,--no-dynamic-linker")) { return false }
         if settings.small && !array_push(args, "-no-pie") { return false }
         if !array_push(args, "-Wl,-z,noexecstack") { return false }
+    }
+    for i in 0..array_len(libraries) {
+        let path = array_get(libraries, i) else { return false }
+        let input = explicit_path(path) else { return false }
+        if !array_push(args, input) { return false }
     }
     if compiled.bcrypt && !array_push(args, "-lbcrypt") { return false }
     if !array_push(args, "-o") || !array_push(args, executable) { return false }
@@ -179,24 +184,24 @@ fn explicit_path(path: text): text? {
     return text_util::text_cat("./", path)
 }
 
-fn build(input: text, root: text, output: text?, run: bool, program_args: text[], settings: Settings): i32 {
+fn build(input: text, root: text, output: text?, run: bool, program_args: text[], libraries: text[], settings: Settings): i32 {
     let mut parent = if __tick_host_win64() { root } else { "/tmp" }
     if !run {
         let destination = output else {
             let dir = text_util::path_join(root, "build") else { return 1 }
             if host_io::path_test("-L", dir) || !host_io::mkdir_p(dir) { return 1 }
-            return build_in(input, none, dir, false, program_args, settings)
+            return build_in(input, none, dir, false, program_args, libraries, settings)
         }
         parent = text_util::path_dir(destination)
     }
-    return build_in(input, output, parent, run, program_args, settings)
+    return build_in(input, output, parent, run, program_args, libraries, settings)
 }
 
-fn build_in(input: text, output: text?, parent: text, run: bool, program_args: text[], settings: Settings): i32 {
+fn build_in(input: text, output: text?, parent: text, run: bool, program_args: text[], libraries: text[], settings: Settings): i32 {
     let keep = !run && !has_text(output)
     let prefix = if keep { "tick-build-" } else { ".tick-link-" }
     let directory = host_io::reserve_directory(parent, prefix) else { return 1 }
-    let result = compile_and_link(input, directory, output, run, program_args, settings)
+    let result = compile_and_link(input, directory, output, run, program_args, libraries, settings)
     let marked = !keep || result != 0 || artifacts::mark(directory, program_name(settings))
     let status = if marked { result } else { 1 }
     let object = text_util::path_join(directory, "program.o") else { return 1 }
@@ -253,7 +258,7 @@ fn has_time(value: u64?): bool {
     return true
 }
 
-fn compile_and_link(input: text, directory: text, output: text?, run: bool, program_args: text[], settings: Settings): i32 {
+fn compile_and_link(input: text, directory: text, output: text?, run: bool, program_args: text[], libraries: text[], settings: Settings): i32 {
     let object_path = text_util::path_join(directory, "program.o") else { return 1 }
     let program_path = text_util::path_join(directory, program_name(settings)) else { return 1 }
     let object = explicit_path(object_path) else { return 1 }
@@ -264,7 +269,7 @@ fn compile_and_link(input: text, directory: text, output: text?, run: bool, prog
         write_status("compilation failed", started, none)
         return compiled.status
     }
-    if !link(object, program, settings, compiled) {
+    if !link(object, program, libraries, settings, compiled) {
         write_status("linking failed", started, none)
         return 1
     }
@@ -308,6 +313,7 @@ fn help() {
     print("--backend native and --profile <debug|release> (or --release).")
     print("Independent optimizations: --sccp --const-fold --math-opt --dce --prune-functions")
     print("--tail-call --memory-opt --fast-div --simd. Use --explain-opt for a pass report.")
+    print("Build, run, and test accept repeatable --link <file> inputs.")
     print("Build also accepts -o, --output <file> (must not already exist).")
     print("Omit the path to find project.tkc in the current directory or its ancestors.")
 }
@@ -333,6 +339,7 @@ fn takes_value(flag: text): u8 {
     if text_util::text_eq(flag, "--backend") { return 4 }
     if text_util::text_eq(flag, "--target") { return 5 }
     if text_util::text_eq(flag, "--cpu") { return 6 }
+    if text_util::text_eq(flag, "--link") { return 7 }
     return 0
 }
 
@@ -386,6 +393,7 @@ fn command(name: text, count: usize): i32 {
     let mut passes: u16 = 0
     let mut explain = false
     let mut program_args: text[] = array_new()
+    let mut libraries: text[] = array_new()
     for i in 0..array_len(arguments) {
         let argument = array_get(arguments, i) else { return 2 }
         if after_separator {
@@ -408,6 +416,8 @@ fn command(name: text, count: usize): i32 {
                 target_override = some(argument)
             } else if pending == 6 {
                 architecture = some(argument)
+            } else if pending == 7 {
+                if !array_push(libraries, argument) { return 1 }
             }
             pending = 0
         } else if run && text_util::text_eq(argument, "--") {
@@ -475,9 +485,9 @@ fn command(name: text, count: usize): i32 {
     }
     if test {
         if !located.manifest { return usage() }
-        return test_project(located.root, settings)
+        return test_project(located.root, libraries, settings)
     }
-    return build(source, located.root, output, run, program_args, settings)
+    return build(source, located.root, output, run, program_args, libraries, settings)
 }
 
 fn select_cpu(name: text, executing: bool, small: bool, arm: bool): x86_cpu::Cpu? {
@@ -541,7 +551,7 @@ fn linux_target(triple: text): bool {
     return true
 }
 
-fn test_project(root: text, settings: Settings): i32 {
+fn test_project(root: text, libraries: text[], settings: Settings): i32 {
     let dir = text_util::path_join(root, "tests") else { return 1 }
     let mut tests: text[] = array_new()
     let arguments: text[] = array_new()
@@ -551,7 +561,7 @@ fn test_project(root: text, settings: Settings): i32 {
     for i in 0..array_len(tests) {
         let path = array_get(tests, i) else { return 1 }
         print("test {path}")
-        let status = build(path, root, none, true, arguments, settings)
+        let status = build(path, root, none, true, arguments, libraries, settings)
         if status == 0 {
             let next = checked_add(passes, 1) else { return 1 }
             passes = next
@@ -643,10 +653,11 @@ fn doctor(): i32 {
     let content = text_util::bytes_push_text(bytes, "fn main() {{}}\n")
     let written = content && host_io::write_file(source, bytes)
     let arguments: text[] = array_new()
+    let libraries: text[] = array_new()
     let host = host_io::host_target()
     let settings = Settings(0, false, x86_cpu::Cpu(0, false), windows_target(host) || small_windows(host),
         small_linux(host) || small_windows(host), arm_linux(host))
-    let result = if written { build(source, directory, none, true, arguments, settings) } else { 1 }
+    let result = if written { build(source, directory, none, true, arguments, libraries, settings) } else { 1 }
     let removed = host_io::remove_file(source)
     let closed = host_io::remove_directory(directory)
     if result != 0 || !removed || !closed { return 1 }

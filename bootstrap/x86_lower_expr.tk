@@ -211,9 +211,15 @@ fn invoke(e: ir::IrExpr, dest: i32, hidden: bool, words: u16, stack: i32,
         } else if !x86_code::load(code, 0, 5, arg.source) ||
             !x86_code::store(code, 4, arg.destination.displacement, 0) { return false }
     }
-    let call = x86_code::call(code) else { return false }
-    if !array_push(relocs, elf_object::function_reloc(call, e.c)) ||
-        !x86_frame::adjust_stack(code, stack, false) { return false }
+    let external = e.kind == ir::k_native_call()
+    if external {
+        if !x86_runtime::call(code, relocs, e.text_val) { return false }
+    } else {
+        let field = x86_code::call(code) else { return false }
+        if !array_push(relocs, elf_object::function_reloc(field, e.c)) { return false }
+    }
+    if !x86_frame::adjust_stack(code, stack, false) { return false }
+    if external && e.ty.kind == ir::ty_kind_int() && !x86_integer::normalize(code, e.ty) { return false }
     if hidden || words == 0 { return true }
     let class = x86_float::class(e.ty)
     if class != 0 && !x86_code::xmm_to_reg(code, 0, 0, class == 2) { return false }
@@ -300,7 +306,7 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
             x86_code::imm(code, 0, 1) && x86_code::store(code, 5, dest, 0)
     }
     if kind == ir::k_record() { return record(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs) }
-    if kind == ir::k_call() { return call_function(e, dest, none, exprs, args, locals, layouts, slots, frame, code, data, relocs) }
+    if kind == ir::k_call() || kind == ir::k_native_call() { return call_function(e, dest, none, exprs, args, locals, layouts, slots, frame, code, data, relocs) }
     if kind == ir::k_print() { return print_values(e, exprs, args, locals, layouts, slots, frame, code, data, relocs) }
     if kind == ir::k_is_some() || kind == ir::k_payload() || kind == ir::k_field() || kind == ir::k_text_len() {
         let inner = array_get(exprs, e.a) else { return false }

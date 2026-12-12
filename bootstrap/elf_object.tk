@@ -9,6 +9,7 @@ pub fn aarch64(): u8 = 3
 pub struct SymbolRange {
     start: usize
     size: usize
+    export_name: text
 }
 
 pub struct Reloc {
@@ -80,7 +81,7 @@ fn external_symbol(externals: mut External[], strings: mut u8[], symbols: mut u8
         if text_util::text_eq(external.name, name) { return some(external.symbol) }
     }
     let label = push_string(strings, name) else { return none }
-    let symbol = push_symbol(symbols, small, label, 16, 0, SymbolRange(0, 0)) else { return none }
+    let symbol = push_symbol(symbols, small, label, 16, 0, SymbolRange(0, 0, "")) else { return none }
     if !array_push(externals, External(name, symbol)) { return none }
     return some(symbol)
 }
@@ -206,7 +207,7 @@ pub fn object(machine: u8, out: mut u8[], code: mut u8[], data: u8[], functions:
     let mut symbols: u8[] = array_new()
     let mut rela: u8[] = array_new()
     if !array_push(strings, 0) || !object_bytes::zeros(symbols, symbol_width) { return false }
-    let rodata = push_symbol(symbols, small, 0, 3, 2, SymbolRange(0, 0)) else { return false }
+    let rodata = push_symbol(symbols, small, 0, 3, 2, SymbolRange(0, 0, "")) else { return false }
     if rodata != 1 { return false }
     for i in 0..array_len(functions) {
         let extent = array_get(functions, i) else { return false }
@@ -218,6 +219,12 @@ pub fn object(machine: u8, out: mut u8[], code: mut u8[], data: u8[], functions:
     }
     let label = push_string(strings, "main") else { return false }
     let first_global = push_symbol(symbols, small, label, 18, 1, main) else { return false }
+    for i in 0..array_len(functions) {
+        let extent = array_get(functions, i) else { return false }
+        if text_len(extent.export_name) == 0 { continue }
+        let exported = push_string(strings, extent.export_name) else { return false }
+        let _symbol = push_symbol(symbols, small, exported, 18, 1, extent) else { return false }
+    }
     if !weak_start(symbols, strings, small, array_len(code), start) { return false }
     if !relocations(machine, relocs, code, array_len(data), array_len(functions), strings, symbols, rela) {
         return false

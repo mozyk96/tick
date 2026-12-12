@@ -1324,7 +1324,7 @@ pub fn object(program: ir::Program, layouts: semantic::Layout[], slots: u16[], c
             return some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable AArch64 function"))
         }
         let size = checked_sub(array_len(code), start) else { return some(internal) }
-        if !array_push(symbols, elf_object::SymbolRange(start, size)) { return some(internal) }
+        if !array_push(symbols, elf_object::SymbolRange(start, size, "")) { return some(internal) }
     }
     let main = array_get(functions, program.entry) else { return some(internal) }
     let start = array_len(code)
@@ -1333,7 +1333,7 @@ pub fn object(program: ir::Program, layouts: semantic::Layout[], slots: u16[], c
     if main.ret.kind == ir::ty_kind_void() && !a64_code::mov(code, 0, 31) { return some(internal) }
     if !a64_code::leave(code) { return some(internal) }
     let size = checked_sub(array_len(code), start) else { return some(internal) }
-    if !elf_object::object(elf_object::aarch64(), out, code, data, symbols, elf_object::SymbolRange(start, size), none, refs) {
+    if !elf_object::object(elf_object::aarch64(), out, code, data, symbols, elf_object::SymbolRange(start, size, ""), none, refs) {
         return some(internal)
     }
     return none

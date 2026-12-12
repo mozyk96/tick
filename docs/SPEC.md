@@ -22,8 +22,9 @@ The following notation omits optional whitespace and comment productions.
 file       := (import | record | declaration | stmt) separated by NL+
 import     := "use" "module" "(" name ")"
 record     := ["pub"] "struct" name "{" (name ":" type) separated by NL+ "}"
-declaration:= ["pub"] "fn" name "(" parameters? ")" [":" type]
+declaration:= ["pub"] ["export"] "fn" name "(" parameters? ")" [":" type]
               (block | "=" expr)
+            | ["pub"] "extern" "fn" name "(" parameters? ")" [":" type]
 parameters := parameter ("," parameter)* ","?
 parameter  := ["mut"] name ":" ["mut"] type ["=" expr]
 type       := [name "::"] name ["[" integer? "]" | "?"]
@@ -60,6 +61,15 @@ constant expressions built from literals, operators and conditional
 expressions. The compiler type-checks them and verifies their range
 contracts at the declaration, even when all calls supply the parameter.
 The Tick-written compiler supports these forms.
+
+On Linux and Windows x86-64, `extern fn` declares a function in the
+target C ABI and `export fn` defines one. The C symbol has the function's
+unqualified name. Parameters and results may be integers, `f32` or
+`f64`. The result can also be `void`. Exported parameters and external
+results cannot carry range contracts. Exported functions start with an
+empty Tick process argument vector. Native declarations must match the
+linked function's signature and behavior. The compiler cannot verify C
+code. Function pointer values and variadic native calls are pending.
 
 `break` and `continue` apply to the innermost loop. The integer range loop
 evaluates the lower then upper bound once, with a common integer type.
@@ -295,7 +305,7 @@ compares unordered (`!=` is true; `==`, `<`, `<=`, `>`, and `>=` are false).
 
 There are no user-defined methods, enums, generics, interfaces,
 complex numbers, `char`, `i128`/`u128`, `f16`/`f128`,
-reference creation, raw pointers, user-written `unsafe`, async, or FFI.
+reference creation, raw pointers, user-written `unsafe`, or async.
 The bootstrap does not parse these constructs as successful stand-ins.
 See [SAFETY](SAFETY.md) for proof limits and
 [development status](../DEVELOPMENT_STATUS.md) for the remaining work.

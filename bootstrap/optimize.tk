@@ -111,6 +111,10 @@ pub fn prune(program: ir::Program, functions: ir::IrFunction[], blocks: ir::IrBl
         if !array_push(live, false) { return none }
     }
     if !enqueue(program.entry, live, queue) { return none }
+    for i in 0..count {
+        let f = array_get(functions, i) else { return none }
+        if f.exported && !enqueue(i, live, queue) { return none }
+    }
     let mut cursor: usize = 0
     while cursor < array_len(queue) {
         let id = array_get(queue, cursor) else { return none }

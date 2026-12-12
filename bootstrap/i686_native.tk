@@ -1120,7 +1120,7 @@ pub fn object(program: ir::Program, platform: Platform, contracts: ir::Contract[
             return some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable i686 function"))
         }
         let size = checked_sub(array_len(code), start) else { return some(internal) }
-        if !array_push(symbols, elf_object::SymbolRange(start, size)) { return some(internal) }
+        if !array_push(symbols, elf_object::SymbolRange(start, size, "")) { return some(internal) }
     }
     let main = array_get(functions, program.entry) else { return some(internal) }
     let start = array_len(code)
@@ -1130,7 +1130,7 @@ pub fn object(program: ir::Program, platform: Platform, contracts: ir::Contract[
     if main.ret.kind == ir::ty_kind_void() && !instruction(code, 49, 192) { return some(internal) }
     if !x86_code::leave_ret(code) { return some(internal) }
     let size = checked_sub(array_len(code), start) else { return some(internal) }
-    let entry = elf_object::SymbolRange(start, size)
+    let entry = elf_object::SymbolRange(start, size, "")
     let unwind: coff_object::Unwind[] = array_new()
     let written = if platform.windows { coff_object::object(true, out, code, data, symbols, unwind, entry, coff_object::Unwind(0, 0), refs) }
         else { elf_object::object(elf_object::i686(), out, code, data, symbols, entry, none, refs) }

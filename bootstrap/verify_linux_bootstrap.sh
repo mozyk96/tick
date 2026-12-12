@@ -39,6 +39,10 @@ env -i PATH= "$work/stage2" emit-object bootstrap/arguments_conformance.tk "$wor
 "$linker" "$work/arguments.o" -o "$work/arguments"
 "$work/arguments"
 
+"$linker" -c bootstrap/ffi_conformance.c -o "$work/ffi-helper.o"
+ar rcs "$work/ffi helper.a" "$work/ffi-helper.o"
+"$work/stage2" run bootstrap/ffi_conformance.tk --release --link "$work/ffi helper.a"
+
 env -i PATH= "$work/stage2" emit-object bootstrap/text_escape_conformance.tk "$work/text-escape.o"
 "$linker" "$work/text-escape.o" -o "$work/text-escape"
 "$work/text-escape" 'Ж 😀 "quote"' '' > "$work/text-escape.out"

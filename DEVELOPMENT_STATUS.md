@@ -49,9 +49,16 @@ now exposes bounded binary files and growable byte-array operations, with
 cross-target fixtures for exact-size, oversized and empty files and
 invalid byte-array ranges.
 
-The approved C ABI spellings are `extern fn` and `export fn`. Their
-implementation is pending. Typed error propagation, public target
-selection and the `.tkl` package format still need design decisions.
+The Tick AMD64 compiler implements scalar `extern fn` and `export fn`
+with native argument and result placement and global ELF/COFF symbols.
+The CLI accepts ordered `--link` inputs for native objects and libraries.
+The combined Linux and Win64 bootstrap runs reproduced the compiler
+objects and passed the C round-trip fixture. It covered scalar register
+and stack arguments, a narrow signed result, and a C call into a Tick
+export retained by release pruning.
+Function pointer callbacks and aggregate and variadic ABI support remain
+open. Typed error propagation, public target selection and the `.tkl`
+package format still need design decisions.
 
 The Tick-written compiler independently rebuilds on Linux x86-64 and Windows x86-64 under Wine. The Rust reference serves as Stage 0 for bootstrapping and recovery.
 

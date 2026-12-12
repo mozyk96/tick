@@ -53,6 +53,16 @@ fn incoming_parts(f: ir::IrFunction, contracts: ir::Contract[], locals: i32[],
             cursor = arg.cursor
             let reg = arg.register
             if reg > 15 { return false }
+            if f.exported && c.ty.kind == ir::ty_kind_int() {
+                if arg.kind == 0 {
+                    if !x86_code::mov(code, 0, reg) { return false }
+                } else {
+                    let offset = checked_add(arg.displacement, 16) else { return false }
+                    if !x86_code::load(code, 0, 5, offset) { return false }
+                }
+                if !x86_integer::normalize(code, c.ty) || !x86_code::store(code, 5, place, 0) { return false }
+                continue
+            }
             if arg.kind == 0 {
                 if !x86_code::store(code, 5, place, reg) { return false }
             } else if arg.kind == 1 {
@@ -361,7 +371,7 @@ fn kernel_entry(program: ir::Program, main: ir::IrFunction, code: mut u8[],
     } else if !x86_code::mov(code, 7, 0) { return none }
     if !x86_code::syscall(code, 231) || !array_push(code, 15) || !array_push(code, 11) { return none }
     let size = checked_sub(array_len(code), start) else { return none }
-    return some(elf_object::SymbolRange(start, size))
+    return some(elf_object::SymbolRange(start, size, ""))
 }
 
 fn needs_bcrypt(relocs: elf_object::Reloc[]): bool {
@@ -394,13 +404,13 @@ pub fn object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cp
             return ObjectResult(some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable x86-64 function")), false, false)
         }
         let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false, false) }
-        if !array_push(symbols, elf_object::SymbolRange(start, size)) || !array_push(unwind, frame) { return ObjectResult(some(internal), false, false) }
+        if !array_push(symbols, elf_object::SymbolRange(start, size, if f.exported { f.name } else { "" })) || !array_push(unwind, frame) { return ObjectResult(some(internal), false, false) }
     }
     let main = array_get(functions, program.entry) else { return ObjectResult(some(internal), false, false) }
     let start = array_len(code)
     let main_unwind = entry(program, main, windows, code, relocs) else { return ObjectResult(some(internal), false, false) }
     let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false, false) }
-    let extent = elf_object::SymbolRange(start, size)
+    let extent = elf_object::SymbolRange(start, size, "")
     let has_kernel_entry = !windows && !needs_crt(relocs)
     let mut kernel: elf_object::SymbolRange? = none
     if has_kernel_entry {

@@ -169,7 +169,7 @@ pub fn resolve(m: loader::Module, node: syntax_expr::Node, member: usize, tokens
         let prefix = named_message("module `", name, "` has no function `")
         return SymbolResult(none, some(report(m.id, node, "E_MODULE_CALL", named_message(prefix, symbol_name, "`"))))
     }
-    if symbol.node.op == 0 {
+    if (symbol.node.op & 1) == 0 {
         let category = if symbol.node.tag == 43 { "structure `" } else { "function `" }
         let prefix = named_message(category, name, "::")
         let message = named_message(prefix, symbol_name, "` is private")
@@ -475,12 +475,30 @@ fn layout_record(decl: Declaration, depth: usize, modules: loader::Module[], tok
     return none
 }
 
+fn native_scalar(ty: ir::Ty): bool {
+    return ty.kind == ir::ty_kind_int() || ty.kind == ir::ty_kind_f32() || ty.kind == ir::ty_kind_f64()
+}
+
 pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Lexeme[],
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: Declaration[], layouts: Layout[],
     signatures: mut Signature[], params: mut Parameter[], pointer_bits: u8): diag::Diag? {
     let node = decl.node
     let oom = allocation(decl.mod_id, node)
     let m = array_get(modules, decl.mod_id) else { return some(oom) }
+    let external = (node.op & 2) != 0
+    let exported = (node.op & 4) != 0
+    let native = external || exported
+    if native && (text_util::text_eq(decl.name, "main") || text_util::text_eq(decl.name, "_start")) {
+        return some(report(m.id, node, "E_FFI", "main and _start are reserved entry symbols"))
+    }
+    if exported {
+        for i in 0..array_len(signatures) {
+            let previous = array_get(signatures, i) else { return some(oom) }
+            if (previous.declaration.node.op & 4) != 0 && text_util::text_eq(previous.declaration.name, decl.name) {
+                return some(report(m.id, node, "E_FFI", "duplicate exported symbol"))
+            }
+        }
+    }
     let start = array_len(params)
     let mut next = node.a
     while next != 0 {
@@ -490,6 +508,12 @@ pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Le
         let name = loader::token_text(m, tokens, parameter.label) else { return some(oom) }
         let typed = resolve_type(m, type_node, tokens, imports, declarations, layouts, pointer_bits, type_parameter())
         if has_error(typed.error) { return typed.error }
+        if native && !native_scalar(typed.contract.ty) {
+            return some(report(m.id, parameter, "E_FFI", "native ABI parameters require integer or floating-point types"))
+        }
+        if exported && (type_node.op & 16) != 0 {
+            return some(report(m.id, parameter, "E_FFI", "exported parameters cannot assume range contracts"))
+        }
         for i in start..array_len(params) {
             let previous = array_get(params, i) else { return some(oom) }
             if text_util::text_eq(name, previous.name) {
@@ -502,9 +526,15 @@ pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Le
     let mut result = checked_type(ir::ty_void())
     if node.b != 0 {
         let type_node = loader::mod_node(m, nodes, node.b) else { return some(oom) }
+        if external && (type_node.op & 16) != 0 {
+            return some(report(m.id, type_node, "E_FFI", "external results cannot carry a range contract"))
+        }
         result = resolve_type(m, type_node, tokens, imports, declarations, layouts, pointer_bits, type_result_context())
     }
     if has_error(result.error) { return result.error }
+    if native && result.contract.ty.kind != ir::ty_kind_void() && !native_scalar(result.contract.ty) {
+        return some(report(m.id, node, "E_FFI", "native ABI results require integer, floating-point or void types"))
+    }
     let count = checked_sub(array_len(params), start) else { return some(oom) }
     if m.id == 0 && text_util::text_eq(decl.name, "main") {
         if count != 0 || (result.contract.ty.kind != ir::ty_kind_void() && !ir::ty_eq(result.contract.ty, ir::ty_i32())) {

@@ -161,9 +161,11 @@ pub fn object(small: bool, out: mut u8[], code: mut u8[], data: u8[],
         let end = checked_add(extent.start, extent.size) else { return false }
         if extent.size == 0 || end > array_len(code) { return false }
         let suffix = text_util::u64_to_text(u64(i)) else { return false }
-        let name = text_util::text_cat(".Ltick", suffix) else { return false }
+        let local = text_util::text_cat(".Ltick", suffix) else { return false }
+        let exported = text_len(extent.export_name) != 0
+        let name = if exported { extent.export_name } else { local }
         let id = array_len(symbols) / 18
-        if id > 4294967295 || !symbol(symbols, strings, name, extent.start, 1, false, true) { return false }
+        if id > 4294967295 || !symbol(symbols, strings, name, extent.start, 1, exported, true) { return false }
         if !small {
             let frame = array_get(unwind, i) else { return false }
             if !unwind_record(pdata, xdata, unwind_relocs, extent, frame, u32(id)) { return false }

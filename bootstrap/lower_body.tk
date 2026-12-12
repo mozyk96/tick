@@ -153,6 +153,44 @@ fn link_exit(blocks: mut ir::IrBlock[], id: usize, target: usize): bool {
         ir::term_jump(), 0, target, 0, old.widen))
 }
 
+// Give native declarations an ordinary, verified Tick adapter so call
+// sites use the same arity, contract and argument handling as Tick calls.
+fn native_function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8,
+    process_args: bool, params: semantic::Parameter[], contracts: mut ir::Contract[],
+    exprs: mut ir::IrExpr[], args: mut usize[], ops: mut ir::IrOp[],
+    blocks: mut ir::IrBlock[], functions: mut ir::IrFunction[]): diag::Diag? {
+    let decl = sig.declaration
+    let oom = some(semantic::allocation(m.id, decl.node))
+    let locals = array_len(contracts)
+    let arguments = array_len(args)
+    for i in 0..sig.count {
+        let index = checked_add(sig.start, i) else { return oom }
+        let param = array_get(params, index) else { return oom }
+        if !array_push(contracts, param.contract) { return oom }
+        let value = lower_expr::emit(exprs, ir::expression(param.contract.ty, ir::k_local(), 0,
+            m.id, decl.node.start, decl.node.end, i, 0, 0, 0, ""))
+        if semantic::has_error(value.error) { return value.error }
+        if !array_push(args, value.value.id) { return oom }
+    }
+    if process_args {
+        let hidden = ir::contract_from_ty(ir::ty_usize(pointer_bits))
+        if !array_push(contracts, hidden) || !array_push(contracts, hidden) { return oom }
+    }
+    let count = checked_sub(array_len(contracts), locals) else { return oom }
+    let call = lower_expr::emit(exprs, ir::expression(sig.result.ty, ir::k_native_call(), 0,
+        m.id, decl.node.start, decl.node.end, arguments, sig.count, 0, 0, decl.name))
+    if semantic::has_error(call.error) { return call.error }
+    let block = array_len(blocks)
+    let op_start = array_len(ops)
+    let void = sig.result.ty.kind == ir::ty_kind_void()
+    if void && !array_push(ops, ir::IrOp(ir::op_eval(), 0, call.value.id)) { return oom }
+    if !array_push(blocks, ir::IrBlock(op_start, if void { 1 } else { 0 }, ir::term_return(),
+        if void { 0 } else { call.value.id }, 0, 0, false)) { return oom }
+    if !array_push(functions, ir::IrFunction(decl.name, m.id, decl.node.start, decl.node.end,
+        locals, count, locals, count, block, 1, sig.result.ty, sig.result, false, block, false)) { return oom }
+    return none
+}
+
 pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, win64: bool, amd64: bool,
     process_args: bool, heap_text: bool, has_validator: bool, validator: usize,
     tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
@@ -162,6 +200,16 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, w
     exprs: mut ir::IrExpr[], args: mut usize[], ops: mut ir::IrOp[],
     blocks: mut ir::IrBlock[], functions: mut ir::IrFunction[]): diag::Diag? {
     let decl = sig.declaration
+    if (decl.node.op & 2) != 0 {
+        if !amd64 {
+            return some(semantic::report(m.id, decl.node, "E_TARGET", "external calls require Linux or Windows x86-64"))
+        }
+        return native_function(m, sig, pointer_bits, process_args, params, contracts, exprs, args, ops, blocks, functions)
+    }
+    let exported = (decl.node.op & 4) != 0
+    if exported && !amd64 {
+        return some(semantic::report(m.id, decl.node, "E_TARGET", "native exports require Linux or Windows x86-64"))
+    }
     let body = loader::mod_node(m, nodes, decl.node.c) else { return internal(m, decl.node) }
     if body.tag != 20 && body.tag != 40 { return internal(m, body) }
     let local_start = array_len(contracts)
@@ -189,6 +237,16 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, w
     }
     let entry = reserve(blocks, false) else { return some(semantic::allocation(m.id, body)) }
     let ctx = lower_expr::ExprContext(m, head, pointer_bits, win64, amd64, process_args, argc, argv, has_validator, validator)
+    if exported && process_args {
+        // A C caller supplies no Tick argument vector.
+        let zero = lower_expr::emit(exprs, ir::expression(ir::ty_usize(pointer_bits), ir::k_int(), 0,
+            m.id, decl.node.start, decl.node.end, 0, 0, 0, 0, ""))
+        if semantic::has_error(zero.error) { return zero.error }
+        if !array_push(ops, ir::IrOp(ir::op_set(), argc, zero.value.id)) ||
+            !array_push(ops, ir::IrOp(ir::op_set(), argv, zero.value.id)) {
+            return some(semantic::allocation(m.id, decl.node))
+        }
+    }
     let lowered = statements(ctx, body, sig.result.ty, local_start, 0, sig.result.ty.kind == ir::ty_kind_void(), heap_text,
         Flow(entry, op_start, true), none, tokens, nodes, imports, declarations, layouts, fields,
         signatures, params, bindings, contracts, exprs, args, ops, blocks)
@@ -205,11 +263,11 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, w
     let missing_block = flow.block
     let count = checked_sub(array_len(contracts), local_start) else { return internal(m, decl.node) }
     let mut fn_params = sig.count
-    if process_args {
+    if process_args && !exported {
         let extended = checked_add(sig.count, 2) else { return internal(m, decl.node) }
         fn_params = extended
     }
-    let fun = ir::IrFunction(decl.name, m.id, decl.node.start, decl.node.end, local_start, fn_params, local_start, count, block_start, block_count, sig.result.ty, sig.result, missing, missing_block)
+    let fun = ir::IrFunction(decl.name, m.id, decl.node.start, decl.node.end, local_start, fn_params, local_start, count, block_start, block_count, sig.result.ty, sig.result, missing, missing_block, exported)
     if !array_push(functions, fun) { return some(semantic::allocation(m.id, body)) }
     return none
 }

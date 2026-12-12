@@ -110,7 +110,7 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
             return Result(range_state::optional(3, int_bounds(0, u64(e.buf.len))), none)
         }
     }
-    if kind == ir::k_call() || kind == ir::k_record() || kind == ir::k_print() {
+    if kind == ir::k_call() || kind == ir::k_native_call() || kind == ir::k_record() || kind == ir::k_print() {
         let mut param_start: usize = 0
         let mut result = top
         if kind == ir::k_call() {

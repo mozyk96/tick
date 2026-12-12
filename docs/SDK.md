@@ -52,6 +52,15 @@ returns the program's exit status. On Unix, a signal termination is reported
 as `128 + signal`. Programs can read their arguments through
 `arg_count` and `arg_at` on the primary targets.
 
+### Native link inputs
+
+Use repeatable `--link <file>` options with `build`, `run`, or `test`
+to pass object files or external libraries to the linker in order.
+Paths are relative to the invocation directory. Pick files matching the
+program's target ABI. For example, `tick build main.tk --link ./libmath.a`
+links the static archive after the generated Tick object. With
+`emit-object`, supply the same inputs to the linker directly.
+
 ### Standard-library source modules
 
 Set `TICK_STDLIB` to the SDK's `stdlib` directory. Use an absolute

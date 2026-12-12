@@ -84,6 +84,7 @@ pub fn k_unary(): u8 = 39
 pub fn k_binary(): u8 = 40
 pub fn k_select(): u8 = 41
 pub fn k_clock(): u8 = 45
+pub fn k_native_call(): u8 = 46
 
 // Op kinds
 pub fn op_set(): u8 = 1
@@ -195,6 +196,7 @@ pub struct IrFunction {
     has_missing_return: bool
     // Shared block arena index when has_missing_return is true.
     missing_return: usize
+    exported: bool
 }
 
 pub struct RecordMeta {

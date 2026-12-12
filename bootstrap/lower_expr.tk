@@ -717,7 +717,7 @@ fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::D
         if semantic::has_error(value.error) { return value }
         if !array_push(lowered, value.value.id) { return oom(ctx, node) }
     }
-    if !record && ctx.process_args {
+    if !record && ctx.process_args && (symbol.node.op & 4) == 0 {
         let index_ty = ir::ty_usize(ctx.pointer_bits)
         let argc = emit_node(ctx, node, exprs, index_ty, ir::k_local(), 0, ctx.argc, 0, 0, 0)
         if semantic::has_error(argc.error) { return argc }
