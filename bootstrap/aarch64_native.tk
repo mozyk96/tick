@@ -16,6 +16,21 @@ fn floating(ty: ir::Ty): bool = ty.kind == ir::ty_kind_f32() || ty.kind == ir::t
 
 fn scalar(ty: ir::Ty): bool = floating(ty) || ty.kind == ir::ty_kind_bool() || ty.kind == ir::ty_kind_int()
 
+fn optional(ty: ir::Ty): bool {
+    if ty.kind != ir::ty_kind_opt() { return false }
+    let inner = ir::ty_inner(ty) else { return false }
+    return scalar(inner)
+}
+
+fn representable(ty: ir::Ty): bool = scalar(ty) || optional(ty)
+
+fn frame_value(load: bool, base: u8, offset: i32, ty: ir::Ty, code: mut u8[]): bool {
+    if !a64_code::memory(code, load, 0, base, offset) { return false }
+    if !optional(ty) { return true }
+    let payload = checked_add(offset, 8) else { return false }
+    return a64_code::memory(code, load, 1, base, payload)
+}
+
 fn to_fp(code: mut u8[], dst: u8, src: u8, double: bool): bool {
     return a64_code::rr(code, if double { 2657550336 } else { 505872384 }, dst, src)
 }
@@ -80,8 +95,8 @@ fn binary(code: mut u8[], op: u8, signed: bool): bool {
 }
 
 fn slot(index: usize): i32? {
-    if index >= 268435450 { return none }
-    return some(-8 * (i32(index) + 1))
+    if index >= 134217720 { return none }
+    return some(-16 * (i32(index) + 1))
 }
 
 fn call(id: usize, code: mut u8[], refs: mut elf_object::Reloc[]): bool {
@@ -131,19 +146,28 @@ fn load_arguments(registers: Argument[], code: mut u8[]): bool {
     return true
 }
 
-fn stash_argument(target: Argument, shadow: i32, registers: mut Argument[], code: mut u8[]): bool {
-    if target.bank == 3 { return a64_code::memory(code, false, 0, 31, target.stack) }
+fn stash_argument(target: Argument, source: u8, shadow: i32, registers: mut Argument[], code: mut u8[]): bool {
+    if target.bank == 3 { return a64_code::memory(code, false, source, 31, target.stack) }
     let register_offset = i32(target.reg) * 8
     let place = checked_add(shadow, if target.bank == 0 { register_offset } else { 64 + register_offset }) else { return false }
     return array_push(registers, Argument(target.bank, target.reg, place)) &&
-        a64_code::memory(code, false, 0, 31, place)
+        a64_code::memory(code, false, source, 31, place)
+}
+
+fn stash_value(ty: ir::Ty, shadow: i32, cursor: mut ArgCursor[], registers: mut Argument[], code: mut u8[]): bool {
+    let has_payload = optional(ty)
+    let target = argument(if has_payload { ir::ty_i32() } else { ty }, cursor) else { return false }
+    if !stash_argument(target, 0, shadow, registers, code) { return false }
+    if !has_payload { return true }
+    let payload = argument(ir::ty_i32(), cursor) else { return false }
+    return stash_argument(payload, 1, shadow, registers, code)
 }
 
 fn arguments(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     let count = e.b
-    if count > 268435420 { return false }
-    let shadow = i32(count) * 8
+    if count > 134217710 { return false }
+    let shadow = i32(count) * 16
     let area = (shadow + 143) & -16
     if !a64_code::reserve(code, area) { return false }
     let mut cursor: ArgCursor[] = array_new()
@@ -153,8 +177,8 @@ fn arguments(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
         let index = checked_add(e.a, i) else { return false }
         let id = array_get(args, index) else { return false }
         let value = array_get(exprs, id) else { return false }
-        let target = argument(value.ty, cursor) else { return false }
-        if !expression(id, exprs, args, code, refs, passes, report) || !stash_argument(target, shadow, registers, code) { return false }
+        if !expression(id, exprs, args, code, refs, passes, report) ||
+            !stash_value(value.ty, shadow, cursor, registers, code) { return false }
     }
     return load_arguments(registers, code) && call(e.c, code, refs) && a64_code::address(code, 31, 31, area) &&
         (!floating(e.ty) || from_fp(code, 0, 0, e.ty.kind == ir::ty_kind_f64()))
@@ -163,21 +187,25 @@ fn arguments(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
 fn tail_arguments(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     let count = e.b
-    if count > 268435420 { return false }
-    let area = (i32(count) * 8 + 15) & -16
+    if count > 134217710 { return false }
+    let area = i32(count) * 16
     if !a64_code::reserve(code, area) { return false }
     for i in 0..count {
-        if i > 268435420 { return false }
+        if i > 134217710 { return false }
         let index = checked_add(e.a, i) else { return false }
         let id = array_get(args, index) else { return false }
+        let value = array_get(exprs, id) else { return false }
         if !expression(id, exprs, args, code, refs, passes, report) ||
-            !a64_code::memory(code, false, 0, 31, i32(i) * 8) { return false }
+            !frame_value(false, 31, i32(i) * 16, value.ty, code) { return false }
     }
     for i in 0..count {
-        if i > 268435420 { return false }
+        if i > 134217710 { return false }
+        let index = checked_add(e.a, i) else { return false }
+        let id = array_get(args, index) else { return false }
+        let value = array_get(exprs, id) else { return false }
         let offset = slot(i) else { return false }
-        if !a64_code::memory(code, true, 0, 31, i32(i) * 8) ||
-            !a64_code::memory(code, false, 0, 29, offset) { return false }
+        if !frame_value(true, 31, i32(i) * 16, value.ty, code) ||
+            !frame_value(false, 29, offset, value.ty, code) { return false }
     }
     return a64_code::address(code, 31, 31, area)
 }
@@ -195,6 +223,63 @@ fn conditional(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[]
         a64_code::patch(code, end, array_len(code))
 }
 
+fn failure(code: mut u8[], failures: mut usize[], condition: u8): bool {
+    let field = a64_code::jump(code, some(condition)) else { return false }
+    return array_push(failures, field)
+}
+
+fn checked_division(op: u8, ty: ir::Ty, code: mut u8[], failures: mut usize[]): bool {
+    if !a64_code::compare(code, 1, 31) || !failure(code, failures, 0) { return false }
+    if ty.signed {
+        let mut minimum: u64 = 9223372036854775808
+        if ty.bits == 8 { minimum = 18446744073709551488 }
+        if ty.bits == 16 { minimum = 18446744073709518848 }
+        if ty.bits == 32 { minimum = 18446744071562067968 }
+        if !a64_code::imm(code, 2, minimum) || !a64_code::compare(code, 0, 2) { return false }
+        let safe = a64_code::jump(code, some(u8(1))) else { return false }
+        if !a64_code::imm(code, 2, 18446744073709551615) || !a64_code::compare(code, 1, 2) ||
+            !failure(code, failures, 0) || !a64_code::patch(code, safe, array_len(code)) { return false }
+    }
+    return binary(code, op, ty.signed)
+}
+
+fn checked_arithmetic(op: u8, ty: ir::Ty, code: mut u8[], failures: mut usize[]): bool {
+    if ty.bits != 64 {
+        return binary(code, op, ty.signed) && a64_code::mov(code, 2, 0) && normalize(code, ty) &&
+            a64_code::compare(code, 0, 2) && failure(code, failures, 1)
+    }
+    if op == ir::bin_mul() {
+        let high: u32 = if ty.signed { 2604694528 } else { 2613083136 }
+        if !a64_code::rrr(code, high, 2, 0, 1) || !binary(code, op, ty.signed) { return false }
+        if ty.signed {
+            if !a64_code::rr(code, 2474638336, 1, 0) || !a64_code::compare(code, 2, 1) { return false }
+        } else if !a64_code::compare(code, 2, 31) { return false }
+        return failure(code, failures, 1)
+    }
+    let add = op == ir::bin_add()
+    let condition: u8 = if ty.signed { 6 } else if add { 2 } else { 3 }
+    return a64_code::rrr(code, if add { 2868903936 } else { 3942645760 }, 0, 0, 1) &&
+        failure(code, failures, condition)
+}
+
+fn checked_result(op: u8, ty: ir::Ty, code: mut u8[]): bool {
+    let mut failures: usize[] = array_new()
+    if op == ir::bin_div() || op == ir::bin_rem() {
+        if !checked_division(op, ty, code, failures) { return false }
+    } else if op == ir::bin_add() || op == ir::bin_sub() || op == ir::bin_mul() {
+        if !checked_arithmetic(op, ty, code, failures) { return false }
+    } else { return false }
+    if !normalize(code, ty) || !a64_code::mov(code, 1, 0) || !a64_code::imm(code, 0, 1) { return false }
+    let done = a64_code::jump(code, none) else { return false }
+    let absent = array_len(code)
+    for i in 0..array_len(failures) {
+        let field = array_get(failures, i) else { return false }
+        if !a64_code::patch(code, field, absent) { return false }
+    }
+    return a64_code::mov(code, 0, 31) && a64_code::mov(code, 1, 31) &&
+        a64_code::patch(code, done, array_len(code))
+}
+
 fn emit_fast_div(op: u8, divisor: u64, rule: division::Magic, code: mut u8[]): bool {
     let remainder = op == ir::bin_rem()
     if remainder && !a64_code::mov(code, 2, 0) { return false }
@@ -209,19 +294,24 @@ fn expression(id: usize, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     let e = array_get(exprs, id) else { return false }
     let kind = e.kind
     if kind == ir::k_call() {
-        return (scalar(e.ty) || e.ty.kind == ir::ty_kind_void()) && arguments(e, exprs, args, code, refs, passes, report)
+        return (representable(e.ty) || e.ty.kind == ir::ty_kind_void()) && arguments(e, exprs, args, code, refs, passes, report)
     }
-    if !scalar(e.ty) { return false }
+    if !representable(e.ty) { return false }
     if kind == ir::k_int() || kind == ir::k_bool() || kind == ir::k_float() {
         return a64_code::imm(code, 0, e.uval) && normalize(code, e.ty)
     }
     if kind == ir::k_local() {
         let offset = slot(e.a) else { return false }
-        return a64_code::memory(code, true, 0, 29, offset)
+        return frame_value(true, 29, offset, e.ty, code)
     }
+    if kind == ir::k_none() { return a64_code::mov(code, 0, 31) && a64_code::mov(code, 1, 31) }
     if kind != ir::k_convert() && kind != ir::k_unary() && kind != ir::k_binary() &&
-        kind != ir::k_select() { return false }
+        kind != ir::k_select() && kind != ir::k_some() && kind != ir::k_is_some() &&
+        kind != ir::k_payload() && kind != ir::k_checked() { return false }
     if !expression(e.a, exprs, args, code, refs, passes, report) { return false }
+    if kind == ir::k_some() { return a64_code::mov(code, 1, 0) && a64_code::imm(code, 0, 1) }
+    if kind == ir::k_is_some() { return true }
+    if kind == ir::k_payload() { return a64_code::mov(code, 0, 1) }
     if kind == ir::k_convert() { return normalize(code, e.ty) }
     if kind == ir::k_unary() {
         if e.op == ir::un_not() { return a64_code::compare(code, 0, 31) && a64_code::set(code, 0, 0) }
@@ -253,6 +343,7 @@ fn integer_fallback(e: ir::IrExpr, lhs: ir::IrExpr, exprs: ir::IrExpr[], args: u
     code: mut u8[], refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
     if !a64_code::word(code, 4162785248) || !expression(e.b, exprs, args, code, refs, passes, report) ||
         !a64_code::mov(code, 1, 0) || !a64_code::word(code, 4165011424) { return false }
+    if e.kind == ir::k_checked() { return checked_result(e.op, lhs.ty, code) }
     if floating(lhs.ty) { return float_binary(code, e.op, lhs.ty.kind == ir::ty_kind_f64()) }
     return binary(code, e.op, lhs.ty.signed) && normalize(code, e.ty)
 }
@@ -271,17 +362,26 @@ fn save_parameter(target: Argument, offset: i32, code: mut u8[]): bool {
     return a64_code::memory(code, false, 9, 29, offset)
 }
 
+fn save_parameters(ty: ir::Ty, offset: i32, cursor: mut ArgCursor[], code: mut u8[]): bool {
+    let has_payload = optional(ty)
+    let target = argument(if has_payload { ir::ty_i32() } else { ty }, cursor) else { return false }
+    if !save_parameter(target, offset, code) { return false }
+    if !has_payload { return true }
+    let payload = argument(ir::ty_i32(), cursor) else { return false }
+    let place = checked_add(offset, 8) else { return false }
+    return save_parameter(payload, place, code)
+}
+
 fn parameters(f: ir::IrFunction, contracts: ir::Contract[], code: mut u8[]): bool {
     let mut cursor: ArgCursor[] = array_new()
     if !array_push(cursor, ArgCursor(0, 0, 0)) { return false }
     for i in 0..f.local_count {
         let index = checked_add(f.local_start, i) else { return false }
         let local = array_get(contracts, index) else { return false }
-        if !scalar(local.ty) { return false }
+        if !representable(local.ty) { return false }
         if i < f.param_count {
             let offset = slot(i) else { return false }
-            let target = argument(local.ty, cursor) else { return false }
-            if !save_parameter(target, offset, code) { return false }
+            if !save_parameters(local.ty, offset, cursor, code) { return false }
         }
     }
     return true
@@ -364,7 +464,7 @@ fn operations(b: ir::IrBlock, ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[
         if !expression(op.expr, exprs, args, code, refs, passes, report) { return false }
         if op.kind == ir::op_set() {
             let offset = slot(op.local) else { return false }
-            if !a64_code::memory(code, false, 0, 29, offset) { return false }
+            if !frame_value(false, 29, offset, value.ty, code) { return false }
         } else if op.kind != ir::op_eval() { return false }
     }
     return true
@@ -372,10 +472,10 @@ fn operations(b: ir::IrBlock, ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[
 
 fn function(id: usize, f: ir::IrFunction, contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[],
     exprs: ir::IrExpr[], args: usize[], data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
-    if !scalar(f.ret) && f.ret.kind != ir::ty_kind_void() { return false }
+    if !representable(f.ret) && f.ret.kind != ir::ty_kind_void() { return false }
     let count = f.local_count
-    if count > 268435450 { return false }
-    let frame = (i32(count) * 8 + 15) & -16
+    if count > 134217710 { return false }
+    let frame = i32(count) * 16
     if !a64_code::enter(code) || !a64_code::reserve(code, frame) || !parameters(f, contracts, code) { return false }
     let mut labels: usize[] = array_new()
     let mut fixups: Fixup[] = array_new()

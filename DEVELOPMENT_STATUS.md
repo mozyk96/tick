@@ -60,7 +60,10 @@ and exit status 42, respectively. The fixture exercises eight register
 arguments and two stack arguments. QEMU also verified f32 arithmetic
 and NaN comparison output and a mixed f64 and integer call exhausting
 both argument banks. The same mixed fixture passed on Win64 under Wine.
-AArch64 aggregate, runtime and optimization parity remain open.
+AArch64 scalar optionals and checked arithmetic passed under QEMU. The
+fixture matched Linux AMD64 on signed and unsigned 64-bit boundary
+cases, division by zero and by-value optional parameters and returns.
+Record, managed runtime and optimization parity remain open.
 
 ### Win64 process and bootstrap checkpoint
 
