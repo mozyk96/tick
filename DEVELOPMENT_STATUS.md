@@ -88,6 +88,11 @@ A million-iteration self-tail call fixture passed under i686 and AArch64
 QEMU. It swapped live arguments on each iteration and reported one
 selected transformation on each target.
 
+The i686 and AArch64 backends also pass static text by value and expose
+argument counts. A fixture checked UTF-8 byte reads, an embedded NUL,
+out-of-bounds reads and two process arguments. Output matched Linux
+AMD64 byte-for-byte under i686 and AArch64 QEMU and Win32 Wine.
+
 ### Remaining work, in dependency order
 
 1. Extend the i686 and AArch64 scalar backends through the full private
