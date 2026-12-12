@@ -144,6 +144,12 @@ with record constructors, borrowed growable arrays, indexed
 replacement, fixed-array fill, absent reads and static text elements
 matched Linux AMD64 under both QEMU targets and Win32 Wine.
 
+AArch64 now executes Linux subprocesses through the same close-on-exec
+pipe protocol used on AMD64. The QEMU fixture matched native AMD64 on
+success, failure, a missing program, an embedded NUL, literal spaces in
+arguments and exit 127. AArch64 uses the reference's buffered stdout
+writes, which preserve the same parent and child output order.
+
 ### Remaining work, in dependency order
 
 1. Extend the i686 and AArch64 scalar backends through the full private

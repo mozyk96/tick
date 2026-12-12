@@ -1,0 +1,135 @@
+// Shell-free Linux process execution. The close-on-exec pipe separates a
+// failed exec from a child that successfully launched and returned 127.
+use module(a64_code)
+use module(elf_object)
+
+fn external(name: text, code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    let field = array_len(code)
+    return a64_code::word(code, 2483027968) && array_push(refs, elf_object::external_call(field, name))
+}
+
+fn load(code: mut u8[], reg: u8, offset: i32): bool = a64_code::memory(code, true, reg, 31, offset)
+fn store(code: mut u8[], reg: u8, offset: i32): bool = a64_code::memory(code, false, reg, 31, offset)
+
+fn fail(code: mut u8[], failures: mut usize[], cond: u8?): bool {
+    let field = a64_code::jump(code, cond) else { return false }
+    return array_push(failures, field)
+}
+
+fn reserve_string(out: i32, code: mut u8[], refs: mut elf_object::Reloc[], failures: mut usize[]): bool {
+    // Input text pointer and length are saved at [sp+48] and [sp+56].
+    if !load(code, 2, 56) || !a64_code::compare(code, 2, 31) { return false }
+    let empty = a64_code::jump(code, some(u8(0))) else { return false }
+    if !load(code, 0, 48) || !a64_code::mov(code, 1, 31) || !external("memchr", code, refs) ||
+        !a64_code::compare(code, 0, 31) || !fail(code, failures, some(u8(1))) ||
+        !a64_code::patch(code, empty, array_len(code)) ||
+        !load(code, 0, 56) || !a64_code::address(code, 0, 0, 1) || !external("malloc", code, refs) ||
+        !a64_code::compare(code, 0, 31) || !fail(code, failures, some(u8(0))) || !store(code, 0, out) ||
+        !load(code, 2, 56) || !a64_code::compare(code, 2, 31) { return false }
+    let skip = a64_code::jump(code, some(u8(0))) else { return false }
+    return load(code, 1, 48) && external("memcpy", code, refs) &&
+        a64_code::patch(code, skip, array_len(code)) && load(code, 0, out) && load(code, 2, 56) &&
+        a64_code::rrr(code, 2332033024, 0, 0, 2) && a64_code::rr(code, 956301312, 31, 0)
+}
+
+fn argument_vector(code: mut u8[], refs: mut elf_object::Reloc[], failures: mut usize[]): bool {
+    if !load(code, 0, 8) || !a64_code::address(code, 0, 0, 2) ||
+        !a64_code::imm(code, 1, 8) || !external("calloc", code, refs) ||
+        !a64_code::compare(code, 0, 31) || !fail(code, failures, some(u8(0))) ||
+        !store(code, 0, 24) || !load(code, 1, 16) || !a64_code::memory(code, false, 1, 0, 0) ||
+        !store(code, 31, 32) { return false }
+    let next = array_len(code)
+    if !load(code, 0, 32) || !load(code, 1, 8) || !a64_code::compare(code, 0, 1) { return false }
+    let done = a64_code::jump(code, some(u8(2))) else { return false }
+    if !load(code, 1, 0) || !a64_code::rrr(code, 2332037120, 1, 1, 0) ||
+        !a64_code::memory(code, true, 0, 1, 0) || !store(code, 0, 48) ||
+        !a64_code::memory(code, true, 0, 1, 8) || !store(code, 0, 56) ||
+        !reserve_string(40, code, refs, failures) ||
+        !load(code, 0, 32) || !a64_code::address(code, 0, 0, 1) || !store(code, 0, 32) ||
+        !load(code, 1, 24) || !a64_code::rrr(code, 2332036096, 1, 1, 0) ||
+        !load(code, 0, 40) || !a64_code::memory(code, false, 0, 1, 0) { return false }
+    let back = a64_code::jump(code, none) else { return false }
+    return a64_code::patch(code, back, next) && a64_code::patch(code, done, array_len(code))
+}
+
+fn fd(code: mut u8[], offset: u8): bool {
+    if offset % 4 != 0 { return false }
+    return a64_code::rr(code, 3107979264 | (u32(offset / 4) << 10), 0, 31)
+}
+
+fn close_fd(offset: u8, code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    return fd(code, offset) && external("close", code, refs)
+}
+
+fn child(code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    return close_fd(64, code, refs) && load(code, 0, 16) && load(code, 1, 24) &&
+        external("execvp", code, refs) && a64_code::imm(code, 0, 1) && store(code, 0, 88) &&
+        fd(code, 68) && a64_code::address(code, 1, 31, 88) && a64_code::imm(code, 2, 1) &&
+        external("write", code, refs) && close_fd(68, code, refs) && a64_code::imm(code, 0, 127) &&
+        external("_exit", code, refs) && a64_code::word(code, 3558866944)
+}
+
+fn parent(code: mut u8[], refs: mut elf_object::Reloc[], failures: mut usize[]): bool {
+    if !store(code, 0, 72) || !close_fd(68, code, refs) || !fd(code, 64) ||
+        !a64_code::address(code, 1, 31, 88) || !a64_code::imm(code, 2, 1) ||
+        !external("read", code, refs) || !store(code, 0, 80) || !close_fd(64, code, refs) ||
+        !load(code, 0, 72) || !a64_code::address(code, 1, 31, 88) || !a64_code::mov(code, 2, 31) ||
+        !store(code, 31, 88) || !external("waitpid", code, refs) || !signed_result(code) ||
+        !fail(code, failures, some(u8(4))) ||
+        !load(code, 0, 80) || !a64_code::compare(code, 0, 31) || !fail(code, failures, some(u8(1))) ||
+        !load(code, 0, 88) || !a64_code::imm(code, 1, 127) ||
+        !a64_code::rrr(code, 3925868544, 31, 0, 1) || !fail(code, failures, some(u8(1))) { return false }
+    return a64_code::rr(code, 3544726528, 0, 0) && store(code, 0, 104) &&
+        a64_code::imm(code, 0, 1) && store(code, 0, 96) && fail(code, failures, none)
+}
+
+fn signed_result(code: mut u8[]): bool {
+    return a64_code::rr(code, 2470476800, 0, 0) && a64_code::compare(code, 0, 31)
+}
+
+fn execute(code: mut u8[], refs: mut elf_object::Reloc[], failures: mut usize[]): bool {
+    if !a64_code::address(code, 0, 31, 64) || !a64_code::imm(code, 1, 524288) ||
+        !external("pipe2", code, refs) || !signed_result(code) || !fail(code, failures, some(u8(1))) ||
+        !external("fork", code, refs) || !signed_result(code) { return false }
+    let in_child = a64_code::jump(code, some(u8(0))) else { return false }
+    let fork_failed = a64_code::jump(code, some(u8(4))) else { return false }
+    return parent(code, refs, failures) &&
+        a64_code::patch(code, fork_failed, array_len(code)) &&
+        close_fd(64, code, refs) && close_fd(68, code, refs) && fail(code, failures, none) &&
+        a64_code::patch(code, in_child, array_len(code)) && child(code, refs)
+}
+
+fn cleanup(code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    if !load(code, 0, 24) || !a64_code::compare(code, 0, 31) { return false }
+    let no_vector = a64_code::jump(code, some(u8(0))) else { return false }
+    if !a64_code::imm(code, 0, 1) || !store(code, 0, 32) { return false }
+    let next = array_len(code)
+    if !load(code, 0, 32) || !load(code, 1, 8) || !a64_code::compare(code, 0, 1) { return false }
+    let freed = a64_code::jump(code, some(u8(8))) else { return false }
+    if !load(code, 1, 24) || !a64_code::rrr(code, 2332036096, 1, 1, 0) ||
+        !a64_code::memory(code, true, 0, 1, 0) || !external("free", code, refs) ||
+        !load(code, 0, 32) || !a64_code::address(code, 0, 0, 1) || !store(code, 0, 32) { return false }
+    let back = a64_code::jump(code, none) else { return false }
+    return a64_code::patch(code, back, next) && a64_code::patch(code, freed, array_len(code)) &&
+        load(code, 0, 24) && external("free", code, refs) && a64_code::patch(code, no_vector, array_len(code)) &&
+        load(code, 0, 16) && external("free", code, refs)
+}
+
+// Incoming x0:x1 is the program text view and x2:x3 is the argument region.
+// The local frame holds the argument view, allocated strings, descriptors,
+// wait status and the final pair returned in x0:x1.
+pub fn run(code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    let mut failures: usize[] = array_new()
+    if !a64_code::reserve(code, 112) || !store(code, 2, 0) || !store(code, 3, 8) ||
+        !store(code, 31, 16) || !store(code, 31, 24) || !store(code, 0, 48) || !store(code, 1, 56) ||
+        !store(code, 31, 96) || !store(code, 31, 104) ||
+        !a64_code::compare(code, 1, 31) || !fail(code, failures, some(u8(0))) ||
+        !reserve_string(16, code, refs, failures) || !argument_vector(code, refs, failures) ||
+        !execute(code, refs, failures) { return false }
+    let end = array_len(code)
+    for i in 0..array_len(failures) {
+        let field = array_get(failures, i) else { return false }
+        if !a64_code::patch(code, field, end) { return false }
+    }
+    return cleanup(code, refs) && load(code, 0, 96) && load(code, 1, 104) && a64_code::address(code, 31, 31, 112)
+}

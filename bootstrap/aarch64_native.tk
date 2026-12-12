@@ -1,5 +1,6 @@
 // AAPCS64 scalar instruction selection for verified Tick IR.
 use module(a64_code)
+use module(aarch64_process)
 use module(diag)
 use module(division)
 use module(opt_fold)
@@ -549,14 +550,21 @@ fn io_transfer(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[]
         a64_code::address(code, 31, 31, 16) && io_result(code)
 }
 
+// The byte pointer is in x1 and the length in x2.
+fn write_stdout(code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    if !a64_code::mov(code, 0, 1) || !a64_code::imm(code, 1, 1) { return false }
+    let page = array_len(code)
+    if !a64_code::word(code, 2415919107) || !array_push(refs, elf_object::external_got(page, "stdout")) { return false }
+    let low = array_len(code)
+    return a64_code::memory(code, true, 3, 3, 0) && array_push(refs, elf_object::external_got_low(low, "stdout")) &&
+        a64_code::memory(code, true, 3, 3, 0) && external("fwrite", code, refs)
+}
+
 fn stdio(e: ir::IrExpr, code: mut u8[], refs: mut elf_object::Reloc[]): bool {
     let write = e.kind == ir::k_write_bytes()
-    if !a64_code::imm(code, 0, if write { 1 } else { 0 }) || !region_address(e.buf.local, 1, code) ||
-        !a64_code::imm(code, 2, u64(e.buf.len)) || !external(if write { "write" } else { "read" }, code, refs) {
-        return false
-    }
-    if !write { return io_result(code) }
-    return a64_code::imm(code, 1, u64(e.buf.len)) && a64_code::compare(code, 0, 1) && a64_code::set(code, 0, 0)
+    if !region_address(e.buf.local, 1, code) || !a64_code::imm(code, 2, u64(e.buf.len)) { return false }
+    if !write { return a64_code::mov(code, 0, 31) && external("read", code, refs) && io_result(code) }
+    return write_stdout(code, refs) && a64_code::imm(code, 1, u64(e.buf.len)) && a64_code::compare(code, 0, 1) && a64_code::set(code, 0, 0)
 }
 
 fn record(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
@@ -731,6 +739,14 @@ fn expression(id: usize, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
             a64_code::compare(code, 0, 31) && a64_code::set(code, 0, 0)
     }
     if kind == ir::k_read_bytes() || kind == ir::k_write_bytes() { return stdio(e, code, refs) }
+    if kind == ir::k_process_run() {
+        if !expression(e.a, exprs, args, code, refs, passes, report, data) ||
+            !region_address(e.buf.local, 2, code) { return false }
+        if e.buf.len == 0 {
+            if !a64_code::memory(code, true, 3, 2, 8) || !a64_code::memory(code, true, 2, 2, 0) { return false }
+        } else if !a64_code::imm(code, 3, u64(e.buf.len)) { return false }
+        return aarch64_process::run(code, refs)
+    }
     if kind == ir::k_borrow_bytes() { return region_address(e.buf.local, 0, code) }
     if kind == ir::k_buffer_byte() || kind == ir::k_array_get() { return region_read(e, exprs, args, code, refs, passes, report, data) }
     if kind == ir::k_buffer_set() || kind == ir::k_array_set() { return region_write(e, exprs, args, code, refs, passes, report, data) }
@@ -915,7 +931,7 @@ fn format_number(ty: ir::Ty, data: mut u8[], code: mut u8[], refs: mut elf_objec
         !external("snprintf", code, refs) || !a64_code::rr(code, 3544218624, 2, 0) ||
         !a64_code::imm(code, 3, 64) || !a64_code::compare(code, 2, 3) ||
         !a64_code::rrr(code, 2592092160, 2, 2, 31) || !a64_code::address(code, 1, 31, 0) { return false }
-    return a64_code::imm(code, 0, 1) && external("write", code, refs) && a64_code::address(code, 31, 31, 64)
+    return write_stdout(code, refs) && a64_code::address(code, 31, 31, 64)
 }
 
 fn print_value(id: usize, exprs: ir::IrExpr[], args: usize[], data: mut u8[], code: mut u8[],
@@ -934,7 +950,7 @@ fn print_value(id: usize, exprs: ir::IrExpr[], args: usize[], data: mut u8[], co
     } else if value.ty.kind == ir::ty_kind_int() || floating(value.ty) {
         return expression(id, exprs, args, code, refs, passes, report, data) && format_number(value.ty, data, code, refs)
     } else { return false }
-    return a64_code::imm(code, 0, 1) && external("write", code, refs)
+    return write_stdout(code, refs)
 }
 
 fn print_values(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], data: mut u8[], code: mut u8[],
@@ -944,7 +960,7 @@ fn print_values(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], data: mut u8[
         let id = array_get(args, index) else { return false }
         if !print_value(id, exprs, args, data, code, refs, passes, report) { return false }
     }
-    return literal_bytes("\n", data, code, refs) && a64_code::imm(code, 0, 1) && external("write", code, refs)
+    return literal_bytes("\n", data, code, refs) && write_stdout(code, refs)
 }
 
 fn init_region(op: ir::IrOp, value: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
