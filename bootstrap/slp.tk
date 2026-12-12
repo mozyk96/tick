@@ -1,0 +1,34 @@
+// Legality checks for adjacent independent integer products.
+use module(ir)
+
+pub struct Pair {
+    left: ir::Ty
+    right: ir::Ty
+    a: usize
+    b: usize
+    c: usize
+    d: usize
+    first: usize
+    second: usize
+}
+
+fn leaf(e: ir::IrExpr): bool = e.kind == ir::k_int() || e.kind == ir::k_local()
+
+pub fn candidates(first: ir::IrOp, second: ir::IrOp, exprs: ir::IrExpr[], wide: bool): Pair? {
+    if first.kind != ir::op_set() || second.kind != ir::op_set() || first.local == second.local { return none }
+    let left = array_get(exprs, first.expr) else { return none }
+    let right = array_get(exprs, second.expr) else { return none }
+    if left.kind != ir::k_binary() || right.kind != ir::k_binary() ||
+        left.op != ir::bin_mul() || right.op != ir::bin_mul() ||
+        left.ty.kind != ir::ty_kind_int() || right.ty.kind != ir::ty_kind_int() ||
+        left.ty.bits != right.ty.bits || (left.ty.bits != 32 && left.ty.bits != 64) ||
+        (left.ty.bits == 64 && !wide) { return none }
+    let a = array_get(exprs, left.a) else { return none }
+    let b = array_get(exprs, left.b) else { return none }
+    let c = array_get(exprs, right.a) else { return none }
+    let d = array_get(exprs, right.b) else { return none }
+    if !leaf(a) || !leaf(b) || !leaf(c) || !leaf(d) ||
+        (c.kind == ir::k_local() && c.a == first.local) ||
+        (d.kind == ir::k_local() && d.a == first.local) { return none }
+    return some(Pair(left.ty, right.ty, left.a, left.b, right.a, right.b, first.local, second.local))
+}

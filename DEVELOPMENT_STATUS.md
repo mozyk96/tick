@@ -119,6 +119,11 @@ A Linux fixture checked inline backend, profile, optimization, target,
 CPU and output values, duplicate and invalid values, subcommand help
 and verbatim arguments following `run --`.
 
+AArch64 now uses the same independent-product legality check as AMD64.
+The two-product fixture reported one transformation on each platform.
+QEMU and the native host produced identical signed results. Disassembly
+showed Advanced SIMD `mul v16.2s` and AMD64 `pmulld`.
+
 ### Remaining work, in dependency order
 
 1. Extend the i686 and AArch64 scalar backends through the full private

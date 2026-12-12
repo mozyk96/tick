@@ -1,40 +1,8 @@
-// Adjacent independent products using the same legality rules as Stage 0.
+// AMD64 lowering for adjacent independent products.
 use module(ir)
+use module(slp)
 use module(x86_code)
 use module(x86_integer)
-
-pub struct Pair {
-    left: ir::Ty
-    right: ir::Ty
-    a: usize
-    b: usize
-    c: usize
-    d: usize
-    first: usize
-    second: usize
-}
-
-fn leaf(e: ir::IrExpr): bool = e.kind == ir::k_int() || e.kind == ir::k_local()
-
-pub fn candidates(first: ir::IrOp, second: ir::IrOp, exprs: ir::IrExpr[], features: u8): Pair? {
-    if first.kind != ir::op_set() || second.kind != ir::op_set() || first.local == second.local ||
-        (features & 1) == 0 { return none }
-    let left = array_get(exprs, first.expr) else { return none }
-    let right = array_get(exprs, second.expr) else { return none }
-    if left.kind != ir::k_binary() || right.kind != ir::k_binary() ||
-        left.op != ir::bin_mul() || right.op != ir::bin_mul() ||
-        left.ty.kind != ir::ty_kind_int() || right.ty.kind != ir::ty_kind_int() ||
-        left.ty.bits != right.ty.bits || (left.ty.bits != 32 && left.ty.bits != 64) ||
-        (left.ty.bits == 64 && (features & 16) == 0) { return none }
-    let a = array_get(exprs, left.a) else { return none }
-    let b = array_get(exprs, left.b) else { return none }
-    let c = array_get(exprs, right.a) else { return none }
-    let d = array_get(exprs, right.b) else { return none }
-    if !leaf(a) || !leaf(b) || !leaf(c) || !leaf(d) ||
-        (c.kind == ir::k_local() && c.a == first.local) ||
-        (d.kind == ir::k_local() && d.a == first.local) { return none }
-    return some(Pair(left.ty, right.ty, left.a, left.b, right.a, right.b, first.local, second.local))
-}
 
 pub fn load_leaf(e: ir::IrExpr, reg: u8[0..15], locals: i32[], code: mut u8[]): bool {
     if e.kind == ir::k_int() || e.kind == ir::k_bool() || e.kind == ir::k_float() {
@@ -45,7 +13,7 @@ pub fn load_leaf(e: ir::IrExpr, reg: u8[0..15], locals: i32[], code: mut u8[]): 
     return x86_code::load(code, reg, 5, place)
 }
 
-pub fn emit(pair: Pair, exprs: ir::IrExpr[], locals: i32[], code: mut u8[]): bool {
+pub fn emit(pair: slp::Pair, exprs: ir::IrExpr[], locals: i32[], code: mut u8[]): bool {
     let wide = pair.left.bits == 64
     let first = array_get(locals, pair.first) else { return false }
     let second = array_get(locals, pair.second) else { return false }

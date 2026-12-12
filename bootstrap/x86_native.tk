@@ -10,6 +10,7 @@ use module(semantic)
 use module(x86_code)
 use module(x86_cpu)
 use module(x86_slp)
+use module(slp)
 use module(x86_array)
 use module(x86_frame)
 use module(x86_float)
@@ -130,7 +131,8 @@ fn forward_return(e: ir::IrExpr, hidden: i32?, exprs: ir::IrExpr[], args: usize[
 
 fn pack_pair(first: ir::IrOp, second: ir::IrOp, exprs: ir::IrExpr[], locals: i32[],
     features: u8, code: mut u8[], report: mut usize[]): u8 {
-    let pair = x86_slp::candidates(first, second, exprs, features) else { return 0 }
+    if (features & 1) == 0 { return 0 }
+    let pair = slp::candidates(first, second, exprs, (features & 16) != 0) else { return 0 }
     if !x86_slp::emit(pair, exprs, locals, code) || !opt_fold::increment(report, 8) { return 2 }
     return 1
 }

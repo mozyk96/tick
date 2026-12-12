@@ -3,6 +3,7 @@ use module(a64_code)
 use module(diag)
 use module(division)
 use module(opt_fold)
+use module(slp)
 use module(native_regions)
 use module(elf_object)
 use module(ir)
@@ -686,11 +687,53 @@ fn init_region(op: ir::IrOp, value: ir::IrExpr, exprs: ir::IrExpr[], args: usize
         external("memset", code, refs)
 }
 
+fn product_leaf(id: usize, exprs: ir::IrExpr[], code: mut u8[]): bool {
+    let value = array_get(exprs, id) else { return false }
+    if value.kind == ir::k_int() { return a64_code::imm(code, 0, value.uval) }
+    if value.kind != ir::k_local() { return false }
+    let offset = slot(value.a) else { return false }
+    return a64_code::memory(code, true, 0, 29, offset)
+}
+
+fn pack_product(pair: slp::Pair, exprs: ir::IrExpr[], code: mut u8[]): bool {
+    let first = slot(pair.first) else { return false }
+    let second = slot(pair.second) else { return false }
+    return product_leaf(pair.a, exprs, code) && to_fp(code, 16, 0, false) &&
+        product_leaf(pair.c, exprs, code) && a64_code::rr(code, 1309416448, 16, 0) &&
+        product_leaf(pair.b, exprs, code) && to_fp(code, 17, 0, false) &&
+        product_leaf(pair.d, exprs, code) && a64_code::rr(code, 1309416448, 17, 0) &&
+        a64_code::rrr(code, 245406720, 16, 16, 17) && from_fp(code, 0, 16, false) &&
+        normalize(code, pair.left) && a64_code::memory(code, false, 0, 29, first) &&
+        a64_code::rr(code, 235682816, 0, 16) && normalize(code, pair.right) &&
+        a64_code::memory(code, false, 0, 29, second)
+}
+
+fn maybe_pack(first: ir::IrOp, following: usize, ops: ir::IrOp[], exprs: ir::IrExpr[],
+    code: mut u8[], report: mut usize[]): u8 {
+    let second = array_get(ops, following) else { return 2 }
+    let pair = slp::candidates(first, second, exprs, false) else { return 0 }
+    if !pack_product(pair, exprs, code) || !opt_fold::increment(report, 8) { return 2 }
+    return 1
+}
+
 fn operations(b: ir::IrBlock, ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[],
     data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
-    for j in 0..b.op_count {
+    let mut j: usize = 0
+    while j < b.op_count {
         let index = checked_add(b.op_start, j) else { return false }
         let op = array_get(ops, index) else { return false }
+        let next = checked_add(j, 1) else { return false }
+        j = next
+        if (passes & 256) != 0 && j < b.op_count {
+            let following = checked_add(b.op_start, j) else { return false }
+            let packed = maybe_pack(op, following, ops, exprs, code, report)
+            if packed == 2 { return false }
+            if packed == 1 {
+                let skip = checked_add(j, 1) else { return false }
+                j = skip
+                continue
+            }
+        }
         let value = array_get(exprs, op.expr) else { return false }
         if op.kind == ir::op_set() && native_regions::storage(value.ty, 8) != 0 {
             if !init_region(op, value, exprs, args, code, refs, passes, report, data) { return false }
