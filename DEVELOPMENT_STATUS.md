@@ -108,6 +108,12 @@ AArch64. The fixture exercised borrowed growable arrays, packed bytes,
 capacity growth across 512 pushes, replacement, bounds checks and
 scope cleanup. Both QEMU targets and Win32 Wine matched Linux AMD64.
 
+One- and two-word records now pass by value on i686 and AArch64.
+Fixtures covered nested field selection, an optional one-word record,
+a floating-point field and a record containing a static text view.
+Both QEMU targets and Win32 Wine matched Linux AMD64. Larger records
+and their hidden-result ABI remain open.
+
 ### Remaining work, in dependency order
 
 1. Extend the i686 and AArch64 scalar backends through the full private

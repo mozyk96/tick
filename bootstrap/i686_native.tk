@@ -23,12 +23,14 @@ fn scalar(ty: ir::Ty): bool {
 fn optional(ty: ir::Ty): bool {
     if ty.kind != ir::ty_kind_opt() { return false }
     let inner = ir::ty_inner(ty) else { return false }
-    return scalar(inner)
+    return scalar(inner) || (inner.kind == ir::ty_kind_record() && inner.words == 1)
 }
 
-fn representable(ty: ir::Ty): bool = scalar(ty) || pair(ty) || native_regions::borrowed(ty)
+fn representable(ty: ir::Ty): bool = scalar(ty) || pair(ty) || native_regions::borrowed(ty) ||
+    (ty.kind == ir::ty_kind_record() && ty.words == 1)
 
-fn pair(ty: ir::Ty): bool = ty.kind == ir::ty_kind_text() || optional(ty)
+fn pair(ty: ir::Ty): bool = ty.kind == ir::ty_kind_text() || optional(ty) ||
+    (ty.kind == ir::ty_kind_record() && ty.words == 2)
 
 fn instruction(code: mut u8[], opcode: u8, modrm: u8): bool {
     return array_push(code, opcode) && array_push(code, modrm)
@@ -530,6 +532,25 @@ fn stdio_call(e: ir::IrExpr, write: bool, windows: bool, code: mut u8[], refs: m
         x86_runtime::call(code, refs, io_name(write, windows))
 }
 
+fn record(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], windows: bool): bool {
+    let bytes: i32 = if pair(e.ty) { 8 } else { 4 }
+    let nested = checked_add(depth, bytes) else { return false }
+    if !reserve(code, bytes) { return false }
+    let mut offset: i32 = 0
+    for i in 0..e.b {
+        let index = checked_add(e.a, i) else { return false }
+        let id = array_get(args, index) else { return false }
+        let field = array_get(exprs, id) else { return false }
+        let end = checked_add(offset, if pair(field.ty) { 8 } else { 4 }) else { return false }
+        if end > bytes || !expression(id, nested, exprs, args, code, refs, passes, report, data, windows) { return false }
+        let next = place_argument(code, field.ty, offset, false) else { return false }
+        offset = next
+    }
+    let restored = place_argument(code, e.ty, 0, true) else { return false }
+    return offset == restored && restored == bytes && stack_adjust(code, -bytes)
+}
+
 fn expression(id: usize, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], windows: bool): bool {
     let e = array_get(exprs, id) else { return false }
@@ -568,6 +589,12 @@ fn expression(id: usize, depth: i32, exprs: ir::IrExpr[], args: usize[], code: m
     }
     if kind == ir::k_text_byte() { return text_byte(e, depth, exprs, args, code, refs, passes, report, data, windows) }
     if !representable(e.ty) { return false }
+    if kind == ir::k_record() { return record(e, depth, exprs, args, code, refs, passes, report, data, windows) }
+    if kind == ir::k_field() {
+        if !expression(e.a, depth, exprs, args, code, refs, passes, report, data, windows) { return false }
+        if e.b == 0 { return true }
+        return e.b == 1 && !pair(e.ty) && instruction(code, 137, 208)
+    }
     if kind == ir::k_int() || kind == ir::k_bool() || kind == ir::k_float() {
         return array_push(code, 184) && object_bytes::le(code, e.uval, 4) && normalize(code, e.ty)
     }
