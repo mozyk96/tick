@@ -45,7 +45,10 @@ Stage 2 emitted identical objects for that program. Win32 COFF emission
 and relocation inspection passed for the same program. Wine 10 ran both
 Windows hello executables. A scalar i686 SSE2 fixture covering f32 calls,
 arithmetic, negation and unordered comparisons produced identical output
-under QEMU and Wine. i686 aggregate, runtime and optimization parity remain open.
+under QEMU and Wine. A scalar optional fixture passed on both i686
+platforms, covering by-value parameters and returns, checked arithmetic
+successes, overflow and division by zero. i686 record, managed runtime
+and optimization parity remain open.
 Both compilers use an eight-million-step fail-closed aggregate range budget
 to accommodate the added backend source.
 
