@@ -720,8 +720,10 @@ def generic_theorem_smt2() -> str:
        live provenance permission
        (or write init)))
 (assert (and (> alignment 0) (>= __size 0) (>= __width 0)))
+(push)
 (assert (and guard fault))
 (check-sat)
+(pop)
 ; second query: not guard and not fault
 (push)
 (assert (and (> alignment 0) (>= __size 0) (>= __width 0)))

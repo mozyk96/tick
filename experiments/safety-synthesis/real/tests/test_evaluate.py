@@ -4,7 +4,7 @@ import unittest
 from ctok import Binary, Num, tokenize
 from evaluate import FACTS, check, synthesize, variants
 from extract import expr_to_dict
-from semantics import GENERIC_RULE, Task
+from semantics import GENERIC_RULE, Task, generic_theorem_smt2, run_smt2
 
 
 def example():
@@ -19,6 +19,13 @@ def example():
 
 
 class RealEvaluationTests(unittest.TestCase):
+    def test_independent_implications(self):
+        proof = generic_theorem_smt2()
+        self.assertEqual(run_smt2(proof)[1].splitlines(), ["unsat", "unsat"])
+        # A satisfiable second obligation must not inherit the first contradiction.
+        control = proof.replace("(and (not guard) (not fault))", "guard")
+        self.assertEqual(run_smt2(control)[1].splitlines(), ["unsat", "sat"])
+
     def test_source_integer_and_line_continuation(self):
         tokens, _ = tokenize("#define EMPTY \\\n1\nint a = 0xffUL;\n")
         self.assertEqual([(t.text, t.line) for t in tokens if t.kind == "num"], [("0xff", 3)])

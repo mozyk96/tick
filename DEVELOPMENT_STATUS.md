@@ -1,3 +1,9 @@
+# Tick beta.6 compiler work in progress
+
+Beta.6 remains open pending its standard-library phase.
+
+1. Beta.5 generic loop baseline on this host printed 52993 (893 bytes reported by size under text, one 30 ms run). Isolated both TSS solver queries. A satisfiable second control failed before the fix and passed afterwards along with all five real-model tests. Historical certificates remain unchanged.
+
 # Development status — 1.0.0-beta.5
 
 The local `v1.0.0-beta.4` tag records the primary-target release checkpoint.
