@@ -111,7 +111,7 @@ pub fn set(proven: bool, buf: ir::Buffer, place: i32, index: i32, source: i32, e
         x86_code::store(code, 5, dest, 0)
 }
 
-pub fn fill(ty: ir::Ty, element: ir::Ty, source: i32, dest: i32, heap: bool, windows: bool,
+pub fn fill(transfer: bool, ty: ir::Ty, element: ir::Ty, source: i32, dest: i32, heap: bool, windows: bool,
     layouts: semantic::Layout[], slots: u16[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if ty.kind == ir::ty_kind_bytes() {
         let count = storage_words(ty) else { return false }
@@ -125,16 +125,19 @@ pub fn fill(ty: ir::Ty, element: ir::Ty, source: i32, dest: i32, heap: bool, win
     }
     let words = ir::ty_words(element)
     let managed = x86_text::managed(element, heap, layouts)
+    // The evaluated initializer owns one reference. Transfer it to element
+    // zero and retain only for subsequent copies. Empty fills still drop it.
+    let move_first = transfer && ty.len != 0
     for i in 0..ty.len {
         let word = checked_mul(i, u32(words)) else { return false }
         if word > 65535 { return false }
         let place = x86_frame::part(dest, u16(word)) else { return false }
         if !x86_frame::copy(code, source, place, words) ||
-            (managed && !x86_text::visit(element, place, heap, windows, false, 1, layouts, slots, code, relocs)) {
+            (managed && (!move_first || i != 0) && !x86_text::visit(element, place, heap, windows, false, 1, layouts, slots, code, relocs)) {
             return false
         }
     }
-    return x86_text::visit(element, source, heap, windows, false, 2, layouts, slots, code, relocs)
+    return move_first || x86_text::visit(element, source, heap, windows, false, 2, layouts, slots, code, relocs)
 }
 
 pub fn push(buf: ir::Buffer, place: i32, source: i32, element: ir::Ty, dest: i32, heap: bool, windows: bool,

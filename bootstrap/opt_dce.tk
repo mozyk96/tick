@@ -235,6 +235,7 @@ pub fn function(f: ir::IrFunction, blocks: mut ir::IrBlock[], ops: mut ir::IrOp[
     if !reach(f, blocks, reachable) { return false }
     let mut entries: bool[] = array_new()
     let mut live: bool[] = array_new()
+    let mut kept: bool[] = array_new()
     let converged = liveness(f, blocks, ops, exprs, args, reachable, entries, live)
     if !converged && !opt_fold::increment(report, 14) { return false }
     for i in 0..f.block_count {
@@ -253,7 +254,6 @@ pub fn function(f: ir::IrFunction, blocks: mut ir::IrBlock[], ops: mut ir::IrOp[
         }
         if !converged { continue }
         if !read_block(f, b, exprs, args, entries, live) { return false }
-        let mut kept: bool[] = array_new()
         let mut cursor = b.op_count
         while cursor != 0 {
             let previous = checked_sub(cursor, 1) else { return false }
@@ -261,7 +261,12 @@ pub fn function(f: ir::IrFunction, blocks: mut ir::IrBlock[], ops: mut ir::IrOp[
             let j = checked_add(b.op_start, cursor) else { return false }
             let op = array_get(ops, j) else { return false }
             let decision = keep_op(op, exprs, args, live)
-            if !decision.valid || !array_push(kept, decision.keep) { return false }
+            if !decision.valid { return false }
+            let slot = checked_sub(b.op_count, previous) else { return false }
+            let at = checked_sub(slot, 1) else { return false }
+            if at == array_len(kept) {
+                if !array_push(kept, decision.keep) { return false }
+            } else if !array_set(kept, at, decision.keep) { return false }
         }
         let mut count: usize = 0
         let mut remaining = b.op_count

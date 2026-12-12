@@ -1,0 +1,23 @@
+struct Triple {
+    a: i32
+    b: i32
+    c: i32
+}
+
+fn triple(x: i32): Triple = Triple(x, 2, 3)
+
+fn main(): i32 {
+    let mut v = triple(41)
+    v = Triple(v.b, v.a, v.c)
+    if v.a != 2 || v.b != 41 { return 1 }
+    let mut s = arg_at(0) else { return 2 }
+    s = s
+    for i in 0..20000 {
+        let mut data: text[3] = array_fill(s, 3)
+        if !array_set(data, 0, "x") { return 3 }
+        let old = array_get(data, 2) else { return 4 }
+        if text_len(old) != 5 { return 5 }
+        if i < 100 { continue }
+    }
+    return 0
+}

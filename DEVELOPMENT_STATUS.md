@@ -8,6 +8,8 @@ Beta.6 remains open pending its standard-library phase.
 
 3. Dependency masks order selected passes before lowering. Copy propagation and fixed bounds elimination each transformed two sites on the primary fixture, independently and together with SCCP and the legacy release passes. Checked failures and the dynamic access remained protected. Explanations include up to sixteen TSS spans.
 
+4. AMD64 now constructs eligible unmanaged results in place, transfers the first fixed-array initializer reference, and guards frame reuse against owned locals. A self-build with release, memory, bounds and copy passes ran four optimized probes under 16 MiB each, including 20,000 managed fills and aliased record reassignment.
+
 # Development status — 1.0.0-beta.5
 
 The local `v1.0.0-beta.4` tag records the primary-target release checkpoint.

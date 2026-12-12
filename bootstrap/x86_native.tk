@@ -167,6 +167,34 @@ struct TailArgument {
     words: u16
 }
 
+// Scalar trees store only after the last read. Private calls stage arguments
+// before passing the result address. Record fields write incrementally, so
+// allow only independent leaves. Managed destinations require a prior drop.
+fn direct(e: ir::IrExpr, local: usize, exprs: ir::IrExpr[], args: usize[]): bool {
+    if e.kind == ir::k_call() || e.kind == ir::k_array_fill() || e.kind == ir::k_zero_bytes() ||
+        e.kind == ir::k_array_new() { return true }
+    if e.kind != ir::k_record() { return x86_lower_expr::straight(e, exprs) }
+    for i in 0..e.b {
+        let index = checked_add(e.a, i) else { return false }
+        let id = array_get(args, index) else { return false }
+        let part = array_get(exprs, id) else { return false }
+        if part.kind == ir::k_local() {
+            if part.a == local { return false }
+        } else if part.kind != ir::k_int() && part.kind != ir::k_bool() && part.kind != ir::k_float() { return false }
+    }
+    return true
+}
+
+fn reusable(f: ir::IrFunction, contracts: ir::Contract[], heap: bool, layouts: semantic::Layout[]): bool {
+    for i in 0..f.local_count {
+        let index = checked_add(f.local_start, i) else { return false }
+        let c = array_get(contracts, index) else { return false }
+        if x86_text::managed(c.ty, heap, layouts) ||
+            (c.ty.kind == ir::ty_kind_array() && c.ty.access == ir::access_local()) { return false }
+    }
+    return true
+}
+
 fn tail_eligible(call: ir::IrExpr, args: usize[], exprs: ir::IrExpr[]): bool {
     for i in 0..call.b {
         let index = checked_add(call.a, i) else { return false }
@@ -293,6 +321,18 @@ fn function(id: usize, f: ir::IrFunction, heap: bool, passes: u16, windows: bool
                 }
             }
             let expr = array_get(exprs, op.expr) else { return none }
+            if (passes & 64) != 0 && op.kind == ir::op_set() {
+                if expr.kind == ir::k_local() && expr.a == op.local {
+                    if !opt_fold::increment(report, 6) { return none }
+                    continue
+                }
+                if !x86_text::managed(expr.ty, heap, layouts) && direct(expr, op.local, exprs, args) {
+                    let dest = array_get(locals, op.local) else { return none }
+                    if !x86_lower_expr::emit(op.expr, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
+                        !opt_fold::increment(report, 6) { return none }
+                    continue
+                }
+            }
             let place = x86_frame::value_slot(frame, expr.ty) else { return none }
             if !x86_lower_expr::emit(op.expr, place, exprs, args, locals, layouts, slots, frame, code, data, relocs) {
                 return none
@@ -317,13 +357,19 @@ fn function(id: usize, f: ir::IrFunction, heap: bool, passes: u16, windows: bool
         } else if block.term == ir::term_return() {
             if f.ret.kind != ir::ty_kind_void() {
                 let expr = array_get(exprs, block.term_expr) else { return none }
-                if (passes & 32) != 0 && expr.kind == ir::k_call() && expr.c == id && tail_eligible(expr, args, exprs) {
+                if (passes & 32) != 0 && expr.kind == ir::k_call() && expr.c == id &&
+                    reusable(f, contracts, heap, layouts) && tail_eligible(expr, args, exprs) {
                     if !tail_call(expr, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
                         !branch(code, branches, none, f.block_start) ||
                         !x86_frame::reset(frame, permanent) || !opt_fold::increment(report, 5) { return none }
                     continue
                 }
-                if (passes & 64) != 0 && expr.kind == ir::k_call() && x86_frame::hidden(f.ret, windows) &&
+                if (passes & 64) != 0 && (expr.kind == ir::k_move_local() ||
+                    (expr.kind == ir::k_local() && !x86_text::managed(expr.ty, heap, layouts))) {
+                    let place = array_get(locals, expr.a) else { return none }
+                    if !abi_return(f.ret, place, hidden, native, windows, slots, frame, code) ||
+                        !opt_fold::increment(report, 6) { return none }
+                } else if (passes & 64) != 0 && expr.kind == ir::k_call() && x86_frame::hidden(f.ret, windows) &&
                     !(f.exported && f.ret.kind == ir::ty_kind_record()) {
                     if !forward_return(expr, hidden, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
                         !opt_fold::increment(report, 6) { return none }

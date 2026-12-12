@@ -38,7 +38,7 @@ fn leaf(e: ir::IrExpr): bool {
     return e.kind == ir::k_int() || e.kind == ir::k_float() || e.kind == ir::k_bool() || e.kind == ir::k_local()
 }
 
-fn straight(e: ir::IrExpr, exprs: ir::IrExpr[]): bool {
+pub fn straight(e: ir::IrExpr, exprs: ir::IrExpr[]): bool {
     if leaf(e) { return scalar_type(e.ty) }
     if e.kind != ir::k_unary() && e.kind != ir::k_convert() && e.kind != ir::k_binary() { return false }
     let lhs = array_get(exprs, e.a) else { return false }
@@ -382,7 +382,7 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
         let value = array_get(exprs, e.a) else { return false }
         let source = x86_frame::value_slot(frame, value.ty) else { return false }
         return emit(e.a, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
-            x86_array::fill(e.ty, value.ty, source, dest, heap, state.windows, layouts, slots, code, relocs)
+            x86_array::fill((state.passes & 64) != 0, e.ty, value.ty, source, dest, heap, state.windows, layouts, slots, code, relocs)
     }
     if kind == ir::k_array_len() || kind == ir::k_array_drop() || kind == ir::k_borrow_bytes() ||
         kind == ir::k_array_capacity() || kind == ir::k_array_pop() ||
