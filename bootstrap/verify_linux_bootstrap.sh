@@ -3,6 +3,7 @@
 # after the first build. The host C driver links Tick objects against the CRT.
 set -eu
 cd "$(dirname "$0")/.."
+repo=$PWD
 stage0=${1:-target/debug/tick}
 linker=${CC:-cc}
 work=$(mktemp -d)
@@ -101,6 +102,17 @@ cmp "$work/stage3-release" "$work/stage4-release"
     test ! -e build/tick-build-0/program
     printf 'fn main(): i32 = 0\n' > tests/pass.tk
     "$work/stage2" test
+    "$work/stage2" emit-library-object "$repo/bootstrap/package_export.tk" "$work/library-linux.o"
+    "$work/stage2" emit-library-object "$repo/bootstrap/package_export.tk" "$work/library-win.o" --target x86_64-pc-windows-gnu
+    "$work/stage2" pack arithmetic 1.2.3 "$repo/bootstrap/package_interface.tk" "$work/library.tkl" \
+        x86_64-unknown-linux-gnu "$work/library-linux.o" x86_64-pc-windows-gnu "$work/library-win.o"
+    cp "$repo/bootstrap/package_conformance.tk" src/main.tk
+    "$work/stage2" add "$work/library.tkl"
+    "$work/stage2" run --release
+    printf '\n' >> tick.lock
+    if "$work/stage2" check; then exit 1; fi
+    "$work/stage2" add "$work/library.tkl"
+    "$work/stage2" check
 )
 
 sha256sum "$work/stage2.o" "$work/stage3.o"

@@ -418,6 +418,7 @@ pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
             | "__tick_win_rmdir"
             | "__tick_win_unlink"
             | "__tick_win_link"
+            | "__tick_win_move"
             | "__tick_win_env"
             | "__tick_win_info"
             | "__tick_win_find_first"
@@ -1553,7 +1554,8 @@ impl<'a> Lower<'a> {
                         | "__tick_win_mkdir"
                         | "__tick_win_rmdir"
                         | "__tick_win_unlink"
-                        | "__tick_win_link",
+                        | "__tick_win_link"
+                        | "__tick_win_move",
                         [path],
                     ) => {
                         self.buffer_operand(path, false)?;
@@ -1695,6 +1697,7 @@ impl<'a> Lower<'a> {
                                 | "__tick_win_rmdir"
                                 | "__tick_win_unlink"
                                 | "__tick_win_link"
+                                | "__tick_win_move"
                                 | "__tick_win_env"
                                 | "__tick_win_info"
                                 | "__tick_win_find_first"

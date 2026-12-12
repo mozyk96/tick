@@ -21,7 +21,7 @@ pub struct Result {
 }
 
 fn failed(error: diag::Diag?): Result {
-    return Result(ir::Program(0, false, false), error)
+    return Result(ir::Program(0, false, false, false), error)
 }
 
 fn internal(): Result {
@@ -209,5 +209,5 @@ pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, modules: mut loader::
     let start = entry else { return internal() }
     let verified = range::verify(functions, contracts, blocks, ops, exprs, args)
     if semantic::has_error(verified) { return failed(verified) }
-    return Result(ir::Program(start, heap_text, process_args), none)
+    return Result(ir::Program(start, heap_text, process_args, false), none)
 }

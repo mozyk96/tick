@@ -103,7 +103,10 @@ and circular imports are diagnosed. `as` remains an identifier elsewhere.
 When `TICK_STDLIB` is set, an absent sibling can resolve to an SDK source
 module. SDK modules resolve their sibling imports within the SDK directory.
 See [standard-library source modules](SDK.md#standard-library-source-modules).
-`use lib(...)` and package manifests with dependencies remain unsupported.
+`use lib(std(name))` explicitly loads an SDK source module.
+`use lib(name)` loads a public interface from the project's installed
+`.tkl` and selects the native object matching the compilation target.
+Both forms support import aliases.
 
 ### Structures
 

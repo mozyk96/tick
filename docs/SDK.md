@@ -168,10 +168,25 @@ dependencies: {}
 `project.name` is required; `version` is optional metadata and `entry`
 defaults to `src/main.tk`. The entry must be a project-relative `.tk` path;
 it cannot contain `..` or resolve outside the project. The remaining top-level
-sections are optional. Unknown settings and nonempty `dependencies` are
-errors. Local and remote package resolution, dependency scripts, and a Tick
-package lockfile are unavailable in this beta. Local `use module(...)` imports
-do not require or use the manifest's `dependencies` section.
+sections are optional. `tick add` records a library's source, version, and
+pin in the manifest and `tick.lock`, and installs the container in
+`.tick-deps`. Local `use module(...)` imports resolve independently.
+
+### Native library packages
+
+1. Compile library source with `tick emit-library-object src/lib.tk out.o --target <triple>`.
+   The source uses `export fn` for its native entry points.
+2. Put the public declarations in a separate Tick interface using `pub extern fn`.
+   Use `tick pack <name> <version> <interface.tk> <output.tkl> <triple> <object>`
+   to make a container. Append a second target and object to ship Linux and
+   Windows x86-64 in one file.
+3. From a consumer project, run `tick add <path-to-library.tkl>` and
+   import it with `use lib(name)` or `use lib(name) as alias`.
+
+GitHub sources use `tick add https://github.com/owner/repo@tag` or a full
+commit ID after `@`. The repository supplies `library.tkl` at its root.
+Omitting the pin resolves the remote HEAD. Tick records the resolved
+commit and uses the installed container for subsequent builds.
 
 `tick build`, `tick run`, and `tick test` accept:
 

@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 const MAX_FILE_BYTES: usize = syntax::MAX_SOURCE_BYTES;
 const MAX_PROJECT_BYTES: usize = 4 * MAX_FILE_BYTES;
-const MAX_FILES: usize = 64;
+const MAX_FILES: usize = 80;
 const MAX_IMPORT_DEPTH: usize = 32;
 
 #[derive(Debug)]

@@ -116,7 +116,7 @@ pub fn remove_directory(path: text): bool {
     return status == 0
 }
 
-fn windows_link(source: text, output: text): bool {
+fn windows_publish(source: text, output: text, replace: bool): bool {
     let mut names = zero_bytes(4096)
     let from_len = text_len(source)
     let to_len = text_len(output)
@@ -130,16 +130,26 @@ fn windows_link(source: text, output: text): bool {
         let slot = checked_add(i, 2048) else { return false }
         if b == 0 || !buffer_set(names, slot, b) { return false }
     }
-    let _linked = __tick_win_link(names) else { return false }
+    let result = if replace { __tick_win_move(names) } else { __tick_win_link(names) }
+    let _linked = result else { return false }
     return true
 }
 
 pub fn link_new(source: text, output: text): bool {
-    if __tick_host_win64() { return windows_link(source, output) }
+    if __tick_host_win64() { return windows_publish(source, output, false) }
     let mut args: text[] = array_new()
     if !array_push(args, "-T") || !array_push(args, "--") ||
         !array_push(args, source) || !array_push(args, output) { return false }
     let status = process_run("/bin/ln", args) else { return false }
+    return status == 0
+}
+
+pub fn replace_file(source: text, output: text): bool {
+    if __tick_host_win64() { return windows_publish(source, output, true) }
+    let mut args: text[] = array_new()
+    if !array_push(args, "-T") || !array_push(args, "--") ||
+        !array_push(args, source) || !array_push(args, output) { return false }
+    let status = process_run("/bin/mv", args) else { return false }
     return status == 0
 }
 

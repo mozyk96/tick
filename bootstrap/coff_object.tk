@@ -171,12 +171,14 @@ pub fn object(small: bool, out: mut u8[], code: mut u8[], data: u8[],
             if !unwind_record(pdata, xdata, unwind_relocs, extent, frame, u32(id)) { return false }
         }
     }
-    let main_name = if small { "_main" } else { "main" }
-    let main_id = array_len(symbols) / 18
-    let main_end = checked_add(main.start, main.size) else { return false }
-    if main_id > 4294967295 || main.size == 0 || main_end > array_len(code) ||
-        !symbol(symbols, strings, main_name, main.start, 1, true, true) { return false }
-    if !small && !unwind_record(pdata, xdata, unwind_relocs, main, main_unwind, u32(main_id)) { return false }
+    if main.size != 0 {
+        let main_name = if small { "_main" } else { "main" }
+        let main_id = array_len(symbols) / 18
+        let main_end = checked_add(main.start, main.size) else { return false }
+        if main_id > 4294967295 || main_end > array_len(code) ||
+            !symbol(symbols, strings, main_name, main.start, 1, true, true) { return false }
+        if !small && !unwind_record(pdata, xdata, unwind_relocs, main, main_unwind, u32(main_id)) { return false }
+    }
     if !code_relocs(small, code, refs, count, text_relocs, symbols, strings) { return false }
 
     let size: usize = if small { 100 } else { 180 }

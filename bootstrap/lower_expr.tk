@@ -1023,6 +1023,7 @@ fn host_buffer_operation(name: text): usize {
     if text_util::text_eq(name, "__tick_win_find_next") { return 9 }
     if text_util::text_eq(name, "__tick_win_find_close") { return 10 }
     if text_util::text_eq(name, "__tick_random") { return 11 }
+    if text_util::text_eq(name, "__tick_win_move") { return 12 }
     return 0
 }
 

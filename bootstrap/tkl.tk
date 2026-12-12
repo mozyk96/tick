@@ -1,0 +1,201 @@
+// Multi-target Tick library. All lengths are little-endian u32 values.
+// TICKTKL1 fixes the format and the native ABI revision.
+use module(host_io)
+use module(object_bytes)
+use module(text_util)
+
+pub fn size_limit(): usize = 67108864
+
+pub struct Header {
+    name: text
+    version: text
+    interface: text
+}
+
+pub struct Object {
+    target: u8
+    start: usize
+    len: usize
+}
+
+pub struct Dependency {
+    name: text
+    version: text
+    path: text
+}
+
+pub struct LinkInput {
+    start: usize
+    len: usize
+}
+
+pub fn target(windows: bool, small: bool, arm: bool): u8 {
+    if small || arm { return 0 }
+    return if windows { 2 } else { 1 }
+}
+
+pub fn target_name(name: text): u8 {
+    if text_util::text_eq(name, "x86_64-unknown-linux-gnu") { return 1 }
+    if text_util::text_eq(name, "x86_64-pc-windows-gnu") { return 2 }
+    return 0
+}
+
+fn alpha(byte: u8): bool = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+fn digit(byte: u8): bool = byte >= 48 && byte <= 57
+
+pub fn valid_name(name: text): bool {
+    let length = text_len(name)
+    if length == 0 || length > 64 { return false }
+    for i in 0..length {
+        let byte = text_byte(name, i) else { return false }
+        if !alpha(byte) && byte != 95 && (i == 0 || !digit(byte)) { return false }
+    }
+    return true
+}
+
+pub fn valid_version(version: text): bool {
+    let length = text_len(version)
+    if length == 0 || length > 128 { return false }
+    for i in 0..length {
+        let byte = text_byte(version, i) else { return false }
+        if i == 0 && !digit(byte) { return false }
+        if !digit(byte) && !alpha(byte) && byte != 46 && byte != 45 && byte != 43 { return false }
+    }
+    return true
+}
+
+fn read(fd: usize, bytes: mut u8[]): bool {
+    let mut chunk = zero_bytes(4096)
+    loop {
+        let count = file_read(fd, chunk) else { return false }
+        if count == 0 { return true }
+        let end = checked_add(array_len(bytes), count) else { return false }
+        if end > size_limit() { return false }
+        for i in 0..count {
+            let byte = buffer_byte(chunk, i) else { return false }
+            if !array_push(bytes, byte) { return false }
+        }
+    }
+}
+
+pub fn read_path(path: text, bytes: mut u8[]): bool {
+    if array_len(bytes) != 0 { return false }
+    let fd = host_io::open_regular(path) else { return false }
+    let loaded = read(fd, bytes)
+    return file_close(fd) && loaded
+}
+
+pub fn copy(bytes: u8[], start: usize, length: usize, out: mut u8[]): bool {
+    let end = checked_add(start, length) else { return false }
+    if end > array_len(bytes) { return false }
+    for i in start..end {
+        let byte = array_get(bytes, i) else { return false }
+        if !array_push(out, byte) { return false }
+    }
+    return true
+}
+
+fn number(bytes: u8[], start: usize, width: usize): usize? {
+    let mut value: usize = 0
+    let mut shift: usize = 0
+    if width > 4 { return none }
+    for i in 0..width {
+        let pos = checked_add(start, i) else { return none }
+        let byte = array_get(bytes, pos) else { return none }
+        if shift > 24 { return none }
+        value = value | (usize(byte) << shift)
+        shift += 8
+    }
+    return some(value)
+}
+
+fn equals(bytes: u8[], start: usize, width: usize, expected: usize): bool {
+    let value = number(bytes, start, width) else { return false }
+    return value == expected
+}
+
+fn at(bytes: u8[], start: usize, offset: usize, width: usize, expected: usize): bool {
+    let index = checked_add(start, offset) else { return false }
+    return equals(bytes, index, width, expected)
+}
+
+pub fn valid_object(bytes: u8[], payload: Object): bool {
+    let start = payload.start
+    let end = checked_add(start, payload.len) else { return false }
+    if end > array_len(bytes) { return false }
+    if payload.target == 1 {
+        return payload.len >= 64 && equals(bytes, start, 4, 0x464c457f) &&
+            at(bytes, start, 4, 2, 0x0102) && at(bytes, start, 16, 4, 0x003e0001)
+    }
+    return payload.target == 2 && payload.len >= 20 && equals(bytes, start, 2, 0x8664) &&
+        at(bytes, start, 16, 2, 0)
+}
+
+fn text_at(bytes: u8[], start: usize, length: usize): text? {
+    let mut out: u8[] = array_new()
+    if !copy(bytes, start, length, out) { return none }
+    return text_from_utf8(out)
+}
+
+pub fn decode(bytes: u8[], objects: mut Object[]): Header? {
+    if array_len(objects) != 0 || array_len(bytes) > size_limit() { return none }
+    if !equals(bytes, 0, 4, 0x4b434954) || !equals(bytes, 4, 4, 0x314c4b54) { return none }
+    let name_len = number(bytes, 8, 4) else { return none }
+    let version_len = number(bytes, 12, 4) else { return none }
+    let iface_len = number(bytes, 16, 4) else { return none }
+    let count = number(bytes, 20, 4) else { return none }
+    if name_len == 0 || name_len > 64 || version_len == 0 || version_len > 128 ||
+        iface_len == 0 || iface_len > 1048576 || count == 0 || count > 2 { return none }
+    let version_at = 24 + name_len
+    let iface_at = version_at + version_len
+    let name = text_at(bytes, 24, name_len) else { return none }
+    let version = text_at(bytes, version_at, version_len) else { return none }
+    if !valid_name(name) || !valid_version(version) { return none }
+    let interface = text_at(bytes, iface_at, iface_len) else { return none }
+    let mut pos = iface_at + iface_len
+    let mut seen: usize = 0
+    for _i in 0..count {
+        let code = number(bytes, pos, 4) else { return none }
+        if code == 0 || code > 2 || (seen & code) != 0 { return none }
+        seen = seen | code
+        let length_at = checked_add(pos, 4) else { return none }
+        let length = number(bytes, length_at, 4) else { return none }
+        let start = checked_add(length_at, 4) else { return none }
+        let payload = Object(u8(code), start, length)
+        if !valid_object(bytes, payload) || !array_push(objects, payload) { return none }
+        let next = checked_add(start, length) else { return none }
+        pos = next
+    }
+    if pos != array_len(bytes) { return none }
+    return some(Header(name, version, interface))
+}
+
+pub fn encode_header(header: Header, count: usize, out: mut u8[]): bool {
+    if array_len(out) != 0 || !valid_name(header.name) || !valid_version(header.version) ||
+        count == 0 || count > 2 { return false }
+    let size = text_len(header.interface)
+    if size == 0 || size > 1048576 { return false }
+    return object_bytes::append_text(out, "TICKTKL1") &&
+        object_bytes::le(out, u64(text_len(header.name)), 4) &&
+        object_bytes::le(out, u64(text_len(header.version)), 4) &&
+        object_bytes::le(out, u64(size), 4) && object_bytes::le(out, u64(count), 4) &&
+        object_bytes::append_text(out, header.name) && object_bytes::append_text(out, header.version) &&
+        object_bytes::append_text(out, header.interface)
+}
+
+pub fn encode_object(code: u8, bytes: u8[], out: mut u8[]): bool {
+    let size = array_len(bytes)
+    let added = checked_add(size, 8) else { return false }
+    let end = checked_add(array_len(out), added) else { return false }
+    if end > size_limit() || !valid_object(bytes, Object(code, 0, size)) { return false }
+    return object_bytes::le(out, u64(code), 4) && object_bytes::le(out, u64(size), 4) &&
+        object_bytes::append(out, bytes)
+}
+
+pub fn selected(objects: Object[], code: u8): Object? {
+    for i in 0..array_len(objects) {
+        let object = array_get(objects, i) else { return none }
+        if object.target == code { return some(object) }
+    }
+    return none
+}

@@ -390,6 +390,25 @@ fn add_member(previous: usize, key: text, value: usize, following: usize, member
     return some(id)
 }
 
+pub fn insert_field(object: usize, key: text, value: usize, values: mut Value[], members: mut Member[]): bool {
+    let container = array_get(values, object) else { return false }
+    if container.kind != object_kind() || value >= array_len(values) { return false }
+    let mut previous: usize = 0
+    let mut link = container.first
+    while link != 0 {
+        let member = array_get(members, link) else { return false }
+        let order = compare(member.key, key)
+        if order == 0 { return false }
+        if order > 0 { break }
+        previous = link
+        link = member.next
+    }
+    let inserted = add_member(previous, key, value, link, members) else { return false }
+    let first = if previous == 0 { inserted } else { container.first }
+    let count = checked_add(container.count, 1) else { return false }
+    return array_set(values, object, Value(container.kind, container.scalar, container.unit, first, count))
+}
+
 fn value(source: text, index: usize, depth: u8, schema: bool,
     values: mut Value[], members: mut Member[]): Parsed {
     if depth > 64 || array_len(values) >= 16384 { return limit(index) }

@@ -63,8 +63,7 @@ and inactive branches containing unresolved names and host operations.
 Typed results now use `Result<T, E>`, ordinary successful returns,
 `return error(value)`, and `let ... else error cause`. Focused Linux
 and Win64 runs covered nested results, optional payloads, managed text
-in both arms, and loop exits from error handlers. Function-pointer
-callbacks were pending at that checkpoint.
+in both arms, and loop exits from error handlers.
 
 Explicit `use lib(std(name))` resolves through the SDK root and supports
 aliases. The crypto module exposes SHA-256 and the operating system's
@@ -76,7 +75,15 @@ fixture passed on both primary targets with floating-point and integer
 arguments in registers and on the stack.
 C function pointers now use `extern fn(T): R`. The fixture passed Tick
 exports to C, invoked them through a Tick pointer, and invoked a pointer
-returned by C on both primary targets. Aggregate ABI and `.tkl` remain open.
+returned by C on both primary targets. Aggregate ABI remains open.
+
+The Tick CLI emits library objects and packs ELF and COFF variants into
+one `.tkl`. An installed package supplies its public interface and one
+native object to the selected target. Linux and Win64 project workflows
+passed local installation and linking. A Linux Git fixture resolved a
+GitHub-format tag URL to a commit and recorded it in TKC and `tick.lock`.
+The bootstrap module limit is 80. The source-size and import-depth
+limits remain in force.
 
 The Tick-written compiler independently rebuilds on Linux x86-64 and Windows x86-64 under Wine. The Rust reference serves as Stage 0 for bootstrapping and recovery.
 

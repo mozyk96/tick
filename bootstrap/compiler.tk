@@ -6,6 +6,7 @@ use module(ir)
 use module(lexer)
 use module(loader)
 use module(optimize)
+use module(packages)
 use module(project)
 use module(lower_program)
 use module(semantic)
@@ -14,6 +15,7 @@ use module(syntax_expr)
 use module(text_util)
 use module(tkc)
 use module(tkc_parse)
+use module(tkl)
 use module(x86_native)
 use module(i686_native)
 use module(aarch64_native)
@@ -26,6 +28,8 @@ struct Settings {
     windows: bool
     small: bool
     arm: bool
+    package_root: text
+    library: bool
 }
 
 fn report(error: diag::Diag, modules: loader::Module[]): i32 {
@@ -44,7 +48,13 @@ struct Compilation {
     bcrypt: bool
 }
 
-fn compile(input: text, output: text, check_only: bool, settings: Settings): Compilation {
+fn compile_only(input: text, output: text, check_only: bool, settings: Settings): i32 {
+    let mut artifacts: text[] = array_new()
+    return compile(input, output, check_only, settings, "", artifacts).status
+}
+
+fn compile(input: text, output: text, check_only: bool, settings: Settings, scratch: text,
+    artifacts: mut text[]): Compilation {
     let source = source_loader::read_path(input) else {
         print("error: cannot read source {input}")
         return Compilation(1, false, false)
@@ -53,10 +63,22 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings): Com
     let mut imports: loader::ImportEdge[] = array_new()
     let mut tokens: lexer::Lexeme[] = array_new()
     let mut nodes: syntax_expr::Node[] = array_new()
-    let loaded = loader::load_project(input, source, modules, imports, tokens, nodes)
+    let mut dependencies: tkl::Dependency[] = array_new()
+    if !packages::dependencies(settings.package_root, dependencies) {
+        print("error: invalid project dependencies or tick.lock")
+        return Compilation(1, false, false)
+    }
+    let mut library_data: u8[] = array_new()
+    let mut link_inputs: tkl::LinkInput[] = array_new()
+    let loaded = loader::load_with_packages(input, source, modules, imports, tokens, nodes,
+        tkl::target(settings.windows, settings.small, settings.arm), dependencies, library_data, link_inputs)
     if semantic::has_error(loaded) {
         let error = loaded else { return Compilation(1, false, false) }
         return Compilation(report(error, modules), false, false)
+    }
+    if settings.library && !loader::library_source(modules, tokens, nodes) {
+        print("error: a library source requires export fn declarations and cannot contain an entry point")
+        return Compilation(1, false, false)
     }
 
     let mut layouts: semantic::Layout[] = array_new()
@@ -83,13 +105,18 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings): Com
         return Compilation(1, false, false)
     }
     let mut bytes: u8[] = array_new()
-    let emitted = emit_object(lowered.program, settings, layouts, slots, contracts, blocks,
+    let program = ir::Program(lowered.program.entry, lowered.program.heap_text, lowered.program.process_args, settings.library)
+    let emitted = emit_object(program, settings, layouts, slots, contracts, blocks,
         ops, exprs, args, functions, report_counts, bytes)
     if semantic::has_error(emitted.error) {
         let error = emitted.error else { return Compilation(1, false, false) }
         return Compilation(report(error, modules), false, false)
     }
     if settings.explain && !optimize::explain(settings.passes, report_counts) { return Compilation(1, false, false) }
+    if array_len(link_inputs) != 0 && !packages::extract(scratch, library_data, link_inputs, artifacts) {
+        print("error: cannot extract target library objects")
+        return Compilation(1, false, false)
+    }
     if !host_io::write_file(output, bytes) { return Compilation(1, false, false) }
     return Compilation(0, emitted.kernel_entry, emitted.bcrypt)
 }
@@ -201,11 +228,17 @@ fn build_in(input: text, output: text?, parent: text, run: bool, program_args: t
     let keep = !run && !has_text(output)
     let prefix = if keep { "tick-build-" } else { ".tick-link-" }
     let directory = host_io::reserve_directory(parent, prefix) else { return 1 }
-    let result = compile_and_link(input, directory, output, run, program_args, libraries, settings)
+    let mut extracted: text[] = array_new()
+    let result = compile_and_link(input, directory, output, run, program_args, libraries, settings, extracted)
     let marked = !keep || result != 0 || artifacts::mark(directory, program_name(settings))
     let status = if marked { result } else { 1 }
     let object = text_util::path_join(directory, "program.o") else { return 1 }
     let object_removed = host_io::remove_file(object)
+    let mut libraries_removed = true
+    for i in 0..array_len(extracted) {
+        let path = array_get(extracted, i) else { return 1 }
+        if !host_io::remove_file(path) { libraries_removed = false }
+    }
     if !keep || status != 0 {
         let program = text_util::path_join(directory, program_name(settings)) else { return 1 }
         let program_removed = host_io::remove_file(program)
@@ -214,7 +247,7 @@ fn build_in(input: text, output: text?, parent: text, run: bool, program_args: t
         let removed = host_io::remove_directory(directory)
         if status == 0 && (!program_removed || !marker_removed || !removed) { return 1 }
     }
-    return if status == 0 && !object_removed { 1 } else { status }
+    return if status == 0 && (!object_removed || !libraries_removed) { 1 } else { status }
 }
 
 fn has_text(value: text?): bool {
@@ -258,18 +291,28 @@ fn has_time(value: u64?): bool {
     return true
 }
 
-fn compile_and_link(input: text, directory: text, output: text?, run: bool, program_args: text[], libraries: text[], settings: Settings): i32 {
+fn compile_and_link(input: text, directory: text, output: text?, run: bool, program_args: text[],
+    libraries: text[], settings: Settings, extracted: mut text[]): i32 {
     let object_path = text_util::path_join(directory, "program.o") else { return 1 }
     let program_path = text_util::path_join(directory, program_name(settings)) else { return 1 }
     let object = explicit_path(object_path) else { return 1 }
     let program = explicit_path(program_path) else { return 1 }
     let started = __tick_clock()
-    let compiled = compile(input, object, false, settings)
+    let compiled = compile(input, object, false, settings, directory, extracted)
     if compiled.status != 0 {
         write_status("compilation failed", started, none)
         return compiled.status
     }
-    if !link(object, program, libraries, settings, compiled) {
+    let mut inputs: text[] = array_new()
+    for i in 0..array_len(extracted) {
+        let path = array_get(extracted, i) else { return 1 }
+        if !array_push(inputs, path) { return 1 }
+    }
+    for i in 0..array_len(libraries) {
+        let path = array_get(libraries, i) else { return 1 }
+        if !array_push(inputs, path) { return 1 }
+    }
+    if !link(object, program, inputs, settings, compiled) {
         write_status("linking failed", started, none)
         return 1
     }
@@ -307,6 +350,11 @@ fn help() {
     print("  fmt [file.tkc] [--check]             Print canonical TKC, or check formatting")
     print("  clean [path]                        Remove Tick-generated build artifacts")
     print("  doctor                              Verify that native compilation works")
+    print("  pack <name> <version> <interface> <out.tkl> <target> <object> [<target> <object>]")
+    print("                                      Package a public interface and native objects")
+    print("  emit-library-object <source> <object> [--target <triple>]")
+    print("                                      Compile exported functions into a native library object")
+    print("  add <library.tkl|GitHub URL[@pin]>   Add a library to project.tkc and tick.lock")
     print("")
     print("Build, run, and test accept --target <triple>,")
     print("--cpu <generic|native|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4|znver3|i686|armv8-a>,")
@@ -477,9 +525,11 @@ fn command(name: text, count: usize): i32 {
         print("error: unsupported CPU or host features for {architecture_name}")
         return 1
     }
-    let settings = Settings(passes | located.settings.passes, explain || located.settings.explain, cpu, windows, small, arm)
+    let package_root = if located.manifest { located.root } else { "" }
+    let settings = Settings(passes | located.settings.passes, explain || located.settings.explain,
+        cpu, windows, small, arm, package_root, false)
     if check {
-        let status = compile(source, "", true, settings).status
+        let status = compile_only(source, "", true, settings)
         if status == 0 { print("checked {source}") }
         return status
     }
@@ -656,7 +706,7 @@ fn doctor(): i32 {
     let libraries: text[] = array_new()
     let host = host_io::host_target()
     let settings = Settings(0, false, x86_cpu::Cpu(0, false), windows_target(host) || small_windows(host),
-        small_linux(host) || small_windows(host), arm_linux(host))
+        small_linux(host) || small_windows(host), arm_linux(host), "", false)
     let result = if written { build(source, directory, none, true, arguments, libraries, settings) } else { 1 }
     let removed = host_io::remove_file(source)
     let closed = host_io::remove_directory(directory)
@@ -669,7 +719,29 @@ fn has_command(name: text): bool {
     return text_util::text_eq(name, "init") || text_util::text_eq(name, "new") ||
         text_util::text_eq(name, "build") || text_util::text_eq(name, "run") ||
         text_util::text_eq(name, "check") || text_util::text_eq(name, "test") ||
-        text_util::text_eq(name, "fmt") || text_util::text_eq(name, "clean") || text_util::text_eq(name, "doctor")
+        text_util::text_eq(name, "fmt") || text_util::text_eq(name, "clean") || text_util::text_eq(name, "doctor") ||
+        text_util::text_eq(name, "pack") || text_util::text_eq(name, "add")
+}
+
+fn pack_command(count: usize): i32 {
+    if count != 7 && count != 9 { return usage() }
+    let name = arg_at(1) else { return usage() }
+    let version = arg_at(2) else { return usage() }
+    let interface = arg_at(3) else { return usage() }
+    let output = arg_at(4) else { return usage() }
+    let mut targets: text[] = array_new()
+    let mut paths: text[] = array_new()
+    for i in 5..count {
+        let arg = arg_at(i) else { return usage() }
+        let stored = if i % 2 == 1 { array_push(targets, arg) } else { array_push(paths, arg) }
+        if !stored { return 1 }
+    }
+    if !packages::pack(name, version, interface, output, targets, paths) {
+        print("error: cannot pack the supplied interface and native objects")
+        return 1
+    }
+    print("packed {output}")
+    return 0
 }
 
 fn main(): i32 {
@@ -702,7 +774,19 @@ fn main(): i32 {
     }
     if text_util::text_eq(name, "init") || text_util::text_eq(name, "new") { return scaffold(name, count) }
     if text_util::text_eq(name, "fmt") { return format_config(count) }
-    if text_util::text_eq(name, "emit-object") {
+    if text_util::text_eq(name, "pack") { return pack_command(count) }
+    if text_util::text_eq(name, "add") {
+        if count != 2 { return usage() }
+        let input = arg_at(1) else { return usage() }
+        if !packages::add(input) {
+            print("error: cannot add {input}")
+            return 1
+        }
+        print("added {input}")
+        return 0
+    }
+    let library = text_util::text_eq(name, "emit-library-object")
+    if library || text_util::text_eq(name, "emit-object") {
         if count != 3 && count != 5 { return usage() }
         let input = arg_at(1) else { return 2 }
         let output = arg_at(2) else { return 2 }
@@ -720,7 +804,13 @@ fn main(): i32 {
             windows = windows_target(target) || small_windows(target)
             if !windows && !small && !arm && !linux_target(target) { return usage() }
         }
-        return compile(input, output, false, Settings(0, false, x86_cpu::Cpu(0, false), windows, small, arm)).status
+        if library && (small || arm) {
+            print("error: native library objects require Linux or Windows x86-64")
+            return 1
+        }
+        let passes: u16 = if library { 16 } else { 0 }
+        return compile_only(input, output, false, Settings(passes, false, x86_cpu::Cpu(0, false),
+            windows, small, arm, "", library))
     }
     return command(name, count)
 }

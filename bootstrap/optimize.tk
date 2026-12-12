@@ -147,7 +147,7 @@ pub fn prune(program: ir::Program, functions: ir::IrFunction[], blocks: ir::IrBl
         }
     }
     let entry = array_get(ids, program.entry) else { return none }
-    return some(ir::Program(entry, program.heap_text, program.process_args))
+    return some(ir::Program(entry, program.heap_text, program.process_args, program.library))
 }
 
 pub fn explain(selected: u16, report: usize[]): bool {

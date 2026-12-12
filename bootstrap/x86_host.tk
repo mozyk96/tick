@@ -86,9 +86,10 @@ fn windows_path_call(operation: usize, code: mut u8[], relocs: mut elf_object::R
         return x86_runtime::call(code, relocs, "GetFileAttributesW") && x86_code::norm(code, 0, 32, true)
     }
     let name = if operation == 2 { "CreateDirectoryW" } else if operation == 3 { "RemoveDirectoryW" }
-        else if operation == 4 { "DeleteFileW" } else { "CreateHardLinkW" }
+        else if operation == 4 { "DeleteFileW" } else if operation == 12 { "MoveFileExW" } else { "CreateHardLinkW" }
     if operation == 2 && !x86_code::imm(code, 2, 0) { return false }
     if operation == 5 && !x86_code::imm(code, 8, 0) { return false }
+    if operation == 12 && !x86_code::imm(code, 8, 9) { return false }
     if !x86_runtime::call(code, relocs, name) || !x86_code::norm(code, 0, 32, false) ||
         !x86_code::alu(code, 133, 0, 0) { return false }
     if operation == 4 {
@@ -228,10 +229,10 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
     if windows && (operation == 9 || operation == 10) {
         return windows_find(operation, buf, place, code, relocs) && from_signed(code, dest)
     }
-    let pair = windows && operation == 5
+    let pair = windows && (operation == 5 || operation == 12)
     if pair && buf.len != 4096 { return false }
     let length = if pair { u32(2048) } else { buf.len }
-    if length == 0 || length > 4096 || operation > 10 { return false }
+    if length == 0 || length > 4096 || (operation > 10 && !pair) { return false }
     let first = x86_frame::a0(windows)
     let second = x86_frame::a1(windows)
     let third = x86_frame::a2(windows)
@@ -254,8 +255,10 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
             let valid = x86_code::jump(code, some(u8(5))) else { return false }
             if !x86_code::patch_jump(code, invalid_second, array_len(code)) { return false }
             let invalid_target = x86_code::jump(code, none) else { return false }
-            if !x86_code::patch_jump(code, valid, array_len(code)) || !x86_code::lea(code, 2, 5, wide) ||
-                !x86_code::lea(code, 1, 5, target) || !windows_path_call(operation, code, relocs) { return false }
+            let first_path = if operation == 12 { wide } else { target }
+            let second_path = if operation == 12 { target } else { wide }
+            if !x86_code::patch_jump(code, valid, array_len(code)) || !x86_code::lea(code, 2, 5, second_path) ||
+                !x86_code::lea(code, 1, 5, first_path) || !windows_path_call(operation, code, relocs) { return false }
             let done = x86_code::jump(code, none) else { return false }
             let failure = array_len(code)
             return x86_code::patch_jump(code, invalid, failure) && x86_code::patch_jump(code, invalid_utf8, failure) &&

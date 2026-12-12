@@ -160,11 +160,11 @@ fn quote(out: mut u8[], value: text, escape_dollars: bool): bool {
     return array_push(out, 34)
 }
 
-fn write(id: usize, depth: usize, values: tkc_parse::Value[], members: tkc_parse::Member[], out: mut u8[]): bool {
+fn write(id: usize, depth: usize, values: tkc_parse::Value[], members: tkc_parse::Member[], out: mut u8[], resolved: bool): bool {
     let value = array_get(values, id) else { return false }
     let object = value.kind == tkc_parse::object_kind()
     if !object && value.kind != tkc_parse::array_kind() {
-        if value.kind == tkc_parse::string_kind() { return quote(out, value.scalar, true) }
+        if value.kind == tkc_parse::string_kind() { return quote(out, value.scalar, resolved) }
         return text_util::bytes_push_text(out, value.scalar) && text_util::bytes_push_text(out, value.unit)
     }
     if !array_push(out, if object { 123 } else { 91 }) { return false }
@@ -174,7 +174,7 @@ fn write(id: usize, depth: usize, values: tkc_parse::Value[], members: tkc_parse
         let member = array_get(members, link) else { return false }
         if !array_push(out, 10) || !indent(out, next_depth) { return false }
         if object && (!quote(out, member.key, false) || !text_util::bytes_push_text(out, ": ")) { return false }
-        if !write(member.value, next_depth, values, members, out) || !array_push(out, 44) { return false }
+        if !write(member.value, next_depth, values, members, out, resolved) || !array_push(out, 44) { return false }
         link = member.next
     }
     if value.count != 0 && (!array_push(out, 10) || !indent(out, depth)) { return false }
@@ -182,5 +182,9 @@ fn write(id: usize, depth: usize, values: tkc_parse::Value[], members: tkc_parse
 }
 
 pub fn serialize(root: usize, values: tkc_parse::Value[], members: tkc_parse::Member[], out: mut u8[]): bool {
-    return write(root, 0, values, members, out) && array_push(out, 10)
+    return write(root, 0, values, members, out, true) && array_push(out, 10)
+}
+
+pub fn serialize_unresolved(root: usize, values: tkc_parse::Value[], members: tkc_parse::Member[], out: mut u8[]): bool {
+    return write(root, 0, values, members, out, false) && array_push(out, 10)
 }

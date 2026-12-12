@@ -1,0 +1,3 @@
+export fn package_answer(): i32 {
+    return if target.os == windows { 43 } else { 42 }
+}

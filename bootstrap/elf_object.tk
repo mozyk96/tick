@@ -193,7 +193,7 @@ fn weak_start(symbols: mut u8[], strings: mut u8[], small: bool, code_size: usiz
 
 pub fn object(machine: u8, out: mut u8[], code: mut u8[], data: u8[], functions: SymbolRange[], main: SymbolRange,
     start: SymbolRange?, relocs: Reloc[]): bool {
-    if array_len(out) != 0 || !valid_range(main, array_len(code)) { return false }
+    if array_len(out) != 0 || (main.size != 0 && !valid_range(main, array_len(code))) { return false }
     let small = machine == i686()
     if !small && machine != amd64() && machine != aarch64() { return false }
     let header_width: usize = if small { 52 } else { 64 }
@@ -217,8 +217,13 @@ pub fn object(machine: u8, out: mut u8[], code: mut u8[], data: u8[], functions:
         let label = push_string(strings, name) else { return false }
         let _symbol = push_symbol(symbols, small, label, 2, 1, extent) else { return false }
     }
-    let label = push_string(strings, "main") else { return false }
-    let first_global = push_symbol(symbols, small, label, 18, 1, main) else { return false }
+    let global_index = array_len(symbols) / symbol_width
+    if global_index > 4294967295 { return false }
+    let first_global = u32(global_index)
+    if main.size != 0 {
+        let label = push_string(strings, "main") else { return false }
+        let _main = push_symbol(symbols, small, label, 18, 1, main) else { return false }
+    }
     for i in 0..array_len(functions) {
         let extent = array_get(functions, i) else { return false }
         if text_len(extent.export_name) == 0 { continue }

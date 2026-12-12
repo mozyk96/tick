@@ -406,6 +406,16 @@ pub fn object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cp
         let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false, false) }
         if !array_push(symbols, elf_object::SymbolRange(start, size, if f.exported { f.name } else { "" })) || !array_push(unwind, frame) { return ObjectResult(some(internal), false, false) }
     }
+    if program.library {
+        let absent = elf_object::SymbolRange(array_len(code), 0, "")
+        let written = if windows {
+            coff_object::object(false, out, code, data, symbols, unwind, absent, coff_object::Unwind(0, 0), relocs)
+        } else {
+            elf_object::object(elf_object::amd64(), out, code, data, symbols, absent, none, relocs)
+        }
+        if !written { return ObjectResult(some(internal), false, false) }
+        return ObjectResult(none, false, windows && needs_bcrypt(relocs))
+    }
     let main = array_get(functions, program.entry) else { return ObjectResult(some(internal), false, false) }
     let start = array_len(code)
     let main_unwind = entry(program, main, windows, code, relocs) else { return ObjectResult(some(internal), false, false) }

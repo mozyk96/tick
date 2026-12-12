@@ -212,6 +212,7 @@ pub struct Program {
     entry: usize
     heap_text: bool
     process_args: bool
+    library: bool
 }
 
 pub fn ty_void(): Ty {

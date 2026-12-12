@@ -40,6 +40,23 @@ printf '42\n' | cmp - "$work/alias.out"
 "$runner" "$work/win-stage2.exe" emit-object bootstrap/result_conformance.tk "$work/result.o"
 "$linker" "$work/result.o" -o "$work/result.exe"
 "$runner" "$work/result.exe" 'owned Ж'
+"$runner" "$work/win-stage2.exe" emit-library-object bootstrap/package_export.tk "$work/library-win.o"
+"$runner" "$work/win-stage2.exe" emit-library-object bootstrap/package_export.tk "$work/library-linux.o" --target x86_64-unknown-linux-gnu
+"$runner" "$work/win-stage2.exe" pack arithmetic 1.2.3 bootstrap/package_interface.tk "$work/library.tkl" \
+    x86_64-unknown-linux-gnu "$work/library-linux.o" x86_64-pc-windows-gnu "$work/library-win.o"
+(
+    compiler="$PWD/$work/win-stage2.exe"
+    cp bootstrap/package_conformance.tk "$work/library-main.tk"
+    cd "$work"
+    "$runner" "$compiler" new library_consumer
+    cd library_consumer
+    cp ../library-main.tk src/main.tk
+    "$runner" "$compiler" add ../library.tkl
+    "$runner" "$compiler" check
+    if [ -n "${WIN_TICK_LINKER:-}" ]; then
+        TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$compiler" run --release
+    fi
+)
 "$linker" -c bootstrap/ffi_conformance.c -o "$work/ffi-helper.o"
 "$runner" "$work/win-stage2.exe" emit-object bootstrap/ffi_conformance.tk "$work/ffi.o"
 "$linker" "$work/ffi.o" "$work/ffi-helper.o" -o "$work/ffi.exe"

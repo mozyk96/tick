@@ -1,0 +1,313 @@
+use module(artifacts)
+use module(host_io)
+use module(loader)
+use module(project)
+use module(semantic)
+use module(source_loader)
+use module(text_util)
+use module(tkc)
+use module(tkc_parse)
+use module(tkl)
+
+fn string_field(container: tkc_parse::Value, key: text, values: tkc_parse::Value[],
+    members: tkc_parse::Member[]): text? {
+    let index = tkc_parse::find(container, key, members) else { return none }
+    let item = array_get(values, index) else { return none }
+    if item.kind != tkc_parse::string_kind() || text_len(item.scalar) == 0 { return none }
+    return some(item.scalar)
+}
+
+fn optional_field(container: tkc_parse::Value, name: text, members: tkc_parse::Member[]): bool {
+    let _result = tkc_parse::find(container, name, members) else { return false }
+    return true
+}
+
+fn package_path(cache: text, name: text): text? {
+    let file = text_util::text_cat(name, ".tkl") else { return none }
+    return text_util::path_join(cache, file)
+}
+
+fn regular_text(path: text): text? {
+    let fd = host_io::open_regular(path) else { return none }
+    let contents = source_loader::read_text(fd)
+    if !file_close(fd) { return none }
+    return contents
+}
+
+pub fn dependencies(root: text, out: mut tkl::Dependency[]): bool {
+    if text_len(root) == 0 { return true }
+    let manifest = text_util::path_join(root, "project.tkc") else { return false }
+    let source = regular_text(manifest) else { return false }
+    let mut values: tkc_parse::Value[] = array_new()
+    let mut members: tkc_parse::Member[] = array_new()
+    let parsed = tkc_parse::document(source, false, values, members)
+    if semantic::has_error(parsed.error) { return false }
+    let project = array_get(values, parsed.value) else { return false }
+    if project.kind != tkc_parse::object_kind() { return false }
+    let index = tkc_parse::find(project, "dependencies", members) else { return true }
+    let deps = array_get(values, index) else { return false }
+    if deps.kind != tkc_parse::object_kind() { return false }
+    if deps.count == 0 { return true }
+    if deps.count > 64 { return false }
+    let lockfile = text_util::path_join(root, "tick.lock") else { return false }
+    let locked = regular_text(lockfile) else { return false }
+    let mut bytes: u8[] = array_new()
+    if !tkc::serialize_unresolved(index, values, members, bytes) { return false }
+    let canonical = text_from_utf8(bytes) else { return false }
+    if !text_util::text_eq(canonical, locked) { return false }
+    let cache = text_util::path_join(root, ".tick-deps") else { return false }
+    if host_io::path_test("-L", cache) || !host_io::path_test("-d", cache) { return false }
+    let mut link = deps.first
+    while link != 0 {
+        let item = array_get(members, link) else { return false }
+        let metadata = array_get(values, item.value) else { return false }
+        if !tkl::valid_name(item.key) || metadata.kind != tkc_parse::object_kind() || metadata.count != 3 { return false }
+        let version = string_field(metadata, "version", values, members) else { return false }
+        let _source = string_field(metadata, "source", values, members) else { return false }
+        let _pin = string_field(metadata, "pin", values, members) else { return false }
+        if !tkl::valid_version(version) { return false }
+        let path = package_path(cache, item.key) else { return false }
+        if !array_push(out, tkl::Dependency(item.key, version, path)) { return false }
+        link = item.next
+    }
+    return true
+}
+
+pub fn pack(name: text, version: text, interface_path: text, destination: text,
+    targets: text[], paths: text[]): bool {
+    if !text_util::text_ends_with(destination, ".tkl") || array_len(targets) != array_len(paths) { return false }
+    let interface = regular_text(interface_path) else { return false }
+    if !loader::validate_interface(interface) { return false }
+    let mut encoded: u8[] = array_new()
+    let count = array_len(targets)
+    if !tkl::encode_header(tkl::Header(name, version, interface), count, encoded) { return false }
+    let mut seen: u8 = 0
+    for i in 0..count {
+        let platform = array_get(targets, i) else { return false }
+        let path = array_get(paths, i) else { return false }
+        let target = tkl::target_name(platform)
+        if target == 0 || (seen & target) != 0 { return false }
+        seen = seen | target
+        let mut object: u8[] = array_new()
+        if !tkl::read_path(path, object) || !tkl::encode_object(target, object, encoded) { return false }
+    }
+    return host_io::write_new_file(destination, encoded)
+}
+
+fn field_string(object: usize, key: text, value: text,
+    values: mut tkc_parse::Value[], members: mut tkc_parse::Member[]): bool {
+    let id = array_len(values)
+    if id >= 16384 || !array_push(values, tkc_parse::Value(tkc_parse::string_kind(), value, "", 0, 0)) { return false }
+    return tkc_parse::insert_field(object, key, id, values, members)
+}
+
+fn new_object(parent: usize, name: text, values: mut tkc_parse::Value[],
+    members: mut tkc_parse::Member[]): usize? {
+    let id = array_len(values)
+    if id >= 16384 || !array_push(values, tkc_parse::Value(tkc_parse::object_kind(), "", "", 0, 0)) { return none }
+    if !tkc_parse::insert_field(parent, name, id, values, members) { return none }
+    return some(id)
+}
+
+fn matching_file(destination: text, expected: u8[]): bool {
+    let mut current: u8[] = array_new()
+    if !tkl::read_path(destination, current) || array_len(current) != array_len(expected) { return false }
+    for i in 0..array_len(current) {
+        let left = array_get(current, i) else { return false }
+        let right = array_get(expected, i) else { return false }
+        if left != right { return false }
+    }
+    return true
+}
+
+fn add_locked(root: text, cache: text, scratch: text, input: text, origin: text, pin: text): bool {
+    let mut archive: u8[] = array_new()
+    if !tkl::read_path(input, archive) { return false }
+    let mut objects: tkl::Object[] = array_new()
+    let header = tkl::decode(archive, objects) else { return false }
+    if !loader::validate_interface(header.interface) { return false }
+    let destination = package_path(cache, header.name) else { return false }
+    let manifest = text_util::path_join(root, "project.tkc") else { return false }
+    let lockfile = text_util::path_join(root, "tick.lock") else { return false }
+    if host_io::path_test("-L", lockfile) || host_io::path_test("-L", destination) { return false }
+    let source = regular_text(manifest) else { return false }
+    let mut values: tkc_parse::Value[] = array_new()
+    let mut members: tkc_parse::Member[] = array_new()
+    let parsed = tkc_parse::document(source, false, values, members)
+    if semantic::has_error(parsed.error) { return false }
+    let root_value = array_get(values, parsed.value) else { return false }
+    if root_value.kind != tkc_parse::object_kind() { return false }
+    if !optional_field(root_value, "dependencies", members) {
+        let _new = new_object(parsed.value, "dependencies", values, members) else { return false }
+    }
+    let outer = array_get(values, parsed.value) else { return false }
+    let deps_id = tkc_parse::find(outer, "dependencies", members) else { return false }
+    let deps = array_get(values, deps_id) else { return false }
+    if deps.kind != tkc_parse::object_kind() || deps.count > 64 { return false }
+    let resolved_pin = if text_len(pin) == 0 { header.version } else { pin }
+    if optional_field(deps, header.name, members) {
+        let previous_id = tkc_parse::find(deps, header.name, members) else { return false }
+        let previous = array_get(values, previous_id) else { return false }
+        let old_version = string_field(previous, "version", values, members) else { return false }
+        let old_pin = string_field(previous, "pin", values, members) else { return false }
+        if !text_util::text_eq(old_version, header.version) || !text_util::text_eq(old_pin, resolved_pin) { return false }
+    } else {
+        if deps.count == 64 { return false }
+        let meta = new_object(deps_id, header.name, values, members) else { return false }
+        if !field_string(meta, "version", header.version, values, members) ||
+            !field_string(meta, "source", origin, values, members) ||
+            !field_string(meta, "pin", resolved_pin, values, members) { return false }
+    }
+    let new_manifest = text_util::path_join(scratch, "project.tkc") else { return false }
+    let new_lock = text_util::path_join(scratch, "tick.lock") else { return false }
+    let mut manifest_data: u8[] = array_new()
+    let mut lock_data: u8[] = array_new()
+    if !tkc::serialize_unresolved(parsed.value, values, members, manifest_data) ||
+        !tkc::serialize_unresolved(deps_id, values, members, lock_data) ||
+        !host_io::write_file(new_manifest, manifest_data) || !host_io::write_file(new_lock, lock_data) { return false }
+    let cached = if host_io::path_test("-e", destination) { matching_file(destination, archive) }
+        else { host_io::write_new_file(destination, archive) }
+    if !cached { return false }
+    return host_io::replace_file(new_manifest, manifest) && host_io::replace_file(new_lock, lockfile)
+}
+
+struct Remote {
+    url: text
+    pin: text
+}
+
+fn github_word(word: text): bool {
+    let length = text_len(word)
+    if length == 0 || length > 128 || text_util::text_starts_with(word, "-") || text_util::text_starts_with(word, ".") { return false }
+    for i in 0..length {
+        let byte = text_byte(word, i) else { return false }
+        if (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) ||
+            byte == 45 || byte == 46 || byte == 95 { continue }
+        return false
+    }
+    return true
+}
+
+fn github(input: text): Remote? {
+    if !text_util::text_starts_with(input, "https://github.com/") { return none }
+    let mut slash: usize = 0
+    let len = text_len(input)
+    let mut end = len
+    let prefix: usize = 19
+    for i in prefix..len {
+        let byte = text_byte(input, i) else { return none }
+        if byte == 64 {
+            end = i
+            break
+        }
+        if byte != 47 { continue }
+        if slash != 0 { return none }
+        slash = i
+    }
+    if slash <= prefix || slash >= end { return none }
+    let name_at = checked_add(slash, 1) else { return none }
+    let owner = text_util::text_slice(input, prefix, slash) else { return none }
+    let name = text_util::text_slice(input, name_at, end) else { return none }
+    if !github_word(owner) || !github_word(name) { return none }
+    let url = text_util::text_slice(input, 0, end) else { return none }
+    if end == len { return some(Remote(url, "")) }
+    let pin_at = checked_add(end, 1) else { return none }
+    let pin = text_util::text_slice(input, pin_at, len) else { return none }
+    if !github_word(pin) { return none }
+    return some(Remote(url, pin))
+}
+
+fn commit_id(value: text): bool {
+    if text_len(value) != 40 { return false }
+    for i in 0..text_len(value) {
+        let byte = text_byte(value, i) else { return false }
+        if (byte < 48 || byte > 57) && (byte < 97 || byte > 102) { return false }
+    }
+    return true
+}
+
+fn git(directory: text, command: text, arguments: text[]): bool {
+    let mut args: text[] = array_new()
+    if !array_push(args, "-C") || !array_push(args, directory) ||
+        !array_push(args, "-c") || !array_push(args, "core.hooksPath=.git/tick-disabled-hooks") ||
+        !array_push(args, "-c") || !array_push(args, "core.symlinks=false") ||
+        !array_push(args, command) { return false }
+    for i in 0..array_len(arguments) {
+        let arg = array_get(arguments, i) else { return false }
+        if !array_push(args, arg) { return false }
+    }
+    let status = process_run("git", args) else { return false }
+    return status == 0
+}
+
+fn fetch(directory: text, remote: Remote): text? {
+    let mut args: text[] = array_new()
+    if !array_push(args, "--quiet") || !array_push(args, "--template=") || !git(directory, "init", args) { return none }
+    let fetch_ref = if text_len(remote.pin) == 0 { some("HEAD") }
+        else if commit_id(remote.pin) { some(remote.pin) }
+        else { text_util::text_cat("refs/tags/", remote.pin) }
+    let refspec = fetch_ref else { return none }
+    let mut fetch_args: text[] = array_new()
+    if !array_push(fetch_args, "--quiet") || !array_push(fetch_args, "--depth=1") ||
+        !array_push(fetch_args, "--no-tags") || !array_push(fetch_args, "--") ||
+        !array_push(fetch_args, remote.url) || !array_push(fetch_args, refspec) ||
+        !git(directory, "fetch", fetch_args) { return none }
+    let mut pin_args: text[] = array_new()
+    if !array_push(pin_args, "refs/tick/pin") || !array_push(pin_args, "FETCH_HEAD^{{commit}}") ||
+        !git(directory, "update-ref", pin_args) { return none }
+    let path = text_util::path_join(directory, ".git/refs/tick/pin") else { return none }
+    let contents = regular_text(path) else { return none }
+    let pin = text_util::text_slice(contents, 0, 40) else { return none }
+    if !commit_id(pin) || (commit_id(remote.pin) && !text_util::text_eq(remote.pin, pin)) { return none }
+    let mut checkout: text[] = array_new()
+    if !array_push(checkout, pin) || !array_push(checkout, "--") || !array_push(checkout, "library.tkl") ||
+        !git(directory, "checkout", checkout) { return none }
+    return some(pin)
+}
+
+fn install_input(root: text, cache: text, scratch: text, input: text): bool {
+    if !text_util::text_starts_with(input, "https://") { return add_locked(root, cache, scratch, input, input, "") }
+    let remote = github(input) else { return false }
+    let directory = text_util::path_join(scratch, "repo") else { return false }
+    if !host_io::create_directory(directory) { return false }
+    let pin = fetch(directory, remote) else { return false }
+    let archive = text_util::path_join(directory, "library.tkl") else { return false }
+    return add_locked(root, cache, scratch, archive, remote.url, pin)
+}
+
+fn remove_tree(directory: text, depth: u8): bool {
+    if depth >= 32 { return false }
+    let mut paths: text[] = array_new()
+    if !artifacts::list(directory, "", "*", paths) { return false }
+    let mut ok = true
+    for i in 0..array_len(paths) {
+        let path = array_get(paths, i) else { return false }
+        let dir = !host_io::path_test("-L", path) && host_io::path_test("-d", path)
+        let removed = if dir { remove_tree(path, depth + 1) } else { host_io::remove_file(path) }
+        if !removed { ok = false }
+    }
+    return host_io::remove_directory(directory) && ok
+}
+
+pub fn add(input: text): bool {
+    let root = project::locate_manifest() else { return false }
+    let cache = text_util::path_join(root, ".tick-deps") else { return false }
+    if host_io::path_test("-L", cache) || !host_io::mkdir_p(cache) { return false }
+    let scratch = text_util::path_join(cache, ".update") else { return false }
+    if !host_io::create_directory(scratch) { return false }
+    let installed = install_input(root, cache, scratch, input)
+    return remove_tree(scratch, 0) && installed
+}
+
+pub fn extract(directory: text, bytes: u8[], inputs: tkl::LinkInput[], paths: mut text[]): bool {
+    for i in 0..array_len(inputs) {
+        let input = array_get(inputs, i) else { return false }
+        let id = text_util::u64_to_text(u64(i)) else { return false }
+        let name = text_util::text_cat3("library-", id, ".o") else { return false }
+        let path = text_util::path_join(directory, name) else { return false }
+        let mut object: u8[] = array_new()
+        if !tkl::copy(bytes, input.start, input.len, object) || !array_push(paths, path) ||
+            !host_io::write_file(path, object) { return false }
+    }
+    return true
+}
