@@ -2,12 +2,19 @@ use crate::diagnostic::{Diag, Span};
 
 #[derive(Debug, Clone)]
 pub struct Program {
-    pub imports: Vec<(String, Span)>,
+    pub imports: Vec<Import>,
     pub records: Vec<Record>,
     pub functions: Vec<Function>,
     pub body: Vec<Stmt>,
     pub heap_text: bool,
     pub process_args: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Import {
+    pub name: String,
+    pub qualifier: String,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -653,13 +660,25 @@ impl Parser {
         })
     }
 
-    fn module_import(&mut self) -> Result<(String, Span), Diag> {
+    fn module_import(&mut self) -> Result<Import, Diag> {
         let start = self.bump().start;
         self.expect(&Kind::Module, "'module' after 'use'")?;
         self.expect(&Kind::LeftParen, "'(' after 'module'")?;
         let (name, _) = self.ident()?;
-        let end = self.expect(&Kind::RightParen, "')' after module name")?.end;
-        Ok((name, start..end))
+        let mut end = self.expect(&Kind::RightParen, "')' after module name")?.end;
+        let qualifier = if matches!(&self.current().kind, Kind::Ident(word) if word == "as") {
+            self.bump();
+            let (alias, span) = self.ident()?;
+            end = span.end;
+            alias
+        } else {
+            name.clone()
+        };
+        Ok(Import {
+            name,
+            qualifier,
+            span: start..end,
+        })
     }
 
     fn function(&mut self) -> Result<Function, Diag> {
@@ -1165,9 +1184,10 @@ mod tests {
     fn parses_top_level_local_imports_and_direct_qualified_calls() {
         let source = "use module(player)\npub fn run(): i32 = player::score(7)\nfn private() {}\n";
         let program = parse(source).unwrap();
-        let (name, span) = &program.imports[0];
-        assert_eq!(name, "player");
-        assert_eq!(&source[span.clone()], "use module(player)");
+        let import = &program.imports[0];
+        assert_eq!(import.name, "player");
+        assert_eq!(import.qualifier, "player");
+        assert_eq!(&source[import.span.clone()], "use module(player)");
         assert!(program.functions[0].public);
         assert!(!program.functions[1].public);
         let StmtKind::Return(Some(call)) = &program.functions[0].body[0].kind else {

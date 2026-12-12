@@ -25,6 +25,13 @@ pub struct ImportEdge {
     to_mod: usize
 }
 
+struct ImportDecl {
+    name: text
+    qualifier: text
+    start: usize
+    end: usize
+}
+
 pub fn mod_token(m: Module, tokens: lexer::Lexeme[], idx: usize): lexer::Lexeme {
     let pos = checked_add(m.tok_start, idx) else { return lexer::next_lexeme("", 0) }
     let t = array_get(tokens, pos) else { return lexer::next_lexeme("", 0) }
@@ -144,9 +151,7 @@ fn load_module_recursive(
         return some(diag::make(mod_id, "E_SYNTAX", 0, 0, "missing program node"))
     }
 
-    let mut import_names: text[] = array_new()
-    let mut import_starts: usize[] = array_new()
-    let mut import_ends: usize[] = array_new()
+    let mut declarations: ImportDecl[] = array_new()
     let mut link_id = prog.a
     let mut count: usize = 0
     while link_id != 0 && count < prog.b {
@@ -156,19 +161,18 @@ fn load_module_recursive(
             let iname = token_text(m, tokens, item.label) else {
                 return some(diag::make(mod_id, "E_MODULE_NAME", item.start, item.end, "invalid module name"))
             }
-            let existing = array_len(import_names)
-            for j in 0..existing {
-                let prev = array_get(import_names, j) else { break }
-                if text_util::text_eq(prev, iname) {
-                    let msg = text_util::text_cat3("module `", iname, "` is already imported in this file") else {
-                        return some(diag::make(mod_id, "E_MODULE_DUPLICATE", item.start, item.end, "duplicate module import"))
-                    }
-                    return some(diag::make(mod_id, "E_MODULE_DUPLICATE", item.start, item.end, msg))
+            let qualifier = token_text(m, tokens, if item.a == 0 { item.label } else { item.a }) else {
+                return some(diag::make(mod_id, "E_MODULE_NAME", item.start, item.end, "invalid module qualifier"))
+            }
+            for j in 0..array_len(declarations) {
+                let prev = array_get(declarations, j) else { break }
+                if text_util::text_eq(prev.qualifier, qualifier) {
+                    return some(diag::make(mod_id, "E_MODULE_DUPLICATE", item.start, item.end, "duplicate module qualifier"))
                 }
             }
-            if !array_push(import_names, iname) { return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory")) }
-            if !array_push(import_starts, item.start) { return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory")) }
-            if !array_push(import_ends, item.end) { return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory")) }
+            if !array_push(declarations, ImportDecl(iname, qualifier, item.start, item.end)) {
+                return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
+            }
         } else if !is_entry {
             if item.tag == 42 {
                 let fname = token_text(m, tokens, item.label) else {
@@ -199,11 +203,11 @@ fn load_module_recursive(
         return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "depth overflow"))
     }
 
-    let n_imports = array_len(import_names)
-    for i in 0..n_imports {
-        let iname = array_get(import_names, i) else { break }
-        let istart = array_get(import_starts, i) else { break }
-        let iend = array_get(import_ends, i) else { break }
+    for i in 0..array_len(declarations) {
+        let declaration = array_get(declarations, i) else { break }
+        let iname = declaration.name
+        let istart = declaration.start
+        let iend = declaration.end
         if !valid_module_name(iname) {
             return some(diag::make(mod_id, "E_MODULE_NAME", istart, iend, "a module name must be a single identifier"))
         }
@@ -249,7 +253,7 @@ fn load_module_recursive(
             let new_id = array_len(modules)
             let err = parse_into(new_id, iname, dep_path, dep_source, modules, tokens, nodes)
             let _has_err = err else {
-                if !array_push(imports, ImportEdge(mod_id, iname, new_id)) {
+                if !array_push(imports, ImportEdge(mod_id, declaration.qualifier, new_id)) {
                     return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
                 }
                 let next_depth = checked_add(depth, 1) else {
@@ -264,7 +268,7 @@ fn load_module_recursive(
         if stack_contains(stack, active_depth, dep_id) {
             return some(diag::make(mod_id, "E_MODULE_CYCLE", istart, iend, "module import cycle"))
         }
-        if !array_push(imports, ImportEdge(mod_id, iname, dep_id)) {
+        if !array_push(imports, ImportEdge(mod_id, declaration.qualifier, dep_id)) {
             return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
         }
     }

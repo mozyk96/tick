@@ -69,7 +69,11 @@ Only direct imports are in scope, and only functions marked `pub`
 may be called through an import (`player::score()`). Functions within
 the same file can call one another without qualification. Dependencies
 cannot contain executable top-level statements or their own `main`.
-Repeated declarations/imports and circular imports are diagnosed.
+`use module(player) as p` binds that same file to the qualifier `p`
+in the importing file. Use `p::score()` or a public type such as
+`p::Player`. The alias replaces the default qualifier for that import.
+Multiple qualifiers can refer to the same module. Duplicate qualifiers
+and circular imports are diagnosed. `as` remains an identifier elsewhere.
 `use lib(...)` and package manifests with dependencies remain unsupported.
 
 ### Structures

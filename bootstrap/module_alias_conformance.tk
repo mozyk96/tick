@@ -1,0 +1,11 @@
+use module(alias_value) as values
+use module(alias_value) as other
+
+fn as(token: values::Token): i32 {
+    return token.value
+}
+
+fn main(): i32 {
+    print(as(other::token()))
+    return 0
+}

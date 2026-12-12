@@ -1,0 +1,7 @@
+pub struct Token {
+    value: i32
+}
+
+pub fn token(): Token {
+    return Token(42)
+}

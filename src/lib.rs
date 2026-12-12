@@ -46,10 +46,10 @@ pub enum CompileError {
 
 fn analyze(source: &str) -> Result<ir::Program, Diag> {
     let ast = syntax::parse(source)?;
-    if let Some((_, span)) = ast.imports.first() {
+    if let Some(import) = ast.imports.first() {
         return Err(Diag::new(
             "E_MODULE_PATH",
-            span.clone(),
+            import.span.clone(),
             "local imports need a source path",
         ));
     }

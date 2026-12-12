@@ -31,6 +31,11 @@ env -i PATH= "$work/stage2" emit-object bootstrap/tkc_conformance.tk "$work/tkc.
 "$linker" "$work/tkc.o" -o "$work/tkc"
 "$work/tkc"
 
+env -i PATH= "$work/stage2" emit-object bootstrap/module_alias_conformance.tk "$work/alias.o"
+"$linker" "$work/alias.o" -o "$work/alias"
+"$work/alias" > "$work/alias.out"
+printf '42\n' | cmp - "$work/alias.out"
+
 # Exercise the standard driver after independent object reproduction.
 "$work/stage2" build bootstrap/compiler.tk --release -o "$work/stage3-release"
 "$work/stage3" build bootstrap/compiler.tk --release -o "$work/stage4-release"

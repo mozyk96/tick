@@ -121,7 +121,8 @@ pub fn load(entry_path: &Path, entry_source: &str) -> Result<Loaded, LoadError> 
         .sources
         .add(entry_path.to_owned(), Arc::from(entry_source));
     let program = loader.parse(root)?;
-    if let Some((_, span)) = program.imports.first() {
+    if let Some(import) = program.imports.first() {
+        let span = &import.span;
         let parent = entry_path
             .parent()
             .filter(|path| !path.as_os_str().is_empty())
@@ -202,12 +203,15 @@ impl Loader {
 
         let declarations = std::mem::take(&mut program.imports);
         let mut declared = BTreeSet::new();
-        for (name, span) in &declarations {
-            if !declared.insert(name) {
+        for import in &declarations {
+            if !declared.insert(&import.qualifier) {
                 return Err(self.sources.error(Diag::new(
                     "E_MODULE_DUPLICATE",
-                    shifted(span, base),
-                    format!("module `{name}` is already imported in this file"),
+                    shifted(&import.span, base),
+                    format!(
+                        "module qualifier `{}` is already bound in this file",
+                        import.qualifier
+                    ),
                 )));
             }
         }
@@ -217,10 +221,12 @@ impl Loader {
             imports: BTreeMap::new(),
         });
         self.stack.push(index);
-        for (name, mut span) in declarations {
-            shift(&mut span, base);
-            let dependency = self.dependency(&name, span)?;
-            self.programs[index].imports.insert(name, dependency);
+        for mut import in declarations {
+            shift(&mut import.span, base);
+            let dependency = self.dependency(&import.name, import.span)?;
+            self.programs[index]
+                .imports
+                .insert(import.qualifier, dependency);
         }
         self.stack.pop();
         Ok(())

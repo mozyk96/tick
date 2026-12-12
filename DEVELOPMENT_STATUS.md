@@ -1,4 +1,16 @@
-# Development status — 1.0.0-beta.4
+# Development status — 1.0.0-beta.5 in progress
+
+The local `v1.0.0-beta.4` tag records the primary-target release checkpoint.
+Beta.5 adds contextual `use module(name) as alias` in both compilers.
+The Linux and Win64 bootstrap verifiers exercised qualified function and
+public type access through two aliases to the same file. Stage 0 and
+Stage 1 both rejected duplicate qualifiers and malformed aliases.
+
+Pending design decisions include argument binding and default evaluation
+rules, the external declaration and export forms for the C ABI, typed
+error propagation, the public target-selection syntax, and the `.tkl`
+package format. The existing grammar and mandatory checks remain the
+baseline for beta.5 work.
 
 The Tick-written compiler independently rebuilds on Linux x86-64 and Windows x86-64 under Wine. The Rust reference serves as Stage 0 for bootstrapping and recovery.
 

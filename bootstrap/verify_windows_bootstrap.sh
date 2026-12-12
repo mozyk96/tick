@@ -27,6 +27,10 @@ fi
 
 "$runner" "$work/win-stage2.exe" emit-object bootstrap/windows_file_conformance.tk "$work/file.o"
 "$linker" "$work/file.o" -o "$work/file.exe"
+"$runner" "$work/win-stage2.exe" emit-object bootstrap/module_alias_conformance.tk "$work/alias.o"
+"$linker" "$work/alias.o" -o "$work/alias.exe"
+"$runner" "$work/alias.exe" > "$work/alias.out"
+printf '42\n' | cmp - "$work/alias.out"
 mkdir "$work/file-run"
 (
     cd "$work/file-run"
