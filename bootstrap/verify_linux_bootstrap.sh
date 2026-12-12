@@ -57,6 +57,7 @@ env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_text
 "$linker" "$work/stdlib-text.o" -o "$work/stdlib-text"
 "$work/stdlib-text"
 TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_bytes_conformance.tk
+TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_crypto_conformance.tk --release
 env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_sys_conformance.tk "$work/stdlib-sys.o"
 "$linker" "$work/stdlib-sys.o" -o "$work/stdlib-sys"
 "$work/stdlib-sys" "$work/$(printf '\320\226').txt" "$work/math"

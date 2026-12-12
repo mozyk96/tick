@@ -30,6 +30,7 @@ struct ImportDecl {
     qualifier: text
     start: usize
     end: usize
+    kind: u8
 }
 
 pub fn mod_token(m: Module, tokens: lexer::Lexeme[], idx: usize): lexer::Lexeme {
@@ -126,7 +127,7 @@ fn syntax_diag(mod_id: usize, parsed: syntax_expr::Parsed): diag::Diag {
     if code == 36 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a loop range separator") }
     if code == 37 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a newline or end of block") }
     if code == 48 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a declaration") }
-    if code == 49 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected module after use") }
+    if code == 49 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected module or lib after use") }
     if code == 50 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a colon before the type") }
     if code == 51 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expression-bodied functions require a result type") }
     return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "invalid syntax")
@@ -199,7 +200,7 @@ fn load_module_recursive(
                     return some(diag::make(mod_id, "E_MODULE_DUPLICATE", item.start, item.end, "duplicate module qualifier"))
                 }
             }
-            if !array_push(declarations, ImportDecl(iname, qualifier, item.start, item.end)) {
+            if !array_push(declarations, ImportDecl(iname, qualifier, item.start, item.end, item.op)) {
                 return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
             }
         } else if !is_entry {
@@ -240,13 +241,16 @@ fn load_module_recursive(
         if !valid_module_name(iname) {
             return some(diag::make(mod_id, "E_MODULE_NAME", istart, iend, "a module name must be a single identifier"))
         }
+        if declaration.kind == 2 {
+            return some(diag::make(mod_id, "E_PACKAGE", istart, iend, "packaged library is not installed"))
+        }
         let file_name = text_util::text_cat(iname, ".tk") else {
             return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
         }
         let local_path = text_util::path_join(dir, file_name) else {
             return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
         }
-        if !sdk {
+        if !sdk && declaration.kind == 0 {
             let entry = array_get(modules, 0) else {
                 return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing entry module"))
             }
@@ -256,7 +260,7 @@ fn load_module_recursive(
         }
         let mut dep_path = local_path
         let mut dep_sdk = sdk
-        if !sdk && !host_io::path_test("-L", local_path) && !host_io::path_test("-e", local_path) {
+        if declaration.kind == 1 || (!sdk && !host_io::path_test("-L", local_path) && !host_io::path_test("-e", local_path)) {
             let root = host_io::environment("TICK_STDLIB")
             if has_library_path(root) {
                 let directory = root else { return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing SDK root")) }
@@ -265,6 +269,8 @@ fn load_module_recursive(
                 }
                 dep_path = resolved
                 dep_sdk = true
+            } else if declaration.kind == 1 {
+                return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "TICK_STDLIB is required for an explicit SDK import"))
             }
         }
         let dep_id = find_module_by_path(modules, dep_path) else {

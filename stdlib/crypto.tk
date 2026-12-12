@@ -1,0 +1,165 @@
+// SHA-256 and OS-backed random bytes.
+use module(entropy)
+
+pub struct Sha256 {
+    a: u32
+    b: u32
+    c: u32
+    d: u32
+    e: u32
+    f: u32
+    g: u32
+    h: u32
+}
+
+pub fn random_bytes(destination: mut u8[256]): bool {
+    return entropy::fill(destination)
+}
+
+fn word(value: u64): u32 = u32(value & 4294967295)
+
+fn rotate(value: u32, shift: u32[1..31]): u32 {
+    return (value >> shift) | word(u64(value) << u64(32 - shift))
+}
+
+fn hex_nibble(ascii: u8): u32 {
+    if ascii >= 97 && ascii <= 102 { return u32(ascii - 97) + 10 }
+    if ascii >= 48 && ascii <= 57 { return u32(ascii - 48) }
+    return 0
+}
+
+// Eight SHA-256 round constants per group, in big-endian hexadecimal.
+fn constant_group(group: usize): text {
+    if group == 0 { return "428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5" }
+    if group == 1 { return "d807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174" }
+    if group == 2 { return "e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da" }
+    if group == 3 { return "983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca635114292967" }
+    if group == 4 { return "27b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85" }
+    if group == 5 { return "a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa070" }
+    if group == 6 { return "19a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3" }
+    return "748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2"
+}
+
+fn constants(numbers: mut u32[64]): bool {
+    for i in 0..usize(64) {
+        let mut value: u32 = 0
+        let hex = constant_group(i / 8)
+        let base = (i % 8) * 8
+        for j in 0..usize(8) {
+            let position = checked_add(base, j) else { return false }
+            let ascii = text_byte(hex, position) else { return false }
+            value = word(u64(value) << 4) | hex_nibble(ascii)
+        }
+        if !array_set(numbers, i, value) { return false }
+    }
+    return true
+}
+
+fn message_word(input: u8[], length: usize, bits: u64, padded: usize, start: usize): u32? {
+    let mut value: u32 = 0
+    for i in 0..usize(4) {
+        let position = checked_add(start, i) else { return none }
+        let mut byte: u8 = 0
+        if position < length {
+            let raw = array_get(input, position) else { return none }
+            byte = raw
+        } else if position == length {
+            byte = 128
+        } else {
+            let tail = checked_sub(padded, 8) else { return none }
+            if position >= tail && position < padded {
+                let distance = checked_sub(padded - 1, position) else { return none }
+                if distance > 7 { return none }
+                byte = u8((bits >> (distance * 8)) & 255)
+            }
+        }
+        value = word(u64(value) << 8) | u32(byte)
+    }
+    return some(value)
+}
+
+fn compress(state: Sha256, schedule: mut u32[64], numbers: u32[64]): Sha256? {
+    let mut a = state.a
+    let mut b = state.b
+    let mut c = state.c
+    let mut d = state.d
+    let mut e = state.e
+    let mut f = state.f
+    let mut g = state.g
+    let mut h = state.h
+    for i in 0..usize(64) {
+        if i >= 16 {
+            let p = array_get(schedule, i - 15) else { return none }
+            let q = array_get(schedule, i - 2) else { return none }
+            let earlier = array_get(schedule, i - 16) else { return none }
+            let middle = array_get(schedule, i - 7) else { return none }
+            let small0 = rotate(p, 7) ^ rotate(p, 18) ^ (p >> 3)
+            let small1 = rotate(q, 17) ^ rotate(q, 19) ^ (q >> 10)
+            let expanded = word(u64(earlier) + u64(small0) + u64(middle) + u64(small1))
+            if !array_set(schedule, i, expanded) { return none }
+        }
+        let constant = array_get(numbers, i) else { return none }
+        let current = array_get(schedule, i) else { return none }
+        let large1 = rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)
+        let choose = (e & f) ^ (~e & g)
+        let first = word(u64(h) + u64(large1) + u64(choose) + u64(constant) + u64(current))
+        let large0 = rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)
+        let majority = (a & b) ^ (a & c) ^ (b & c)
+        let second = word(u64(large0) + u64(majority))
+        h = g
+        g = f
+        f = e
+        e = word(u64(d) + u64(first))
+        d = c
+        c = b
+        b = a
+        a = word(u64(first) + u64(second))
+    }
+    return some(Sha256(word(u64(state.a) + u64(a)), word(u64(state.b) + u64(b)),
+        word(u64(state.c) + u64(c)), word(u64(state.d) + u64(d)),
+        word(u64(state.e) + u64(e)), word(u64(state.f) + u64(f)),
+        word(u64(state.g) + u64(g)), word(u64(state.h) + u64(h))))
+}
+
+pub fn sha256(input: u8[]): Sha256? {
+    let length = array_len(input)
+    let bits = checked_mul(u64(length), 8) else { return none }
+    let with_padding = checked_add(length, 72) else { return none }
+    let padded = with_padding & ~usize(63)
+    let mut numbers: u32[64] = array_fill(0, 64)
+    if !constants(numbers) { return none }
+    let mut schedule: u32[64] = array_fill(0, 64)
+    let mut state = Sha256(0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19)
+    let mut offset: usize = 0
+    while offset < padded {
+        for i in 0..usize(16) {
+            let word_offset = checked_mul(i, 4) else { return none }
+            let start = checked_add(offset, word_offset) else { return none }
+            let part = message_word(input, length, bits, padded, start) else { return none }
+            if !array_set(schedule, i, part) { return none }
+        }
+        let result = compress(state, schedule, numbers) else { return none }
+        state = result
+        let next = checked_add(offset, 64) else { return none }
+        offset = next
+    }
+    return some(state)
+}
+
+fn write_word(destination: mut u8[32], start: usize, value: u32): bool {
+    for i in 0..usize(4) {
+        if i > 3 { return false }
+        let shift = (3 - i) * 8
+        let position = checked_add(start, i) else { return false }
+        if !buffer_set(destination, position, u8((value >> u32(shift)) & 255)) { return false }
+    }
+    return true
+}
+
+pub fn write_sha256(digest: Sha256, destination: mut u8[32]): bool {
+    return write_word(destination, 0, digest.a) && write_word(destination, 4, digest.b) &&
+        write_word(destination, 8, digest.c) && write_word(destination, 12, digest.d) &&
+        write_word(destination, 16, digest.e) && write_word(destination, 20, digest.f) &&
+        write_word(destination, 24, digest.g) && write_word(destination, 28, digest.h)
+}

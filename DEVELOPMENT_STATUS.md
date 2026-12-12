@@ -66,6 +66,10 @@ and Win64 runs covered nested results, optional payloads, managed text
 in both arms, and loop exits from error handlers. Function-pointer
 callbacks, aggregate and variadic ABI support, and `.tkl` remain open.
 
+Explicit `use lib(std(name))` resolves through the SDK root and supports
+aliases. The crypto module exposes SHA-256 and the operating system's
+entropy source. SHA-256 fixtures passed on Linux and Win64 under Wine.
+
 The Tick-written compiler independently rebuilds on Linux x86-64 and Windows x86-64 under Wine. The Rust reference serves as Stage 0 for bootstrapping and recovery.
 
 | Area | Implemented and validated |

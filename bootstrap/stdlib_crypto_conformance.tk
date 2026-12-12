@@ -1,0 +1,23 @@
+use lib(std(crypto)) as crypto
+
+fn main(): i32 {
+    let mut bytes: u8[] = array_new()
+    let empty = crypto::sha256(bytes) else { return 1 }
+    if empty.a != 0xe3b0c442 || empty.h != 0x7852b855 { return 2 }
+    if !array_push(bytes, 97) || !array_push(bytes, 98) || !array_push(bytes, 99) { return 3 }
+    let abc = crypto::sha256(bytes) else { return 4 }
+    if abc.a != 0xba7816bf || abc.b != 0x8f01cfea || abc.c != 0x414140de || abc.d != 0x5dae2223 ||
+        abc.e != 0xb00361a3 || abc.f != 0x96177a9c || abc.g != 0xb410ff61 || abc.h != 0xf20015ad { return 5 }
+    let mut digest = zero_bytes(32)
+    if !crypto::write_sha256(abc, digest) { return 6 }
+    let first = buffer_byte(digest, 0) else { return 7 }
+    let last = buffer_byte(digest, 31) else { return 8 }
+    if first != 0xba || last != 0xad { return 9 }
+    for _i in 0..100 {
+        if !array_push(bytes, 120) { return 10 }
+    }
+    let long = crypto::sha256(bytes) else { return 11 }
+    if long.a != 0x2e707551 || long.b != 0x53b1240c || long.c != 0x935b4ab0 || long.d != 0x3860fb12 ||
+        long.e != 0x28701f53 || long.f != 0x1104d054 || long.g != 0xead897f4 || long.h != 0x2120261c { return 12 }
+    return 0
+}

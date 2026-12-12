@@ -3,7 +3,8 @@ use module(syntax_expr)
 use module(syntax_stmt)
 use module(syntax_type)
 
-// Declaration nodes: 40 program (a=head, b=count); 41 import (label=name, a=alias token or 0);
+// Declaration nodes: 40 program (a=head, b=count); 41 import (label=name,
+// a=alias token or 0, op=module 0, SDK 1, packaged library 2);
 // 42 function (label=name, a=parameter-list head, b=return type or 0,
 // c=body, op=public); 43 record (label=name, a=field-list head, b=count,
 // op flags: public=1, external=2, export=4); 44 field or parameter (label=name, a=type, b=default or 0). Function
@@ -14,26 +15,37 @@ fn imported(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[
     let first = syntax_expr::token_at(tokens, start)
     let keyword = syntax_expr::advance(start)
     let module_word = syntax_expr::token_at(tokens, keyword)
-    if module_word.token.kind != 131 { return syntax_expr::diagnostic(49, module_word) }
+    let library = module_word.token.kind == 2 && lexer::spelling(source, module_word, "lib")
+    if module_word.token.kind != 131 && !library { return syntax_expr::diagnostic(49, module_word) }
     let open = syntax_expr::advance(keyword)
     let paren = syntax_expr::token_at(tokens, open)
     if paren.token.kind != 40 { return syntax_expr::diagnostic(4, paren) }
-    let label = syntax_expr::advance(open)
+    let first_name = syntax_expr::advance(open)
+    let first_word = syntax_expr::token_at(tokens, first_name)
+    let sdk_open = syntax_expr::advance(first_name)
+    let sdk = library && lexer::spelling(source, first_word, "std") &&
+        syntax_expr::token_at(tokens, sdk_open).token.kind == 40
+    let label = if sdk { syntax_expr::advance(sdk_open) } else { first_name }
     let name = syntax_expr::token_at(tokens, label)
     if name.token.kind != 2 { return syntax_expr::diagnostic(32, name) }
-    let close = syntax_expr::advance(label)
+    let name_end = syntax_expr::advance(label)
+    let close = if sdk { syntax_expr::advance(name_end) } else { name_end }
+    if sdk && syntax_expr::token_at(tokens, name_end).token.kind != 41 {
+        return syntax_expr::diagnostic(2, syntax_expr::token_at(tokens, name_end))
+    }
     let last = syntax_expr::token_at(tokens, close)
     if last.token.kind != 41 { return syntax_expr::diagnostic(2, last) }
     let next = syntax_expr::advance(close)
+    let kind: u8 = if sdk { 1 } else if library { 2 } else { 0 }
     let word = syntax_expr::token_at(tokens, next)
     if word.token.kind == 2 && lexer::spelling(source, word, "as") {
         let alias = syntax_expr::advance(next)
         let binding = syntax_expr::token_at(tokens, alias)
         if binding.token.kind != 2 { return syntax_expr::diagnostic(32, binding) }
-        return syntax_expr::append(nodes, syntax_expr::Node(41, 0, first.start, binding.token.end, alias, 0, 0, label),
+        return syntax_expr::append(nodes, syntax_expr::Node(41, kind, first.start, binding.token.end, alias, 0, 0, label),
             syntax_expr::advance(alias), 0)
     }
-    return syntax_expr::append(nodes, syntax_expr::Node(41, 0, first.start, last.token.end, 0, 0, 0, label), next, 0)
+    return syntax_expr::append(nodes, syntax_expr::Node(41, kind, first.start, last.token.end, 0, 0, 0, label), next, 0)
 }
 
 fn named_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, parameter: bool): syntax_expr::Parsed {
