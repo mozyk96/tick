@@ -1,6 +1,7 @@
 // Forward analysis of reachable block entries, followed by strict replay.
 use module(diag)
 use module(ir)
+use module(tss)
 use module(range_eval)
 use module(range_state)
 use module(semantic)
@@ -21,13 +22,13 @@ fn budget(f: ir::IrFunction): diag::Diag? {
 
 fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
     exprs: ir::IrExpr[], args: usize[], contracts: ir::Contract[], functions: ir::IrFunction[],
-    working: mut range_state::Value[], fuel: mut usize[]): range_eval::Result {
+    working: mut range_state::Value[], fuel: mut usize[], findings: mut tss::Finding[]): range_eval::Result {
     let fallback = range_eval::Result(range_state::other(), none)
     let internal = range_eval::Result(range_state::uninit(), invalid(f))
     for i in 0..block.op_count {
         let index = checked_add(block.op_start, i) else { return internal }
         let op = array_get(ops, index) else { return internal }
-        let value = range_eval::expression(op.expr, strict, exprs, args, contracts, functions, working, fuel)
+        let value = range_eval::expression(op.expr, strict, exprs, args, contracts, functions, working, fuel, findings)
         if semantic::has_error(value.error) { return value }
         if op.kind == ir::op_eval() { continue }
         if op.kind != ir::op_set() || op.local >= f.local_count { return internal }
@@ -39,10 +40,10 @@ fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
         if !array_set(working, op.local, fitted.value) { return internal }
     }
     if block.term == ir::term_branch() {
-        return range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel)
+        return range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel, findings)
     }
     if block.term == ir::term_return() && f.ret.kind != ir::ty_kind_void() {
-        let result = range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel)
+        let result = range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel, findings)
         if semantic::has_error(result.error) { return result }
         let e = array_get(exprs, block.term_expr) else { return internal }
         return range_eval::fit(e, result.value, f.ret_contract, strict)
@@ -81,7 +82,7 @@ fn advance(index: usize, limit: usize): usize? {
 
 fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir::Contract[],
     blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[],
-    fuel: mut usize[]): diag::Diag? {
+    fuel: mut usize[], findings: mut tss::Finding[]): diag::Diag? {
     if f.block_count == 0 || f.param_count > f.local_count { return invalid(f) }
     let width = if f.local_count == 0 { 1 } else { f.local_count }
     let size = checked_mul(f.block_count, width) else { return budget(f) }
@@ -122,7 +123,7 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
         if !range_state::copy(states, start, f.local_count, work) { return budget(f) }
         let index = checked_add(f.block_start, id) else { return invalid(f) }
         let block = array_get(blocks, index) else { return invalid(f) }
-        let result = apply(f, block, false, ops, exprs, args, contracts, functions, work, fuel)
+        let result = apply(f, block, false, ops, exprs, args, contracts, functions, work, fuel, findings)
         if semantic::has_error(result.error) { return result.error }
 
         let branch = block.term == ir::term_branch()
@@ -172,20 +173,22 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
         if block.term == ir::term_unreachable() && f.has_missing_return && f.missing_return == index {
             return range_eval::error(f.mod_id, f.start, f.end, "E301", "a reachable path does not return a value").error
         }
-        let result = apply(f, block, true, ops, exprs, args, contracts, functions, work, fuel)
+        let result = apply(f, block, true, ops, exprs, args, contracts, functions, work, fuel, findings)
         if semantic::has_error(result.error) { return result.error }
     }
     return none
 }
 
 pub fn verify(functions: ir::IrFunction[], contracts: ir::Contract[], blocks: ir::IrBlock[],
-    ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[]): diag::Diag? {
+    ops: ir::IrOp[], exprs: mut ir::IrExpr[], args: usize[]): diag::Diag? {
+    let mut findings: tss::Finding[] = array_new()
     let mut fuel: usize[] = array_new()
     if !array_push(fuel, 8000000) { return range_eval::budget(0, 0, 0).error }
     for i in 0..array_len(functions) {
         let f = array_get(functions, i) else { return range_eval::budget(0, 0, 0).error }
-        let result = verify_function(f, functions, contracts, blocks, ops, exprs, args, fuel)
+        let result = verify_function(f, functions, contracts, blocks, ops, exprs, args, fuel, findings)
         if semantic::has_error(result) { return result }
     }
+    if !tss::attach(findings, exprs) { return range_eval::budget(0, 0, 0).error }
     return none
 }

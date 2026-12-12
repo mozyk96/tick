@@ -2,6 +2,7 @@
 // handing a program to the backend.
 use module(diag)
 use module(ir)
+use module(tss)
 use module(lexer)
 use module(loader)
 use module(lower_body)
@@ -80,6 +81,7 @@ fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool,
     let state: range_state::Value[] = array_new()
     let contracts: ir::Contract[] = array_new()
     let functions: ir::IrFunction[] = array_new()
+    let mut findings: tss::Finding[] = array_new()
     let mut fuel: usize[] = array_new()
     if !array_push(fuel, 4096) { return some(invalid) }
     for i in 0..array_len(signatures) {
@@ -98,7 +100,7 @@ fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool,
                 nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
             if semantic::has_error(value.error) { return value.error }
             if !array_set(fuel, 0, 4096) { return some(invalid) }
-            let checked = range_eval::expression(value.value.id, true, exprs, args, contracts, functions, state, fuel)
+            let checked = range_eval::expression(value.value.id, true, exprs, args, contracts, functions, state, fuel, findings)
             if semantic::has_error(checked.error) { return checked.error }
             let expr = array_get(exprs, value.value.id) else { return some(invalid) }
             let fitted = range_eval::fit(expr, checked.value, param.contract, true)

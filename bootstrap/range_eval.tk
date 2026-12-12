@@ -2,6 +2,7 @@
 // bounds for invalid results. Only the strict replay can authorize emission.
 use module(diag)
 use module(ir)
+use module(tss)
 use module(range_int)
 use module(range_state)
 use module(semantic)
@@ -83,7 +84,7 @@ fn uses_buffer(kind: u8): bool {
 
 pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
     contracts: ir::Contract[], functions: ir::IrFunction[],
-    state: range_state::Value[], fuel: mut usize[]): Result {
+    state: range_state::Value[], fuel: mut usize[], findings: mut tss::Finding[]): Result {
     let e = array_get(exprs, id) else { return error(0, 0, 0, "E_INTERNAL", "invalid range expression index") }
     if !spend(fuel, 1) { return budget(e.mod_id, e.start, e.end) }
     let kind = e.kind
@@ -133,7 +134,7 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         for i in 0..e.b {
             let index = checked_add(e.a, i) else { return internal(e) }
             let arg = array_get(args, index) else { return internal(e) }
-            let value = expression(arg, strict, exprs, args, contracts, functions, state, fuel)
+            let value = expression(arg, strict, exprs, args, contracts, functions, state, fuel, findings)
             if semantic::has_error(value.error) { return value }
             if i < param_count {
                 let param = checked_add(param_start, i) else { return internal(e) }
@@ -145,8 +146,12 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         }
         return Result(result, none)
     }
-    let lhs = expression(e.a, strict, exprs, args, contracts, functions, state, fuel)
+    let lhs = expression(e.a, strict, exprs, args, contracts, functions, state, fuel, findings)
     if semantic::has_error(lhs.error) { return lhs }
+    if strict && tss::access(kind) {
+        let verdict = tss::classify(e, lhs.value.limits, exprs)
+        if !array_push(findings, tss::Finding(id, verdict)) { return budget(e.mod_id, e.start, e.end) }
+    }
     if kind == ir::k_some() {
         let payload = if lhs.value.kind == 1 { lhs.value.limits } else { ir::interval_none() }
         return Result(range_state::optional(2, payload), none)
@@ -205,7 +210,7 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
                 if possible == 0 { continue }
                 if possible != 1 { return internal(e) }
                 let target = if kind != ir::k_select() || is_true { e.b } else { e.c }
-                let result = expression(target, strict, exprs, args, contracts, functions, guarded, fuel)
+                let result = expression(target, strict, exprs, args, contracts, functions, guarded, fuel, findings)
                 if semantic::has_error(result.error) { return result }
                 value = result.value
             }
@@ -225,10 +230,10 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         kind != ir::k_buffer_set() && kind != ir::k_text_byte() && kind != ir::k_file_transfer() {
         return internal(e)
     }
-    let rhs = expression(e.b, strict, exprs, args, contracts, functions, state, fuel)
+    let rhs = expression(e.b, strict, exprs, args, contracts, functions, state, fuel, findings)
     if semantic::has_error(rhs.error) { return rhs }
     if kind == ir::k_file_transfer() {
-        let count = expression(e.c, strict, exprs, args, contracts, functions, state, fuel)
+        let count = expression(e.c, strict, exprs, args, contracts, functions, state, fuel, findings)
         if semantic::has_error(count.error) { return count }
         let limit = ir::IntValue(false, u64(e.buf.len))
         let hi = if count.value.kind == 1 { range_int::min(limit, count.value.limits.hi) } else { limit }

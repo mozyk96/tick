@@ -1,0 +1,78 @@
+// TSS single access v1. A fact is unknown (0), established (1), or refuted (2).
+// Geometry is in one consistent unit. The caller must prove base alignment.
+use module(ir)
+
+pub struct Facts {
+    live: u8
+    provenance: u8
+    permission: u8
+    initialized: u8
+    aligned_base: u8
+}
+
+pub fn guard(f: Facts, size: u64, offset: u64, width: u64, alignment: u64, write: bool): usize {
+    if alignment == 0 { return 3 }
+    if f.live == 2 || f.provenance == 2 || f.permission == 2 || (!write && f.initialized == 2) { return 2 }
+    if offset > size { return 2 }
+    let remaining = checked_sub(size, offset) else { return 3 }
+    if width > remaining { return 2 }
+    if f.aligned_base != 1 { return 3 }
+    if offset % alignment != 0 { return 2 }
+    if f.live != 1 || f.provenance != 1 || f.permission != 1 || (!write && f.initialized != 1) { return 3 }
+    return 1
+}
+
+pub struct Finding {
+    id: usize
+    result: usize
+}
+
+pub fn access(kind: u8): bool {
+    return kind == ir::k_array_get() || kind == ir::k_buffer_byte() ||
+        kind == ir::k_array_set() || kind == ir::k_buffer_set()
+}
+
+// Strict replay has established definite initialization on every incoming edge.
+// Only direct frame regions have invariant identity and length. The frontend
+// checks write permission and prevents escape. No heap/loan fact crosses a call.
+pub fn classify(e: ir::IrExpr, limits: ir::Interval, exprs: ir::IrExpr[]): usize {
+    if e.buf.indirect || e.buf.len == 0 || !limits.has_range || limits.lo.negative || limits.hi.negative { return 3 }
+    if limits.lo.magnitude >= u64(e.buf.len) { return 2 }
+    if limits.hi.magnitude >= u64(e.buf.len) { return 3 }
+    let write = e.kind == ir::k_array_set() || e.kind == ir::k_buffer_set()
+    let mut stride: u64 = 1
+    if e.kind == ir::k_array_get() {
+        let element = ir::ty_inner(e.ty) else { return 3 }
+        stride = ir::ty_array_stride(element, 8)
+    } else if e.kind == ir::k_array_set() {
+        let value = array_get(exprs, e.b) else { return 3 }
+        stride = ir::ty_array_stride(value.ty, 8)
+    }
+    if stride == 0 { return 3 }
+    let size = checked_mul(u64(e.buf.len), stride) else { return 3 }
+    let last = checked_mul(limits.hi.magnitude, stride) else { return 3 }
+    // AMD64 frame slots are word aligned. Every stride is one byte or whole words.
+    let alignment: u64 = if stride == 1 { 1 } else { 8 }
+    if stride % alignment != 0 { return 3 }
+    return guard(Facts(1, 1, 1, 1, 1), size, last, stride, alignment, write)
+}
+
+pub fn reason(result: usize): text {
+    if result == 1 { return "initialized local, permitted access, aligned span inside fixed extent" }
+    if result == 2 { return "outside fixed extent, checked failure retained" }
+    if result == 3 { return "extent, borrow or index uncertain, runtime check retained" }
+    return "unreached by strict replay, no proof"
+}
+
+// d is reserved for this result on checked array operations. A shared node
+// must satisfy every replay context. Zero is never permission to optimize.
+pub fn attach(findings: Finding[], exprs: mut ir::IrExpr[]): bool {
+    for i in 0..array_len(findings) {
+        let item = array_get(findings, i) else { return false }
+        let e = array_get(exprs, item.id) else { return false }
+        let result = if e.d == 0 || e.d == item.result { item.result } else { usize(3) }
+        if !array_set(exprs, item.id, ir::IrExpr(e.ty, e.kind, e.op, e.flag, e.mod_id, e.start, e.end,
+            e.a, e.b, e.c, result, e.uval, e.fval, e.text_val, e.buf, e.extra_ty)) { return false }
+    }
+    return true
+}
