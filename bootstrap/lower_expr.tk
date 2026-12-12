@@ -300,14 +300,29 @@ fn first_hint(a: ir::Ty?, b: ir::Ty?): ir::Ty? {
     return some(ty)
 }
 
+fn reference_member(node: syntax_expr::Node): usize {
+    return if node.tag == 15 { node.c } else { node.label }
+}
+
+fn address_type(node: syntax_expr::Node, symbol: semantic::Declaration?, signatures: semantic::Signature[]): ir::Ty? {
+    let decl = symbol else { return none }
+    if decl.node.tag != 42 || (decl.node.op & 4) == 0 { return none }
+    let signature = array_get(signatures, decl.id) else { return none }
+    return some(signature.address)
+}
+
 pub fn hint(ctx: ExprContext, id: usize, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[],
     imports: loader::ImportEdge[], declarations: semantic::Declaration[],
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
     bindings: Binding[]): ir::Ty? {
     let node = child(ctx.source, nodes, id) else { return none }
-    if node.tag == 2 {
+    if node.tag == 2 || node.tag == 15 {
         let name = loader::token_text(ctx.source, tokens, node.label) else { return none }
-        let binding = lookup(bindings, ctx.binding, name) else { return none }
+        let local = if node.tag == 2 { lookup(bindings, ctx.binding, name) } else { none }
+        let binding = local else {
+            let resolved = semantic::resolve(ctx.source, node, reference_member(node), tokens, imports, declarations)
+            return address_type(node, resolved.declaration, signatures)
+        }
         return some(binding.contract.ty)
     }
     if node.tag == 5 { return some(ir::ty_text()) }
@@ -343,6 +358,26 @@ pub fn hint(ctx: ExprContext, id: usize, tokens: lexer::Lexeme[], nodes: syntax_
     }
     if node.tag == 6 {
         let name = loader::token_text(ctx.source, tokens, node.label) else { return none }
+        let pointer = if node.c == node.label { lookup(bindings, ctx.binding, name) } else { none }
+        let indirect = pointer_result(pointer, layouts, fields)
+        let result = indirect else {
+            return direct_call_hint(ctx, node, name, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
+        }
+        return some(result)
+    }
+    return none
+}
+
+fn pointer_result(pointer: Binding?, layouts: semantic::Layout[], fields: semantic::Field[]): ir::Ty? {
+    let local = pointer else { return none }
+    let layout = semantic::function_layout(local.contract.ty, layouts) else { return none }
+    let field = array_get(fields, layout.field_start) else { return none }
+    return some(field.ty)
+}
+
+fn direct_call_hint(ctx: ExprContext, node: syntax_expr::Node, name: text, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
+    layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[], bindings: Binding[]): ir::Ty? {
         let resolved = semantic::resolve(ctx.source, node, node.c, tokens, imports, declarations)
         let symbol = resolved.declaration else {
             if node.label != node.c { return none }
@@ -364,8 +399,6 @@ pub fn hint(ctx: ExprContext, id: usize, tokens: lexer::Lexeme[], nodes: syntax_
         }
         let sig = array_get(signatures, symbol.id) else { return none }
         return some(sig.result.ty)
-    }
-    return none
 }
 
 pub fn expression(ctx: ExprContext, id: usize, expected: ir::Ty?, tokens: lexer::Lexeme[],
@@ -389,8 +422,19 @@ fn lower(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens: l
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
     params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
-    if node.tag == 2 {
+    if node.tag == 2 || node.tag == 15 {
         let name = loader::token_text(ctx.source, tokens, node.label) else { return oom(ctx, node) }
+        let local = if node.tag == 2 { lookup(bindings, ctx.binding, name) } else { none }
+        let _binding = local else {
+            let resolved = semantic::resolve(ctx.source, node, reference_member(node), tokens, imports, declarations)
+            if semantic::has_error(resolved.error) { return Result(Value(0, ir::ty_void()), resolved.error) }
+            let ty = address_type(node, resolved.declaration, signatures) else {
+                return name_value(ctx, node, bindings, exprs, name)
+            }
+            if !ctx.amd64 { return error(ctx, node, "E_TARGET", "function pointers require Linux or Windows x86-64") }
+            let decl = resolved.declaration else { return oom(ctx, node) }
+            return emit_node(ctx, node, exprs, ty, ir::k_function_ref(), 0, 0, 0, decl.id, 0)
+        }
         return name_value(ctx, node, bindings, exprs, name)
     }
     if node.tag == 3 { return lowered_integer(ctx, node, tokens, exprs, node.label, false, expected) }
@@ -791,11 +835,66 @@ fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::D
     return emit_node(ctx, node, exprs, result, kind, 0, start, length, symbol.id, 0)
 }
 
+fn indirect_call(ctx: ExprContext, node: syntax_expr::Node, pointer: Binding, layout: semantic::Layout,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
+    declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
+    signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    if !ctx.amd64 { return error(ctx, node, "E_TARGET", "function pointers require Linux or Windows x86-64") }
+    if node.op != 0 { return error(ctx, node, "E_FFI", "function pointer calls require positional arguments") }
+    let total = checked_add(node.b, 1) else { return oom(ctx, node) }
+    if total != layout.field_count { return error(ctx, node, "E_FFI", "wrong number of arguments for function pointer") }
+    let result = array_get(fields, layout.field_start) else { return oom(ctx, node) }
+    let address = emit_node(ctx, node, exprs, pointer.contract.ty, ir::k_local(), 0, pointer.local, 0, 0, 0)
+    if semantic::has_error(address.error) { return address }
+    let mut values: usize[] = array_new()
+    if !array_push(values, address.value.id) { return oom(ctx, node) }
+    let params_start = checked_add(layout.field_start, 1) else { return oom(ctx, node) }
+    let mut next = node.a
+    for i in 0..node.b {
+        let index = checked_add(params_start, i) else { return oom(ctx, node) }
+        let field = array_get(fields, index) else { return oom(ctx, node) }
+        let item = child(ctx.source, nodes, next) else { return oom(ctx, node) }
+        let value = expression(ctx, item.a, some(field.ty), tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+        if semantic::has_error(value.error) { return value }
+        if !array_push(values, value.value.id) { return oom(ctx, node) }
+        next = item.b
+    }
+    let start = array_len(args)
+    for i in 0..total {
+        let value = array_get(values, i) else { return oom(ctx, node) }
+        if !array_push(args, value) { return oom(ctx, node) }
+    }
+    return emit_node(ctx, node, exprs, result.ty, ir::k_native_call(), 2, start, total, 0, 0)
+}
+
 fn call(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens: lexer::Lexeme[],
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
     params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
     let name = loader::token_text(ctx.source, tokens, node.label) else { return oom(ctx, node) }
+    if node.c == node.label {
+        let candidate = lookup(bindings, ctx.binding, name)
+        let local = candidate else {
+            return direct_call(ctx, node, name, expected, tokens, nodes, imports, declarations,
+                layouts, fields, signatures, params, bindings, exprs, args)
+        }
+        let layout = semantic::function_layout(local.contract.ty, layouts) else {
+            return direct_call(ctx, node, name, expected, tokens, nodes, imports, declarations,
+                layouts, fields, signatures, params, bindings, exprs, args)
+        }
+        return indirect_call(ctx, node, local, layout, tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+    }
+    return direct_call(ctx, node, name, expected, tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+}
+
+fn direct_call(ctx: ExprContext, node: syntax_expr::Node, name: text, expected: ir::Ty?, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
+    layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
+    params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
     let resolved = semantic::resolve(ctx.source, node, node.c, tokens, imports, declarations)
     if semantic::has_error(resolved.error) { return Result(Value(0, ir::ty_void()), resolved.error) }
     let symbol = resolved.declaration else {

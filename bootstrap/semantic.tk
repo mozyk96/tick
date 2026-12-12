@@ -24,6 +24,7 @@ pub struct Signature {
     start: usize
     count: usize
     result: ir::Contract
+    address: ir::Ty
 }
 
 pub struct Field {
@@ -33,7 +34,7 @@ pub struct Field {
 }
 
 pub struct Layout {
-    // 0 pending, 1 resolving, 2 structure, 3 compiler-generated Result.
+    // 0 pending, 1 resolving, 2 structure, 3 Result, 4 function signature.
     state: u8
     meta: ir::RecordMeta
     field_start: usize
@@ -362,6 +363,9 @@ fn result_type(m: loader::Module, node: syntax_expr::Node, success: ir::Ty, fail
 pub fn resolve_type(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Lexeme[],
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: Declaration[],
     layouts: mut Layout[], fields: mut Field[], slots: mut u16[], pointer_bits: u8, context: u8): TypeResult {
+    if node.tag == 14 {
+        return resolve_pointer(m, node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
+    }
     if (node.op & 32) != 0 {
         let generic = loader::mod_node(m, nodes, node.c) else { return bad_type(allocation(m.id, node)) }
         if generic.c != generic.label || !lexer::spelling(m.source, loader::mod_token(m, tokens, node.label), "Result") {
@@ -388,6 +392,75 @@ pub fn resolve_type(m: loader::Module, node: syntax_expr::Node, tokens: lexer::L
         return type_result(m, node, resolved.declaration, tokens, layouts, pointer_bits, context)
     }
     return bad_type(error)
+}
+
+pub fn function_layout(ty: ir::Ty, layouts: Layout[]): Layout? {
+    if ty.kind != ir::ty_kind_function() { return none }
+    let layout = array_get(layouts, ty.id) else { return none }
+    if layout.state != 4 { return none }
+    return some(layout)
+}
+
+fn same_pointer(layout: Layout, types: ir::Ty[], fields: Field[]): bool {
+    if layout.state != 4 || layout.field_count != array_len(types) { return false }
+    for i in 0..layout.field_count {
+        let index = checked_add(layout.field_start, i) else { return false }
+        let field = array_get(fields, index) else { return false }
+        let ty = array_get(types, i) else { return false }
+        if !ir::ty_eq(field.ty, ty) { return false }
+    }
+    return true
+}
+
+fn function_pointer(types: ir::Ty[], layouts: mut Layout[], fields: mut Field[]): ir::Ty? {
+    for i in 0..array_len(layouts) {
+        let layout = array_get(layouts, i) else { return none }
+        if same_pointer(layout, types, fields) { return some(ir::ty_function(i)) }
+    }
+    let start = array_len(fields)
+    for i in 0..array_len(types) {
+        let ty = array_get(types, i) else { return none }
+        if !array_push(fields, Field("", ty, 0)) { return none }
+    }
+    let id = array_len(layouts)
+    if !array_push(layouts, Layout(4, ir::RecordMeta(id, 1, 0, 0), start, array_len(types))) { return none }
+    return some(ir::ty_function(id))
+}
+
+fn resolve_pointer(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: Declaration[],
+    layouts: mut Layout[], fields: mut Field[], slots: mut u16[], pointer_bits: u8): TypeResult {
+    let oom = allocation(m.id, node)
+    let invalid = report(m.id, node, "E_FFI", "function pointers require extern fn and scalar C ABI types")
+    if pointer_bits != 64 || !lexer::spelling(m.source, loader::mod_token(m, tokens, node.label), "extern") {
+        return bad_type(invalid)
+    }
+    let mut result = ir::ty_void()
+    if node.b != 0 {
+        let item = loader::mod_node(m, nodes, node.b) else { return bad_type(oom) }
+        if (item.op & 16) != 0 { return bad_type(invalid) }
+        let typed = resolve_type(m, item, tokens, nodes, imports, declarations, layouts, fields, slots,
+            pointer_bits, type_result_context())
+        if has_error(typed.error) { return typed }
+        result = typed.contract.ty
+        if result.kind != ir::ty_kind_void() && !native_scalar(result) { return bad_type(invalid) }
+    }
+    let mut types: ir::Ty[] = array_new()
+    if !array_push(types, result) { return bad_type(oom) }
+    let mut next = node.a
+    while next != 0 {
+        let link = loader::mod_node(m, nodes, next) else { return bad_type(oom) }
+        let item = loader::mod_node(m, nodes, link.a) else { return bad_type(oom) }
+        if (item.op & 16) != 0 { return bad_type(invalid) }
+        let typed = resolve_type(m, item, tokens, nodes, imports, declarations, layouts, fields, slots,
+            pointer_bits, type_parameter())
+        if has_error(typed.error) { return typed }
+        if !native_scalar(typed.contract.ty) { return bad_type(invalid) }
+        if !array_push(types, typed.contract.ty) { return bad_type(oom) }
+        next = link.b
+    }
+    let ty = function_pointer(types, layouts, fields) else { return bad_type(oom) }
+    return checked_type(ty)
 }
 
 fn collect_declarations(modules: loader::Module[], tokens: lexer::Lexeme[], nodes: syntax_expr::Node[],
@@ -466,6 +539,7 @@ fn layout_dependency(m: loader::Module, node: syntax_expr::Node, depth: usize,
     modules: loader::Module[], tokens: lexer::Lexeme[], nodes: syntax_expr::Node[],
     imports: loader::ImportEdge[], declarations: Declaration[], layouts: mut Layout[],
     fields: mut Field[], slots: mut u16[], pointer_bits: u8): diag::Diag? {
+    if node.tag == 14 { return none }
     if depth >= 64 { return some(report(m.id, node, "E225", "structure layout exceeds the bootstrap size limit")) }
     let nested = checked_add(depth, 1) else { return some(allocation(m.id, node)) }
     if (node.op & 32) != 0 {
@@ -556,7 +630,8 @@ fn layout_record(decl: Declaration, depth: usize, modules: loader::Module[], tok
 }
 
 fn native_scalar(ty: ir::Ty): bool {
-    return ty.kind == ir::ty_kind_int() || ty.kind == ir::ty_kind_f32() || ty.kind == ir::ty_kind_f64()
+    return ty.kind == ir::ty_kind_int() || ty.kind == ir::ty_kind_f32() || ty.kind == ir::ty_kind_f64() ||
+        ty.kind == ir::ty_kind_function()
 }
 
 pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Lexeme[],
@@ -589,7 +664,7 @@ pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Le
         let typed = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_parameter())
         if has_error(typed.error) { return typed.error }
         if native && !native_scalar(typed.contract.ty) {
-            return some(report(m.id, parameter, "E_FFI", "native ABI parameters require integer or floating-point types"))
+            return some(report(m.id, parameter, "E_FFI", "native ABI parameters require scalar C ABI types"))
         }
         if exported && (type_node.op & 16) != 0 {
             return some(report(m.id, parameter, "E_FFI", "exported parameters cannot assume range contracts"))
@@ -613,7 +688,7 @@ pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Le
     }
     if has_error(result.error) { return result.error }
     if native && result.contract.ty.kind != ir::ty_kind_void() && !native_scalar(result.contract.ty) {
-        return some(report(m.id, node, "E_FFI", "native ABI results require integer, floating-point or void types"))
+        return some(report(m.id, node, "E_FFI", "native ABI results require scalar C ABI or void types"))
     }
     let count = checked_sub(array_len(params), start) else { return some(oom) }
     if m.id == 0 && text_util::text_eq(decl.name, "main") {
@@ -621,7 +696,18 @@ pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Le
             return some(report(m.id, node, "E203", "main must have no parameters and return void or i32"))
         }
     }
-    if !array_push(signatures, Signature(decl, start, count, result.contract)) { return some(oom) }
+    let mut address = ir::ty_void()
+    if exported {
+        let mut types: ir::Ty[] = array_new()
+        if !array_push(types, result.contract.ty) { return some(oom) }
+        for i in start..array_len(params) {
+            let param = array_get(params, i) else { return some(oom) }
+            if !array_push(types, param.contract.ty) { return some(oom) }
+        }
+        let pointer = function_pointer(types, layouts, fields) else { return some(oom) }
+        address = pointer
+    }
+    if !array_push(signatures, Signature(decl, start, count, result.contract, address)) { return some(oom) }
     return none
 }
 
@@ -648,7 +734,7 @@ fn complete_entry(modules: loader::Module[], nodes: syntax_expr::Node[], symbols
     let node = syntax_expr::Node(42, 0, program.start, program.end, 0, 0, m.prog_node, 0)
     let decl = Declaration(array_len(signatures), 0, node, "$entry")
     let result = ir::contract_from_ty(ir::ty_void())
-    if !array_push(signatures, Signature(decl, 0, 0, result)) { return some(allocation(0, node)) }
+    if !array_push(signatures, Signature(decl, 0, 0, result, ir::ty_void())) { return some(allocation(0, node)) }
     return none
 }
 

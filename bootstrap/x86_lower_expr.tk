@@ -178,6 +178,7 @@ pub fn call_function(e: ir::IrExpr, dest: i32, forward: i32?, exprs: ir::IrExpr[
     let hidden = x86_frame::hidden(e.ty, windows)
     let start: usize = if hidden { 1 } else { 0 }
     let mut cursor = x86_frame::Cursor(start, 0, if windows { 32 } else { 0 })
+    let mut indirect: i32? = none
     for i in 0..e.b {
         let index = checked_add(e.a, i) else { return false }
         let id = array_get(args, index) else { return false }
@@ -185,6 +186,10 @@ pub fn call_function(e: ir::IrExpr, dest: i32, forward: i32?, exprs: ir::IrExpr[
         let class = x86_float::class(expr.ty)
         let source = x86_frame::value_slot(frame, expr.ty) else { return false }
         if !emit(id, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
+        if i == 0 && e.kind == ir::k_native_call() && e.op == 2 {
+            indirect = some(source)
+            continue
+        }
         for part in 0..x86_frame::part_count(expr.ty) {
             let slot = x86_frame::part(source, part) else { return false }
             let arg = x86_frame::next_argument(cursor, class, windows) else { return false }
@@ -199,15 +204,24 @@ pub fn call_function(e: ir::IrExpr, dest: i32, forward: i32?, exprs: ir::IrExpr[
     if hidden {
         let pointer = forward else {
             if !x86_code::lea(code, x86_frame::a0(windows), 5, dest) { return false }
-            return invoke(e, dest, hidden, words, stack, windows, cursor.sse, argument_parts, code, relocs)
+            return invoke(e, dest, hidden, words, stack, windows, cursor.sse, indirect, argument_parts, code, relocs)
         }
         if !x86_code::load(code, x86_frame::a0(windows), 5, pointer) { return false }
     }
-    return invoke(e, dest, hidden, words, stack, windows, cursor.sse, argument_parts, code, relocs)
+    return invoke(e, dest, hidden, words, stack, windows, cursor.sse, indirect, argument_parts, code, relocs)
+}
+
+fn invoke_native(e: ir::IrExpr, indirect: i32?, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if e.op != 2 { return x86_runtime::call(code, relocs, e.text_val) }
+    let address = indirect else { return false }
+    if !x86_code::load(code, 11, 5, address) || !x86_code::alu(code, 133, 11, 11) { return false }
+    let nonnull = x86_code::jump(code, some(u8(5))) else { return false }
+    return array_push(code, 15) && array_push(code, 11) &&
+        x86_code::patch_jump(code, nonnull, array_len(code)) && x86_code::group(code, 255, 11, 2)
 }
 
 fn invoke(e: ir::IrExpr, dest: i32, hidden: bool, words: u16, stack: i32, windows: bool, sse: usize,
-    argument_parts: CallPart[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    indirect: i32?, argument_parts: CallPart[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let external = e.kind == ir::k_native_call()
     let variadic = external && e.op == 1
     for part in 0..array_len(argument_parts) {
@@ -226,7 +240,7 @@ fn invoke(e: ir::IrExpr, dest: i32, hidden: bool, words: u16, stack: i32, window
     }
     if external {
         if variadic && !windows && !x86_code::imm(code, 0, u64(sse)) { return false }
-        if !x86_runtime::call(code, relocs, e.text_val) { return false }
+        if !invoke_native(e, indirect, code, relocs) { return false }
     } else {
         let field = x86_code::call(code) else { return false }
         if !array_push(relocs, elf_object::function_reloc(field, e.c)) { return false }
@@ -268,6 +282,10 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
     let kind = e.kind
     let words = x86_frame::part_count(e.ty)
     if kind == ir::k_clock() { return x86_host::monotonic_millis(dest, state.windows, frame, code, relocs) }
+    if kind == ir::k_function_ref() {
+        let offset = x86_code::rip(code, 0, false) else { return false }
+        return array_push(relocs, elf_object::function_reloc(offset, e.c)) && x86_code::store(code, 5, dest, 0)
+    }
     if kind == ir::k_int() || kind == ir::k_bool() || kind == ir::k_float() {
         return x86_code::imm(code, 0, e.uval) && x86_code::store(code, 5, dest, 0)
     }

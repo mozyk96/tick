@@ -64,7 +64,7 @@ fn enqueue(id: usize, live: mut bool[], queue: mut usize[]): bool {
 }
 
 fn scan(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], live: mut bool[], queue: mut usize[]): bool {
-    if e.kind == ir::k_call() && !enqueue(e.c, live, queue) { return false }
+    if (e.kind == ir::k_call() || e.kind == ir::k_function_ref()) && !enqueue(e.c, live, queue) { return false }
     if e.kind == ir::k_arg_at() && !enqueue(e.d, live, queue) { return false }
     if e.kind == ir::k_text_from_utf8() && !enqueue(e.a, live, queue) { return false }
     if ir_walk::list(e.kind) {
@@ -134,7 +134,7 @@ pub fn prune(program: ir::Program, functions: ir::IrFunction[], blocks: ir::IrBl
     }
     for i in 0..array_len(exprs) {
         let e = array_get(exprs, i) else { return none }
-        if e.kind == ir::k_call() {
+        if e.kind == ir::k_call() || e.kind == ir::k_function_ref() {
             let new = array_get(ids, e.c) else { return none }
             if !array_set(exprs, i, ir_walk::children(e, e.a, e.b, new)) { return none }
         } else if e.kind == ir::k_text_from_utf8() {

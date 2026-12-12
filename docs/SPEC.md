@@ -72,6 +72,10 @@ linked function's signature and behavior. The compiler cannot verify C
 code. A C variadic import uses `extern fn name(fixed: T, ...): R` with at
 least one fixed parameter. Additional positional arguments use the C
 default promotions for `f32`, `bool`, and integers narrower than 32 bits.
+A C function pointer has type `extern fn(T): R`. An exported function
+name can be used as a value of that type. Pointer calls take positional
+arguments and require matching scalar C ABI types. A null pointer traps
+before the indirect call.
 
 `break` and `continue` apply to the innermost loop. The integer range loop
 evaluates the lower then upper bound once, with a common integer type.

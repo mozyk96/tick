@@ -34,3 +34,17 @@ int fixture_variadic(double base, int count, ...) {
     va_end(args);
     return result;
 }
+
+typedef int8_t (*tick_callback)(int8_t, double);
+
+int32_t fixture_callback(tick_callback callback) {
+    return callback(-9, 3.5) == -8 ? 0 : 1;
+}
+
+static int8_t c_callback(int8_t value, double factor) {
+    return factor == 4.5 && value == -17 ? -16 : -1;
+}
+
+tick_callback fixture_get_callback(void) {
+    return c_callback;
+}

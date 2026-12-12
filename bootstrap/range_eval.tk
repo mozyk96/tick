@@ -91,7 +91,8 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         return fit(e, range_state::integer(range_int::point(range_int::literal(e))), ir::contract_from_ty(e.ty), strict)
     }
     if kind == ir::k_bool() { return Result(range_state::boolean(if e.uval != 0 { 2 } else { 1 }), none) }
-    if kind == ir::k_float() || kind == ir::k_text() || kind == ir::k_zero_bytes() || kind == ir::k_array_new() || kind == ir::k_clock() {
+    if kind == ir::k_float() || kind == ir::k_text() || kind == ir::k_zero_bytes() || kind == ir::k_array_new() ||
+        kind == ir::k_clock() || kind == ir::k_function_ref() {
         return Result(top, none)
     }
     if kind == ir::k_none() { return Result(range_state::optional(1, ir::interval_none()), none) }

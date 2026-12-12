@@ -8,6 +8,7 @@ use module(lexer)
 //  9 Binary: a=left, b=right, op=operator token kind
 // 10 If: a=condition, b=true branch, c=false branch
 // 11 List link: a=item, b=next link, label=named argument token when op=1
+// 15 Qualified value: label=module token, c=member token
 pub struct Node {
     tag: u8
     op: u8
@@ -161,7 +162,9 @@ fn prefix(tokens: lexer::Lexeme[], nodes: mut Node[], pos: usize, depth: u8, sof
             if label.token.kind != 2 { return diagnostic(3, label) }
             let paren = after(tokens, advance(member), soft)
             let open = token_at(tokens, paren)
-            if open.token.kind != 40 { return diagnostic(4, open) }
+            if open.token.kind != 40 {
+                return append(nodes, Node(15, 0, token.start, label.token.end, 0, 0, member, pos), paren, 0)
+            }
             return call(tokens, nodes, pos, member, advance(paren), depth)
         }
         if token_at(tokens, next).token.kind == 40 {

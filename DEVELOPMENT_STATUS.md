@@ -64,7 +64,7 @@ Typed results now use `Result<T, E>`, ordinary successful returns,
 `return error(value)`, and `let ... else error cause`. Focused Linux
 and Win64 runs covered nested results, optional payloads, managed text
 in both arms, and loop exits from error handlers. Function-pointer
-callbacks, aggregate ABI support, and `.tkl` remain open.
+callbacks were pending at that checkpoint.
 
 Explicit `use lib(std(name))` resolves through the SDK root and supports
 aliases. The crypto module exposes SHA-256 and the operating system's
@@ -74,6 +74,9 @@ C variadic calls now apply default promotions, retain fixed-parameter
 range checking, and pass the target-specific register metadata. The C
 fixture passed on both primary targets with floating-point and integer
 arguments in registers and on the stack.
+C function pointers now use `extern fn(T): R`. The fixture passed Tick
+exports to C, invoked them through a Tick pointer, and invoked a pointer
+returned by C on both primary targets. Aggregate ABI and `.tkl` remain open.
 
 The Tick-written compiler independently rebuilds on Linux x86-64 and Windows x86-64 under Wine. The Rust reference serves as Stage 0 for bootstrapping and recovery.
 

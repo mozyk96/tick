@@ -11,6 +11,7 @@ pub fn ty_kind_record(): u8 = 8
 pub fn ty_kind_array(): u8 = 9
 pub fn ty_kind_opt(): u8 = 10
 pub fn ty_kind_void(): u8 = 11
+pub fn ty_kind_function(): u8 = 12
 
 pub fn access_local(): u8 = 0
 pub fn access_read(): u8 = 1
@@ -85,6 +86,7 @@ pub fn k_binary(): u8 = 40
 pub fn k_select(): u8 = 41
 pub fn k_clock(): u8 = 45
 pub fn k_native_call(): u8 = 46
+pub fn k_function_ref(): u8 = 47
 
 // Op kinds
 pub fn op_set(): u8 = 1
@@ -262,6 +264,10 @@ pub fn ty_record(id: usize, words: u16): Ty {
     return Ty(ty_kind_record(), false, 0, 0, 0, id, words, 0, false, 0, 0, 0)
 }
 
+pub fn ty_function(id: usize): Ty {
+    return Ty(ty_kind_function(), false, 0, 0, 0, id, 1, 0, false, 0, 0, 0)
+}
+
 pub fn ty_optional(inner: Ty): Ty? {
     if inner.kind == ty_kind_int() || inner.kind == ty_kind_bool() || inner.kind == ty_kind_f32() || inner.kind == ty_kind_f64() || inner.kind == ty_kind_text() || inner.kind == ty_kind_record() {
         let w = ty_words(inner)
@@ -303,7 +309,7 @@ pub fn ty_eq(a: Ty, b: Ty): bool {
     if a.kind == ty_kind_int() { return a.signed == b.signed && a.bits == b.bits }
     if a.kind == ty_kind_bytes() { return a.len == b.len }
     if a.kind == ty_kind_byte_ref() { return a.len == b.len && a.access == b.access }
-    if a.kind == ty_kind_record() { return a.id == b.id }
+    if a.kind == ty_kind_record() || a.kind == ty_kind_function() { return a.id == b.id }
     if a.kind == ty_kind_opt() {
         return a.elem_kind == b.elem_kind && a.elem_signed == b.elem_signed && a.elem_bits == b.elem_bits && a.elem_id == b.elem_id
     }
