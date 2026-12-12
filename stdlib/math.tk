@@ -1,0 +1,72 @@
+// Exact integer helpers. Optional results report overflow or an invalid range.
+pub fn min_i64(left: i64, right: i64): i64 {
+    return if left < right { left } else { right }
+}
+
+pub fn max_i64(left: i64, right: i64): i64 {
+    return if left > right { left } else { right }
+}
+
+pub fn clamp_i64(value: i64, min: i64, max: i64): i64? {
+    if min > max { return none }
+    return some(min_i64(max_i64(value, min), max))
+}
+
+pub fn abs_i64(value: i64): i64? {
+    if value >= 0 { return some(value) }
+    return checked_sub(i64(0), value)
+}
+
+pub fn gcd(left: u64, right: u64): u64 {
+    let mut a = left
+    let mut b = right
+    while b != 0 {
+        let remainder = a % b
+        a = b
+        b = remainder
+    }
+    return a
+}
+
+pub fn lcm(left: u64, right: u64): u64? {
+    if left == 0 || right == 0 { return some(u64(0)) }
+    let reduced = checked_div(left, gcd(left, right)) else { return none }
+    return checked_mul(reduced, right)
+}
+
+pub fn pow_u64(base: u64, exponent: u32): u64? {
+    let mut result: u64 = 1
+    let mut factor = base
+    let mut remaining = exponent
+    while remaining != 0 {
+        if (remaining & 1) != 0 {
+            let product = checked_mul(result, factor) else { return none }
+            result = product
+        }
+        remaining = remaining >> 1
+        if remaining != 0 {
+            let square = checked_mul(factor, factor) else { return none }
+            factor = square
+        }
+    }
+    return some(result)
+}
+
+// floor(sqrt(value)) fits in u32. Compare through division to avoid x*x overflow.
+pub fn isqrt(value: u64): u64 {
+    let mut low: u64 = 0
+    let mut high: u64 = 4294967295
+    while low < high {
+        let span = checked_sub(high, low) else { return low }
+        let half = span / 2 + span % 2
+        let middle = checked_add(low, half) else { return low }
+        let quotient = checked_div(value, middle) else { return low }
+        if middle <= quotient {
+            low = middle
+        } else {
+            let below = checked_sub(middle, 1) else { return low }
+            high = below
+        }
+    }
+    return low
+}

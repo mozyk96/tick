@@ -67,11 +67,11 @@ pub fn render_diag(d: diag::Diag, modules: Module[]): text? {
     return diag::render(d, m.path, m.source)
 }
 
-fn find_module_by_name(modules: Module[], name: text): usize? {
+fn find_module_by_path(modules: Module[], path: text): usize? {
     let n = array_len(modules)
     for i in 0..n {
         let m = array_get(modules, i) else { return none }
-        if m.id != 0 && text_util::text_eq(m.name, name) {
+        if m.id != 0 && text_util::text_eq(m.path, path) {
             return some(m.id)
         }
     }
@@ -130,10 +130,16 @@ fn read_dependency(path: text): text? {
     return result
 }
 
+fn has_library_path(root: text?): bool {
+    let directory = root else { return false }
+    return text_len(directory) != 0
+}
+
 fn load_module_recursive(
     mod_id: usize,
     is_entry: bool,
     dir: text,
+    sdk: bool,
     depth: usize,
     modules: mut Module[],
     imports: mut ImportEdge[],
@@ -211,25 +217,40 @@ fn load_module_recursive(
         if !valid_module_name(iname) {
             return some(diag::make(mod_id, "E_MODULE_NAME", istart, iend, "a module name must be a single identifier"))
         }
-        let dep_id = find_module_by_name(modules, iname) else {
-            if array_len(modules) >= 64 {
-                return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project exceeds 64 modules"))
-            }
-            let file_name = text_util::text_cat(iname, ".tk") else {
-                return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
-            }
-            let dep_path = text_util::path_join(dir, file_name) else {
-                return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
-            }
-            if !__tick_host_win64() && (host_io::path_test("-L", dep_path) || !host_io::path_test("-f", dep_path)) {
-                return some(diag::make(mod_id, "E_MODULE_IO", istart, iend,
-                    "expected a regular module file without a symbolic link"))
-            }
+        let file_name = text_util::text_cat(iname, ".tk") else {
+            return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
+        }
+        let local_path = text_util::path_join(dir, file_name) else {
+            return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
+        }
+        if !sdk {
             let entry = array_get(modules, 0) else {
                 return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing entry module"))
             }
             if text_util::text_eq(text_util::path_base(entry.path), file_name) {
                 return some(diag::make(mod_id, "E_MODULE_CYCLE", istart, iend, "module import cycle"))
+            }
+        }
+        let mut dep_path = local_path
+        let mut dep_sdk = sdk
+        if !sdk && !host_io::path_test("-L", local_path) && !host_io::path_test("-e", local_path) {
+            let root = host_io::environment("TICK_STDLIB")
+            if has_library_path(root) {
+                let directory = root else { return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing SDK root")) }
+                let resolved = text_util::path_join(directory, file_name) else {
+                    return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid SDK module path"))
+                }
+                dep_path = resolved
+                dep_sdk = true
+            }
+        }
+        let dep_id = find_module_by_path(modules, dep_path) else {
+            if array_len(modules) >= 64 {
+                return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project exceeds 64 modules"))
+            }
+            if !__tick_host_win64() && (host_io::path_test("-L", dep_path) || !host_io::path_test("-f", dep_path)) {
+                return some(diag::make(mod_id, "E_MODULE_IO", istart, iend,
+                    "expected a regular module file without a symbolic link"))
             }
             let dep_source = read_dependency(dep_path) else {
                 let msg = text_util::text_cat3("cannot read module `", dep_path, "`") else {
@@ -259,7 +280,7 @@ fn load_module_recursive(
                 let next_depth = checked_add(depth, 1) else {
                     return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "depth overflow"))
                 }
-                let rec_err = load_module_recursive(new_id, false, dir, next_depth, modules, imports, tokens, nodes, stack)
+                let rec_err = load_module_recursive(new_id, false, text_util::path_dir(dep_path), dep_sdk, next_depth, modules, imports, tokens, nodes, stack)
                 let _has_rec = rec_err else { continue }
                 return rec_err
             }
@@ -347,7 +368,7 @@ pub fn load_project(
     let _has_err = err else {
         let dir = text_util::path_dir(entry_path)
         let mut stack: usize[] = array_new()
-        return load_module_recursive(0, true, dir, 0, modules, imports, tokens, nodes, stack)
+        return load_module_recursive(0, true, dir, false, 0, modules, imports, tokens, nodes, stack)
     }
     return err
 }

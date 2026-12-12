@@ -1,0 +1,32 @@
+use module(math) as m
+
+fn absent_unsigned(value: u64?): bool {
+    let _present = value else { return true }
+    return false
+}
+
+fn absent_signed(value: i64?): bool {
+    let _present = value else { return true }
+    return false
+}
+
+fn main(): i32 {
+    let maximum: u64 = 18446744073709551615
+    let minimum: i64 = -9223372036854775808
+    if m::gcd(54, 24) != 6 || m::gcd(0, 0) != 0 { return 1 }
+    let multiple = m::lcm(54, 24) else { return 2 }
+    if multiple != 216 { return 3 }
+    if !absent_unsigned(m::lcm(maximum, 2)) { return 4 }
+    let power = m::pow_u64(2, 63) else { return 5 }
+    if power != 9223372036854775808 { return 6 }
+    if !absent_unsigned(m::pow_u64(2, 64)) { return 7 }
+    let identity = m::pow_u64(0, 0) else { return 8 }
+    if identity != 1 { return 9 }
+    if m::isqrt(maximum) != 4294967295 || m::isqrt(0) != 0 { return 10 }
+    if m::isqrt(15) != 3 || m::isqrt(16) != 4 || m::isqrt(17) != 4 { return 11 }
+    if !absent_signed(m::abs_i64(minimum)) { return 12 }
+    let clamped = m::clamp_i64(-5, -2, 2) else { return 13 }
+    if clamped != -2 { return 14 }
+    if !absent_signed(m::clamp_i64(0, 2, -2)) { return 15 }
+    return 0
+}

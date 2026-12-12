@@ -1,0 +1,59 @@
+// Text offsets and lengths are measured in UTF-8 bytes.
+fn matches_at(value: text, needle: text, start: usize): bool {
+    let length = text_len(value)
+    let available = checked_sub(length, start) else { return false }
+    let count = text_len(needle)
+    if count > available { return false }
+    for i in 0..count {
+        let index = checked_add(start, i) else { return false }
+        let actual = text_byte(value, index) else { return false }
+        let expected = text_byte(needle, i) else { return false }
+        if actual != expected { return false }
+    }
+    return true
+}
+
+pub fn starts_with(value: text, prefix: text): bool {
+    return matches_at(value, prefix, 0)
+}
+
+pub fn ends_with(value: text, suffix: text): bool {
+    let start = checked_sub(text_len(value), text_len(suffix)) else { return false }
+    return matches_at(value, suffix, start)
+}
+
+pub fn find(value: text, needle: text): usize? {
+    let end = checked_sub(text_len(value), text_len(needle)) else { return none }
+    for i in 0..end {
+        if matches_at(value, needle, i) { return some(i) }
+    }
+    if matches_at(value, needle, end) { return some(end) }
+    return none
+}
+
+fn append(bytes: mut u8[], value: text, start: usize, end: usize): bool {
+    for i in start..end {
+        let byte = text_byte(value, i) else { return false }
+        if !array_push(bytes, byte) { return false }
+    }
+    return true
+}
+
+fn boundary(value: text, position: usize): bool {
+    if position == text_len(value) { return true }
+    let byte = text_byte(value, position) else { return false }
+    return (byte & 192) != 128
+}
+
+pub fn slice_bytes(value: text, start: usize, end: usize): text? {
+    if start > end || !boundary(value, start) || !boundary(value, end) { return none }
+    let mut bytes: u8[] = array_new()
+    if !append(bytes, value, start, end) { return none }
+    return text_from_utf8(bytes)
+}
+
+pub fn concat(left: text, right: text): text? {
+    let mut bytes: u8[] = array_new()
+    if !append(bytes, left, 0, text_len(left)) || !append(bytes, right, 0, text_len(right)) { return none }
+    return text_from_utf8(bytes)
+}

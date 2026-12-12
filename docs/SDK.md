@@ -49,8 +49,45 @@ tick build ./examples/hello.tk -o ./hello
 starts a temporary native executable in the caller's working directory,
 inherits standard input/output/error, forwards arguments after `--`, and
 returns the program's exit status. On Unix, a signal termination is reported
-as `128 + signal`. The beta language cannot read `argv` yet, although arguments
-are present at the process boundary.
+as `128 + signal`. Programs can read their arguments through
+`arg_count` and `arg_at` on the primary targets.
+
+### Standard-library source modules
+
+Set `TICK_STDLIB` to the SDK's `stdlib` directory. Use an absolute
+path when building from multiple working directories.
+
+```sh
+TICK_STDLIB="$PWD/stdlib" tick run bootstrap/math_conformance.tk
+```
+
+```powershell
+$env:TICK_STDLIB = (Resolve-Path .\stdlib).Path
+tick run bootstrap/math_conformance.tk
+```
+
+Import library modules with `use module(math)` or
+`use module(text) as strings`. The compiler searches for a sibling source
+file first, then the configured SDK directory. SDK modules resolve their
+own imports from the SDK directory. The compiler loads only explicit
+imports and their dependencies.
+
+| Module | Available functions |
+|---|---|
+| `math` | `gcd`, `lcm`, `isqrt`, `pow_u64`, `abs_i64`, `min_i64`, `max_i64`, `clamp_i64` |
+| `text` | `starts_with`, `ends_with`, `find`, `slice_bytes`, `concat` |
+| `sys` | `argument_count`, `argument`, `run`, `read_text`, `write_text` |
+
+`math::isqrt` rounds down. Optional numeric results report overflow or
+an invalid bound. Text search and slice positions are UTF-8 byte offsets.
+`text::slice_bytes` requires the two endpoints to be UTF-8 boundaries.
+
+`sys::read_text(path, max_bytes)` returns `none` on I/O errors, invalid
+UTF-8, or when the file exceeds the byte limit. `sys::write_text` creates
+or truncates a file and reports I/O failure with `false`. A write can
+fail after replacing part of the file. `sys::run` passes arguments
+directly to an executable and returns its exit status or `none` if it
+cannot execute it.
 
 ### Local modules
 

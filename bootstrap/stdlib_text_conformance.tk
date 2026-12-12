@@ -1,0 +1,19 @@
+use module(text) as strings
+
+fn main(): i32 {
+    let source = "é\0世界"
+    if !strings::starts_with(source, "é\0") || !strings::ends_with(source, "世界") { return 1 }
+    if strings::starts_with(source, "e") || strings::ends_with(source, "世") { return 2 }
+    let found = strings::find(source, "世界") else { return 3 }
+    if found != 3 { return 4 }
+    let empty_match = strings::find(source, "") else { return 5 }
+    if empty_match != 0 { return 6 }
+    let piece = strings::slice_bytes(source, 3, 6) else { return 7 }
+    if !strings::starts_with(piece, "世") || text_len(piece) != 3 { return 8 }
+    let joined = strings::concat(piece, "\0界") else { return 9 }
+    if text_len(joined) != 7 || !strings::ends_with(joined, "\0界") { return 10 }
+    let empty = strings::slice_bytes(source, 9, 9) else { return 11 }
+    if text_len(empty) != 0 { return 12 }
+    let _invalid = strings::slice_bytes(source, 1, 1) else { return 0 }
+    return 13
+}

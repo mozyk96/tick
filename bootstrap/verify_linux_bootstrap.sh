@@ -41,6 +41,16 @@ env -i PATH= "$work/stage2" emit-object bootstrap/text_escape_conformance.tk "$w
 "$work/text-escape" 'Ж 😀 "quote"' '' > "$work/text-escape.out"
 printf 'hé\t世界\n@literal\n{Tick}\t@line@\ntail@\nЖ 😀 "quote"\n\n' | cmp - "$work/text-escape.out"
 
+env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/math_conformance.tk "$work/math.o"
+"$linker" "$work/math.o" -o "$work/math"
+"$work/math"
+env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_text_conformance.tk "$work/stdlib-text.o"
+"$linker" "$work/stdlib-text.o" -o "$work/stdlib-text"
+"$work/stdlib-text"
+env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_sys_conformance.tk "$work/stdlib-sys.o"
+"$linker" "$work/stdlib-sys.o" -o "$work/stdlib-sys"
+"$work/stdlib-sys" "$work/$(printf '\320\226').txt" "$work/math"
+
 # Exercise the standard driver after independent object reproduction.
 "$work/stage2" build bootstrap/compiler.tk --release -o "$work/stage3-release"
 "$work/stage3" build bootstrap/compiler.tk --release -o "$work/stage4-release"

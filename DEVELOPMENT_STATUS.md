@@ -13,6 +13,13 @@ verifiers compared output bytes for Unicode text, quotes and an empty
 argument. Win64 also ran the fixture from a Unicode source path through
 the native project driver under Wine.
 
+Both compilers resolve explicit SDK source imports through
+`TICK_STDLIB`. Project modules take precedence, and SDK siblings resolve
+within the SDK. The first `math`, `text` and `sys` modules passed the
+primary-target bootstrap verifiers, including integer boundary values,
+UTF-8 byte slicing and bounded file I/O through Unicode paths. The
+portable `sys` functions use the existing runtime and CRT linkage.
+
 Pending design decisions include argument binding and default evaluation
 rules, the external declaration and export forms for the C ABI, typed
 error propagation, the public target-selection syntax, and the `.tkl`

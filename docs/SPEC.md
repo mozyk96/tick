@@ -74,6 +74,9 @@ in the importing file. Use `p::score()` or a public type such as
 `p::Player`. The alias replaces the default qualifier for that import.
 Multiple qualifiers can refer to the same module. Duplicate qualifiers
 and circular imports are diagnosed. `as` remains an identifier elsewhere.
+When `TICK_STDLIB` is set, an absent sibling can resolve to an SDK source
+module. SDK modules resolve their sibling imports within the SDK directory.
+See [standard-library source modules](SDK.md#standard-library-source-modules).
 `use lib(...)` and package manifests with dependencies remain unsupported.
 
 ### Structures

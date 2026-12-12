@@ -1,0 +1,16 @@
+use module(sys)
+use module(text) as strings
+
+fn main(): i32 {
+    if sys::argument_count() != 2 { return 1 }
+    let path = sys::argument(0) else { return 2 }
+    if !sys::write_text(path, "Grüße\0世界") { return 3 }
+    let value = sys::read_text(path, 14) else { return 4 }
+    if text_len(value) != 14 || !strings::starts_with(value, "Grüße\0世界") { return 5 }
+    let program = sys::argument(1) else { return 6 }
+    let arguments: text[] = array_new()
+    let status = sys::run(program, arguments) else { return 7 }
+    if status != 0 { return 8 }
+    let _over_limit = sys::read_text(path, 13) else { return 0 }
+    return 9
+}

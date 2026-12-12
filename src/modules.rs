@@ -1,4 +1,4 @@
-//! Load sibling Tick modules and resolve their direct function calls.
+//! Load local and SDK source modules and resolve their direct imports.
 
 use crate::diagnostic::{Diag, Span};
 use crate::semantic::{builtin, local_intrinsic};
@@ -97,7 +97,7 @@ impl SourceMap {
     }
 }
 
-/// Load a supplied entry source and its transitive sibling `.tk` imports.
+/// Load an entry source and its transitive local and SDK imports.
 /// The entry file itself need not exist on disk.
 /// Dependency symlink checks assume the project tree is not concurrently replaced.
 pub fn load(entry_path: &Path, entry_source: &str) -> Result<Loaded, LoadError> {
@@ -116,6 +116,9 @@ pub fn load(entry_path: &Path, entry_source: &str) -> Result<Loaded, LoadError> 
         paths: BTreeMap::new(),
         stack: Vec::new(),
         directory: PathBuf::new(),
+        stdlib: std::env::var_os("TICK_STDLIB")
+            .filter(|root| !root.is_empty())
+            .map(PathBuf::from),
     };
     let root = loader
         .sources
@@ -146,7 +149,7 @@ pub fn load(entry_path: &Path, entry_source: &str) -> Result<Loaded, LoadError> 
         };
         loader.paths.insert(loader.directory.join(file_name), root);
     }
-    loader.visit(root, program, None)?;
+    loader.visit(root, program, None, false)?;
     loader.flatten()
 }
 
@@ -156,6 +159,7 @@ struct Loader {
     paths: BTreeMap<PathBuf, usize>,
     stack: Vec<usize>,
     directory: PathBuf,
+    stdlib: Option<PathBuf>,
 }
 
 struct Module {
@@ -178,6 +182,7 @@ impl Loader {
         index: usize,
         mut program: Program,
         alias: Option<String>,
+        sdk: bool,
     ) -> Result<(), LoadError> {
         let base = self.sources.files[index].base;
         if alias.is_some() {
@@ -223,7 +228,7 @@ impl Loader {
         self.stack.push(index);
         for mut import in declarations {
             shift(&mut import.span, base);
-            let dependency = self.dependency(&import.name, import.span)?;
+            let dependency = self.dependency(index, sdk, &import.name, import.span)?;
             self.programs[index]
                 .imports
                 .insert(import.qualifier, dependency);
@@ -232,7 +237,13 @@ impl Loader {
         Ok(())
     }
 
-    fn dependency(&mut self, name: &str, span: Span) -> Result<usize, LoadError> {
+    fn dependency(
+        &mut self,
+        from: usize,
+        sdk: bool,
+        name: &str,
+        span: Span,
+    ) -> Result<usize, LoadError> {
         if !valid_module_name(name) {
             return Err(self.sources.error(Diag::new(
                 "E_MODULE_NAME",
@@ -240,9 +251,36 @@ impl Loader {
                 "a module name must be a single identifier",
             )));
         }
-        // All supported imports are identifiers, so every dependency is a direct
-        // child of the canonical entry directory.
-        let path = self.directory.join(format!("{name}.tk"));
+        let file = format!("{name}.tk");
+        let directory = if sdk {
+            self.sources.files[from]
+                .path
+                .parent()
+                .expect("SDK module has a parent")
+        } else {
+            &self.directory
+        };
+        let local = directory.join(&file);
+        let (path, sdk) = match &self.stdlib {
+            Some(root)
+                if !sdk
+                    && !self.paths.contains_key(&local)
+                    && matches!(fs::symlink_metadata(&local), Err(error) if error.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                let root = root.canonicalize().map_err(|error| {
+                    self.sources.error(Diag::new(
+                        "E_MODULE_IO",
+                        span.clone(),
+                        format!(
+                            "cannot open SDK module directory `{}`: {error}",
+                            root.display()
+                        ),
+                    ))
+                })?;
+                (root.join(file), true)
+            }
+            _ => (local, sdk),
+        };
         if let Some(&index) = self.paths.get(&path) {
             if !self.stack.contains(&index) {
                 return Ok(index);
@@ -275,7 +313,12 @@ impl Loader {
         let index = self.sources.add(path.clone(), Arc::from(source));
         self.paths.insert(path, index);
         let program = self.parse(index)?;
-        self.visit(index, program, Some(name.to_owned()))?;
+        let scope = if sdk {
+            format!("$sdk::{name}")
+        } else {
+            name.to_owned()
+        };
+        self.visit(index, program, Some(scope), sdk)?;
         Ok(index)
     }
 
