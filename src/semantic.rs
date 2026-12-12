@@ -416,6 +416,10 @@ pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
             | "__tick_win_unlink"
             | "__tick_win_link"
             | "__tick_win_env"
+            | "__tick_win_info"
+            | "__tick_win_find_first"
+            | "__tick_win_find_next"
+            | "__tick_win_find_close"
             | "file_read"
             | "file_write"
             | "file_close"
@@ -1553,7 +1557,14 @@ impl<'a> Lower<'a> {
                             span,
                         )
                     }
-                    ("__tick_win_env", [name]) => {
+                    (
+                        "__tick_win_env"
+                        | "__tick_win_info"
+                        | "__tick_win_find_first"
+                        | "__tick_win_find_next"
+                        | "__tick_win_find_close",
+                        [name],
+                    ) => {
                         self.buffer_operand(name, true)?;
                         node(
                             index_ty.optional().expect("usize is optional"),
@@ -1662,7 +1673,11 @@ impl<'a> Lower<'a> {
                                 | "__tick_win_rmdir"
                                 | "__tick_win_unlink"
                                 | "__tick_win_link"
-                                | "__tick_win_env" => 1,
+                                | "__tick_win_env"
+                                | "__tick_win_info"
+                                | "__tick_win_find_first"
+                                | "__tick_win_find_next"
+                                | "__tick_win_find_close" => 1,
                                 "__tick_host_win64" => 0,
                                 "file_open" | "process_run" => 2,
                                 "buffer_set" => 3,

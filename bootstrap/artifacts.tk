@@ -1,4 +1,4 @@
-// Linux project enumeration and marked build artifact handling.
+// Project enumeration and marked build artifact handling.
 use module(host_io)
 use module(source_loader)
 use module(text_util)
@@ -50,11 +50,73 @@ fn collect(scratch: text, directory: text, kind: text, pattern: text, paths: mut
     return start == end
 }
 
+// WIN32_FIND_DATAW starts at byte 8. Its 260-unit filename starts at byte 52.
+fn windows_name(data: u8[4096]): text? {
+    let mut name: u8[] = array_new()
+    let mut offset: usize = 52
+    while offset < 572 {
+        let lo = buffer_byte(data, offset) else { return none }
+        let hi = buffer_byte(data, offset + 1) else { return none }
+        let unit = u32(lo) | (u32(hi) << 8)
+        if unit == 0 { return text_from_utf8(name) }
+        offset = offset + 2
+        let mut scalar = unit
+        if unit >= 55296 && unit <= 56319 {
+            if offset >= 572 { return none }
+            let tail_lo = buffer_byte(data, offset) else { return none }
+            let tail_hi = buffer_byte(data, offset + 1) else { return none }
+            let tail = u32(tail_lo) | (u32(tail_hi) << 8)
+            if tail < 56320 || tail > 57343 { return none }
+            scalar = 65536 + ((unit - 55296) << 10) + (tail - 56320)
+            offset = offset + 2
+        }
+        if !tkc_parse::utf8(name, scalar) { return none }
+    }
+    return none
+}
+
+fn windows_append(data: u8[4096], directory: text, kind: text, pattern: text, paths: mut text[]): bool {
+    let name = windows_name(data) else { return false }
+    if text_util::text_eq(name, ".") || text_util::text_eq(name, "..") { return true }
+    if text_util::text_eq(pattern, "*.tk") && !text_util::text_ends_with(name, ".tk") { return true }
+    if text_util::text_eq(pattern, "tick-build-*") && !text_util::text_starts_with(name, "tick-build-") { return true }
+    let low = buffer_byte(data, 8) else { return false }
+    let high = buffer_byte(data, 9) else { return false }
+    let is_dir = (low & 16) != 0
+    if text_len(kind) != 0 {
+        if (high & 4) != 0 { return true } // FILE_ATTRIBUTE_REPARSE_POINT
+        if text_util::text_eq(kind, "d") != is_dir { return true }
+        if !is_dir && (low & 64) != 0 { return true }
+    }
+    let path = text_util::path_join(directory, name) else { return false }
+    return append_sorted(paths, path)
+}
+
+fn windows_collect(data: mut u8[4096], directory: text, kind: text, pattern: text, paths: mut text[]): bool {
+    loop {
+        if !windows_append(data, directory, kind, pattern, paths) { return false }
+        let next = __tick_win_find_next(data) else { return false }
+        if next == 0 { return true }
+    }
+}
+
+fn windows_list(directory: text, kind: text, pattern: text, paths: mut text[]): bool {
+    let search = text_util::path_join(directory, "*") else { return false }
+    let mut data = zero_bytes(4096)
+    if !host_io::fill_path_buffer(search, data) { return false }
+    let first = __tick_win_find_first(data) else { return false }
+    if first == 0 { return true }
+    let listed = windows_collect(data, directory, kind, pattern, paths)
+    let _closed = __tick_win_find_close(data) else { return false }
+    return listed
+}
+
 pub fn list(directory: text, kind: text, pattern: text, paths: mut text[]): bool {
     if host_io::path_test("-L", directory) { return false }
     if !host_io::path_test("-d", directory) {
         return !host_io::path_test("-e", directory)
     }
+    if __tick_host_win64() { return windows_list(directory, kind, pattern, paths) }
     let scratch_dir = host_io::reserve_directory("/tmp", ".tick-list-") else { return false }
     let scratch = text_util::path_join(scratch_dir, "data") else { return false }
     let ok = collect(scratch, directory, kind, pattern, paths)
@@ -71,7 +133,29 @@ fn stamp_data(scratch: text, program: text): text? {
     return find(scratch, args, "-fprintf", "%D:%i:%s:%T@")
 }
 
+fn windows_stamp_bytes(data: u8[4096]): text? {
+    let mut output: u8[] = array_new()
+    if !text_util::bytes_push_text(output, "tick-build-win-v1\n") { return none }
+    // BY_HANDLE_FILE_INFORMATION stores write time, volume ID and size
+    // at offsets 20..39, and file index at 44..51.
+    for i in usize(20)..usize(52) {
+        if i >= 40 && i < 44 { continue }
+        let byte = buffer_byte(data, i) else { return none }
+        if !text_util::bytes_push_u64(output, u64(byte)) || !array_push(output, 58) { return none }
+    }
+    if !array_push(output, 10) { return none }
+    return text_from_utf8(output)
+}
+
+fn windows_stamp(program: text): text? {
+    let mut data = zero_bytes(4096)
+    if !host_io::fill_path_buffer(program, data) { return none }
+    let _info = __tick_win_info(data) else { return none }
+    return windows_stamp_bytes(data)
+}
+
 fn stamp(program: text): text? {
+    if __tick_host_win64() { return windows_stamp(program) }
     let scratch_dir = host_io::reserve_directory("/tmp", ".tick-stamp-") else { return none }
     let scratch = text_util::path_join(scratch_dir, "metadata") else { return none }
     let contents = stamp_data(scratch, program)

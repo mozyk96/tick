@@ -1,13 +1,13 @@
 # Development status — 1.0.0-beta.4
 
-The complete Tick-written bootstrap compiler builds and recursively rebuilds on Linux x86-64. Stage 0 remains the Rust reference. The Tick backend supports native objects and Linux x86-64 single-file check, build, and run. Compatibility gates remain below.
+The Tick-written compiler independently rebuilds on Linux x86-64 and Windows x86-64 under Wine. The Rust reference serves as Stage 0 for bootstrapping and recovery.
 
 | Area | Implemented and validated |
 |---|---|
 | x86-64 | Feature-aware v1–v4 ceilings, OS-aware native selection, modest Zen 3 register tuning. Linux native on Ryzen 5 5600H; Windows PE32+ under Wine. The v4 EVEX path was inspected but not executed on this CPU. |
 | i686 | ELF32 on Linux/QEMU and PE32 on Windows/Wine WoW64. 32-bit layouts, cdecl, SSE2 `f32`, and optional BMI forms. `i64`, `u64`, their optional forms and `f64` are rejected. |
 | AArch64 | Linux AAPCS64, Armv8-A scalar FP and integer operations, Advanced SIMD product pairs, ELF64 and QEMU execution. No Linux ARM32 or Windows ARM64 backend. |
-| Windows | CRT linkage for both x86 widths, NX/dynamic base, probing, x64 shadow space and unwind metadata. The Windows x86-64 compiler cross-build runs frontend commands under Wine; a native Windows host is not verified. |
+| Windows | CRT linkage for both x86 widths, NX/dynamic base, probing, x64 shadow space and unwind metadata. Windows x86-64 self-compilation, host linking and the project workflow passed under Wine. |
 | Smart Compiler | Nine independent technologies, including conditional propagation, constant division, self-tail calls, hidden-result forwarding and limited SLP. See [optimizations](docs/OPTIMIZATIONS.md) for exact scope. |
 | SDK | Existing commands and formats retained, with target-aware compilation, linker/sysroot overrides and per-technology TKC settings. |
 
@@ -16,9 +16,9 @@ See [known issues](KNOWN_ISSUES.md) for deferred secondary-target limitations.
 No LTO, PGO, general loop vectorization, Cortex-specific profiles, or general
 ownership features are claimed. Unsupported targets and options are errors.
 
-## Bootstrap status — beta.4 completion gate not met
+## Beta.4 release checkpoint
 
-Stage 0 builds the complete Tick compiler into Stage 1 on Linux x86-64. Stage 1 emits the Stage 2 compiler object and system cc links it. Stage 2 independently emits a byte-identical Stage 3 object with an empty PATH. This verifies the host bootstrap and leaves platform, optimization and SDK parity open.
+Stage 0 builds the complete Tick compiler into Stage 1 on Linux x86-64. Stage 1 emits the Stage 2 compiler object and system cc links it. Stage 2 independently emits a byte-identical Stage 3 object with an empty PATH. The Windows verifier separately compares the cross-emitted COFF object with independent Win64 rebuilds and a Win64-linked compiler under Wine.
 
 | Component | Tick implementation and verification |
 |---|---|
@@ -80,7 +80,7 @@ Windows host target selection, project filesystem operations and native
 Windows execution remain open.
 
 The current Linux Stage 2 and Stage 3 compiler objects match, with SHA-256
-`b157f0c05c7cbb536b1c1e85568a79520a258a4790079448ee7cb6ef459f52f7`.
+`8f5c3d032ea221bfa157c234f8ba03040cdb685c37a0445aa77c6012ec36bb73`.
 
 The Stage 0 reciprocal-division algorithm is shared by the Tick selectors
 for AMD64, i686 and AArch64. The quotient and remainder fixture at the
@@ -209,16 +209,17 @@ managed-text port and secondary-target optimization parity are deferred.
 - `bootstrap/verify_windows_bootstrap.sh` reproduced the compiler under
   Wine. The cross-emitted object and two Win64-hosted rebuild objects
   match at SHA-256
-  `578adc463763480017f517c00cb3677bf9910c9e5896deac2450bf2a32afdd60`.
+  `24030cc42fbfc253cd5fb6bbf76a10dc2d526739ae02d4f62c6534dec2badb29`.
   The same verifier drove a Windows LLVM-MinGW linker from Win64 Tick
   under Wine. The resulting compiler reproduced the same object.
 - Win64 scaffold, manifest discovery, `fmt --check`, standalone and
   project `check`, explicit-output `build`, and `run` passed under
   Wine. Windows manifest entry validation keeps entries inside the
   project and rejects reparse components. Two-path hard-link
-  publication accepts up to 2047 UTF-8 bytes per path. The Win64
-  `test`, default-output `build`, and `clean` paths still need directory
-  enumeration and build artifact identity from native APIs.
+  publication accepts up to 2047 UTF-8 bytes per path. Win64 `test`
+  enumerated a Unicode filename, default-output `build` marked its
+  executable, and `clean` preserved changed artifacts and directories
+  with unrelated entries.
 - Win64 `file_open` now converts UTF-8 paths with
   `MultiByteToWideChar` and calls `_wopen`. The bounds and NUL checks
   still run before opening a file. The Linux and Windows hosts emitted

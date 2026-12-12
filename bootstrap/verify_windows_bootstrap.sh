@@ -51,6 +51,23 @@ mkdir "$work/file-run"
         TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$compiler" run > run.out
         cmp example.out run.out
         test ! -e .tick-link-0
+        printf 'fn main(): i32 = 0\n' >"tests/$(printf '\320\226').tk"
+        TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$compiler" test > test.out
+        grep -F '1 passed, 0 failed' test.out
+        TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$compiler" build
+        test -f build/tick-build-0/.tick-build
+        : > build/tick-build-0/untracked.txt
+        "$runner" "$compiler" clean
+        test -f build/tick-build-0/program.exe
+        test -f build/tick-build-0/untracked.txt
+        rm -- build/tick-build-0/untracked.txt
+        "$runner" "$compiler" clean
+        test ! -e build/tick-build-0
+        TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$compiler" build
+        printf 'changed\n' >> build/tick-build-0/program.exe
+        "$runner" "$compiler" clean
+        test -f build/tick-build-0/program.exe
+        test -f build/tick-build-0/.tick-build
     fi
 )
 sha256sum "$work"/win-stage[123].o

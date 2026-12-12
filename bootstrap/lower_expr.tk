@@ -767,6 +767,10 @@ fn win_path_operation(name: text): usize {
     if text_util::text_eq(name, "__tick_win_unlink") { return 4 }
     if text_util::text_eq(name, "__tick_win_link") { return 5 }
     if text_util::text_eq(name, "__tick_win_env") { return 6 }
+    if text_util::text_eq(name, "__tick_win_info") { return 7 }
+    if text_util::text_eq(name, "__tick_win_find_first") { return 8 }
+    if text_util::text_eq(name, "__tick_win_find_next") { return 9 }
+    if text_util::text_eq(name, "__tick_win_find_close") { return 10 }
     return 0
 }
 
@@ -865,7 +869,7 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
     let array = kind == ir::k_array_len() || kind == ir::k_array_get() ||
         kind == ir::k_array_set() || kind == ir::k_array_push()
     let write = kind == ir::k_array_set() || kind == ir::k_array_push() ||
-        kind == ir::k_buffer_set() || kind == ir::k_read_bytes() || win_path == 6
+        kind == ir::k_buffer_set() || kind == ir::k_read_bytes() || win_path >= 6
     let buffer_node = child(ctx.source, nodes, first.a) else { return oom(ctx, node) }
     let buf = region(ctx, buffer_node, tokens, bindings, write, !array && kind != ir::k_text_from_utf8())
     if semantic::has_error(buf.error) { return Result(Value(0, ir::ty_void()), buf.error) }

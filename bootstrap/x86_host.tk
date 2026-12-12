@@ -21,7 +21,7 @@ fn from_signed(code: mut u8[], dest: i32): bool {
 
 // RCX holds the UTF-16 path. Validate the opened object and transfer the
 // very same handle to the CRT descriptor used by file_read and file_close.
-fn windows_module_open(frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+fn windows_regular_file(buf: ir::Buffer, place: i32, metadata: bool, frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let handle = x86_frame::slot(frame, 8) else { return false }
     let info = x86_frame::slot(frame, 56) else { return false }
     if !x86_frame::reserve_outgoing(frame, 56) ||
@@ -47,10 +47,19 @@ fn windows_module_open(frame: mut x86_frame::Frame[], code: mut u8[], relocs: mu
     if !x86_code::load(code, 0, 5, info) || !x86_code::imm(code, 1, 1040) ||
         !x86_code::alu(code, 133, 0, 1) { return false } // DIRECTORY | REPARSE_POINT
     let irregular = x86_code::jump(code, some(u8(5))) else { return false }
+    if metadata {
+        if !x86_array::address(code, 1, place, buf.indirect) || !x86_code::lea(code, 2, 5, info) ||
+            !x86_code::imm(code, 8, 52) || !x86_runtime::call(code, relocs, "memcpy") ||
+            !x86_code::load(code, 1, 5, handle) || !x86_runtime::call(code, relocs, "CloseHandle") ||
+            !x86_code::norm(code, 0, 32, false) || !x86_code::alu(code, 133, 0, 0) ||
+            !x86_code::set(code, 5, 0) || !x86_code::imm(code, 1, 1) ||
+            !x86_code::alu(code, 41, 0, 1) { return false }
+    } else {
     if !x86_code::load(code, 1, 5, handle) || !x86_code::imm(code, 2, 32896) || // O_BINARY | O_NOINHERIT
         !x86_runtime::call(code, relocs, "_open_osfhandle") || !x86_code::norm(code, 0, 32, true) ||
         !x86_code::alu(code, 133, 0, 0) { return false }
-    let attached = x86_code::jump(code, some(u8(9))) else { return false }
+    }
+    let attached = x86_code::jump(code, if metadata { none } else { some(u8(9)) }) else { return false }
     let close = array_len(code)
     return x86_code::patch_jump(code, device, close) && x86_code::patch_jump(code, no_info, close) &&
         x86_code::patch_jump(code, irregular, close) &&
@@ -115,12 +124,51 @@ fn windows_environment(buf: ir::Buffer, place: i32, frame: mut x86_frame::Frame[
     return x86_code::patch_jump(code, absent, array_len(code)) && x86_code::lea(code, 0, 0, -1)
 }
 
+// The private enumeration buffer stores a HANDLE at offset zero and
+// WIN32_FIND_DATAW at offset eight. A successful search is always closed by
+// its Tick caller, including after a failed FindNextFileW.
+fn windows_find(operation: usize, buf: ir::Buffer, place: i32,
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if operation == 10 {
+        return x86_array::address(code, 1, place, buf.indirect) &&
+            x86_code::load(code, 1, 1, 0) && x86_runtime::call(code, relocs, "FindClose") &&
+            x86_code::norm(code, 0, 32, false) && x86_code::alu(code, 133, 0, 0) &&
+            x86_code::set(code, 5, 0) && x86_code::imm(code, 1, 1) && x86_code::alu(code, 41, 0, 1)
+    }
+    if !x86_array::address(code, 2, place, buf.indirect) { return false }
+    if operation == 9 && !x86_code::load(code, 1, 2, 0) { return false }
+    if !x86_code::lea(code, 2, 2, 8) { return false }
+    if operation == 8 {
+        if !x86_runtime::call(code, relocs, "FindFirstFileW") ||
+            !x86_code::imm(code, 1, 18446744073709551615) || !x86_code::alu(code, 57, 0, 1) { return false }
+    } else {
+        if !x86_runtime::call(code, relocs, "FindNextFileW") ||
+            !x86_code::norm(code, 0, 32, false) || !x86_code::alu(code, 133, 0, 0) { return false }
+    }
+    let failed = x86_code::jump(code, some(u8(4))) else { return false }
+    if operation == 8 && (!x86_array::address(code, 1, place, buf.indirect) ||
+        !x86_code::store(code, 1, 0, 0)) { return false }
+    if !x86_code::imm(code, 0, 1) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    // ERROR_FILE_NOT_FOUND on first search, ERROR_NO_MORE_FILES on next.
+    return x86_code::patch_jump(code, failed, array_len(code)) &&
+        x86_runtime::call(code, relocs, "GetLastError") && x86_code::norm(code, 0, 32, false) &&
+        x86_code::imm(code, 1, if operation == 8 { 2 } else { 18 }) && x86_code::alu(code, 57, 0, 1) &&
+        x86_code::set(code, 4, 0) && x86_code::imm(code, 1, 1) && x86_code::alu(code, 41, 0, 1) &&
+        x86_code::patch_jump(code, done, array_len(code))
+}
+
 pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool, module_read: bool, operation: usize, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if operation >= 8 && buf.len < 600 { return false }
+    if operation == 7 && buf.len < 52 { return false }
+    if windows && (operation == 9 || operation == 10) {
+        return windows_find(operation, buf, place, code, relocs) && from_signed(code, dest)
+    }
     let pair = windows && operation == 5
     if pair && buf.len != 4096 { return false }
     let length = if pair { u32(2048) } else { buf.len }
-    if length == 0 || length > 4096 || operation > 6 { return false }
+    if length == 0 || length > 4096 || operation > 10 { return false }
     let first = x86_frame::a0(windows)
     let second = x86_frame::a1(windows)
     let third = x86_frame::a2(windows)
@@ -159,10 +207,14 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
     }
     if windows && operation == 6 {
         if !windows_environment(buf, place, frame, code, relocs) { return false }
+    } else if windows && operation == 8 {
+        if !windows_find(operation, buf, place, code, relocs) { return false }
+    } else if windows && operation == 7 {
+        if !windows_regular_file(buf, place, true, frame, code, relocs) { return false }
     } else if windows && operation != 0 {
         if !windows_path_call(operation, code, relocs) { return false }
     } else if windows && module_read {
-        if !windows_module_open(frame, code, relocs) { return false }
+        if !windows_regular_file(buf, place, false, frame, code, relocs) { return false }
     } else {
         if !x86_code::load(code, 0, 5, create) || !x86_code::alu(code, 133, 0, 0) ||
             !x86_code::set(code, 5, 0) || !x86_code::imm(code, second, delta) ||

@@ -1,4 +1,4 @@
-# Targets — beta.3
+# Targets — beta.4
 
 | Target | Object / linked format | Execution verified on | Default linker driver from Linux |
 |---|---|---|---|
@@ -14,12 +14,13 @@ The short `*-linux-gnu` spelling and Windows GCC triplets also work. For
 Windows, use the GNU/MinGW target, not MSVC. ARM32 (including hard-float),
 Windows ARM64, musl, macOS, and other targets are rejected.
 
-The x86-64 Windows compiler binary itself cross-builds and has run
-`--version` and `check` under Wine. A physical Windows compiler host and
-native Windows linking from the Windows compiler have not been verified.
-A native Windows x86-64 compiler defaults to the Windows GNU target and
-expects MinGW `gcc` on `PATH`. Native Linux AArch64 compiler-host operation
-was not verified; the examples were cross-built on Linux x86-64.
+The primary targets are Linux x86-64 and Windows x86-64. Under Wine, the
+Windows compiler independently rebuilt itself, drove a Windows LLVM-MinGW
+linker, and ran the SDK project workflow. The Windows compiler defaults to
+the Windows GNU target and expects MinGW `gcc` on `PATH` or a driver
+provided by `TICK_LINKER`. Linux AArch64 compiler-host operation was
+verified under QEMU. See [known issues](../KNOWN_ISSUES.md) for secondary
+targets and pending compatibility work.
 
 ## CPU and language compatibility
 

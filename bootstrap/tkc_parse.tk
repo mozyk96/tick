@@ -151,7 +151,7 @@ fn hex_quad(source: text, start: usize): Quad? {
     return some(Quad(value, index))
 }
 
-fn utf8(buf: mut u8[], code: u32): bool {
+pub fn utf8(buf: mut u8[], code: u32): bool {
     if code <= 127 { return array_push(buf, u8(code)) }
     if code <= 2047 {
         return array_push(buf, 192 | u8(code >> 6)) && array_push(buf, 128 | u8(code & 63))
