@@ -150,7 +150,7 @@ pub fn function(f: ir::IrFunction, blocks: mut ir::IrBlock[], ops: mut ir::IrOp[
     let mut entries: Entry[] = array_new()
     let mut states: opt_fold::Constant[] = array_new()
     let mut state: opt_fold::Constant[] = array_new()
-    if !analyze(f, blocks, ops, exprs, entries, states, state) { return true }
+    if !analyze(f, blocks, ops, exprs, entries, states, state) { return opt_fold::increment(report, 13) }
     for i in 0..f.block_count {
         let entry = array_get(entries, i) else { return false }
         if !entry.reachable { continue }

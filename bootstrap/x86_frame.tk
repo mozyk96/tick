@@ -10,6 +10,7 @@ pub struct Frame {
     heap_text: bool
     passes: u16
     cpu: x86_cpu::Cpu
+    bounds: usize
     fast_divisions: usize
     windows: bool
     outgoing: i32
@@ -20,26 +21,33 @@ pub fn slot(frame: mut Frame[], bytes: i32): i32? {
     let used = checked_add(current.used, bytes) else { return none }
     if used < 0 || used > 2147483632 { return none }
     let high = if used > current.high { used } else { current.high }
-    if !array_set(frame, 0, Frame(used, high, current.heap_text, current.passes, current.cpu, current.fast_divisions, current.windows, current.outgoing)) { return none }
+    if !array_set(frame, 0, Frame(used, high, current.heap_text, current.passes, current.cpu, current.bounds, current.fast_divisions, current.windows, current.outgoing)) { return none }
     return some(-used)
 }
 
 pub fn reset(frame: mut Frame[], mark: Frame): bool {
     let current = array_get(frame, 0) else { return false }
-    return array_set(frame, 0, Frame(mark.used, current.high, current.heap_text, current.passes, current.cpu, current.fast_divisions, current.windows, current.outgoing))
+    return array_set(frame, 0, Frame(mark.used, current.high, current.heap_text, current.passes, current.cpu, current.bounds, current.fast_divisions, current.windows, current.outgoing))
+}
+
+pub fn count_bounds(frame: mut Frame[]): bool {
+    let state = array_get(frame, 0) else { return false }
+    let count = checked_add(state.bounds, 1) else { return false }
+    return array_set(frame, 0, Frame(state.used, state.high, state.heap_text, state.passes,
+        state.cpu, count, state.fast_divisions, state.windows, state.outgoing))
 }
 
 pub fn count_division(frame: mut Frame[]): bool {
     let state = array_get(frame, 0) else { return false }
     let count = checked_add(state.fast_divisions, 1) else { return false }
-    return array_set(frame, 0, Frame(state.used, state.high, state.heap_text, state.passes, state.cpu, count, state.windows, state.outgoing))
+    return array_set(frame, 0, Frame(state.used, state.high, state.heap_text, state.passes, state.cpu, state.bounds, count, state.windows, state.outgoing))
 }
 
 pub fn reserve_outgoing(frame: mut Frame[], bytes: i32): bool {
     let state = array_get(frame, 0) else { return false }
     if bytes <= state.outgoing { return true }
     return array_set(frame, 0, Frame(state.used, state.high, state.heap_text, state.passes,
-        state.cpu, state.fast_divisions, state.windows, bytes))
+        state.cpu, state.bounds, state.fast_divisions, state.windows, bytes))
 }
 
 pub fn stack_size(frame: Frame): i32? {

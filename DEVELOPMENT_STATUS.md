@@ -6,6 +6,8 @@ Beta.6 remains open pending its standard-library phase.
 
 2. Strict CFG replay records TSS v1 results with the original expression span and local identity. Only initialized direct fixed AMD64 regions qualify. Dynamic storage and indirect borrows retain checks. Native replay matched 239 frozen cases plus four boundaries. The collections probe passed.
 
+3. Dependency masks order selected passes before lowering. Copy propagation and fixed bounds elimination each transformed two sites on the primary fixture, independently and together with SCCP and the legacy release passes. Checked failures and the dynamic access remained protected. Explanations include up to sixteen TSS spans.
+
 # Development status — 1.0.0-beta.5
 
 The local `v1.0.0-beta.4` tag records the primary-target release checkpoint.

@@ -64,7 +64,7 @@ fn profile(container: tkc_parse::Value, key: text, fallback: u8,
 }
 
 fn schema(): text {
-    return "{{ project: {{name: string, version?: string, entry?: string}}, build?: {{target?: string, cpu?: string}}, profiles?: {{debug?: {{optimization?: number}}, release?: {{optimization?: number}}}}, dependencies?: any, optimizations?: {{sccp?: bool, const-fold?: bool, math-opt?: bool, dce?: bool, prune-functions?: bool, tail-call?: bool, memory-opt?: bool, fast-div?: bool, simd?: bool, explain-opt?: bool}} }}"
+    return "{{ project: {{name: string, version?: string, entry?: string}}, build?: {{target?: string, cpu?: string}}, profiles?: {{debug?: {{optimization?: number}}, release?: {{optimization?: number}}}}, dependencies?: any, optimizations?: {{sccp?: bool, const-fold?: bool, math-opt?: bool, dce?: bool, prune-functions?: bool, tail-call?: bool, memory-opt?: bool, fast-div?: bool, simd?: bool, copy-prop?: bool, bounds-opt?: bool, explain-opt?: bool}} }}"
 }
 
 // Every project entry component stays below the project directory. The
@@ -120,7 +120,7 @@ fn load(root: text): Input {
     let options = object(root_value, "optimizations", values, members)
     let explain = text_util::text_eq(string(options, "explain-opt", "false", values, members), "true")
     let mut passes: u16 = 0
-    for i in 0..9 {
+    for i in 0..optimize::count() {
         let pass = optimize::pass_name(usize(i))
         if text_util::text_eq(string(options, pass, "false", values, members), "true") {
             passes = passes | (u16(1) << u16(i))

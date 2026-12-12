@@ -123,6 +123,13 @@ fn replace(e: ir::IrExpr, c: Constant, options: Options, exprs: mut ir::IrExpr[]
 pub fn rewrite(id: usize, options: Options, facts: Constant[], exprs: mut ir::IrExpr[],
     args: mut usize[], report: mut usize[]): usize? {
     let original = array_get(exprs, id) else { return none }
+    if options.pass == 10 && original.kind == ir::k_local() {
+        let value = array_get(facts, original.a) else { return none }
+        if value.kind == ir::k_local() {
+            if !increment(report, 10) { return none }
+            return emit(exprs, ir_walk::children(original, usize(value.bits), original.b, original.c))
+        }
+    }
     if options.constants && original.kind == ir::k_local() {
         let value = array_get(facts, original.a) else { return none }
         if value.kind != 0 { return replace(original, value, options, exprs, report) }
@@ -202,7 +209,19 @@ pub fn block(b: ir::IrBlock, f: ir::IrFunction, options: Options, facts: mut Con
         if !array_set(ops, index, ir::IrOp(op.kind, op.local, id)) { return none }
         if op.kind == ir::op_set() {
             let e = array_get(exprs, id) else { return none }
-            if !array_set(facts, op.local, constant(e)) { return none }
+            if options.pass == 10 {
+                // Scalar locals cannot be borrowed. Kill every dependent copy
+                // before assigning its source, including a self-assignment.
+                for j in 0..f.local_count {
+                    let old = array_get(facts, j) else { return none }
+                    if old.kind == ir::k_local() && old.bits == u64(op.local) &&
+                        !array_set(facts, j, unknown()) { return none }
+                }
+                let copy = e.kind == ir::k_local() && e.a != op.local &&
+                    (e.ty.kind == ir::ty_kind_int() || e.ty.kind == ir::ty_kind_bool())
+                let fact = if copy { Constant(ir::k_local(), u64(e.a)) } else { unknown() }
+                if !array_set(facts, op.local, fact) { return none }
+            } else if options.constants && !array_set(facts, op.local, constant(e)) { return none }
         }
     }
     if b.term != ir::term_branch() && (b.term != ir::term_return() || f.ret.kind == ir::ty_kind_void()) {

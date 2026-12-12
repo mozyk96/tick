@@ -538,14 +538,16 @@ fn array_operation(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[],
     if kind == ir::k_array_push() {
         return x86_array::push(e.buf, place, source, first.ty, dest, heap, state.windows, layouts, slots, frame, code, relocs)
     }
+    let proven = (state.passes & 512) != 0 && e.d == 1 && !e.buf.indirect && e.buf.len != 0
+    if proven && !x86_frame::count_bounds(frame) { return false }
     if kind == ir::k_array_get() || kind == ir::k_buffer_byte() {
         let element = ir::ty_inner(e.ty) else { return false }
-        return x86_array::get(e.buf, place, source, element, dest, heap, state.windows, layouts, slots, code, relocs)
+        return x86_array::get(proven, e.buf, place, source, element, dest, heap, state.windows, layouts, slots, code, relocs)
     }
     let value = array_get(exprs, e.b) else { return false }
     let replacement = x86_frame::value_slot(frame, value.ty) else { return false }
     return emit(e.b, replacement, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
-        x86_array::set(e.buf, place, source, replacement, value.ty, dest, heap, state.windows, layouts, slots, frame, code, relocs)
+        x86_array::set(proven, e.buf, place, source, replacement, value.ty, dest, heap, state.windows, layouts, slots, frame, code, relocs)
 }
 
 

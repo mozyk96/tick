@@ -76,3 +76,24 @@ pub fn attach(findings: Finding[], exprs: mut ir::IrExpr[]): bool {
     }
     return true
 }
+
+pub fn explain(exprs: ir::IrExpr[]): bool {
+    let mut shown: usize = 0
+    for i in 0..array_len(exprs) {
+        let e = array_get(exprs, i) else { return false }
+        if !access(e.kind) { continue }
+        if shown == 16 {
+            print("  TSS v1: further sites omitted")
+            break
+        }
+        let why = reason(e.d)
+        let module_id = e.mod_id
+        let start = e.start
+        let end = e.end
+        let local = e.buf.local
+        print("  TSS v1 module {module_id} bytes {start}..{end} local {local}: {why}")
+        let next = checked_add(shown, 1) else { return false }
+        shown = next
+    }
+    return true
+}

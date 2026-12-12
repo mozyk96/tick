@@ -1,0 +1,25 @@
+fn read(i: usize[0..3]): i32 {
+    let mut a: i32[4] = array_fill(7, 4)
+    if !array_set(a, i, 19) || array_set(a, 4, 0) { return -1 }
+    let n = array_get(a, i) else { return -2 }
+    return n
+}
+
+fn copies(x: i32): i32 {
+    let mut a = x
+    let b = a
+    let c = b
+    a = 2
+    if a != 2 { return 0 }
+    return c
+}
+
+fn main(): i32 {
+    let mut a: u8[] = array_new()
+    if !array_push(a, 9) { return 1 }
+    let n = array_pop(a) else { return 2 }
+    if array_set(a, 0, 3) || n != 9 { return 3 }
+    if read(3) != 19 || copies(23) != 23 { return 4 }
+    print("ok")
+    return 0
+}

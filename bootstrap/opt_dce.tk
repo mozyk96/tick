@@ -236,6 +236,7 @@ pub fn function(f: ir::IrFunction, blocks: mut ir::IrBlock[], ops: mut ir::IrOp[
     let mut entries: bool[] = array_new()
     let mut live: bool[] = array_new()
     let converged = liveness(f, blocks, ops, exprs, args, reachable, entries, live)
+    if !converged && !opt_fold::increment(report, 14) { return false }
     for i in 0..f.block_count {
         let index = checked_add(f.block_start, i) else { return false }
         let b = array_get(blocks, index) else { return false }

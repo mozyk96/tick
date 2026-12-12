@@ -19,13 +19,17 @@ pub fn storage_words(ty: ir::Ty): u16? {
     return some(u16(count))
 }
 
-fn element_address(buf: ir::Buffer, place: i32, element: ir::Ty, code: mut u8[]): usize? {
+fn element_address(proven: bool, buf: ir::Buffer, place: i32, element: ir::Ty, code: mut u8[]): usize? {
     if !address(code, 1, place, buf.indirect) { return none }
-    if buf.len == 0 {
-        if !x86_code::load(code, 2, 1, 8) { return none }
-    } else if !x86_code::imm(code, 2, u64(buf.len)) { return none }
-    if !x86_code::alu(code, 57, 2, 0) { return none }
-    let outside = x86_code::jump(code, some(u8(6))) else { return none }
+    let mut outside: usize = 0
+    if !proven {
+        if buf.len == 0 {
+            if !x86_code::load(code, 2, 1, 8) { return none }
+        } else if !x86_code::imm(code, 2, u64(buf.len)) { return none }
+        if !x86_code::alu(code, 57, 2, 0) { return none }
+        let branch = x86_code::jump(code, some(u8(6))) else { return none }
+        outside = branch
+    }
     let stride = ir::ty_array_stride(element, 8)
     if stride == 0 { return none }
     if stride != 1 {
@@ -47,17 +51,17 @@ fn store_element(code: mut u8[], reg: u8[0..15], source: i32, ty: ir::Ty): bool 
     return true
 }
 
-pub fn get(buf: ir::Buffer, place: i32, index: i32, element: ir::Ty, dest: i32,
+pub fn get(proven: bool, buf: ir::Buffer, place: i32, index: i32, element: ir::Ty, dest: i32,
     heap: bool, windows: bool, layouts: semantic::Layout[], slots: u16[], code: mut u8[],
     relocs: mut elf_object::Reloc[]): bool {
     let words = ir::ty_words(element)
     let total = checked_add(words, u16(1)) else { return false }
     let payload = x86_frame::part(dest, 1) else { return false }
-    if !x86_frame::clear(code, dest, total) || !x86_code::load(code, 0, 5, index) { return false }
-    let outside = element_address(buf, place, element, code) else { return false }
+    if (!proven && !x86_frame::clear(code, dest, total)) || !x86_code::load(code, 0, 5, index) { return false }
+    let outside = element_address(proven, buf, place, element, code) else { return false }
     return load_element(element, payload, code) && x86_code::imm(code, 0, 1) && x86_code::store(code, 5, dest, 0) &&
         x86_text::visit(element, payload, heap, windows, false, 1, layouts, slots, code, relocs) &&
-        x86_code::patch_jump(code, outside, array_len(code))
+        (proven || x86_code::patch_jump(code, outside, array_len(code)))
 }
 
 fn load_element(element: ir::Ty, payload: i32, code: mut u8[]): bool {
@@ -87,11 +91,11 @@ pub fn pop(buf: ir::Buffer, place: i32, element: ir::Ty, dest: i32, code: mut u8
         x86_code::store(code, 5, dest, 0) && x86_code::patch_jump(code, empty, array_len(code))
 }
 
-pub fn set(buf: ir::Buffer, place: i32, index: i32, source: i32, element: ir::Ty, dest: i32,
+pub fn set(proven: bool, buf: ir::Buffer, place: i32, index: i32, source: i32, element: ir::Ty, dest: i32,
     heap: bool, windows: bool, layouts: semantic::Layout[], slots: u16[], frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if !x86_code::load(code, 0, 5, index) { return false }
-    let outside = element_address(buf, place, element, code) else { return false }
+    let outside = element_address(proven, buf, place, element, code) else { return false }
     if x86_text::managed(element, heap, layouts) {
         let target = x86_frame::slot(frame, 8) else { return false }
         if !x86_code::store(code, 5, target, 1) ||
@@ -99,6 +103,7 @@ pub fn set(buf: ir::Buffer, place: i32, index: i32, source: i32, element: ir::Ty
             !x86_code::load(code, 1, 5, target) { return false }
     }
     if !store_element(code, 1, source, element) || !x86_code::imm(code, 0, 1) { return false }
+    if proven { return x86_code::store(code, 5, dest, 0) }
     let done = x86_code::jump(code, none) else { return false }
     return x86_code::patch_jump(code, outside, array_len(code)) &&
         x86_text::visit(element, source, heap, windows, false, 2, layouts, slots, code, relocs) &&
