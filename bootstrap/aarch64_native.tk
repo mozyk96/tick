@@ -1155,9 +1155,11 @@ fn print_values(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], data: mut u8[
 fn init_region(op: ir::IrOp, value: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], plan: usize[]): bool {
     if value.kind == ir::k_array_fill() {
-        let ty = ir::ty_inner(value.ty) else { return false }
-        if ir::ty_array_stride(ty, 8) != 1 {
-            return fill_array(op, value, exprs, args, code, refs, passes, report, data, plan)
+        if value.ty.kind != ir::ty_kind_bytes() {
+            let ty = ir::ty_inner(value.ty) else { return false }
+            if ir::ty_array_stride(ty, 8) != 1 {
+                return fill_array(op, value, exprs, args, code, refs, passes, report, data, plan)
+            }
         }
         if !expression(value.a, exprs, args, code, refs, passes, report, data, plan) ||
             !a64_code::mov(code, 1, 0) { return false }

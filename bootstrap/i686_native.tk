@@ -948,7 +948,7 @@ fn branch(code: mut u8[], fixups: mut Fixup[], cc: u8?, block: usize): bool {
 
 fn init_region(op: ir::IrOp, value: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
-    if value.kind == ir::k_array_fill() {
+    if value.kind == ir::k_array_fill() && value.ty.kind != ir::ty_kind_bytes() {
         let ty = ir::ty_inner(value.ty) else { return false }
         if ir::ty_array_stride(ty, 4) != 1 {
             return fill_array(op, value, depth, exprs, args, code, refs, passes, report, data, platform)

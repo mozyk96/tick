@@ -41,6 +41,9 @@ was not verified; the examples were cross-built on Linux x86-64.
 - **i686:** `generic`/`i686` require i686 with SSE2; only i8–i32, u8–u32,
   `f32`, `bool`, `text`, and supported integer/text options are implemented.
   Explicit `i64`, `u64`, their optional forms, and `f64` are diagnosed.
+  Managed/owned text (argv, `text_from_utf8`, text in records or
+  arrays) is not implemented and those programs are rejected with
+  `E_BACKEND`.
   `isize`/`usize` are 32-bit, as are the pointer and length in a text view.
   On x86 compiler hosts, `native` can select BMI1/BMI2 32-bit forms.
   `--simd` is not available on i686.

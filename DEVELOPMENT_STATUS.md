@@ -47,8 +47,9 @@ Windows hello executables. A scalar i686 SSE2 fixture covering f32 calls,
 arithmetic, negation and unordered comparisons produced identical output
 under QEMU and Wine. A scalar optional fixture passed on both i686
 platforms, covering by-value parameters and returns, checked arithmetic
-successes, overflow and division by zero. i686 record, managed runtime
-and optimization parity remain open.
+successes, overflow and division by zero. i686 records, aggregate
+arrays, packed byte fills and growable arrays now pass; managed/owned
+text and target-specific optimization parity remain open.
 Both compilers use an eight-million-step fail-closed aggregate range budget
 to accommodate the added backend source.
 
@@ -63,7 +64,8 @@ both argument banks. The same mixed fixture passed on Win64 under Wine.
 AArch64 scalar optionals and checked arithmetic passed under QEMU. The
 fixture matched Linux AMD64 on signed and unsigned 64-bit boundary
 cases, division by zero and by-value optional parameters and returns.
-Record, managed runtime and optimization parity remain open.
+Record, managed text, aggregate array, packed byte fill and process
+parity now pass; target-specific optimization parity remains partial.
 
 ### Win64 process and bootstrap checkpoint
 
@@ -77,7 +79,7 @@ Windows host target selection, project filesystem operations and native
 Windows execution remain open.
 
 The current Linux Stage 2 and Stage 3 compiler objects match, with SHA-256
-`fc22f14017eb513e8dd53eb3a5f5b854a52b39b6290ba0f274f7cd66631012d6`.
+`15c77b2c4f4a0c37f46b40f25295641fce6e5ce78c90028fab742da4c0a437ba`.
 
 The Stage 0 reciprocal-division algorithm is shared by the Tick selectors
 for AMD64, i686 and AArch64. The quotient and remainder fixture at the
@@ -160,17 +162,48 @@ The full AArch64 Tick compiler cross-built and executed under QEMU.
 It emitted exactly the same hello object as the Linux AMD64-hosted
 compiler. The QEMU-hosted compiler and its independent rebuild emitted
 byte-identical compiler objects with an empty PATH. SHA-256 is
-`9052a8e613ae700d05ab90a94631bbf014bf426fe1add8a491b63a0551e3b8d8`.
+`52873133efe54ed60c87eff25a08a3e54b75ba30eacce7772b4403654c4fedc5`.
+
+### Cross-target completion checkpoint
+
+Stage 1 rebuilt the complete compiler from the current Tick source. The
+cross-target matrix ran 20 fixtures on x86-64 ELF, i686 ELF under QEMU,
+AArch64 ELF under QEMU, Win64 COFF under Wine and Win32 COFF under Wine,
+comparing exit status and bytes with the Rust Stage 0 native run. Every
+fixture passed on every target except the i686 managed-text programs.
+The matrix covered scalar integer and f32 arithmetic, checked optionals,
+records and wide records, aggregate and growable arrays, packed byte
+regions, static and managed text, SLP, fast division, calls and file
+I/O. Packed `u8[N]` `array_fill` now lowers on i686 and AArch64; the
+fixed-region and file-I/O fixtures pass under both QEMU targets and
+Win32 Wine and match Linux AMD64.
+
+`emit-object` confirmed ELF64, ELF32, AArch64 ELF64, PE32+ and PE32
+output. The Win64/Wine-hosted compiler defaults to x86-64 COFF, and the
+AArch64/QEMU-hosted compiler defaults to AArch64 ELF64 when the host
+`cc` is the native AArch64 driver. Both linked and ran `hello.tk`. An
+i686-hosted compiler cannot be built from the current compiler source
+because that source uses `u64`; this is the documented i686 language
+ceiling, not a backend regression.
+
+Managed/owned text (`arg_at`, `text_from_utf8`, records or arrays holding
+text) remains unimplemented on i686 and is rejected with
+`E_BACKEND: managed text is not implemented on i686`. The i686 cli-args
+and managed-* fixtures therefore stop at that diagnostic; all other
+i686 fixtures pass.
 
 ### Remaining work, in dependency order
 
-1. Extend the i686 and AArch64 scalar backends through the full private
-   ABI, runtime and target-specific optimization paths. Expand Windows
-   x86-64 validation beyond the hello program.
-2. Finish CLI and diagnostic parity, including canonical filesystem paths,
-   platform-specific linker selection and host-only defaults.
-3. Re-run integrated native and target-matrix validation before calling
-   beta.4 complete.
+1. Port the managed/owned text runtime (argv, `text_from_utf8`, record
+   and array text slots, retain/release cleanup) to i686. Records,
+   optionals, aggregate arrays, growable arrays and packed byte fills
+   already pass under QEMU and Win32 Wine.
+2. Verify native Windows-host project filesystem operations and linking
+   under Wine; host-target defaults and explicit-target object emission
+   are validated. Canonical filesystem identity and broad differential
+   diagnostics in the CLI remain open.
+3. Re-run the integrated native and cross-target matrix after any
+   further backend change.
 
 ## Experimental Tick Safety Synthesis
 
