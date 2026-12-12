@@ -39,6 +39,20 @@ pub struct Layout {
     meta: ir::RecordMeta
     field_start: usize
     field_count: usize
+    native: NativeLayout
+}
+
+pub struct NativeLayout {
+    size: u16
+    alignment: u16
+    start: usize
+    count: u16
+}
+
+pub struct NativeField {
+    offset: u16
+    word: u16
+    flags: u16
 }
 
 pub struct TypeResult {
@@ -55,6 +69,26 @@ pub fn type_local(): u8 = 0
 pub fn type_parameter(): u8 = 1
 pub fn type_result_context(): u8 = 2
 pub fn type_field(): u8 = 3
+
+fn no_native_layout(): NativeLayout = NativeLayout(0, 0, 0, 0)
+
+pub fn native_layout(ty: ir::Ty, layouts: Layout[]): NativeLayout? {
+    if ty.kind != ir::ty_kind_record() { return none }
+    let layout = array_get(layouts, ty.id) else { return none }
+    if layout.native.size == 0 { return none }
+    return some(layout.native)
+}
+
+pub fn native_field(layout: NativeLayout, index: u16, slots: u16[]): NativeField? {
+    if index >= layout.count { return none }
+    let start = checked_add(layout.start, usize(index) * 3) else { return none }
+    let word_at = checked_add(start, 1) else { return none }
+    let flags_at = checked_add(start, 2) else { return none }
+    let offset = array_get(slots, start) else { return none }
+    let word = array_get(slots, word_at) else { return none }
+    let flags = array_get(slots, flags_at) else { return none }
+    return some(NativeField(offset, word, flags))
+}
 
 pub fn report(mod_id: usize, node: syntax_expr::Node, code: text, message: text): diag::Diag {
     return diag::make(mod_id, code, node.start, node.end, message)
@@ -356,7 +390,7 @@ fn result_type(m: loader::Module, node: syntax_expr::Node, success: ir::Ty, fail
         if !array_push(slots, offset) { return bad_type(oom) }
     }
     let meta = ir::RecordMeta(id, words, slot_start, array_len(text_slots))
-    if !array_push(layouts, Layout(3, meta, field_start, 3)) { return bad_type(oom) }
+    if !array_push(layouts, Layout(3, meta, field_start, 3, no_native_layout())) { return bad_type(oom) }
     return checked_type(ir::ty_record(id, words))
 }
 
@@ -423,7 +457,7 @@ fn function_pointer(types: ir::Ty[], layouts: mut Layout[], fields: mut Field[])
         if !array_push(fields, Field("", ty, 0)) { return none }
     }
     let id = array_len(layouts)
-    if !array_push(layouts, Layout(4, ir::RecordMeta(id, 1, 0, 0), start, array_len(types))) { return none }
+    if !array_push(layouts, Layout(4, ir::RecordMeta(id, 1, 0, 0), start, array_len(types), no_native_layout())) { return none }
     return some(ir::ty_function(id))
 }
 
@@ -431,7 +465,7 @@ fn resolve_pointer(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Le
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: Declaration[],
     layouts: mut Layout[], fields: mut Field[], slots: mut u16[], pointer_bits: u8): TypeResult {
     let oom = allocation(m.id, node)
-    let invalid = report(m.id, node, "E_FFI", "function pointers require extern fn and scalar C ABI types")
+    let invalid = report(m.id, node, "E_FFI", "function pointers require extern fn and C ABI types")
     if pointer_bits != 64 || !lexer::spelling(m.source, loader::mod_token(m, tokens, node.label), "extern") {
         return bad_type(invalid)
     }
@@ -443,7 +477,7 @@ fn resolve_pointer(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Le
             pointer_bits, type_result_context())
         if has_error(typed.error) { return typed }
         result = typed.contract.ty
-        if result.kind != ir::ty_kind_void() && !native_scalar(result) { return bad_type(invalid) }
+        if result.kind != ir::ty_kind_void() && !native_value(result, layouts) { return bad_type(invalid) }
     }
     let mut types: ir::Ty[] = array_new()
     if !array_push(types, result) { return bad_type(oom) }
@@ -455,7 +489,7 @@ fn resolve_pointer(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Le
         let typed = resolve_type(m, item, tokens, nodes, imports, declarations, layouts, fields, slots,
             pointer_bits, type_parameter())
         if has_error(typed.error) { return typed }
-        if !native_scalar(typed.contract.ty) { return bad_type(invalid) }
+        if !native_value(typed.contract.ty, layouts) { return bad_type(invalid) }
         if !array_push(types, typed.contract.ty) { return bad_type(oom) }
         next = link.b
     }
@@ -488,7 +522,7 @@ fn collect_declarations(modules: loader::Module[], tokens: lexer::Lexeme[], node
                         return some(report(i, node, "E225", named_message("duplicate or reserved structure `", name, "`")))
                     }
                     let id = array_len(layouts)
-                    if !array_push(layouts, Layout(0, ir::RecordMeta(id, 0, 0, 0), 0, 0)) ||
+                    if !array_push(layouts, Layout(0, ir::RecordMeta(id, 0, 0, 0), 0, 0, no_native_layout())) ||
                         !array_push(declarations, Declaration(id, i, node, name)) {
                         return some(allocation(i, node))
                     }
@@ -510,6 +544,65 @@ fn target_field_supported(ty: ir::Ty, pointer_bits: u8): bool {
     if pointer_bits != 32 { return true }
     let payload = ir::ty_inner(ty) else { return ty.kind != ir::ty_kind_f64() && ty.bits != 64 }
     return payload.kind != ir::ty_kind_f64() && payload.bits != 64
+}
+
+fn native_width(ty: ir::Ty): u16 {
+    if ty.kind == ir::ty_kind_int() { return u16(ty.bits) / 8 }
+    if ty.kind == ir::ty_kind_f32() { return 4 }
+    if ty.kind == ir::ty_kind_f64() || ty.kind == ir::ty_kind_function() { return 8 }
+    return 0
+}
+
+fn aligned(offset: u16, alignment: u16): u16? {
+    if alignment == 0 { return none }
+    let mask = alignment - 1
+    let padded = checked_add(offset, mask) else { return none }
+    return some(padded & ~mask)
+}
+
+fn native_leaf(out: mut u16[], offset: u16, word: u16, flags: u16): bool {
+    return array_push(out, offset) && array_push(out, word) && array_push(out, flags)
+}
+
+fn native_record(fields: Field[], layouts: Layout[], slots: mut u16[]): NativeLayout? {
+    let mut leaves: u16[] = array_new()
+    let mut alignment: u16 = 1
+    let mut size: u16 = 0
+    for i in 0..array_len(fields) {
+        let member = array_get(fields, i) else { return none }
+        let ty = member.ty
+        let width = native_width(ty)
+        if width != 0 {
+            let offset = aligned(size, width) else { return none }
+            let flags = width | (if ty.signed { u16(16) } else { u16(0) }) |
+                (if ty.kind == ir::ty_kind_f32() || ty.kind == ir::ty_kind_f64() { u16(32) } else { u16(0) })
+            if !native_leaf(leaves, offset, member.offset, flags) { return none }
+            let end = checked_add(offset, width) else { return none }
+            size = end
+            if width > alignment { alignment = width }
+        } else {
+            let child = native_layout(ty, layouts) else { return some(no_native_layout()) }
+            let offset = aligned(size, child.alignment) else { return none }
+            for j in 0..child.count {
+                let part = native_field(child, j, slots) else { return none }
+                let place = checked_add(offset, part.offset) else { return none }
+                let word = checked_add(member.offset, part.word) else { return none }
+                if !native_leaf(leaves, place, word, part.flags) { return none }
+            }
+            let end = checked_add(offset, child.size) else { return none }
+            size = end
+            if child.alignment > alignment { alignment = child.alignment }
+        }
+    }
+    let padded = aligned(size, alignment) else { return none }
+    let count = array_len(leaves) / 3
+    if count > 128 { return none }
+    let start = array_len(slots)
+    for i in 0..array_len(leaves) {
+        let part = array_get(leaves, i) else { return none }
+        if !array_push(slots, part) { return none }
+    }
+    return some(NativeLayout(padded, alignment, start, u16(count)))
 }
 
 fn add_text_slots(ty: ir::Ty, offset: u16, layouts: Layout[],
@@ -539,9 +632,26 @@ fn layout_dependency(m: loader::Module, node: syntax_expr::Node, depth: usize,
     modules: loader::Module[], tokens: lexer::Lexeme[], nodes: syntax_expr::Node[],
     imports: loader::ImportEdge[], declarations: Declaration[], layouts: mut Layout[],
     fields: mut Field[], slots: mut u16[], pointer_bits: u8): diag::Diag? {
-    if node.tag == 14 { return none }
     if depth >= 64 { return some(report(m.id, node, "E225", "structure layout exceeds the bootstrap size limit")) }
     let nested = checked_add(depth, 1) else { return some(allocation(m.id, node)) }
+    if node.tag == 14 {
+        if node.b != 0 {
+            let result = loader::mod_node(m, nodes, node.b) else { return some(allocation(m.id, node)) }
+            let error = layout_dependency(m, result, nested, modules, tokens, nodes, imports, declarations,
+                layouts, fields, slots, pointer_bits)
+            if has_error(error) { return error }
+        }
+        let mut next = node.a
+        while next != 0 {
+            let link = loader::mod_node(m, nodes, next) else { return some(allocation(m.id, node)) }
+            let item = loader::mod_node(m, nodes, link.a) else { return some(allocation(m.id, node)) }
+            let error = layout_dependency(m, item, nested, modules, tokens, nodes, imports, declarations,
+                layouts, fields, slots, pointer_bits)
+            if has_error(error) { return error }
+            next = link.b
+        }
+        return none
+    }
     if (node.op & 32) != 0 {
         let generic = loader::mod_node(m, nodes, node.c) else { return some(allocation(m.id, node)) }
         let success = loader::mod_node(m, nodes, generic.a) else { return some(allocation(m.id, node)) }
@@ -570,7 +680,7 @@ fn layout_record(decl: Declaration, depth: usize, modules: loader::Module[], tok
     let too_large = report(mod_id, node, "E225", "structure layout exceeds the bootstrap size limit")
     if depth >= 64 || node.b > 128 { return some(too_large) }
     let m = array_get(modules, mod_id) else { return some(oom) }
-    if !array_set(layouts, decl.id, Layout(1, layout.meta, 0, 0)) { return some(oom) }
+    if !array_set(layouts, decl.id, Layout(1, layout.meta, 0, 0, no_native_layout())) { return some(oom) }
 
     // Child records finish first. Local staging keeps each record's own
     // fields and text slots contiguous in the flattened IR arenas.
@@ -625,13 +735,20 @@ fn layout_record(decl: Declaration, depth: usize, modules: loader::Module[], tok
         if !array_push(slots, slot) { return some(oom) }
     }
     let meta = ir::RecordMeta(decl.id, words, slot_start, slot_count)
-    if !array_set(layouts, decl.id, Layout(2, meta, field_start, field_count)) { return some(oom) }
+    let native = native_record(record_fields, layouts, slots) else { return some(oom) }
+    if !array_set(layouts, decl.id, Layout(2, meta, field_start, field_count, native)) { return some(oom) }
     return none
 }
 
 fn native_scalar(ty: ir::Ty): bool {
     return ty.kind == ir::ty_kind_int() || ty.kind == ir::ty_kind_f32() || ty.kind == ir::ty_kind_f64() ||
         ty.kind == ir::ty_kind_function()
+}
+
+pub fn native_value(ty: ir::Ty, layouts: Layout[]): bool {
+    if native_scalar(ty) { return true }
+    let _layout = native_layout(ty, layouts) else { return false }
+    return true
 }
 
 pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Lexeme[],
@@ -663,8 +780,8 @@ pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Le
         let name = loader::token_text(m, tokens, parameter.label) else { return some(oom) }
         let typed = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_parameter())
         if has_error(typed.error) { return typed.error }
-        if native && !native_scalar(typed.contract.ty) {
-            return some(report(m.id, parameter, "E_FFI", "native ABI parameters require scalar C ABI types"))
+        if native && !native_value(typed.contract.ty, layouts) {
+            return some(report(m.id, parameter, "E_FFI", "native ABI parameters require C ABI scalar or structure types"))
         }
         if exported && (type_node.op & 16) != 0 {
             return some(report(m.id, parameter, "E_FFI", "exported parameters cannot assume range contracts"))
@@ -687,8 +804,8 @@ pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Le
         result = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_result_context())
     }
     if has_error(result.error) { return result.error }
-    if native && result.contract.ty.kind != ir::ty_kind_void() && !native_scalar(result.contract.ty) {
-        return some(report(m.id, node, "E_FFI", "native ABI results require scalar C ABI or void types"))
+    if native && result.contract.ty.kind != ir::ty_kind_void() && !native_value(result.contract.ty, layouts) {
+        return some(report(m.id, node, "E_FFI", "native ABI results require C ABI scalar, structure or void types"))
     }
     let count = checked_sub(array_len(params), start) else { return some(oom) }
     if m.id == 0 && text_util::text_eq(decl.name, "main") {

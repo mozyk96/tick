@@ -61,6 +61,10 @@ printf '42\n' | cmp - "$work/alias.out"
 "$runner" "$work/win-stage2.exe" emit-object bootstrap/ffi_conformance.tk "$work/ffi.o"
 "$linker" "$work/ffi.o" "$work/ffi-helper.o" -o "$work/ffi.exe"
 "$runner" "$work/ffi.exe"
+"$linker" -c bootstrap/aggregate_abi_conformance.c -o "$work/aggregate-helper.o"
+"$runner" "$work/win-stage2.exe" emit-object bootstrap/aggregate_abi_conformance.tk "$work/aggregate.o"
+"$linker" "$work/aggregate.o" "$work/aggregate-helper.o" -o "$work/aggregate.exe"
+"$runner" "$work/aggregate.exe"
 if [ -n "${WIN_TICK_LINKER:-}" ]; then
     TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$work/win-stage2.exe" run bootstrap/ffi_conformance.tk --release --link="$work/ffi-helper.o"
 fi

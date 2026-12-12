@@ -75,7 +75,10 @@ fixture passed on both primary targets with floating-point and integer
 arguments in registers and on the stack.
 C function pointers now use `extern fn(T): R`. The fixture passed Tick
 exports to C, invoked them through a Tick pointer, and invoked a pointer
-returned by C on both primary targets. Aggregate ABI remains open.
+returned by C on both primary targets. C-compatible structures now pass
+through imports, exports, callbacks, and variadics. The C fixture passed
+on both primary targets with packed narrow fields, mixed SSE and integer
+fields, nested structures, and register and stack arguments.
 
 The Tick CLI emits library objects and packs ELF and COFF variants into
 one `.tkl`. An installed package supplies its public interface and one

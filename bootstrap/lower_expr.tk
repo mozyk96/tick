@@ -720,6 +720,8 @@ fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::D
         count = sig.count
         result = sig.result.ty
     }
+    let exported = !record && (symbol.node.op & 4) != 0
+    let mut native_export = exported && result.kind == ir::ty_kind_record()
     if record && node.op != 0 { return error(ctx, node, "E224", "named arguments require a function") }
     if (!variadic && node.b > count) || (record && node.b != count) { return arity(ctx, node, symbol.name, count) }
     if variadic && node.b > count && node.op != 0 {
@@ -755,6 +757,7 @@ fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::D
         } else {
             let param = array_get(params, index) else { return oom(ctx, node) }
             ty = param.contract.ty
+            if exported && ty.kind == ir::ty_kind_record() { native_export = true }
             if arg_id == 0 {
                 if param.default_node == 0 {
                     return error(ctx, node, "E224", semantic::named_message("missing argument for `", param.name, "`"))
@@ -805,8 +808,8 @@ fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::D
             if ty.kind == ir::ty_kind_f32() { promoted = ir::ty_f64() }
             else if ty.kind == ir::ty_kind_bool() || (ty.kind == ir::ty_kind_int() && ty.bits < 32) {
                 promoted = ir::ty_i32()
-            } else if ty.kind != ir::ty_kind_int() && ty.kind != ir::ty_kind_f64() {
-                return error(ctx, link, "E_FFI", "variadic arguments require scalar C ABI values")
+            } else if !semantic::native_value(ty, layouts) {
+                return error(ctx, link, "E_FFI", "variadic arguments require C ABI values")
             }
             let value = if ir::ty_eq(promoted, ty) { arg }
                 else { emit_node(ctx, link, exprs, promoted, ir::k_convert(), 0, arg.value.id, 0, 0, 0) }
@@ -827,8 +830,8 @@ fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::D
         let arg = array_get(lowered, i) else { return oom(ctx, node) }
         if !array_push(args, arg) { return oom(ctx, node) }
     }
-    if variadic {
-        return emit(exprs, ir::expression(result, ir::k_native_call(), 1, ctx.source.id,
+    if variadic || native_export {
+        return emit(exprs, ir::expression(result, ir::k_native_call(), if variadic { 1 } else { 3 }, ctx.source.id,
             node.start, node.end, start, length, symbol.id, u64(count), symbol.name))
     }
     let kind = if record { ir::k_record() } else { ir::k_call() }

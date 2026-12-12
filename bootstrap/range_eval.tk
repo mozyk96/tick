@@ -115,10 +115,10 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         let mut param_start: usize = 0
         let mut param_count: usize = 0
         let mut result = top
-        let variadic = kind == ir::k_native_call() && e.op == 1
-        if kind == ir::k_call() || variadic {
+        let fixed_native = kind == ir::k_native_call() && (e.op == 1 || e.op == 3)
+        if kind == ir::k_call() || fixed_native {
             let callee = array_get(functions, e.c) else { return internal(e) }
-            if variadic {
+            if fixed_native {
                 if e.uval > u64(e.b) || e.uval > u64(callee.param_count) { return internal(e) }
                 param_count = usize(e.uval)
             } else {

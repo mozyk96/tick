@@ -2,6 +2,7 @@
 use module(elf_object)
 use module(ir)
 use module(semantic)
+use module(x86_abi)
 use module(x86_code)
 use module(x86_array)
 use module(x86_frame)
@@ -165,6 +166,46 @@ struct CallPart {
     source: i32
     class: u8
     destination: x86_frame::Argument
+    address: bool
+}
+
+fn aggregate_parts(layout: semantic::NativeLayout, place: i32, cursor: x86_frame::Cursor,
+    windows: bool, slots: u16[], out: mut CallPart[]): x86_frame::Cursor? {
+    let plan = x86_abi::argument(layout, cursor, windows, slots) else { return none }
+    if plan.indirect {
+        if !array_push(out, CallPart(place, 0, plan.first, true)) { return none }
+    } else if plan.stack {
+        for i in 0..x86_abi::words(layout) {
+            let displacement = checked_add(plan.first.displacement, i32(i) * 8) else { return none }
+            let argument = x86_frame::Argument(plan.cursor, 2, 0, displacement)
+            let word = x86_frame::part(place, i) else { return none }
+            if !array_push(out, CallPart(word, 0, argument, false)) { return none }
+        }
+    } else {
+        let first_class: u8 = if plan.first.kind == 1 { 2 } else { 0 }
+        if !array_push(out, CallPart(place, first_class, plan.first, false)) { return none }
+        if x86_abi::words(layout) == 2 {
+            let second_class: u8 = if plan.second.kind == 1 { 2 } else { 0 }
+            let second = x86_frame::part(place, 1) else { return none }
+            if !array_push(out, CallPart(second, second_class, plan.second, false)) { return none }
+        }
+    }
+    return some(plan.cursor)
+}
+
+fn hidden_result(ty: ir::Ty, native: semantic::NativeLayout?, windows: bool): bool {
+    let layout = native else { return x86_frame::hidden(ty, windows) }
+    return x86_abi::hidden(layout, windows)
+}
+
+fn native_result_slot(native: semantic::NativeLayout?, dest: i32, frame: mut x86_frame::Frame[]): i32? {
+    let layout = native else { return some(dest) }
+    return x86_abi::temporary(layout, frame)
+}
+
+fn pass_result_address(code: mut u8[], windows: bool, dest: i32, forward: i32?): bool {
+    let pointer = forward else { return x86_code::lea(code, x86_frame::a0(windows), 5, dest) }
+    return x86_code::load(code, x86_frame::a0(windows), 5, pointer)
 }
 
 pub fn call_function(e: ir::IrExpr, dest: i32, forward: i32?, exprs: ir::IrExpr[], args: usize[], locals: i32[],
@@ -175,7 +216,10 @@ pub fn call_function(e: ir::IrExpr, dest: i32, forward: i32?, exprs: ir::IrExpr[
     let words = x86_frame::part_count(e.ty)
     let state = array_get(frame, 0) else { return false }
     let windows = state.windows
-    let hidden = x86_frame::hidden(e.ty, windows)
+    let external = e.kind == ir::k_native_call()
+    let native = if external { semantic::native_layout(e.ty, layouts) } else { none }
+    let hidden = hidden_result(e.ty, native, windows)
+    let raw_result = native_result_slot(native, dest, frame) else { return false }
     let start: usize = if hidden { 1 } else { 0 }
     let mut cursor = x86_frame::Cursor(start, 0, if windows { 32 } else { 0 })
     let mut indirect: i32? = none
@@ -190,28 +234,37 @@ pub fn call_function(e: ir::IrExpr, dest: i32, forward: i32?, exprs: ir::IrExpr[
             indirect = some(source)
             continue
         }
+        if external && expr.ty.kind == ir::ty_kind_record() {
+            let layout = semantic::native_layout(expr.ty, layouts) else { return false }
+            let raw = x86_abi::temporary(layout, frame) else { return false }
+            if !x86_frame::clear(code, raw, x86_abi::words(layout)) || !x86_abi::pack(layout, source, 5, raw, slots, code) {
+                return false
+            }
+            let advanced = aggregate_parts(layout, raw, cursor, windows, slots, argument_parts) else { return false }
+            cursor = advanced
+            continue
+        }
         for part in 0..x86_frame::part_count(expr.ty) {
             let slot = x86_frame::part(source, part) else { return false }
             let arg = x86_frame::next_argument(cursor, class, windows) else { return false }
             cursor = arg.cursor
-            if !array_push(argument_parts, CallPart(slot, class, arg)) { return false }
+            if !array_push(argument_parts, CallPart(slot, class, arg, false)) { return false }
         }
     }
     let padded = checked_add(cursor.stack_bytes, 15) else { return false }
     let stack = if windows { 0 } else { padded & -16 }
     if windows && !x86_frame::reserve_outgoing(frame, cursor.stack_bytes) { return false }
     if !x86_frame::adjust_stack(code, stack, true) { return false }
-    if hidden {
-        let pointer = forward else {
-            if !x86_code::lea(code, x86_frame::a0(windows), 5, dest) { return false }
-            return invoke(e, dest, hidden, words, stack, windows, cursor.sse, indirect, argument_parts, code, relocs)
-        }
-        if !x86_code::load(code, x86_frame::a0(windows), 5, pointer) { return false }
-    }
-    return invoke(e, dest, hidden, words, stack, windows, cursor.sse, indirect, argument_parts, code, relocs)
+    if hidden && !pass_result_address(code, windows, raw_result, forward) { return false }
+    return invoke(e, dest, raw_result, native, hidden, words, stack, windows, cursor.sse,
+        indirect, argument_parts, slots, code, relocs)
 }
 
 fn invoke_native(e: ir::IrExpr, indirect: i32?, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if e.op == 3 {
+        let field = x86_code::call(code) else { return false }
+        return array_push(relocs, elf_object::function_reloc(field, e.c))
+    }
     if e.op != 2 { return x86_runtime::call(code, relocs, e.text_val) }
     let address = indirect else { return false }
     if !x86_code::load(code, 11, 5, address) || !x86_code::alu(code, 133, 11, 11) { return false }
@@ -220,8 +273,32 @@ fn invoke_native(e: ir::IrExpr, indirect: i32?, code: mut u8[], relocs: mut elf_
         x86_code::patch_jump(code, nonnull, array_len(code)) && x86_code::group(code, 255, 11, 2)
 }
 
-fn invoke(e: ir::IrExpr, dest: i32, hidden: bool, words: u16, stack: i32, windows: bool, sse: usize,
-    indirect: i32?, argument_parts: CallPart[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+fn argument_word(arg: CallPart, reg: u8[0..15], code: mut u8[]): bool {
+    if arg.address { return x86_code::lea(code, reg, 5, arg.source) }
+    return x86_code::load(code, reg, 5, arg.source)
+}
+
+fn call_result(e: ir::IrExpr, dest: i32, raw: i32, native: semantic::NativeLayout?, hidden: bool,
+    words: u16, windows: bool, slots: u16[], code: mut u8[]): bool {
+    let layout = native else {
+        if e.kind == ir::k_native_call() && e.ty.kind == ir::ty_kind_int() && !x86_integer::normalize(code, e.ty) {
+            return false
+        }
+        if hidden || words == 0 { return true }
+        let class = x86_float::class(e.ty)
+        if class != 0 && !x86_code::xmm_to_reg(code, 0, 0, class == 2) { return false }
+        if !x86_code::store(code, 5, dest, 0) { return false }
+        if words == 1 { return true }
+        let second = x86_frame::part(dest, 1) else { return false }
+        return x86_code::store(code, 5, second, 2)
+    }
+    if !hidden && !x86_abi::transfer_result(layout, raw, windows, true, slots, code) { return false }
+    return x86_abi::unpack(layout, 5, raw, dest, slots, code)
+}
+
+fn invoke(e: ir::IrExpr, dest: i32, raw: i32, native: semantic::NativeLayout?, hidden: bool, words: u16,
+    stack: i32, windows: bool, sse: usize, indirect: i32?, argument_parts: CallPart[],
+    slots: u16[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let external = e.kind == ir::k_native_call()
     let variadic = external && e.op == 1
     for part in 0..array_len(argument_parts) {
@@ -229,13 +306,13 @@ fn invoke(e: ir::IrExpr, dest: i32, hidden: bool, words: u16, stack: i32, window
         let reg = arg.destination.register
         if reg > 15 { return false }
         if arg.destination.kind == 0 {
-            if !x86_code::load(code, reg, 5, arg.source) { return false }
+            if !argument_word(arg, reg, code) { return false }
         } else if arg.destination.kind == 1 {
             if !x86_code::xmm_load(code, reg, 5, arg.source, arg.class == 2) { return false }
             if variadic && windows && !x86_code::load(code, x86_frame::windows_argument_register(usize(reg)), 5, arg.source) {
                 return false
             }
-        } else if !x86_code::load(code, 0, 5, arg.source) ||
+        } else if !argument_word(arg, 0, code) ||
             !x86_code::store(code, 4, arg.destination.displacement, 0) { return false }
     }
     if external {
@@ -245,15 +322,8 @@ fn invoke(e: ir::IrExpr, dest: i32, hidden: bool, words: u16, stack: i32, window
         let field = x86_code::call(code) else { return false }
         if !array_push(relocs, elf_object::function_reloc(field, e.c)) { return false }
     }
-    if !x86_frame::adjust_stack(code, stack, false) { return false }
-    if external && e.ty.kind == ir::ty_kind_int() && !x86_integer::normalize(code, e.ty) { return false }
-    if hidden || words == 0 { return true }
-    let class = x86_float::class(e.ty)
-    if class != 0 && !x86_code::xmm_to_reg(code, 0, 0, class == 2) { return false }
-    if !x86_code::store(code, 5, dest, 0) { return false }
-    if words == 1 { return true }
-    let second = x86_frame::part(dest, 1) else { return false }
-    return x86_code::store(code, 5, second, 2)
+    return x86_frame::adjust_stack(code, stack, false) &&
+        call_result(e, dest, raw, native, hidden, words, windows, slots, code)
 }
 
 fn record(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],

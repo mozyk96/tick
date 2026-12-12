@@ -65,7 +65,9 @@ The Tick-written compiler supports these forms.
 On Linux and Windows x86-64, `extern fn` declares a function in the
 target C ABI and `export fn` defines one. The C symbol has the function's
 unqualified name. Parameters and results may be integers, `f32` or
-`f64`. The result can also be `void`. Exported parameters and external
+`f64`, C function pointers, or structures made from those types. The
+result can also be `void`. Structure declarations must match the field
+order and types of the naturally aligned C declaration. Exported parameters and external
 results cannot carry range contracts. Exported functions start with an
 empty Tick process argument vector. Native declarations must match the
 linked function's signature and behavior. The compiler cannot verify C
@@ -74,7 +76,7 @@ least one fixed parameter. Additional positional arguments use the C
 default promotions for `f32`, `bool`, and integers narrower than 32 bits.
 A C function pointer has type `extern fn(T): R`. An exported function
 name can be used as a value of that type. Pointer calls take positional
-arguments and require matching scalar C ABI types. A null pointer traps
+arguments and require matching C ABI types. A null pointer traps
 before the indirect call.
 
 `break` and `continue` apply to the innermost loop. The integer range loop

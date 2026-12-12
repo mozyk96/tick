@@ -1,0 +1,120 @@
+// Translate between Tick word fields and the native representation of C structs.
+use module(semantic)
+use module(x86_code)
+use module(x86_frame)
+
+pub struct Classes {
+    first: u8
+    second: u8
+}
+
+pub struct Placement {
+    cursor: x86_frame::Cursor
+    first: x86_frame::Argument
+    second: x86_frame::Argument
+    indirect: bool
+    stack: bool
+}
+
+pub fn words(layout: semantic::NativeLayout): u16 {
+    return (layout.size / 8) + (if layout.size % 8 == 0 { u16(0) } else { u16(1) })
+}
+
+pub fn hidden(layout: semantic::NativeLayout, windows: bool): bool {
+    if windows { return layout.size != 1 && layout.size != 2 && layout.size != 4 && layout.size != 8 }
+    return layout.size > 16
+}
+
+pub fn temporary(layout: semantic::NativeLayout, frame: mut x86_frame::Frame[]): i32? {
+    let current = array_get(frame, 0) else { return none }
+    let bytes = i32(words(layout)) * 8
+    let used = checked_add(current.used, bytes) else { return none }
+    let rounded = checked_add(used, 15) else { return none }
+    let added = checked_sub(rounded & -16, current.used) else { return none }
+    return x86_frame::slot(frame, added)
+}
+
+pub fn classes(layout: semantic::NativeLayout, windows: bool, slots: u16[]): Classes? {
+    if windows { return some(Classes(0, 0)) }
+    if layout.size > 16 { return none }
+    let mut first: u8 = 2
+    let mut second: u8 = 2
+    for i in 0..layout.count {
+        let field = semantic::native_field(layout, i, slots) else { return none }
+        if (field.flags & 32) != 0 { continue }
+        if field.offset < 8 { first = 0 } else { second = 0 }
+    }
+    return some(Classes(first, second))
+}
+
+fn stack_placement(layout: semantic::NativeLayout, start: x86_frame::Cursor): Placement? {
+    let end = checked_add(start.stack_bytes, i32(words(layout)) * 8) else { return none }
+    let next = x86_frame::Cursor(start.integer, start.sse, end)
+    let arg = x86_frame::Argument(next, 2, 0, start.stack_bytes)
+    return some(Placement(next, arg, arg, false, true))
+}
+
+pub fn argument(layout: semantic::NativeLayout, start: x86_frame::Cursor, windows: bool, slots: u16[]): Placement? {
+    if windows {
+        let first = x86_frame::next_argument(start, 0, windows) else { return none }
+        return some(Placement(first.cursor, first, first, hidden(layout, windows), false))
+    }
+    if hidden(layout, windows) { return stack_placement(layout, start) }
+    let kind = classes(layout, windows, slots) else { return none }
+    let first = x86_frame::next_argument(start, kind.first, windows) else { return none }
+    if first.kind == 2 { return stack_placement(layout, start) }
+    if words(layout) == 1 { return some(Placement(first.cursor, first, first, false, false)) }
+    let second = x86_frame::next_argument(first.cursor, kind.second, windows) else { return none }
+    if second.kind == 2 { return stack_placement(layout, start) }
+    return some(Placement(second.cursor, first, second, false, false))
+}
+
+pub fn pack(layout: semantic::NativeLayout, src: i32, base: u8[0..15], dest: i32,
+    slots: u16[], code: mut u8[]): bool {
+    for i in 0..layout.count {
+        let field = semantic::native_field(layout, i, slots) else { return false }
+        let from = x86_frame::part(src, field.word) else { return false }
+        let to = checked_add(dest, i32(field.offset)) else { return false }
+        if !x86_code::load(code, 0, 5, from) || !x86_code::store_width(code, base, to, 0, field.flags & 15) {
+            return false
+        }
+    }
+    return true
+}
+
+pub fn unpack(layout: semantic::NativeLayout, base: u8[0..15], src: i32, dest: i32,
+    slots: u16[], code: mut u8[]): bool {
+    for i in 0..layout.count {
+        let field = semantic::native_field(layout, i, slots) else { return false }
+        let from = checked_add(src, i32(field.offset)) else { return false }
+        let to = x86_frame::part(dest, field.word) else { return false }
+        let width = field.flags & 15
+        if !x86_code::load_width(code, 0, base, from, width) { return false }
+        if (field.flags & 16) != 0 {
+            if width > 8 || !x86_code::norm(code, 0, u8(width * 8), true) { return false }
+        }
+        if !x86_code::store(code, 5, to, 0) { return false }
+    }
+    return true
+}
+
+fn return_part(code: mut u8[], place: i32, reg: u8[0..15], sse: bool, incoming: bool): bool {
+    if incoming {
+        if !sse { return x86_code::store(code, 5, place, reg) }
+        return x86_code::xmm_to_reg(code, 11, reg, true) && x86_code::store(code, 5, place, 11)
+    }
+    if !sse { return x86_code::load(code, reg, 5, place) }
+    return x86_code::xmm_load(code, reg, 5, place, true)
+}
+
+pub fn transfer_result(layout: semantic::NativeLayout, place: i32, windows: bool, incoming: bool,
+    slots: u16[], code: mut u8[]): bool {
+    let kind = classes(layout, windows, slots) else { return false }
+    let first_sse = kind.first != 0
+    if !return_part(code, place, 0, first_sse, incoming) { return false }
+    if words(layout) == 1 { return true }
+    let second = x86_frame::part(place, 1) else { return false }
+    let second_sse = kind.second != 0
+    let reg: u8[0..15] = if first_sse && second_sse { 1 } else if !first_sse && !second_sse { 2 } else { 0 }
+    return return_part(code, second, reg, second_sse, incoming)
+}

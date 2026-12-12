@@ -156,6 +156,25 @@ pub fn store_byte(code: mut u8[], base: u8[0..15], disp: i32, src: u8[0..15]): b
         address(code, src, base, disp)
 }
 
+pub fn load_width(code: mut u8[], dst: u8[0..15], base: u8[0..15], disp: i32, width: u16): bool {
+    if width == 8 { return load(code, dst, base, disp) }
+    if width == 1 { return load_byte(code, dst, base, disp) }
+    if width == 2 {
+        return rex(code, false, dst, base, false) && array_push(code, 15) && array_push(code, 183) &&
+            address(code, dst, base, disp)
+    }
+    return width == 4 && rex(code, false, dst, base, false) && array_push(code, 139) &&
+        address(code, dst, base, disp)
+}
+
+pub fn store_width(code: mut u8[], base: u8[0..15], disp: i32, src: u8[0..15], width: u16): bool {
+    if width == 8 { return store(code, base, disp, src) }
+    if width == 1 { return store_byte(code, base, disp, src) }
+    if width == 2 && !array_push(code, 102) { return false }
+    return (width == 2 || width == 4) && rex(code, false, src, base, false) &&
+        array_push(code, 137) && address(code, src, base, disp)
+}
+
 fn scalar_opcode(code: mut u8[], opcode: u8, reg: u8[0..15], rm: u8[0..15], double: bool): bool {
     return array_push(code, if double { 242 } else { 243 }) && rex(code, false, reg, rm, false) &&
         array_push(code, 15) && array_push(code, opcode)

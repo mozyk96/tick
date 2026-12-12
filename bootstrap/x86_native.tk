@@ -13,6 +13,7 @@ use module(x86_cpu)
 use module(x86_slp)
 use module(slp)
 use module(x86_array)
+use module(x86_abi)
 use module(x86_frame)
 use module(x86_float)
 use module(x86_integer)
@@ -30,23 +31,69 @@ fn branch(code: mut u8[], branches: mut Branch[], cc: u8?, target: usize): bool 
 }
 
 fn incoming(f: ir::IrFunction, contracts: ir::Contract[], locals: i32[], hidden: i32?, windows: bool,
-    code: mut u8[]): bool {
+    layouts: semantic::Layout[], slots: u16[], frame: mut x86_frame::Frame[], code: mut u8[]): bool {
     let stack: i32 = if windows { 32 } else { 0 }
     let hidden_slot = hidden else {
-        return incoming_parts(f, contracts, locals, x86_frame::Cursor(0, 0, stack), windows, code)
+        return incoming_parts(f, contracts, locals, x86_frame::Cursor(0, 0, stack), windows, layouts, slots, frame, code)
     }
     if !x86_code::store(code, 5, hidden_slot, x86_frame::a0(windows)) { return false }
-    return incoming_parts(f, contracts, locals, x86_frame::Cursor(1, 0, stack), windows, code)
+    return incoming_parts(f, contracts, locals, x86_frame::Cursor(1, 0, stack), windows, layouts, slots, frame, code)
+}
+
+fn incoming_word(arg: x86_frame::Argument, place: i32, code: mut u8[]): bool {
+    let reg = arg.register
+    if reg > 15 { return false }
+    if arg.kind == 0 { return x86_code::store(code, 5, place, reg) }
+    if arg.kind == 1 {
+        return x86_code::xmm_to_reg(code, 0, reg, true) && x86_code::store(code, 5, place, 0)
+    }
+    let offset = checked_add(arg.displacement, 16) else { return false }
+    return x86_code::load(code, 0, 5, offset) && x86_code::store(code, 5, place, 0)
+}
+
+fn incoming_record(layout: semantic::NativeLayout, dest: i32, cursor: x86_frame::Cursor, windows: bool,
+    slots: u16[], frame: mut x86_frame::Frame[], code: mut u8[]): x86_frame::Cursor? {
+    let plan = x86_abi::argument(layout, cursor, windows, slots) else { return none }
+    let first = plan.first
+    if plan.stack {
+        let offset = checked_add(first.displacement, 16) else { return none }
+        if !x86_abi::unpack(layout, 5, offset, dest, slots, code) { return none }
+    } else if plan.indirect {
+        let mut reg = first.register
+        if first.kind == 2 {
+            let offset = checked_add(first.displacement, 16) else { return none }
+            if !x86_code::load(code, 11, 5, offset) { return none }
+            reg = 11
+        }
+        if reg > 15 || !x86_abi::unpack(layout, reg, 0, dest, slots, code) { return none }
+    } else {
+        let mark = array_get(frame, 0) else { return none }
+        let raw = x86_abi::temporary(layout, frame) else { return none }
+        if !incoming_word(first, raw, code) { return none }
+        if x86_abi::words(layout) == 2 {
+            let second = x86_frame::part(raw, 1) else { return none }
+            if !incoming_word(plan.second, second, code) { return none }
+        }
+        if !x86_abi::unpack(layout, 5, raw, dest, slots, code) || !x86_frame::reset(frame, mark) { return none }
+    }
+    return some(plan.cursor)
 }
 
 fn incoming_parts(f: ir::IrFunction, contracts: ir::Contract[], locals: i32[],
-    start: x86_frame::Cursor, windows: bool, code: mut u8[]): bool {
+    start: x86_frame::Cursor, windows: bool, layouts: semantic::Layout[], slots: u16[],
+    frame: mut x86_frame::Frame[], code: mut u8[]): bool {
     let mut cursor = start
     for i in 0..f.param_count {
         let index = checked_add(f.param_start, i) else { return false }
         let c = array_get(contracts, index) else { return false }
         let class = x86_float::class(c.ty)
         let slot = array_get(locals, i) else { return false }
+        if f.exported && c.ty.kind == ir::ty_kind_record() {
+            let layout = semantic::native_layout(c.ty, layouts) else { return false }
+            let next = incoming_record(layout, slot, cursor, windows, slots, frame, code) else { return false }
+            cursor = next
+            continue
+        }
         for word in 0..x86_frame::part_count(c.ty) {
             let place = x86_frame::part(slot, word) else { return false }
             let arg = x86_frame::next_argument(cursor, class, windows) else { return false }
@@ -76,6 +123,24 @@ fn incoming_parts(f: ir::IrFunction, contracts: ir::Contract[], locals: i32[],
         }
     }
     return true
+}
+
+fn abi_hidden(ty: ir::Ty, native: semantic::NativeLayout?, windows: bool): bool {
+    let layout = native else { return x86_frame::hidden(ty, windows) }
+    return x86_abi::hidden(layout, windows)
+}
+
+fn abi_return(ty: ir::Ty, place: i32, hidden: i32?, native: semantic::NativeLayout?, windows: bool,
+    slots: u16[], frame: mut x86_frame::Frame[], code: mut u8[]): bool {
+    let layout = native else { return return_value(ty, place, hidden, code) }
+    let pointer = hidden else {
+        let raw = x86_abi::temporary(layout, frame) else { return false }
+        return x86_frame::clear(code, raw, x86_abi::words(layout)) &&
+            x86_abi::pack(layout, place, 5, raw, slots, code) &&
+            x86_abi::transfer_result(layout, raw, windows, false, slots, code)
+    }
+    return x86_code::load(code, 11, 5, pointer) && x86_abi::pack(layout, place, 11, 0, slots, code) &&
+        x86_code::mov(code, 0, 11)
 }
 
 fn return_value(ty: ir::Ty, slot: i32, hidden: i32?, code: mut u8[]): bool {
@@ -189,8 +254,9 @@ fn function(id: usize, f: ir::IrFunction, heap: bool, passes: u16, windows: bool
         let place = x86_frame::value_slot(frame, contract.ty) else { return none }
         if !array_push(locals, place) { return none }
     }
+    let native = if f.exported { semantic::native_layout(f.ret, layouts) } else { none }
     let mut hidden: i32? = none
-    if x86_frame::hidden(f.ret, windows) {
+    if abi_hidden(f.ret, native, windows) {
         let pointer = x86_frame::slot(frame, 8) else { return none }
         hidden = some(pointer)
     }
@@ -198,7 +264,7 @@ fn function(id: usize, f: ir::IrFunction, heap: bool, passes: u16, windows: bool
     let start = array_len(code)
     let header = platform_prologue(code, windows) else { return none }
     let prologue = checked_sub(array_len(code), start) else { return none }
-    if prologue > 255 || !incoming(f, contracts, locals, hidden, windows, code) { return none }
+    if prologue > 255 || !incoming(f, contracts, locals, hidden, windows, layouts, slots, frame, code) { return none }
     for i in f.param_count..f.local_count {
         let index = checked_add(f.local_start, i) else { return none }
         let contract = array_get(contracts, index) else { return none }
@@ -257,13 +323,14 @@ fn function(id: usize, f: ir::IrFunction, heap: bool, passes: u16, windows: bool
                         !x86_frame::reset(frame, permanent) || !opt_fold::increment(report, 5) { return none }
                     continue
                 }
-                if (passes & 64) != 0 && expr.kind == ir::k_call() && x86_frame::hidden(f.ret, windows) {
+                if (passes & 64) != 0 && expr.kind == ir::k_call() && x86_frame::hidden(f.ret, windows) &&
+                    !(f.exported && f.ret.kind == ir::ty_kind_record()) {
                     if !forward_return(expr, hidden, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
                         !opt_fold::increment(report, 6) { return none }
                 } else {
                     let place = x86_frame::value_slot(frame, f.ret) else { return none }
                     if !x86_lower_expr::emit(block.term_expr, place, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
-                        !return_value(f.ret, place, hidden, code) { return none }
+                        !abi_return(f.ret, place, hidden, native, windows, slots, frame, code) { return none }
                 }
             }
             if windows {

@@ -45,6 +45,8 @@ env -i PATH= "$work/stage2" emit-object bootstrap/arguments_conformance.tk "$wor
 "$linker" -c bootstrap/ffi_conformance.c -o "$work/ffi-helper.o"
 ar rcs "$work/ffi helper.a" "$work/ffi-helper.o"
 "$work/stage2" run bootstrap/ffi_conformance.tk --release --link "$work/ffi helper.a"
+"$linker" -c bootstrap/aggregate_abi_conformance.c -o "$work/aggregate-helper.o"
+"$work/stage2" run bootstrap/aggregate_abi_conformance.tk --release --link "$work/aggregate-helper.o"
 
 env -i PATH= "$work/stage2" emit-object bootstrap/text_escape_conformance.tk "$work/text-escape.o"
 "$linker" "$work/text-escape.o" -o "$work/text-escape"

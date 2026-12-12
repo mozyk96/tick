@@ -1,0 +1,58 @@
+struct Tiny {
+    a: i8
+    b: u16
+}
+
+struct Mixed {
+    x: f64
+    y: i32
+}
+
+struct Wide {
+    m: Mixed
+    z: i64
+}
+
+struct Floats {
+    a: f32
+    b: f32
+    c: f32
+    d: f32
+}
+
+extern fn c_tiny(value: Tiny): Tiny
+extern fn c_mixed(value: Mixed): Mixed
+extern fn c_wide(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, value: Mixed, last: f64, wide: Wide): Wide
+extern fn c_floats(value: Floats): Floats
+extern fn c_records(callback: extern fn(Mixed): Mixed): i32
+extern fn c_variadic_record(marker: i32, ...): i32
+
+export fn tick_wide(value: Wide, tiny: Tiny): Wide {
+    if value.m.x != 2.5 || value.m.y != -25 || value.z != -47 || tiny.a != -5 || tiny.b != 65530 {
+        return Wide(Mixed(0.0, 0), 0)
+    }
+    return Wide(Mixed(3.5, -26), -48)
+}
+
+export fn tick_mixed(value: Mixed): Mixed {
+    if value.x != 7.5 || value.y != -13 { return Mixed(0.0, 0) }
+    return Mixed(8.5, -14)
+}
+
+fn main(): i32 {
+    let tiny = c_tiny(Tiny(-5, 65530))
+    if tiny.a != -6 || tiny.b != 65531 { return 1 }
+    let mixed = c_mixed(Mixed(2.5, -20))
+    if mixed.x != 3.5 || mixed.y != -21 { return 2 }
+    let wide = c_wide(1, 2, 3, 4, 5, 6, Mixed(2.5, -20), 4.5, Wide(Mixed(5.5, -30), -45))
+    if wide.m.x != 6.5 || wide.m.y != -31 || wide.z != -46 { return 3 }
+    let floats = c_floats(Floats(1.25, 2.25, 3.25, 4.25))
+    if floats.a != 5.25 || floats.b != 6.25 || floats.c != 7.25 || floats.d != 8.25 { return 4 }
+    if c_records(tick_mixed) != 0 { return 5 }
+    let direct = tick_mixed(Mixed(7.5, -13))
+    if direct.x != 8.5 || direct.y != -14 { return 6 }
+    let callback = tick_mixed
+    let through = callback(Mixed(7.5, -13))
+    if through.x != 8.5 || through.y != -14 { return 7 }
+    return c_variadic_record(5, Tiny(-5, 65530), Mixed(2.5, -20))
+}
