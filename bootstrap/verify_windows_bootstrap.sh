@@ -1,6 +1,7 @@
 #!/bin/sh
 # Cross-link a Win64 compiler, then rebuild it twice using Win64 Tick.
 # WINE can name a runner wrapper. CC must be a Win64 GNU linker driver.
+# Set WIN_TICK_LINKER to a Windows driver path to exercise host linking too.
 set -eu
 cd "$(dirname "$0")/.."
 stage0=${1:-target/debug/tick}
@@ -18,6 +19,11 @@ cmp "$work/win-stage1.o" "$work/win-stage2.o"
 "$linker" "$work/win-stage2.o" -o "$work/win-stage2.exe"
 PATH= "$runner" "$work/win-stage2.exe" emit-object bootstrap/compiler.tk "$work/win-stage3.o"
 cmp "$work/win-stage2.o" "$work/win-stage3.o"
+if [ -n "${WIN_TICK_LINKER:-}" ]; then
+    TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$work/win-stage2.exe" build bootstrap/compiler.tk --release -o "$work/win-linked.exe"
+    "$runner" "$work/win-linked.exe" emit-object bootstrap/compiler.tk "$work/win-linked.o"
+    cmp "$work/win-stage3.o" "$work/win-linked.o"
+fi
 
 "$runner" "$work/win-stage2.exe" emit-object bootstrap/windows_file_conformance.tk "$work/file.o"
 "$linker" "$work/file.o" -o "$work/file.exe"
@@ -28,5 +34,23 @@ mkdir "$work/file-run"
     filename=$(printf '\320\226')
     printf '\320\226' | cmp - "$filename"
     test "$(ls -A | wc -l)" -eq 1
+)
+(
+    compiler="$PWD/$work/win-stage2.exe"
+    cd "$work"
+    "$runner" "$compiler" new project
+    cd project/src
+    "$runner" "$compiler" fmt --check
+    "$runner" "$compiler" check
+    "$runner" "$compiler" check '.\main.tk'
+    cd ..
+    if [ -n "${WIN_TICK_LINKER:-}" ]; then
+        TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$compiler" build -o example.exe
+        "$runner" ./example.exe > example.out
+        printf 'Hello, Tick!\n' | cmp - example.out
+        TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$compiler" run > run.out
+        cmp example.out run.out
+        test ! -e .tick-link-0
+    fi
 )
 sha256sum "$work"/win-stage[123].o

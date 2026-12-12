@@ -410,6 +410,12 @@ pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
             | "file_open"
             | "__tick_open_module"
             | "__tick_host_win64"
+            | "__tick_win_attributes"
+            | "__tick_win_mkdir"
+            | "__tick_win_rmdir"
+            | "__tick_win_unlink"
+            | "__tick_win_link"
+            | "__tick_win_env"
             | "file_read"
             | "file_write"
             | "file_close"
@@ -1532,6 +1538,29 @@ impl<'a> Lower<'a> {
                         Kind::WriteBytes(self.buffer_operand(buffer, false)?),
                         span,
                     ),
+                    (
+                        "__tick_win_attributes"
+                        | "__tick_win_mkdir"
+                        | "__tick_win_rmdir"
+                        | "__tick_win_unlink"
+                        | "__tick_win_link",
+                        [path],
+                    ) => {
+                        self.buffer_operand(path, false)?;
+                        node(
+                            index_ty.optional().expect("usize is optional"),
+                            Kind::None,
+                            span,
+                        )
+                    }
+                    ("__tick_win_env", [name]) => {
+                        self.buffer_operand(name, true)?;
+                        node(
+                            index_ty.optional().expect("usize is optional"),
+                            Kind::None,
+                            span,
+                        )
+                    }
                     ("__tick_host_win64", []) => node(Ty::Bool, Kind::Bool(false), span),
                     ("__tick_open_module", [path]) => node(
                         index_ty.optional().expect("usize is optional"),
@@ -1626,7 +1655,14 @@ impl<'a> Lower<'a> {
                             name,
                             match name {
                                 "text_len" | "buffer_len" | "write_bytes" | "read_bytes" => 1,
-                                "file_close" | "__tick_open_module" => 1,
+                                "file_close"
+                                | "__tick_open_module"
+                                | "__tick_win_attributes"
+                                | "__tick_win_mkdir"
+                                | "__tick_win_rmdir"
+                                | "__tick_win_unlink"
+                                | "__tick_win_link"
+                                | "__tick_win_env" => 1,
                                 "__tick_host_win64" => 0,
                                 "file_open" | "process_run" => 2,
                                 "buffer_set" => 3,

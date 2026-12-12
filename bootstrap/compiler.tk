@@ -158,14 +158,14 @@ fn linker_sysroot(value: text?, args: mut text[]): bool {
 }
 
 fn explicit_path(path: text): text? {
-    if text_util::text_starts_with(path, "/") || text_util::text_starts_with(path, "./") {
+    if text_util::path_absolute(path) || text_util::text_starts_with(path, "./") {
         return some(path)
     }
     return text_util::text_cat("./", path)
 }
 
 fn build(input: text, root: text, output: text?, run: bool, program_args: text[], settings: Settings): i32 {
-    let mut parent = "/tmp"
+    let mut parent = if __tick_host_win64() { root } else { "/tmp" }
     if !run {
         let destination = output else {
             let dir = text_util::path_join(root, "build") else { return 1 }
@@ -574,7 +574,8 @@ fn format_path(path: text, check: bool): i32 {
 }
 
 fn doctor(): i32 {
-    let directory = host_io::reserve_directory("/tmp", ".tick-doctor-") else { return 1 }
+    let parent = if __tick_host_win64() { "." } else { "/tmp" }
+    let directory = host_io::reserve_directory(parent, ".tick-doctor-") else { return 1 }
     let source = text_util::path_join(directory, "probe.tk") else { return 1 }
     let mut bytes: u8[] = array_new()
     let content = text_util::bytes_push_text(bytes, "fn main() {{}}\n")

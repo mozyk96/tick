@@ -60,10 +60,67 @@ fn windows_module_open(frame: mut x86_frame::Frame[], code: mut u8[], relocs: mu
         x86_code::patch_jump(code, attached, array_len(code))
 }
 
-pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool, module_read: bool, frame: mut x86_frame::Frame[],
+// R8 is a NUL-terminated UTF-8 span whose terminator was bounds-checked.
+fn windows_widen(wide: i32, length: u32, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
-    let length = buf.len
-    if length == 0 || length > 4096 { return false }
+    return x86_frame::reserve_outgoing(frame, 48) &&
+        x86_code::imm(code, 9, 4294967295) &&
+        x86_code::lea(code, 0, 5, wide) && x86_code::store(code, 4, 32, 0) &&
+        x86_code::imm(code, 0, u64(length)) && x86_code::store(code, 4, 40, 0) &&
+        x86_code::imm(code, 1, 65001) && x86_code::imm(code, 2, 8) &&
+        x86_runtime::call(code, relocs, "MultiByteToWideChar") &&
+        x86_code::norm(code, 0, 32, false) && x86_code::alu(code, 133, 0, 0)
+}
+
+fn windows_path_call(operation: usize, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if operation == 1 {
+        return x86_runtime::call(code, relocs, "GetFileAttributesW") && x86_code::norm(code, 0, 32, true)
+    }
+    let name = if operation == 2 { "CreateDirectoryW" } else if operation == 3 { "RemoveDirectoryW" }
+        else if operation == 4 { "DeleteFileW" } else { "CreateHardLinkW" }
+    if operation == 2 && !x86_code::imm(code, 2, 0) { return false }
+    if operation == 5 && !x86_code::imm(code, 8, 0) { return false }
+    if !x86_runtime::call(code, relocs, name) || !x86_code::norm(code, 0, 32, false) ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    if operation == 4 {
+        let removed = x86_code::jump(code, some(u8(5))) else { return false }
+        if !x86_runtime::call(code, relocs, "GetLastError") || !x86_code::norm(code, 0, 32, false) ||
+            !x86_code::imm(code, 1, 2) || !x86_code::alu(code, 57, 0, 1) { return false } // FILE_NOT_FOUND
+        let missing = x86_code::jump(code, some(u8(4))) else { return false }
+        if !x86_code::imm(code, 1, 3) || !x86_code::alu(code, 57, 0, 1) { return false } // PATH_NOT_FOUND
+        let missing_parent = x86_code::jump(code, some(u8(4))) else { return false }
+        if !x86_code::imm(code, 0, 18446744073709551615) { return false }
+        let failed = x86_code::jump(code, none) else { return false }
+        let success = array_len(code)
+        return x86_code::patch_jump(code, removed, success) && x86_code::patch_jump(code, missing, success) &&
+            x86_code::patch_jump(code, missing_parent, success) && x86_code::imm(code, 0, 0) &&
+            x86_code::patch_jump(code, failed, array_len(code))
+    }
+    return x86_code::set(code, 5, 0) && x86_code::imm(code, 1, 1) && x86_code::alu(code, 41, 0, 1)
+}
+
+// Read the environment value immediately while CRT storage is valid, then
+// overwrite the caller's writable byte buffer with its UTF-8 representation.
+fn windows_environment(buf: ir::Buffer, place: i32, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if !x86_frame::reserve_outgoing(frame, 64) ||
+        !x86_runtime::call(code, relocs, "_wgetenv") || !x86_code::alu(code, 133, 0, 0) { return false }
+    let absent = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::mov(code, 8, 0) || !x86_code::imm(code, 9, 4294967295) ||
+        !x86_array::address(code, 0, place, buf.indirect) || !x86_code::store(code, 4, 32, 0) ||
+        !x86_code::imm(code, 0, u64(buf.len)) || !x86_code::store(code, 4, 40, 0) ||
+        !x86_code::imm(code, 0, 0) || !x86_code::store(code, 4, 48, 0) || !x86_code::store(code, 4, 56, 0) ||
+        !x86_code::imm(code, 1, 65001) || !x86_code::imm(code, 2, 128) ||
+        !x86_runtime::call(code, relocs, "WideCharToMultiByte") || !x86_code::norm(code, 0, 32, false) { return false }
+    return x86_code::patch_jump(code, absent, array_len(code)) && x86_code::lea(code, 0, 0, -1)
+}
+
+pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool, module_read: bool, operation: usize, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let pair = windows && operation == 5
+    if pair && buf.len != 4096 { return false }
+    let length = if pair { u32(2048) } else { buf.len }
+    if length == 0 || length > 4096 || operation > 6 { return false }
     let first = x86_frame::a0(windows)
     let second = x86_frame::a1(windows)
     let third = x86_frame::a2(windows)
@@ -77,18 +134,34 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
     if windows {
         // A terminated UTF-8 path needs at most one UTF-16 unit per byte.
         let wide = x86_frame::slot(frame, (i32(length) * 2 + 7) & -8) else { return false }
-        if !x86_frame::reserve_outgoing(frame, 48) ||
-            !x86_code::mov(code, 8, first) || !x86_code::imm(code, 9, 4294967295) ||
-            !x86_code::lea(code, 0, 5, wide) || !x86_code::store(code, 4, 32, 0) ||
-            !x86_code::imm(code, 0, u64(length)) || !x86_code::store(code, 4, 40, 0) ||
-            !x86_code::imm(code, 1, 65001) || !x86_code::imm(code, 2, 8) ||
-            !x86_runtime::call(code, relocs, "MultiByteToWideChar") ||
-            !x86_code::norm(code, 0, 32, false) || !x86_code::alu(code, 133, 0, 0) { return false }
+        if !x86_code::mov(code, 8, first) || !windows_widen(wide, length, frame, code, relocs) { return false }
         let conversion_failed = x86_code::jump(code, some(u8(4))) else { return false }
         invalid_utf8 = conversion_failed
+        if pair {
+            let target = x86_frame::slot(frame, 4096) else { return false }
+            if !x86_array::address(code, 8, place, buf.indirect) || !x86_code::lea(code, 8, 8, 2048) ||
+                !x86_code::load_byte(code, 0, 8, 2047) || !x86_code::alu(code, 133, 0, 0) { return false }
+            let invalid_second = x86_code::jump(code, some(u8(5))) else { return false }
+            if !windows_widen(target, length, frame, code, relocs) { return false }
+            let valid = x86_code::jump(code, some(u8(5))) else { return false }
+            if !x86_code::patch_jump(code, invalid_second, array_len(code)) { return false }
+            let invalid_target = x86_code::jump(code, none) else { return false }
+            if !x86_code::patch_jump(code, valid, array_len(code)) || !x86_code::lea(code, 2, 5, wide) ||
+                !x86_code::lea(code, 1, 5, target) || !windows_path_call(operation, code, relocs) { return false }
+            let done = x86_code::jump(code, none) else { return false }
+            let failure = array_len(code)
+            return x86_code::patch_jump(code, invalid, failure) && x86_code::patch_jump(code, invalid_utf8, failure) &&
+                x86_code::patch_jump(code, invalid_target, failure) &&
+                x86_code::imm(code, 0, 18446744073709551615) &&
+                x86_code::patch_jump(code, done, array_len(code)) && from_signed(code, dest)
+        }
         if !x86_code::lea(code, first, 5, wide) { return false }
     }
-    if windows && module_read {
+    if windows && operation == 6 {
+        if !windows_environment(buf, place, frame, code, relocs) { return false }
+    } else if windows && operation != 0 {
+        if !windows_path_call(operation, code, relocs) { return false }
+    } else if windows && module_read {
         if !windows_module_open(frame, code, relocs) { return false }
     } else {
         if !x86_code::load(code, 0, 5, create) || !x86_code::alu(code, 133, 0, 0) ||

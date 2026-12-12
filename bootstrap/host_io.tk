@@ -50,7 +50,29 @@ pub fn write_file(path: text, bytes: u8[]): bool {
     return ok
 }
 
+fn windows_attributes(path: text): usize? {
+    let mut name = zero_bytes(4096)
+    if !fill_path_buffer(path, name) { return none }
+    return __tick_win_attributes(name)
+}
+
+fn windows_mutate(path: text, operation: u8): bool {
+    let mut name = zero_bytes(4096)
+    if !fill_path_buffer(path, name) { return false }
+    let result = if operation == 2 { __tick_win_mkdir(name) }
+        else if operation == 3 { __tick_win_rmdir(name) }
+        else { __tick_win_unlink(name) }
+    let _success = result else { return false }
+    return true
+}
+
 pub fn mkdir_p(path: text): bool {
+    if __tick_host_win64() {
+        // The SDK creates immediate children of a known project root.
+        if path_test("-d", path) { return true }
+        if create_directory(path) { return true }
+        return path_test("-d", path)
+    }
     let mut args: text[] = array_new()
     if !array_push(args, "-p") || !array_push(args, "--") { return false }
     if !array_push(args, path) { return false }
@@ -59,6 +81,7 @@ pub fn mkdir_p(path: text): bool {
 }
 
 pub fn remove_file(path: text): bool {
+    if __tick_host_win64() { return windows_mutate(path, 4) }
     let mut args: text[] = array_new()
     if !array_push(args, "-f") || !array_push(args, "--") { return false }
     if !array_push(args, path) { return false }
@@ -72,6 +95,10 @@ pub fn reserve_directory(parent: text, prefix: text): text? {
         let suffix = text_util::u64_to_text(u64(attempt)) else { return none }
         let name = text_util::text_cat(prefix, suffix) else { return none }
         let dir = text_util::path_join(parent, name) else { return none }
+        if __tick_host_win64() {
+            if create_directory(dir) { return some(dir) }
+            continue
+        }
         let mut args: text[] = array_new()
         if !array_push(args, "-m") || !array_push(args, "700") ||
             !array_push(args, "--") || !array_push(args, dir) { return none }
@@ -82,13 +109,33 @@ pub fn reserve_directory(parent: text, prefix: text): text? {
 }
 
 pub fn remove_directory(path: text): bool {
+    if __tick_host_win64() { return windows_mutate(path, 3) }
     let mut args: text[] = array_new()
     if !array_push(args, "--") || !array_push(args, path) { return false }
     let status = process_run("/bin/rmdir", args) else { return false }
     return status == 0
 }
 
+fn windows_link(source: text, output: text): bool {
+    let mut names = zero_bytes(4096)
+    let from_len = text_len(source)
+    let to_len = text_len(output)
+    if from_len == 0 || from_len >= 2048 || to_len == 0 || to_len >= 2048 { return false }
+    for i in 0..from_len {
+        let b = text_byte(source, i) else { return false }
+        if b == 0 || !buffer_set(names, i, b) { return false }
+    }
+    for i in 0..to_len {
+        let b = text_byte(output, i) else { return false }
+        let slot = checked_add(i, 2048) else { return false }
+        if b == 0 || !buffer_set(names, slot, b) { return false }
+    }
+    let _linked = __tick_win_link(names) else { return false }
+    return true
+}
+
 pub fn link_new(source: text, output: text): bool {
+    if __tick_host_win64() { return windows_link(source, output) }
     let mut args: text[] = array_new()
     if !array_push(args, "-T") || !array_push(args, "--") ||
         !array_push(args, source) || !array_push(args, output) { return false }
@@ -97,6 +144,16 @@ pub fn link_new(source: text, output: text): bool {
 }
 
 pub fn path_test(flag: text, path: text): bool {
+    if __tick_host_win64() {
+        let attributes = windows_attributes(path) else { return false }
+        let reparse = (attributes & 1024) != 0
+        if text_util::text_eq(flag, "-L") { return reparse }
+        if text_util::text_eq(flag, "-e") { return true }
+        if reparse { return false }
+        let directory = (attributes & 16) != 0
+        if text_util::text_eq(flag, "-d") { return directory }
+        return text_util::text_eq(flag, "-f") && !directory && (attributes & 64) == 0
+    }
     let mut args: text[] = array_new()
     if !array_push(args, flag) || !array_push(args, path) { return false }
     let status = process_run("/usr/bin/test", args) else { return false }
@@ -111,6 +168,7 @@ pub fn same_file(left: text, right: text): bool {
 }
 
 pub fn create_directory(path: text): bool {
+    if __tick_host_win64() { return windows_mutate(path, 2) }
     let mut args: text[] = array_new()
     if !array_push(args, "--") || !array_push(args, path) { return false }
     let status = process_run("/bin/mkdir", args) else { return false }
@@ -135,7 +193,25 @@ fn open_environment(): usize? {
     return file_open(path, false)
 }
 
+fn windows_environment_value(name: mut u8[4096]): text? {
+    let length = __tick_win_env(name) else { return none }
+    let mut value: u8[] = array_new()
+    if length >= 4096 { return none }
+    for i in 0..length {
+        let byte = buffer_byte(name, i) else { return none }
+        if !array_push(value, byte) { return none }
+    }
+    return text_from_utf8(value)
+}
+
+fn windows_environment(key: text): text? {
+    let mut name = zero_bytes(4096)
+    if !fill_path_buffer(key, name) { return none }
+    return windows_environment_value(name)
+}
+
 pub fn environment(key: text): text? {
+    if __tick_host_win64() { return windows_environment(key) }
     let fd = open_environment() else { return none }
     let mut bytes: u8[] = array_new()
     let read = source_loader::read_source(fd, bytes)

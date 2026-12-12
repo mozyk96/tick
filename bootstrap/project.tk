@@ -76,12 +76,13 @@ fn entry_path(root: text, path: text): text? {
     let size = text_len(path)
     for i in 0..size {
         let ch = tkc_parse::byte(path, i)
-        if ch == 0 { return none }
+        if ch == 0 || (__tick_host_win64() && (ch == 92 || ch == 58)) { return none }
         if ch != 47 { continue }
         let component = text_util::text_slice(path, start, i) else { return none }
         start = tkc_parse::step(i)
         if text_len(component) == 0 || text_util::text_eq(component, ".") { continue }
         if text_util::text_eq(component, "..") { return none }
+        if __tick_host_win64() && (text_util::text_ends_with(component, ".") || text_util::text_ends_with(component, " ")) { return none }
         let joined = text_util::path_join(actual, component) else { return none }
         if host_io::path_test("-L", joined) || !host_io::path_test("-d", joined) { return none }
         actual = joined
@@ -134,7 +135,7 @@ pub fn locate_manifest(): text? {
         let path = text_util::path_join(root, "project.tkc") else { return none }
         if host_io::path_test("-e", path) || host_io::path_test("-L", path) { return some(root) }
         let parent = text_util::path_join(root, "..") else { return none }
-        if host_io::same_file(root, parent) { return none }
+        if !__tick_host_win64() && host_io::same_file(root, parent) { return none }
         root = parent
     }
     return none

@@ -121,6 +121,20 @@ pub fn i64_to_text(value: i64): text? {
     return text_from_utf8(buf)
 }
 
+fn path_separator(byte: u8): bool {
+    return byte == 47 || (__tick_host_win64() && byte == 92)
+}
+
+pub fn path_absolute(path: text): bool {
+    let first = text_byte(path, 0) else { return false }
+    if path_separator(first) { return true }
+    if !__tick_host_win64() { return false }
+    if !((first >= 65 && first <= 90) || (first >= 97 && first <= 122)) { return false }
+    let colon = text_byte(path, 1) else { return false }
+    let separator = text_byte(path, 2) else { return false }
+    return colon == 58 && path_separator(separator)
+}
+
 pub fn path_dir(path: text): text {
     let n = text_len(path)
     let mut i = n
@@ -128,9 +142,9 @@ pub fn path_dir(path: text): text {
         let idx = checked_sub(i, 1) else { return "." }
         i = idx
         let b = text_byte(path, i) else { return "." }
-        if b == 47 {
-            if i == 0 { return "/" }
-            let d = text_slice(path, 0, i) else { return "." }
+        if path_separator(b) {
+            let end = if i == 0 || (__tick_host_win64() && i == 2 && path_absolute(path)) { i + 1 } else { i }
+            let d = text_slice(path, 0, end) else { return "." }
             return d
         }
     }
@@ -144,7 +158,7 @@ pub fn path_base(path: text): text {
         let idx = checked_sub(i, 1) else { return path }
         i = idx
         let b = text_byte(path, i) else { return path }
-        if b == 47 {
+        if path_separator(b) {
             let f = text_slice(path, i + 1, n) else { return path }
             return f
         }
@@ -156,6 +170,6 @@ pub fn path_join(dir: text, file: text): text? {
     let ld = text_len(dir)
     if ld == 0 || text_eq(dir, ".") { return some(file) }
     let last = text_byte(dir, ld - 1) else { return none }
-    if last == 47 { return text_cat(dir, file) }
+    if path_separator(last) { return text_cat(dir, file) }
     return text_cat3(dir, "/", file)
 }

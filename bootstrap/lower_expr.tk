@@ -759,6 +759,17 @@ fn intrinsic_arg_count(): u8 = 42
 fn intrinsic_buffer_len(): u8 = 43
 fn intrinsic_host_win64(): u8 = 44
 
+// Private Win64 host operations carried by the bounded path operand.
+fn win_path_operation(name: text): usize {
+    if text_util::text_eq(name, "__tick_win_attributes") { return 1 }
+    if text_util::text_eq(name, "__tick_win_mkdir") { return 2 }
+    if text_util::text_eq(name, "__tick_win_rmdir") { return 3 }
+    if text_util::text_eq(name, "__tick_win_unlink") { return 4 }
+    if text_util::text_eq(name, "__tick_win_link") { return 5 }
+    if text_util::text_eq(name, "__tick_win_env") { return 6 }
+    return 0
+}
+
 pub fn intrinsic_kind(name: text): u8 {
     if text_util::text_eq(name, "__tick_host_win64") { return intrinsic_host_win64() }
     if text_util::text_eq(name, "arg_count") { return intrinsic_arg_count() }
@@ -777,7 +788,7 @@ pub fn intrinsic_kind(name: text): u8 {
     if text_util::text_eq(name, "buffer_set") { return ir::k_buffer_set() }
     if text_util::text_eq(name, "write_bytes") { return ir::k_write_bytes() }
     if text_util::text_eq(name, "read_bytes") { return ir::k_read_bytes() }
-    if text_util::text_eq(name, "file_open") || text_util::text_eq(name, "__tick_open_module") { return ir::k_file_open() }
+    if text_util::text_eq(name, "file_open") || text_util::text_eq(name, "__tick_open_module") || win_path_operation(name) != 0 { return ir::k_file_open() }
     if text_util::text_eq(name, "file_read") || text_util::text_eq(name, "file_write") {
         return ir::k_file_transfer()
     }
@@ -828,12 +839,13 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
         return error(ctx, node, "E223", msg)
     }
     let open_module = kind == ir::k_file_open() && text_util::text_eq(name, "__tick_open_module")
+    let win_path = win_path_operation(name)
     if kind == ir::k_file_transfer() {
         if node.b != 2 && node.b != 4 {
             return error(ctx, node, "E223", "`file_read` and `file_write` expect 2 or 4 arguments")
         }
     } else {
-        let count = if open_module { 1 } else { intrinsic_arity(kind) }
+        let count = if open_module || win_path != 0 { 1 } else { intrinsic_arity(kind) }
         if node.b != count { return arity(ctx, node, name, count) }
     }
     let index_ty = ir::ty_usize(ctx.pointer_bits)
@@ -853,7 +865,7 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
     let array = kind == ir::k_array_len() || kind == ir::k_array_get() ||
         kind == ir::k_array_set() || kind == ir::k_array_push()
     let write = kind == ir::k_array_set() || kind == ir::k_array_push() ||
-        kind == ir::k_buffer_set() || kind == ir::k_read_bytes()
+        kind == ir::k_buffer_set() || kind == ir::k_read_bytes() || win_path == 6
     let buffer_node = child(ctx.source, nodes, first.a) else { return oom(ctx, node) }
     let buf = region(ctx, buffer_node, tokens, bindings, write, !array && kind != ir::k_text_from_utf8())
     if semantic::has_error(buf.error) { return Result(Value(0, ir::ty_void()), buf.error) }
@@ -878,11 +890,12 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
         let ty = ir::ty_optional(ir::ty_text()) else { return oom(ctx, node) }
         return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, ctx.validator, 0, 0, false)
     }
-    if open_module {
+    if open_module || win_path != 0 {
+        let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
+        if win_path != 0 && !ctx.win64 { return emit_node(ctx, node, exprs, ty, ir::k_none(), 0, 0, 0, 0, 0) }
         let create = emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, 0)
         if semantic::has_error(create.error) { return create }
-        let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
-        return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, create.value.id, 0, 0, true)
+        return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, create.value.id, win_path, 0, true)
     }
     let second = child(ctx.source, nodes, first.b) else { return oom(ctx, node) }
     let mut expected = index_ty

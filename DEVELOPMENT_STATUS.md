@@ -80,7 +80,7 @@ Windows host target selection, project filesystem operations and native
 Windows execution remain open.
 
 The current Linux Stage 2 and Stage 3 compiler objects match, with SHA-256
-`d73418952a0b05148f539cd9fd8d6ebc22f87f0cb13a46239405a9ea79e22315`.
+`b157f0c05c7cbb536b1c1e85568a79520a258a4790079448ee7cb6ef459f52f7`.
 
 The Stage 0 reciprocal-division algorithm is shared by the Tick selectors
 for AMD64, i686 and AArch64. The quotient and remainder fixture at the
@@ -209,9 +209,16 @@ managed-text port and secondary-target optimization parity are deferred.
 - `bootstrap/verify_windows_bootstrap.sh` reproduced the compiler under
   Wine. The cross-emitted object and two Win64-hosted rebuild objects
   match at SHA-256
-  `1685d59d008ff3b092750f276b0fea92d0157e29a77709863da701bdc83c2128`.
-  The external linker ran on Linux. The normal Win64 CLI still needs
-  native project filesystem operations and Windows-hosted linking.
+  `578adc463763480017f517c00cb3677bf9910c9e5896deac2450bf2a32afdd60`.
+  The same verifier drove a Windows LLVM-MinGW linker from Win64 Tick
+  under Wine. The resulting compiler reproduced the same object.
+- Win64 scaffold, manifest discovery, `fmt --check`, standalone and
+  project `check`, explicit-output `build`, and `run` passed under
+  Wine. Windows manifest entry validation keeps entries inside the
+  project and rejects reparse components. Two-path hard-link
+  publication accepts up to 2047 UTF-8 bytes per path. The Win64
+  `test`, default-output `build`, and `clean` paths still need directory
+  enumeration and build artifact identity from native APIs.
 - Win64 `file_open` now converts UTF-8 paths with
   `MultiByteToWideChar` and calls `_wopen`. The bounds and NUL checks
   still run before opening a file. The Linux and Windows hosts emitted
