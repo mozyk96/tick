@@ -5,7 +5,19 @@ fn byte_elements(ty: ir::Ty): bool {
     return ty.elem_kind == ir::ty_kind_int() && !ty.elem_signed && ty.elem_bits == 8
 }
 
-pub fn storage(ty: ir::Ty): u32 {
+pub fn single_word(ty: ir::Ty): bool {
+    return ty.kind == ir::ty_kind_bool() || ty.kind == ir::ty_kind_int() ||
+        ty.kind == ir::ty_kind_f32() || ty.kind == ir::ty_kind_f64()
+}
+
+fn growable(ty: ir::Ty): bool {
+    if ty.kind != ir::ty_kind_array() || ty.len != 0 { return false }
+    let elem = ir::ty_inner(ty) else { return false }
+    return single_word(elem)
+}
+
+pub fn storage(ty: ir::Ty, word: u32[4..8]): u32 {
+    if growable(ty) && ty.access == ir::access_local() { return 3 * word }
     if ty.kind == ir::ty_kind_bytes() { return ty.len }
     if ty.kind == ir::ty_kind_array() && ty.access == ir::access_local() && byte_elements(ty) { return ty.len }
     return 0
@@ -13,21 +25,21 @@ pub fn storage(ty: ir::Ty): u32 {
 
 pub fn borrowed(ty: ir::Ty): bool {
     return ty.kind == ir::ty_kind_byte_ref() ||
-        (ty.kind == ir::ty_kind_array() && ty.access != ir::access_local() && ty.len != 0 && byte_elements(ty))
+        (ty.kind == ir::ty_kind_array() && ty.access != ir::access_local() && (growable(ty) || (ty.len != 0 && byte_elements(ty))))
 }
 
-pub fn end_of_region(depth: i32, ty: ir::Ty): i32? {
-    let bytes = storage(ty)
+pub fn end_of_region(depth: i32, ty: ir::Ty, word: u32[4..8]): i32? {
+    let bytes = storage(ty, word)
     if bytes > 2147483632 { return none }
     return checked_add(depth, i32(bytes))
 }
 
-pub fn frame_depth(f: ir::IrFunction, fixed: i32, align: i32, contracts: ir::Contract[]): i32? {
+pub fn frame_depth(f: ir::IrFunction, fixed: i32, align: i32, word: u32[4..8], contracts: ir::Contract[]): i32? {
     let mut depth = fixed
     for i in 0..f.local_count {
         let index = checked_add(f.local_start, i) else { return none }
         let local = array_get(contracts, index) else { return none }
-        let end = end_of_region(depth, local.ty) else { return none }
+        let end = end_of_region(depth, local.ty, word) else { return none }
         depth = end
     }
     let padded = checked_add(depth, align) else { return none }

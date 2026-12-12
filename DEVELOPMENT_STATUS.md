@@ -103,6 +103,11 @@ Linux AMD64 under both QEMU targets and Win32 Wine. The fixture exercised
 open, close, short reads, offset writes, rejected out-of-bounds transfers,
 embedded NUL bytes and binary stdin/stdout.
 
+Growable arrays of single-word scalar elements now work on i686 and
+AArch64. The fixture exercised borrowed growable arrays, packed bytes,
+capacity growth across 512 pushes, replacement, bounds checks and
+scope cleanup. Both QEMU targets and Win32 Wine matched Linux AMD64.
+
 ### Remaining work, in dependency order
 
 1. Extend the i686 and AArch64 scalar backends through the full private

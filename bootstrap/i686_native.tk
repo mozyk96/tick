@@ -352,13 +352,72 @@ fn region_address(local: usize, reg: u8[0..7], code: mut u8[]): bool {
     return frame_word(code, 139, reg, offset)
 }
 
+fn array_store(code: mut u8[], ty: ir::Ty): bool {
+    if ir::ty_array_stride(ty, 4) == 1 { return instruction(code, 136, 4) && array_push(code, 10) }
+    return instruction(code, 137, 4) && array_push(code, 138)
+}
+
+fn grow_array(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], windows: bool): bool {
+    let value = array_get(exprs, e.a) else { return false }
+    if e.buf.len != 0 || !native_regions::single_word(value.ty) || !scalar(value.ty) { return false }
+    let align = checked_sub(8, depth) else { return false }
+    let area = 32 + (align & 15)
+    let nested = checked_add(depth, area) else { return false }
+    let stride = ir::ty_array_stride(value.ty, 4)
+    let bound = checked_div(u64(1073741823), stride) else { return false }
+    if !reserve(code, area) || !expression(e.a, nested, exprs, args, code, refs, passes, report, data, windows) ||
+        !outgoing(code, 137, 16) || !region_address(e.buf.local, 1, code) ||
+        !instruction(code, 139, 65) || !array_push(code, 4) || !instruction(code, 139, 81) ||
+        !array_push(code, 8) || !instruction(code, 57, 208) { return false }
+    let room = x86_code::jump(code, some(u8(2))) else { return false }
+    if !immediate(code, 184, bound) || !instruction(code, 57, 194) { return false }
+    let too_large = x86_code::jump(code, some(u8(7))) else { return false }
+    if !instruction(code, 1, 210) { return false }
+    let nonzero = x86_code::jump(code, some(u8(5))) else { return false }
+    if !immediate(code, 186, 1) || !x86_code::patch_jump(code, nonzero, array_len(code)) ||
+        !stack_word(code, 137, 2, 20) || !immediate(code, 184, stride) || !sse(code, 0, 175, 194) ||
+        !outgoing(code, 137, 4) || !instruction(code, 139, 1) || !outgoing(code, 137, 0) ||
+        !x86_runtime::call(code, refs, "realloc") || !instruction(code, 133, 192) { return false }
+    let failed = x86_code::jump(code, some(u8(4))) else { return false }
+    if !region_address(e.buf.local, 1, code) || !instruction(code, 137, 1) ||
+        !stack_word(code, 139, 2, 20) || !instruction(code, 137, 81) || !array_push(code, 8) ||
+        !x86_code::patch_jump(code, room, array_len(code)) || !append_element(e.buf.local, value.ty, code) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    let failure_at = array_len(code)
+    return x86_code::patch_jump(code, failed, failure_at) && x86_code::patch_jump(code, too_large, failure_at) &&
+        instruction(code, 49, 192) && x86_code::patch_jump(code, done, array_len(code)) && stack_adjust(code, -area)
+}
+
+fn append_element(local: usize, ty: ir::Ty, code: mut u8[]): bool {
+    return outgoing(code, 139, 16) && instruction(code, 139, 17) && instruction(code, 139, 73) &&
+        array_push(code, 4) && array_store(code, ty) && region_address(local, 2, code) &&
+        array_push(code, 65) && instruction(code, 137, 74) && array_push(code, 4) && immediate(code, 184, 1)
+}
+
+fn array_drop(buf: ir::Buffer, depth: i32, code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    if buf.len != 0 { return true }
+    let area = io_area(depth) else { return false }
+    if area < 0 { return false }
+    return reserve(code, area) && region_address(buf.local, 0, code) && instruction(code, 139, 0) &&
+        outgoing(code, 137, 0) && x86_runtime::call(code, refs, "free") && stack_adjust(code, -area)
+}
+
 fn region_read(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], windows: bool): bool {
+    let ty = ir::ty_inner(e.ty) else { return false }
+    if !native_regions::single_word(ty) || !scalar(ty) { return false }
     if !expression(e.a, depth, exprs, args, code, refs, passes, report, data, windows) ||
-        !immediate(code, 61, u64(e.buf.len)) { return false }
+        !region_address(e.buf.local, 1, code) { return false }
+    if e.buf.len == 0 {
+        if !instruction(code, 59, 65) || !array_push(code, 4) { return false }
+    } else if !immediate(code, 61, u64(e.buf.len)) { return false }
     let absent = x86_code::jump(code, some(u8(3))) else { return false }
-    if !region_address(e.buf.local, 1, code) || !array_push(code, 15) ||
-        !instruction(code, 182, 20) || !array_push(code, 1) || !immediate(code, 184, 1) { return false }
+    if e.buf.len == 0 && !instruction(code, 139, 9) { return false }
+    if ir::ty_array_stride(ty, 4) == 1 {
+        if !sse(code, 0, 182, 20) || !array_push(code, 1) { return false }
+    } else if !instruction(code, 139, 20) || !array_push(code, 129) { return false }
+    if !immediate(code, 184, 1) { return false }
     let done = x86_code::jump(code, none) else { return false }
     return x86_code::patch_jump(code, absent, array_len(code)) && instruction(code, 49, 192) &&
         instruction(code, 49, 210) && x86_code::patch_jump(code, done, array_len(code))
@@ -366,13 +425,18 @@ fn region_read(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], co
 
 fn region_write(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], windows: bool): bool {
+    let value = array_get(exprs, e.b) else { return false }
+    if !native_regions::single_word(value.ty) || !scalar(value.ty) { return false }
     let nested = checked_add(depth, 4) else { return false }
     if !expression(e.a, depth, exprs, args, code, refs, passes, report, data, windows) || !array_push(code, 80) ||
-        !expression(e.b, nested, exprs, args, code, refs, passes, report, data, windows) || !array_push(code, 89) ||
-        !immediate(code, 186, u64(e.buf.len)) || !instruction(code, 57, 209) { return false }
+        !expression(e.b, nested, exprs, args, code, refs, passes, report, data, windows) ||
+        !array_push(code, 89) || !region_address(e.buf.local, 2, code) { return false }
+    if e.buf.len == 0 {
+        if !instruction(code, 59, 74) || !array_push(code, 4) { return false }
+    } else if !instruction(code, 129, 249) || !object_bytes::le(code, u64(e.buf.len), 4) { return false }
     let absent = x86_code::jump(code, some(u8(3))) else { return false }
-    if !region_address(e.buf.local, 2, code) || !instruction(code, 136, 4) ||
-        !array_push(code, 10) || !immediate(code, 184, 1) { return false }
+    if e.buf.len == 0 && !instruction(code, 139, 18) { return false }
+    if !array_store(code, value.ty) || !immediate(code, 184, 1) { return false }
     let done = x86_code::jump(code, none) else { return false }
     return x86_code::patch_jump(code, absent, array_len(code)) && instruction(code, 49, 192) &&
         x86_code::patch_jump(code, done, array_len(code))
@@ -490,8 +554,13 @@ fn expression(id: usize, depth: i32, exprs: ir::IrExpr[], args: usize[], code: m
     }
     if kind == ir::k_read_bytes() || kind == ir::k_write_bytes() { return stdio(e, depth, windows, code, refs) }
     if kind == ir::k_borrow_bytes() { return region_address(e.buf.local, 0, code) }
-    if kind == ir::k_buffer_byte() { return region_read(e, depth, exprs, args, code, refs, passes, report, data, windows) }
-    if kind == ir::k_buffer_set() { return region_write(e, depth, exprs, args, code, refs, passes, report, data, windows) }
+    if kind == ir::k_buffer_byte() || kind == ir::k_array_get() { return region_read(e, depth, exprs, args, code, refs, passes, report, data, windows) }
+    if kind == ir::k_buffer_set() || kind == ir::k_array_set() { return region_write(e, depth, exprs, args, code, refs, passes, report, data, windows) }
+    if kind == ir::k_array_push() { return grow_array(e, depth, exprs, args, code, refs, passes, report, data, windows) }
+    if kind == ir::k_array_len() {
+        return region_address(e.buf.local, 0, code) && instruction(code, 139, 64) && array_push(code, 4)
+    }
+    if kind == ir::k_array_drop() { return array_drop(e.buf, depth, code, refs) }
     if kind == ir::k_drop_local() { return true }
     if kind == ir::k_text() { return literal_bytes(e.text_val, data, code, refs) }
     if kind == ir::k_text_len() {
@@ -571,9 +640,9 @@ fn init_region(op: ir::IrOp, value: ir::IrExpr, depth: i32, exprs: ir::IrExpr[],
     if !reserve(code, area) { return false }
     if value.kind == ir::k_array_fill() {
         if !expression(value.a, nested, exprs, args, code, refs, passes, report, data, windows) { return false }
-    } else if value.kind != ir::k_zero_bytes() || !instruction(code, 49, 192) { return false }
+    } else if (value.kind != ir::k_zero_bytes() && value.kind != ir::k_array_new()) || !instruction(code, 49, 192) { return false }
     return outgoing(code, 137, 4) && region_address(op.local, 0, code) && outgoing(code, 137, 0) &&
-        immediate(code, 184, u64(native_regions::storage(value.ty))) && outgoing(code, 137, 8) &&
+        immediate(code, 184, u64(native_regions::storage(value.ty, 4))) && outgoing(code, 137, 8) &&
         x86_runtime::call(code, refs, "memset") && stack_adjust(code, -area)
 }
 
@@ -583,7 +652,7 @@ fn operations(b: ir::IrBlock, locals_size: i32, windows: bool, ops: ir::IrOp[],
         let op_index = checked_add(b.op_start, j) else { return false }
         let op = array_get(ops, op_index) else { return false }
         let value = array_get(exprs, op.expr) else { return false }
-        if op.kind == ir::op_set() && native_regions::storage(value.ty) != 0 {
+        if op.kind == ir::op_set() && native_regions::storage(value.ty, 4) != 0 {
             if !init_region(op, value, locals_size, exprs, args, code, refs, passes, report, data, windows) { return false }
             continue
         }
@@ -606,9 +675,9 @@ fn parameters(f: ir::IrFunction, fixed: i32, contracts: ir::Contract[], code: mu
     for i in 0..f.local_count {
         let index = checked_add(f.local_start, i) else { return false }
         let local = array_get(contracts, index) else { return false }
-        if native_regions::storage(local.ty) != 0 {
+        if native_regions::storage(local.ty, 4) != 0 {
             if i < f.param_count { return false }
-            let end = native_regions::end_of_region(depth, local.ty) else { return false }
+            let end = native_regions::end_of_region(depth, local.ty, 4) else { return false }
             let neg = checked_sub(0, end) else { return false }
             let dest = local_slot(i) else { return false }
             if !frame_word(code, 141, 0, neg) || !frame_word(code, 137, 0, dest) { return false }
@@ -632,7 +701,7 @@ fn function(id: usize, f: ir::IrFunction, windows: bool, contracts: ir::Contract
     let bottom = local_slot(f.local_count) else { return false }
     let depth = checked_sub(0, bottom) else { return false }
     let fixed = checked_sub(depth, 8) else { return false }
-    let locals_size = native_regions::frame_depth(f, fixed, 0, contracts) else { return false }
+    let locals_size = native_regions::frame_depth(f, fixed, 0, 4, contracts) else { return false }
     if !array_push(code, 85) || !instruction(code, 137, 229) || !reserve(code, locals_size) ||
         !parameters(f, fixed, contracts, code) { return false }
     let mut labels: usize[] = array_new()

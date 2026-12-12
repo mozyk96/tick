@@ -310,12 +310,62 @@ fn region_address(local: usize, reg: u8, code: mut u8[]): bool {
     return a64_code::memory(code, true, reg, 29, offset)
 }
 
+fn array_address(buf: ir::Buffer, code: mut u8[]): bool {
+    if !region_address(buf.local, 2, code) { return false }
+    if buf.len != 0 { return a64_code::imm(code, 4, u64(buf.len)) }
+    return a64_code::memory(code, true, 4, 2, 8) && a64_code::memory(code, true, 2, 2, 0)
+}
+
+fn array_store(code: mut u8[], ty: ir::Ty): bool {
+    return a64_code::word(code, if ir::ty_array_stride(ty, 8) == 1 { 941844544 } else { 4163074112 })
+}
+
+fn grow_array(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[]): bool {
+    let value = array_get(exprs, e.a) else { return false }
+    if e.buf.len != 0 || !native_regions::single_word(value.ty) { return false }
+    let stride = ir::ty_array_stride(value.ty, 8)
+    let limit: u64 = 4611686018427387903
+    let bound = checked_div(limit, stride) else { return false }
+    if !a64_code::reserve(code, 16) || !expression(e.a, exprs, args, code, refs, passes, report, data) ||
+        !a64_code::memory(code, false, 0, 31, 0) || !region_address(e.buf.local, 2, code) ||
+        !a64_code::memory(code, true, 3, 2, 8) || !a64_code::memory(code, true, 4, 2, 16) ||
+        !a64_code::compare(code, 3, 4) { return false }
+    let room = a64_code::jump(code, some(u8(3))) else { return false }
+    if !a64_code::imm(code, 3, bound) || !a64_code::compare(code, 4, 3) { return false }
+    let too_large = a64_code::jump(code, some(u8(8))) else { return false }
+    if !a64_code::rrr(code, 2332033024, 4, 4, 4) || !a64_code::compare(code, 4, 31) ||
+        !a64_code::imm(code, 3, 1) || !a64_code::rrr(code, 2592083968, 4, 4, 3) ||
+        !a64_code::memory(code, false, 4, 31, 8) || !a64_code::imm(code, 1, stride) ||
+        !a64_code::rrr(code, 2600500224, 1, 1, 4) || !a64_code::memory(code, true, 0, 2, 0) ||
+        !external("realloc", code, refs) || !a64_code::compare(code, 0, 31) { return false }
+    let failed = a64_code::jump(code, some(u8(0))) else { return false }
+    if !region_address(e.buf.local, 2, code) || !a64_code::memory(code, false, 0, 2, 0) ||
+        !a64_code::memory(code, true, 4, 31, 8) || !a64_code::memory(code, false, 4, 2, 16) ||
+        !a64_code::patch(code, room, array_len(code)) || !append_element(value.ty, code) { return false }
+    let done = a64_code::jump(code, none) else { return false }
+    let failure_at = array_len(code)
+    return a64_code::patch(code, failed, failure_at) && a64_code::patch(code, too_large, failure_at) &&
+        a64_code::mov(code, 0, 31) && a64_code::patch(code, done, array_len(code)) &&
+        a64_code::address(code, 31, 31, 16)
+}
+
+fn append_element(ty: ir::Ty, code: mut u8[]): bool {
+    return a64_code::mov(code, 5, 2) && a64_code::memory(code, true, 3, 5, 8) &&
+        a64_code::memory(code, true, 2, 5, 0) && a64_code::memory(code, true, 0, 31, 0) &&
+        array_store(code, ty) && a64_code::address(code, 3, 3, 1) &&
+        a64_code::memory(code, false, 3, 5, 8) && a64_code::imm(code, 0, 1)
+}
+
 fn region_read(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[]): bool {
+    let ty = ir::ty_inner(e.ty) else { return false }
+    if !native_regions::single_word(ty) { return false }
     if !expression(e.a, exprs, args, code, refs, passes, report, data) ||
-        !a64_code::imm(code, 2, u64(e.buf.len)) || !a64_code::compare(code, 0, 2) { return false }
+        !array_address(e.buf, code) || !a64_code::compare(code, 0, 4) { return false }
     let absent = a64_code::jump(code, some(u8(2))) else { return false }
-    if !region_address(e.buf.local, 2, code) || !a64_code::word(code, 945842241) ||
+    let packed = ir::ty_array_stride(ty, 8) == 1
+    if !a64_code::word(code, if packed { 945842241 } else { 4167071809 }) ||
         !a64_code::imm(code, 0, 1) { return false }
     let done = a64_code::jump(code, none) else { return false }
     return a64_code::patch(code, absent, array_len(code)) && a64_code::mov(code, 0, 31) &&
@@ -328,9 +378,14 @@ fn region_write(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[
         !a64_code::word(code, 4162785248) || !expression(e.b, exprs, args, code, refs, passes, report, data) ||
         !a64_code::word(code, 4165011427) || !a64_code::imm(code, 2, u64(e.buf.len)) ||
         !a64_code::compare(code, 3, 2) { return false }
+    let value = array_get(exprs, e.b) else { return false }
+    if !native_regions::single_word(value.ty) { return false }
+    if !expression(e.a, exprs, args, code, refs, passes, report, data) ||
+        !a64_code::word(code, 4162785248) || !expression(e.b, exprs, args, code, refs, passes, report, data) ||
+        !a64_code::word(code, 4165011427) || !array_address(e.buf, code) ||
+        !a64_code::compare(code, 3, 4) { return false }
     let absent = a64_code::jump(code, some(u8(2))) else { return false }
-    if !region_address(e.buf.local, 2, code) || !a64_code::word(code, 941844544) ||
-        !a64_code::imm(code, 0, 1) { return false }
+    if !array_store(code, value.ty) || !a64_code::imm(code, 0, 1) { return false }
     let done = a64_code::jump(code, none) else { return false }
     return a64_code::patch(code, absent, array_len(code)) && a64_code::mov(code, 0, 31) &&
         a64_code::patch(code, done, array_len(code))
@@ -411,8 +466,16 @@ fn expression(id: usize, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     }
     if kind == ir::k_read_bytes() || kind == ir::k_write_bytes() { return stdio(e, code, refs) }
     if kind == ir::k_borrow_bytes() { return region_address(e.buf.local, 0, code) }
-    if kind == ir::k_buffer_byte() { return region_read(e, exprs, args, code, refs, passes, report, data) }
-    if kind == ir::k_buffer_set() { return region_write(e, exprs, args, code, refs, passes, report, data) }
+    if kind == ir::k_buffer_byte() || kind == ir::k_array_get() { return region_read(e, exprs, args, code, refs, passes, report, data) }
+    if kind == ir::k_buffer_set() || kind == ir::k_array_set() { return region_write(e, exprs, args, code, refs, passes, report, data) }
+    if kind == ir::k_array_push() { return grow_array(e, exprs, args, code, refs, passes, report, data) }
+    if kind == ir::k_array_len() {
+        return region_address(e.buf.local, 0, code) && a64_code::memory(code, true, 0, 0, 8)
+    }
+    if kind == ir::k_array_drop() {
+        return e.buf.len != 0 || (region_address(e.buf.local, 0, code) &&
+            a64_code::memory(code, true, 0, 0, 0) && external("free", code, refs))
+    }
     if kind == ir::k_drop_local() { return true }
     if kind == ir::k_text() {
         return literal(e.text_val, 0, false, data, code, refs) && a64_code::imm(code, 1, u64(text_len(e.text_val)))
@@ -504,9 +567,9 @@ fn parameters(f: ir::IrFunction, fixed: i32, contracts: ir::Contract[], code: mu
     for i in 0..f.local_count {
         let index = checked_add(f.local_start, i) else { return false }
         let local = array_get(contracts, index) else { return false }
-        if native_regions::storage(local.ty) != 0 {
+        if native_regions::storage(local.ty, 8) != 0 {
             if i < f.param_count { return false }
-            let end = native_regions::end_of_region(depth, local.ty) else { return false }
+            let end = native_regions::end_of_region(depth, local.ty, 8) else { return false }
             let neg = checked_sub(0, end) else { return false }
             let dest = slot(i) else { return false }
             if !a64_code::address(code, 9, 29, neg) || !a64_code::memory(code, false, 9, 29, dest) { return false }
@@ -592,8 +655,8 @@ fn init_region(op: ir::IrOp, value: ir::IrExpr, exprs: ir::IrExpr[], args: usize
     if value.kind == ir::k_array_fill() {
         if !expression(value.a, exprs, args, code, refs, passes, report, data) ||
             !a64_code::mov(code, 1, 0) { return false }
-    } else if value.kind != ir::k_zero_bytes() || !a64_code::mov(code, 1, 31) { return false }
-    return region_address(op.local, 0, code) && a64_code::imm(code, 2, u64(native_regions::storage(value.ty))) &&
+    } else if (value.kind != ir::k_zero_bytes() && value.kind != ir::k_array_new()) || !a64_code::mov(code, 1, 31) { return false }
+    return region_address(op.local, 0, code) && a64_code::imm(code, 2, u64(native_regions::storage(value.ty, 8))) &&
         external("memset", code, refs)
 }
 
@@ -603,7 +666,7 @@ fn operations(b: ir::IrBlock, ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[
         let index = checked_add(b.op_start, j) else { return false }
         let op = array_get(ops, index) else { return false }
         let value = array_get(exprs, op.expr) else { return false }
-        if op.kind == ir::op_set() && native_regions::storage(value.ty) != 0 {
+        if op.kind == ir::op_set() && native_regions::storage(value.ty, 8) != 0 {
             if !init_region(op, value, exprs, args, code, refs, passes, report, data) { return false }
             continue
         }
@@ -626,7 +689,7 @@ fn function(id: usize, f: ir::IrFunction, contracts: ir::Contract[], blocks: ir:
     let count = f.local_count
     if count > 134217710 { return false }
     let fixed = i32(count) * 16
-    let frame = native_regions::frame_depth(f, fixed, 15, contracts) else { return false }
+    let frame = native_regions::frame_depth(f, fixed, 15, 8, contracts) else { return false }
     if !a64_code::enter(code) || !a64_code::reserve(code, frame) || !parameters(f, fixed, contracts, code) { return false }
     let mut labels: usize[] = array_new()
     let mut fixups: Fixup[] = array_new()
