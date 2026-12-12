@@ -44,7 +44,93 @@ fn cstring(code: mut u8[], relocs: mut elf_object::Reloc[], failures: mut usize[
         x86_code::store_byte(code, 1, 0, 0)
 }
 
-fn argv_fill(buf: ir::Buffer, place: i32, argc: i32, argv: i32, executable: i32,
+// Write one byte and advance the command-line buffer cursor in R10.
+fn append_byte(code: mut u8[], value: u8[0..127]): bool {
+    return x86_code::imm(code, 1, u64(value)) && x86_code::store_byte(code, 10, 0, 1) &&
+        x86_code::lea(code, 10, 10, 1)
+}
+
+// R8 points to the UTF-8 input, R9 to its end and R10 to the output.
+fn quoted(code: mut u8[]): bool {
+    if !append_byte(code, 34) || !x86_code::imm(code, 11, 0) { return false }
+    let start = array_len(code)
+    if !x86_code::alu(code, 57, 8, 9) { return false }
+    let tail = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::load_byte(code, 0, 8, 0) || !x86_code::lea(code, 8, 8, 1) ||
+        !x86_code::imm(code, 1, 92) || !x86_code::alu(code, 57, 0, 1) { return false }
+    let non_slash = x86_code::jump(code, some(u8(5))) else { return false }
+    if !x86_code::lea(code, 11, 11, 1) || !x86_code::store_byte(code, 10, 0, 0) ||
+        !x86_code::lea(code, 10, 10, 1) { return false }
+    let slash_back = x86_code::jump(code, none) else { return false }
+    if !x86_code::patch_jump(code, slash_back, start) ||
+        !x86_code::patch_jump(code, non_slash, array_len(code)) ||
+        !x86_code::imm(code, 1, 34) || !x86_code::alu(code, 57, 0, 1) { return false }
+    let plain = x86_code::jump(code, some(u8(5))) else { return false }
+    if !x86_code::lea(code, 11, 11, 1) || !duplicate_slashes(code) ||
+        !x86_code::patch_jump(code, plain, array_len(code)) ||
+        !x86_code::imm(code, 11, 0) || !x86_code::store_byte(code, 10, 0, 0) ||
+        !x86_code::lea(code, 10, 10, 1) { return false }
+    let back = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, back, start) &&
+        x86_code::patch_jump(code, tail, array_len(code)) && duplicate_slashes(code) &&
+        append_byte(code, 34) && append_byte(code, 0)
+}
+
+fn duplicate_slashes(code: mut u8[]): bool {
+    let start = array_len(code)
+    if !x86_code::alu(code, 133, 11, 11) { return false }
+    let done = x86_code::jump(code, some(u8(4))) else { return false }
+    if !append_byte(code, 92) || !x86_code::lea(code, 11, 11, -1) { return false }
+    let back = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, back, start) && x86_code::patch_jump(code, done, array_len(code))
+}
+
+fn windows_string(bytes: i32, len: i32, out: i32, quote: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[], failures: mut usize[]): bool {
+    let capacity = x86_frame::slot(frame, 8) else { return false }
+    let buffer = x86_frame::slot(frame, 8) else { return false }
+    if !x86_frame::reserve_outgoing(frame, 48) || !x86_code::load(code, 0, 5, len) ||
+        !x86_code::imm(code, 1, 32766) || !x86_code::alu(code, 57, 0, 1) ||
+        !fail_if(code, failures, some(u8(7))) || !test(code, len) { return false }
+    let empty = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::load(code, 1, 5, bytes) || !x86_code::imm(code, 2, 0) ||
+        !x86_code::load(code, 8, 5, len) || !x86_runtime::call(code, relocs, "memchr") ||
+        !x86_code::alu(code, 133, 0, 0) || !fail_if(code, failures, some(u8(5))) ||
+        !x86_code::patch_jump(code, empty, array_len(code)) ||
+        !x86_code::load(code, 0, 5, len) || !x86_code::alu(code, 1, 0, 0) ||
+        !x86_code::lea(code, 0, 0, 3) || !x86_code::store(code, 5, capacity, 0) ||
+        !x86_code::imm(code, 1, 3) || !x86_code::imul(code, 1, 0) ||
+        !x86_runtime::call(code, relocs, "malloc") || !x86_code::alu(code, 133, 0, 0) ||
+        !fail_if(code, failures, some(u8(4))) || !x86_code::store(code, 5, out, 0) ||
+        !x86_code::load(code, 10, 5, capacity) || !x86_code::alu(code, 1, 10, 10) ||
+        !x86_code::alu(code, 1, 10, 0) || !x86_code::store(code, 5, buffer, 10) { return false }
+    if quote {
+        if !x86_code::load(code, 8, 5, bytes) || !x86_code::load(code, 9, 5, len) ||
+            !x86_code::alu(code, 1, 9, 8) || !quoted(code) { return false }
+    } else {
+        if !x86_code::mov(code, 1, 10) || !x86_code::load(code, 2, 5, bytes) ||
+            !x86_code::load(code, 8, 5, len) || !x86_runtime::call(code, relocs, "memcpy") ||
+            !x86_code::load(code, 10, 5, buffer) || !x86_code::load(code, 0, 5, len) ||
+            !x86_code::alu(code, 1, 10, 0) || !append_byte(code, 0) { return false }
+    }
+    return convert_windows_string(out, buffer, capacity, code, relocs, failures)
+}
+
+fn convert_windows_string(out: i32, buffer: i32, capacity: i32, code: mut u8[],
+    relocs: mut elf_object::Reloc[], failures: mut usize[]): bool {
+    if !x86_code::load(code, 0, 5, out) || !x86_code::store(code, 4, 32, 0) ||
+        !x86_code::load(code, 0, 5, capacity) || !x86_code::store(code, 4, 40, 0) ||
+        !x86_code::imm(code, 1, 65001) || !x86_code::imm(code, 2, 8) ||
+        !x86_code::load(code, 8, 5, buffer) || !x86_code::imm(code, 9, 4294967295) ||
+        !x86_runtime::call(code, relocs, "MultiByteToWideChar") ||
+        !x86_code::norm(code, 0, 32, false) || !x86_code::alu(code, 133, 0, 0) { return false }
+    let ok = x86_code::jump(code, some(u8(5))) else { return false }
+    return x86_code::load(code, 1, 5, out) && x86_runtime::call(code, relocs, "free") &&
+        set_slot(code, out, 0) && fail_if(code, failures, none) &&
+        x86_code::patch_jump(code, ok, array_len(code))
+}
+
+fn argv_fill(buf: ir::Buffer, place: i32, argc: i32, argv: i32, executable: i32, windows: bool,
     frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf_object::Reloc[],
     failures: mut usize[]): bool {
     let data = x86_frame::slot(frame, 8) else { return false }
@@ -57,7 +143,7 @@ fn argv_fill(buf: ir::Buffer, place: i32, argc: i32, argv: i32, executable: i32,
         if !x86_code::load(code, 0, 1, 8) || !x86_code::load(code, 1, 1, 0) { return false }
     } else if !x86_code::imm(code, 0, u64(buf.len)) { return false }
     if !x86_code::store(code, 5, argc, 0) || !x86_code::store(code, 5, data, 1) ||
-        !x86_code::lea(code, 7, 0, 2) || !x86_code::imm(code, 6, 8) ||
+        !x86_code::lea(code, x86_frame::a0(windows), 0, 2) || !x86_code::imm(code, x86_frame::a1(windows), 8) ||
         !x86_runtime::call(code, relocs, "calloc") || !x86_code::alu(code, 133, 0, 0) ||
         !fail_if(code, failures, some(u8(4))) || !x86_code::store(code, 5, argv, 0) ||
         !x86_code::load(code, 1, 5, executable) || !x86_code::store(code, 0, 0, 1) ||
@@ -70,7 +156,7 @@ fn argv_fill(buf: ir::Buffer, place: i32, argc: i32, argv: i32, executable: i32,
         !x86_code::load(code, 1, 5, data) || !x86_code::alu(code, 1, 1, 0) ||
         !x86_code::load(code, 0, 1, 0) || !x86_code::store(code, 5, item, 0) ||
         !x86_code::load(code, 0, 1, 8) || !x86_code::store(code, 5, length, 0) ||
-        !cstring(code, relocs, failures, item, length, string) ||
+        !argument_string(item, length, string, windows, frame, code, relocs, failures) ||
         !x86_code::load(code, 0, 5, index) || !x86_code::lea(code, 0, 0, 1) ||
         !x86_code::store(code, 5, index, 0) || !x86_code::imm(code, 1, 8) ||
         !x86_code::imul(code, 0, 1) || !x86_code::load(code, 1, 5, argv) ||
@@ -78,6 +164,22 @@ fn argv_fill(buf: ir::Buffer, place: i32, argc: i32, argv: i32, executable: i32,
         !x86_code::store(code, 1, 0, 0) { return false }
     let back = x86_code::jump(code, none) else { return false }
     return x86_code::patch_jump(code, back, loop_head) && x86_code::patch_jump(code, loop_done, array_len(code))
+}
+
+fn argument_string(bytes: i32, len: i32, out: i32, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[], failures: mut usize[]): bool {
+    if windows { return windows_string(bytes, len, out, true, frame, code, relocs, failures) }
+    return cstring(code, relocs, failures, bytes, len, out)
+}
+
+fn execute_windows(executable: i32, argv: i32, dest: i32, code: mut u8[],
+    relocs: mut elf_object::Reloc[], failures: mut usize[]): bool {
+    let payload = x86_frame::part(dest, 1) else { return false }
+    return x86_code::imm(code, 1, 0) && x86_code::load(code, 2, 5, executable) &&
+        x86_code::load(code, 8, 5, argv) && x86_runtime::call(code, relocs, "_wspawnvp") &&
+        x86_code::imm(code, 1, 18446744073709551615) && x86_code::alu(code, 57, 0, 1) &&
+        fail_if(code, failures, some(u8(4))) && x86_code::norm(code, 0, 32, true) &&
+        x86_code::store(code, 5, payload, 0) && set_slot(code, dest, 1)
 }
 
 fn close(code: mut u8[], relocs: mut elf_object::Reloc[], fd: i32): bool {
@@ -134,7 +236,7 @@ fn execute(executable: i32, argv: i32, dest: i32, frame: mut x86_frame::Frame[],
     return array_push(code, 15) && array_push(code, 11)
 }
 
-fn cleanup(argc: i32, argv: i32, executable: i32, frame: mut x86_frame::Frame[],
+fn cleanup(argc: i32, argv: i32, windows: bool, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let index = x86_frame::slot(frame, 8) else { return false }
     if !test(code, argv) { return false }
@@ -146,34 +248,49 @@ fn cleanup(argc: i32, argv: i32, executable: i32, frame: mut x86_frame::Frame[],
     let done = x86_code::jump(code, some(u8(2))) else { return false }
     if !x86_code::imm(code, 1, 8) || !x86_code::imul(code, 0, 1) ||
         !x86_code::load(code, 1, 5, argv) || !x86_code::alu(code, 1, 1, 0) ||
-        !x86_code::load(code, 7, 1, 0) || !x86_runtime::call(code, relocs, "free") ||
+        !x86_code::load(code, x86_frame::a0(windows), 1, 0) || !x86_runtime::call(code, relocs, "free") ||
         !x86_code::load(code, 0, 5, index) || !x86_code::lea(code, 0, 0, 1) ||
         !x86_code::store(code, 5, index, 0) { return false }
     let repeat = x86_code::jump(code, none) else { return false }
     return x86_code::patch_jump(code, repeat, loop_head) &&
-        x86_code::patch_jump(code, done, array_len(code)) && x86_code::load(code, 7, 5, argv) &&
-        x86_runtime::call(code, relocs, "free") && x86_code::patch_jump(code, no_array, array_len(code)) &&
-        x86_code::load(code, 7, 5, executable) && x86_runtime::call(code, relocs, "free")
+        x86_code::patch_jump(code, done, array_len(code)) && x86_code::load(code, x86_frame::a0(windows), 5, argv) &&
+        x86_runtime::call(code, relocs, "free") && x86_code::patch_jump(code, no_array, array_len(code))
 }
 
-pub fn run(text_slot: i32, buf: ir::Buffer, place: i32, dest: i32, heap: bool,
+pub fn run(text_slot: i32, buf: ir::Buffer, place: i32, dest: i32, heap: bool, windows: bool,
     layouts: semantic::Layout[], slots: u16[], frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let length = x86_frame::part(text_slot, 1) else { return false }
     let executable = x86_frame::slot(frame, 8) else { return false }
     let argc = x86_frame::slot(frame, 8) else { return false }
     let argv = x86_frame::slot(frame, 8) else { return false }
+    let program_arg = if windows { x86_frame::slot(frame, 8) } else { some(executable) }
+    let first = program_arg else { return false }
     let mut failures: usize[] = array_new()
     if !x86_frame::clear(code, dest, 2) || !set_slot(code, executable, 0) ||
-        !set_slot(code, argv, 0) || !test(code, length) || !fail_if(code, failures, some(u8(4))) ||
-        !cstring(code, relocs, failures, text_slot, length, executable) ||
-        !argv_fill(buf, place, argc, argv, executable, frame, code, relocs, failures) ||
-        !execute(executable, argv, dest, frame, code, relocs, failures) { return false }
+        !set_slot(code, first, 0) || !set_slot(code, argv, 0) ||
+        !test(code, length) || !fail_if(code, failures, some(u8(4))) { return false }
+    if windows {
+        if !windows_string(text_slot, length, executable, false, frame, code, relocs, failures) ||
+            !windows_string(text_slot, length, first, true, frame, code, relocs, failures) { return false }
+    } else if !cstring(code, relocs, failures, text_slot, length, executable) { return false }
+    if !argv_fill(buf, place, argc, argv, first, windows, frame, code, relocs, failures) { return false }
+    if windows {
+        if !execute_windows(executable, argv, dest, code, relocs, failures) { return false }
+    } else if !execute(executable, argv, dest, frame, code, relocs, failures) { return false }
     let end = array_len(code)
     for i in 0..array_len(failures) {
         let field = array_get(failures, i) else { return false }
         if !x86_code::patch_jump(code, field, end) { return false }
     }
-    return cleanup(argc, argv, executable, frame, code, relocs) &&
-        x86_text::visit(ir::ty_text(), text_slot, heap, false, false, 2, layouts, slots, code, relocs)
+    return cleanup(argc, argv, windows, frame, code, relocs) &&
+        release_process_strings(first, executable, windows, code, relocs) &&
+        x86_text::visit(ir::ty_text(), text_slot, heap, windows, false, 2, layouts, slots, code, relocs)
+}
+
+fn release_process_strings(first: i32, executable: i32, windows: bool, code: mut u8[],
+    relocs: mut elf_object::Reloc[]): bool {
+    if windows && (!x86_code::load(code, 1, 5, first) || !x86_runtime::call(code, relocs, "free")) { return false }
+    return x86_code::load(code, x86_frame::a0(windows), 5, executable) &&
+        x86_runtime::call(code, relocs, "free")
 }

@@ -281,11 +281,10 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
         return array_operation(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs)
     }
     if kind == ir::k_process_run() {
-        if state.windows { return false }
         let executable = x86_frame::value_slot(frame, ir::ty_text()) else { return false }
         let place = array_get(locals, e.buf.local) else { return false }
         return emit(e.a, executable, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
-            x86_process::run(executable, e.buf, place, dest, heap, layouts, slots, frame, code, relocs)
+            x86_process::run(executable, e.buf, place, dest, heap, state.windows, layouts, slots, frame, code, relocs)
     }
     if kind == ir::k_text_from_utf8() || kind == ir::k_arg_at() ||
         kind == ir::k_file_open() || kind == ir::k_file_transfer() || kind == ir::k_file_close() ||

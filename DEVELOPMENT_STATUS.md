@@ -57,8 +57,21 @@ and exit status 42, respectively. The fixture exercises eight register
 arguments and two stack arguments. QEMU also verified f32 arithmetic
 and NaN comparison output and a mixed f64 and integer call exhausting
 both argument banks. The same mixed fixture passed on Win64 under Wine.
-AArch64 aggregate, runtime and optimization parity remain open. Win64
-frontend conformance still reaches the unimplemented process lowering.
+AArch64 aggregate, runtime and optimization parity remain open.
+
+### Win64 process and bootstrap checkpoint
+
+The Tick Win64 backend uses the wide CRT process API with quoted arguments.
+Wine ran the frontend conformance suite and a process fixture that passed
+empty, whitespace-containing and escaped arguments to a child whose path
+contains spaces. The fixture distinguished the child's exit code 127 from
+a missing executable. Stage 2 cross-built the full compiler. Under Wine it
+printed the version and emitted an ELF object with the current default target.
+Windows host target selection, project filesystem operations and native
+Windows execution remain open.
+
+The current Linux Stage 2 and Stage 3 compiler objects match, with SHA-256
+`fc22f14017eb513e8dd53eb3a5f5b854a52b39b6290ba0f274f7cd66631012d6`.
 
 ### Remaining work, in dependency order
 
