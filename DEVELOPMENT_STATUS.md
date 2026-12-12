@@ -36,6 +36,17 @@ verified public and private record references, optional nested text offsets,
 recursive record rejection, full-width unsigned contracts, invalid ranges,
 duplicate parameters, and entry-point diagnostics.
 
+### i686 scalar checkpoint
+
+Stage 1 emitted ELF32 for a seven-argument cdecl fixture, which executed
+natively with exit status 42. A CRT-linked i686 Linux build of
+`examples/hello.tk` printed the expected output under QEMU. Stage 1 and
+Stage 2 emitted identical objects for that program. Win32 COFF emission
+and relocation inspection passed for the same program. Win32 execution
+and i686 aggregate, floating-point, runtime and optimization parity remain open.
+Both compilers use an eight-million-step fail-closed aggregate range budget
+to accommodate the added backend source.
+
 ### Remaining work, in dependency order
 
 1. Port i686 instruction selection against the ELF32 and COFF writers,

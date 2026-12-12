@@ -1,0 +1,318 @@
+// Cdecl scalar instruction selection for verified 32-bit Tick IR.
+use module(coff_object)
+use module(diag)
+use module(elf_object)
+use module(ir)
+use module(object_bytes)
+use module(x86_code)
+use module(x86_fields)
+use module(x86_runtime)
+
+struct Fixup {
+    field: usize
+    block: usize
+}
+
+fn scalar(ty: ir::Ty): bool {
+    return ty.kind == ir::ty_kind_bool() || (ty.kind == ir::ty_kind_int() && ty.bits <= 32)
+}
+
+fn instruction(code: mut u8[], opcode: u8, modrm: u8): bool {
+    return array_push(code, opcode) && array_push(code, modrm)
+}
+
+fn frame_word(code: mut u8[], opcode: u8, reg: u8[0..7], offset: i32): bool {
+    return instruction(code, opcode, x86_fields::modrm(2, reg, 5)) &&
+        object_bytes::le(code, x86_code::signed32(offset), 4)
+}
+
+fn stack_adjust(code: mut u8[], amount: i32): bool {
+    return instruction(code, 129, 236) && object_bytes::le(code, x86_code::signed32(amount), 4)
+}
+
+// Keep the active stack pointer at each page as in the Stage 0 probe.
+fn reserve(code: mut u8[], amount: i32): bool {
+    if amount < 4096 { return stack_adjust(code, amount) }
+    if !array_push(code, 184) || !object_bytes::le(code, x86_code::signed32(amount), 4) { return false }
+    let loop_start = array_len(code)
+    if !array_push(code, 61) || !object_bytes::le(code, 4096, 4) { return false }
+    let tail = x86_code::jump(code, some(u8(2))) else { return false }
+    if !stack_adjust(code, 4096) || !instruction(code, 133, 4) || !array_push(code, 36) ||
+        !array_push(code, 45) || !object_bytes::le(code, 4096, 4) { return false }
+    let back = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, back, loop_start) &&
+        x86_code::patch_jump(code, tail, array_len(code)) && instruction(code, 41, 196)
+}
+
+fn immediate(code: mut u8[], opcode: u8, value: u64): bool {
+    return array_push(code, opcode) && object_bytes::le(code, value, 4)
+}
+
+fn outgoing(code: mut u8[], opcode: u8, offset: u8): bool {
+    return instruction(code, opcode, 68) && array_push(code, 36) && array_push(code, offset)
+}
+
+fn literal(value: text, data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    let offset = array_len(data)
+    if !object_bytes::append_text(data, value) || !array_push(code, 184) { return false }
+    let field = array_len(code)
+    return object_bytes::le(code, 0, 4) && array_push(refs, elf_object::data_reloc(field, offset))
+}
+
+fn literal_bytes(value: text, data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    return literal(value, data, code, refs) && immediate(code, 186, u64(text_len(value)))
+}
+
+fn print_bytes(windows: bool, code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    return outgoing(code, 137, 4) && instruction(code, 137, 84) && instruction(code, 36, 8) &&
+        immediate(code, 184, 1) && outgoing(code, 137, 0) &&
+        x86_runtime::call(code, refs, if windows { "_write" } else { "write" })
+}
+
+fn print_values(e: ir::IrExpr, depth: i32, windows: bool, exprs: ir::IrExpr[], args: usize[],
+    data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    let align = checked_sub(8, depth) else { return false }
+    let area = 80 + (align & 15)
+    let nested = checked_add(depth, area) else { return false }
+    if !reserve(code, area) { return false }
+    for i in 0..e.b {
+        let index = checked_add(e.a, i) else { return false }
+        let id = array_get(args, index) else { return false }
+        let value = array_get(exprs, id) else { return false }
+        if value.kind == ir::k_text() {
+            if !literal_bytes(value.text_val, data, code, refs) { return false }
+        } else if value.ty.kind == ir::ty_kind_bool() {
+            if !expression(id, nested, exprs, args, code, refs) || !instruction(code, 133, 192) { return false }
+            let no = x86_code::jump(code, some(u8(4))) else { return false }
+            if !literal_bytes("true", data, code, refs) { return false }
+            let end = x86_code::jump(code, none) else { return false }
+            if !x86_code::patch_jump(code, no, array_len(code)) || !literal_bytes("false", data, code, refs) ||
+                !x86_code::patch_jump(code, end, array_len(code)) { return false }
+        } else if value.ty.kind == ir::ty_kind_int() {
+            if !expression(id, nested, exprs, args, code, refs) || !outgoing(code, 137, 12) ||
+                !literal(if value.ty.signed { "%d" } else { "%u" }, data, code, refs) ||
+                !array_push(data, 0) || !outgoing(code, 137, 8) ||
+                !outgoing(code, 141, 16) || !outgoing(code, 137, 0) ||
+                !immediate(code, 184, 64) || !outgoing(code, 137, 4) ||
+                !x86_runtime::call(code, refs, if windows { "__mingw_snprintf" } else { "snprintf" }) ||
+                !instruction(code, 49, 210) || !instruction(code, 131, 248) || !array_push(code, 64) ||
+                !array_push(code, 15) || !instruction(code, 66, 208) || !outgoing(code, 141, 16) { return false }
+        } else { return false }
+        if !print_bytes(windows, code, refs) { return false }
+    }
+    return literal_bytes("\n", data, code, refs) && print_bytes(windows, code, refs) && stack_adjust(code, -area)
+}
+
+fn normalize(code: mut u8[], ty: ir::Ty): bool {
+    if ty.kind == ir::ty_kind_bool() || ty.bits == 32 { return true }
+    if ty.bits != 8 && ty.bits != 16 { return false }
+    let word: u8 = if ty.bits == 16 { 1 } else { 0 }
+    let opcode: u8 = if ty.signed { 190 } else { 182 }
+    return array_push(code, 15) && instruction(code, opcode + word, 192)
+}
+
+fn set_condition(code: mut u8[], condition: u8): bool {
+    return array_push(code, 15) && instruction(code, 144 | condition, 192) &&
+        array_push(code, 15) && instruction(code, 182, 192)
+}
+
+fn binary(code: mut u8[], op: u8, signed: bool): bool {
+    if op == ir::bin_add() { return instruction(code, 1, 200) }
+    if op == ir::bin_sub() { return instruction(code, 41, 200) }
+    if op == ir::bin_mul() { return array_push(code, 15) && instruction(code, 175, 193) }
+    if op == ir::bin_bit_and() || op == ir::bin_and() { return instruction(code, 33, 200) }
+    if op == ir::bin_bit_or() || op == ir::bin_or() { return instruction(code, 9, 200) }
+    if op == ir::bin_bit_xor() { return instruction(code, 49, 200) }
+    if op == ir::bin_shl() { return instruction(code, 211, 224) }
+    if op == ir::bin_shr() { return instruction(code, 211, if signed { 248 } else { 232 }) }
+    if op == ir::bin_div() || op == ir::bin_rem() {
+        if signed {
+            if !array_push(code, 153) || !instruction(code, 247, 249) { return false }
+        } else if !instruction(code, 49, 210) || !instruction(code, 247, 241) { return false }
+        return op != ir::bin_rem() || instruction(code, 137, 208)
+    }
+    let mut condition: u8 = 4
+    if op == ir::bin_ne() { condition = 5 }
+    else if op == ir::bin_lt() { condition = if signed { 12 } else { 2 } }
+    else if op == ir::bin_le() { condition = if signed { 14 } else { 6 } }
+    else if op == ir::bin_gt() { condition = if signed { 15 } else { 7 } }
+    else if op == ir::bin_ge() { condition = if signed { 13 } else { 3 } }
+    else if op != ir::bin_eq() { return false }
+    return instruction(code, 57, 200) && set_condition(code, condition)
+}
+
+fn local_slot(index: usize): i32? {
+    if index >= 536870908 { return none }
+    return some(-4 * (i32(index) + 1))
+}
+
+fn call(id: usize, code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    let field = x86_code::call(code) else { return false }
+    return array_push(refs, elf_object::function_reloc(field, id))
+}
+
+fn arguments(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[]): bool {
+    let count = e.b
+    if count > 536870908 { return false }
+    let size = i32(count) * 4
+    let used = checked_add(depth, size) else { return false }
+    let align = checked_sub(8, used) else { return false }
+    let area = checked_add(size, align & 15) else { return false }
+    let nested = checked_add(depth, area) else { return false }
+    if !reserve(code, area) { return false }
+    for i in 0..count {
+        let index = checked_add(e.a, i) else { return false }
+        let id = array_get(args, index) else { return false }
+        let arg = array_get(exprs, id) else { return false }
+        if !scalar(arg.ty) || !expression(id, nested, exprs, args, code, refs) ||
+            !instruction(code, 137, 132) || !array_push(code, 36) ||
+            !object_bytes::le(code, u64(i) * 4, 4) { return false }
+    }
+    return call(e.c, code, refs) && stack_adjust(code, -area)
+}
+
+fn expression(id: usize, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[]): bool {
+    let e = array_get(exprs, id) else { return false }
+    let kind = e.kind
+    if kind == ir::k_call() {
+        return (scalar(e.ty) || e.ty.kind == ir::ty_kind_void()) && arguments(e, depth, exprs, args, code, refs)
+    }
+    if !scalar(e.ty) { return false }
+    if kind == ir::k_int() || kind == ir::k_bool() {
+        return array_push(code, 184) && object_bytes::le(code, e.uval, 4) && normalize(code, e.ty)
+    }
+    if kind == ir::k_local() {
+        let slot = local_slot(e.a) else { return false }
+        return frame_word(code, 139, 0, slot)
+    }
+    if !expression_child(e.a, depth, exprs, args, code, refs, kind) { return false }
+    if kind == ir::k_convert() { return normalize(code, e.ty) }
+    if kind == ir::k_unary() {
+        if e.op == ir::un_not() { return instruction(code, 133, 192) && set_condition(code, 4) }
+        if e.op == ir::un_neg() { return instruction(code, 247, 216) && normalize(code, e.ty) }
+        return e.op == ir::un_bit_not() && instruction(code, 247, 208) && normalize(code, e.ty)
+    }
+    if kind == ir::k_select() || e.op == ir::bin_and() || e.op == ir::bin_or() {
+        if !instruction(code, 133, 192) { return false }
+        let skip = x86_code::jump(code, some(if e.op == ir::bin_or() && kind != ir::k_select() { u8(5) } else { u8(4) })) else { return false }
+        if !expression(e.b, depth, exprs, args, code, refs) { return false }
+        if kind != ir::k_select() { return x86_code::patch_jump(code, skip, array_len(code)) }
+        let end = x86_code::jump(code, none) else { return false }
+        return x86_code::patch_jump(code, skip, array_len(code)) &&
+            expression(e.c, depth, exprs, args, code, refs) && x86_code::patch_jump(code, end, array_len(code))
+    }
+    let lhs = array_get(exprs, e.a) else { return false }
+    let nested = checked_add(depth, 4) else { return false }
+    return array_push(code, 80) && expression(e.b, nested, exprs, args, code, refs) &&
+        instruction(code, 137, 193) && array_push(code, 88) && binary(code, e.op, lhs.ty.signed) &&
+        normalize(code, e.ty)
+}
+
+fn expression_child(id: usize, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], kind: u8): bool {
+    return (kind == ir::k_convert() || kind == ir::k_unary() || kind == ir::k_binary() ||
+        kind == ir::k_select()) && expression(id, depth, exprs, args, code, refs)
+}
+
+fn branch(code: mut u8[], fixups: mut Fixup[], cc: u8?, block: usize): bool {
+    let field = x86_code::jump(code, cc) else { return false }
+    return array_push(fixups, Fixup(field, block))
+}
+
+fn operations(b: ir::IrBlock, locals_size: i32, windows: bool, ops: ir::IrOp[],
+    exprs: ir::IrExpr[], args: usize[], data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    for j in 0..b.op_count {
+        let op_index = checked_add(b.op_start, j) else { return false }
+        let op = array_get(ops, op_index) else { return false }
+        let value = array_get(exprs, op.expr) else { return false }
+        if op.kind == ir::op_eval() && value.kind == ir::k_print() {
+            if !print_values(value, locals_size, windows, exprs, args, data, code, refs) { return false }
+            continue
+        }
+        if !expression(op.expr, locals_size, exprs, args, code, refs) { return false }
+        if op.kind == ir::op_set() {
+            let slot = local_slot(op.local) else { return false }
+            if !frame_word(code, 137, 0, slot) { return false }
+        } else if op.kind != ir::op_eval() { return false }
+    }
+    return true
+}
+
+fn function(f: ir::IrFunction, windows: bool, contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[],
+    exprs: ir::IrExpr[], args: usize[], data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    if !scalar(f.ret) && f.ret.kind != ir::ty_kind_void() { return false }
+    let bottom = local_slot(f.local_count) else { return false }
+    let depth = checked_sub(0, bottom) else { return false }
+    let locals_size = checked_sub(depth, 4) else { return false }
+    if !array_push(code, 85) || !instruction(code, 137, 229) || !reserve(code, locals_size) { return false }
+    for i in 0..f.local_count {
+        let index = checked_add(f.local_start, i) else { return false }
+        let local = array_get(contracts, index) else { return false }
+        if !scalar(local.ty) { return false }
+        if i < f.param_count {
+            let slot = local_slot(i) else { return false }
+            let incoming = checked_sub(4, slot) else { return false }
+            if !frame_word(code, 139, 0, incoming) || !frame_word(code, 137, 0, slot) { return false }
+        }
+    }
+    let mut labels: usize[] = array_new()
+    let mut fixups: Fixup[] = array_new()
+    for i in 0..f.block_count {
+        let index = checked_add(f.block_start, i) else { return false }
+        let b = array_get(blocks, index) else { return false }
+        if !array_push(labels, array_len(code)) { return false }
+        if !operations(b, locals_size, windows, ops, exprs, args, data, code, refs) { return false }
+        if b.term == ir::term_jump() {
+            if !branch(code, fixups, none, b.term_a) { return false }
+        } else if b.term == ir::term_branch() {
+            if !expression(b.term_expr, locals_size, exprs, args, code, refs) || !instruction(code, 133, 192) ||
+                !branch(code, fixups, some(u8(5)), b.term_a) || !branch(code, fixups, none, b.term_b) { return false }
+        } else if b.term == ir::term_return() {
+            if f.ret.kind != ir::ty_kind_void() && !expression(b.term_expr, locals_size, exprs, args, code, refs) { return false }
+            if !x86_code::leave_ret(code) { return false }
+        } else if b.term != ir::term_unreachable() || !instruction(code, 15, 11) { return false }
+    }
+    for i in 0..array_len(fixups) {
+        let fix = array_get(fixups, i) else { return false }
+        let target = checked_sub(fix.block, f.block_start) else { return false }
+        let label = array_get(labels, target) else { return false }
+        if !x86_code::patch_jump(code, fix.field, label) { return false }
+    }
+    return true
+}
+
+pub fn object(program: ir::Program, windows: bool, contracts: ir::Contract[], blocks: ir::IrBlock[],
+    ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[], functions: ir::IrFunction[], out: mut u8[]): diag::Diag? {
+    let internal = diag::make(0, "E_INTERNAL", 0, 0, "failed to write i686 object")
+    if program.process_args {
+        return some(diag::make(0, "E_BACKEND", 0, 0, "program arguments are not implemented on i686"))
+    }
+    let mut code: u8[] = array_new()
+    let mut data: u8[] = array_new()
+    let mut refs: elf_object::Reloc[] = array_new()
+    let mut symbols: elf_object::SymbolRange[] = array_new()
+    for i in 0..array_len(functions) {
+        let f = array_get(functions, i) else { return some(internal) }
+        let start = array_len(code)
+        if !function(f, windows, contracts, blocks, ops, exprs, args, data, code, refs) {
+            return some(diag::make(f.mod_id, "E_BACKEND", f.start, f.end, "unsupported or unencodable i686 function"))
+        }
+        let size = checked_sub(array_len(code), start) else { return some(internal) }
+        if !array_push(symbols, elf_object::SymbolRange(start, size)) { return some(internal) }
+    }
+    let main = array_get(functions, program.entry) else { return some(internal) }
+    let start = array_len(code)
+    if !array_push(code, 85) || !instruction(code, 137, 229) || !instruction(code, 131, 228) ||
+        !array_push(code, 240) || !call(program.entry, code, refs) { return some(internal) }
+    if main.ret.kind == ir::ty_kind_void() && !instruction(code, 49, 192) { return some(internal) }
+    if !x86_code::leave_ret(code) { return some(internal) }
+    let size = checked_sub(array_len(code), start) else { return some(internal) }
+    let entry = elf_object::SymbolRange(start, size)
+    let unwind: coff_object::Unwind[] = array_new()
+    let written = if windows { coff_object::object(true, out, code, data, symbols, unwind, entry, coff_object::Unwind(0, 0), refs) }
+        else { elf_object::object(elf_object::i686(), out, code, data, symbols, entry, refs) }
+    if !written { return some(internal) }
+    return none
+}

@@ -181,7 +181,7 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
 pub fn verify(functions: ir::IrFunction[], contracts: ir::Contract[], blocks: ir::IrBlock[],
     ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[]): diag::Diag? {
     let mut fuel: usize[] = array_new()
-    if !array_push(fuel, 4000000) { return range_eval::budget(0, 0, 0).error }
+    if !array_push(fuel, 8000000) { return range_eval::budget(0, 0, 0).error }
     for i in 0..array_len(functions) {
         let f = array_get(functions, i) else { return range_eval::budget(0, 0, 0).error }
         let result = verify_function(f, functions, contracts, blocks, ops, exprs, args, fuel)
