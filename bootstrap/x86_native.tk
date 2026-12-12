@@ -284,20 +284,33 @@ fn function(id: usize, f: ir::IrFunction, heap: bool, passes: u16, windows: bool
     return some(coff_object::Unwind(u32(size), u8(prologue)))
 }
 
+// The MinGW CRT owns the wide argument vector for the life of the program.
+fn wide_arguments(code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    return x86_code::imm(code, 0, 0) && x86_code::store(code, 5, -32, 0) &&
+        x86_code::lea(code, 0, 5, -32) && x86_code::store(code, 4, 32, 0) &&
+        x86_code::lea(code, 1, 5, -8) && x86_code::lea(code, 2, 5, -16) &&
+        x86_code::lea(code, 8, 5, -24) && x86_code::imm(code, 9, 0) &&
+        x86_runtime::call(code, relocs, "__wgetmainargs") &&
+        x86_code::norm(code, 0, 32, true) && x86_code::alu(code, 133, 0, 0)
+}
+
 fn entry(program: ir::Program, main: ir::IrFunction, windows: bool, code: mut u8[],
     relocs: mut elf_object::Reloc[]): coff_object::Unwind? {
     let header = x86_code::prologue(code) else { return none }
-    let size: i32 = if !windows { 0 } else if program.process_args { 48 } else { 32 }
+    let size: i32 = if !windows { 0 } else if program.process_args { 80 } else { 32 }
     if !x86_frame::patch_frame(code, header, size) { return none }
     let count = x86_frame::a0(windows)
     let argv = x86_frame::a1(windows)
+    let mut failed: usize? = none
     if windows {
-        if program.process_args &&
-            (!x86_code::store(code, 5, -8, count) || !x86_code::store(code, 5, -16, argv)) { return none }
         if !x86_code::imm(code, 1, 1) || !x86_code::imm(code, 2, 32768) ||
             !x86_runtime::call(code, relocs, "_setmode") { return none }
-        if program.process_args &&
-            (!x86_code::load(code, count, 5, -8) || !x86_code::load(code, argv, 5, -16)) { return none }
+        if program.process_args {
+            if !wide_arguments(code, relocs) { return none }
+            let branch = x86_code::jump(code, some(u8(5))) else { return none }
+            failed = some(branch)
+            if !x86_code::load(code, count, 5, -8) || !x86_code::load(code, argv, 5, -16) { return none }
+        }
     }
     if program.process_args {
         if main.param_count != 2 || !x86_code::norm(code, count, 32, false) ||
@@ -309,6 +322,10 @@ fn entry(program: ir::Program, main: ir::IrFunction, windows: bool, code: mut u8
     let call = x86_code::call(code) else { return none }
     if !array_push(relocs, elf_object::function_reloc(call, program.entry)) { return none }
     if main.ret.kind == ir::ty_kind_void() && !x86_code::alu(code, 49, 0, 0) { return none }
+    if windows && program.process_args {
+        let branch = failed else { return none }
+        if !x86_code::patch_jump(code, branch, array_len(code)) { return none }
+    }
     if windows {
         let field = x86_code::windows_epilogue(code) else { return none }
         if !x86_frame::patch_frame(code, field, size) { return none }

@@ -179,6 +179,18 @@ struct TextPart {
     name: bool
 }
 
+fn text_escape_matches(source: text, first: usize, end: usize, tail: text): bool {
+    let after = checked_add(first, text_len(tail)) else { return false }
+    if after > end { return false }
+    for i in 0..text_len(tail) {
+        let index = checked_add(first, i) else { return false }
+        let source_byte = text_byte(source, index) else { return false }
+        let tail_byte = text_byte(tail, i) else { return false }
+        if source_byte != tail_byte { return false }
+    }
+    return true
+}
+
 fn text_part(source: text, first: usize, end: usize): TextPart? {
     let mut pos = first
     let mut bytes: u8[] = array_new()
@@ -201,7 +213,22 @@ fn text_part(source: text, first: usize, end: usize): TextPart? {
                 return text_name(source, pos, end)
             }
         }
-        if byte == 92 {
+        if byte == 64 {
+            let mut decoded: u8 = 64
+            let mut consumed: usize = 0
+            if text_escape_matches(source, pos, end, "@") {
+                consumed = 1
+            } else if text_escape_matches(source, pos, end, "line@") {
+                decoded = 10
+                consumed = 5
+            } else if text_escape_matches(source, pos, end, "tab@") {
+                decoded = 9
+                consumed = 4
+            }
+            if !array_push(bytes, decoded) { return none }
+            let next = checked_add(pos, consumed) else { return none }
+            pos = next
+        } else if byte == 92 {
             let decoded = lexer::text_scalar(source, start) else { return none }
             if decoded > 127 { return none }
             if !array_push(bytes, u8(decoded)) { return none }

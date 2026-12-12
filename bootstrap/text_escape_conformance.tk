@@ -1,0 +1,12 @@
+fn main(): i32 {
+    let value = "hé@tab@世界@line@@@literal"
+    print(value)
+    let name = "Tick"
+    print("{{{name}}}@tab@@@line@@@line@tail@")
+    if arg_count() != 2 { return 1 }
+    let first = arg_at(0) else { return 2 }
+    let second = arg_at(1) else { return 3 }
+    print(first)
+    print(second)
+    return 0
+}

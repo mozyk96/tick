@@ -115,12 +115,10 @@ fn windows_environment(buf: ir::Buffer, place: i32, frame: mut x86_frame::Frame[
     if !x86_frame::reserve_outgoing(frame, 64) ||
         !x86_runtime::call(code, relocs, "_wgetenv") || !x86_code::alu(code, 133, 0, 0) { return false }
     let absent = x86_code::jump(code, some(u8(4))) else { return false }
-    if !x86_code::mov(code, 8, 0) || !x86_code::imm(code, 9, 4294967295) ||
+    if !x86_code::mov(code, 8, 0) ||
         !x86_array::address(code, 0, place, buf.indirect) || !x86_code::store(code, 4, 32, 0) ||
         !x86_code::imm(code, 0, u64(buf.len)) || !x86_code::store(code, 4, 40, 0) ||
-        !x86_code::imm(code, 0, 0) || !x86_code::store(code, 4, 48, 0) || !x86_code::store(code, 4, 56, 0) ||
-        !x86_code::imm(code, 1, 65001) || !x86_code::imm(code, 2, 128) ||
-        !x86_runtime::call(code, relocs, "WideCharToMultiByte") || !x86_code::norm(code, 0, 32, false) { return false }
+        !windows_narrow(code, relocs) { return false }
     return x86_code::patch_jump(code, absent, array_len(code)) && x86_code::lea(code, 0, 0, -1)
 }
 
@@ -301,6 +299,46 @@ pub fn text_from_utf8(buf: ir::Buffer, place: i32, validate: usize, dest: i32, w
         x86_text::copy_utf8(descriptor, descriptor, length, validate, dest, windows, code, relocs)
 }
 
+// R8 points to a terminated wide string. The caller sets the output buffer
+// and capacity at stack offsets 32 and 40, or zeros both to ask for the size.
+fn windows_narrow(code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    return x86_code::imm(code, 9, 4294967295) && x86_code::imm(code, 0, 0) &&
+        x86_code::store(code, 4, 48, 0) && x86_code::store(code, 4, 56, 0) &&
+        x86_code::imm(code, 1, 65001) && x86_code::imm(code, 2, 128) &&
+        x86_runtime::call(code, relocs, "WideCharToMultiByte") &&
+        x86_code::norm(code, 0, 32, false) && x86_code::alu(code, 133, 0, 0)
+}
+
+fn windows_argument(wide: i32, dest: i32, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let allocation = x86_frame::slot(frame, 8) else { return false }
+    let size = x86_frame::slot(frame, 8) else { return false }
+    let address = x86_frame::part(dest, 1) else { return false }
+    let length = x86_frame::part(dest, 2) else { return false }
+    if !x86_frame::reserve_outgoing(frame, 64) || !x86_code::load(code, 8, 5, wide) ||
+        !x86_code::imm(code, 0, 0) || !x86_code::store(code, 4, 32, 0) ||
+        !x86_code::store(code, 4, 40, 0) || !windows_narrow(code, relocs) { return false }
+    let invalid = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::store(code, 5, size, 0) || !x86_code::lea(code, 1, 0, 8) ||
+        !x86_runtime::call(code, relocs, "malloc") || !x86_code::alu(code, 133, 0, 0) { return false }
+    let no_memory = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::store(code, 5, allocation, 0) || !x86_code::lea(code, 0, 0, 8) ||
+        !x86_code::store(code, 4, 32, 0) || !x86_code::load(code, 0, 5, size) ||
+        !x86_code::store(code, 4, 40, 0) || !x86_code::load(code, 8, 5, wide) ||
+        !windows_narrow(code, relocs) { return false }
+    let failed = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::lea(code, 0, 0, -1) || !x86_code::store(code, 5, length, 0) ||
+        !x86_code::load(code, 0, 5, allocation) || !x86_code::imm(code, 1, 1) ||
+        !x86_code::store(code, 0, 0, 1) || !x86_code::lea(code, 0, 0, 8) ||
+        !x86_code::store(code, 5, address, 0) || !x86_code::store(code, 5, dest, 1) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, failed, array_len(code)) &&
+        x86_code::load(code, 1, 5, allocation) && x86_runtime::call(code, relocs, "free") &&
+        x86_code::patch_jump(code, done, array_len(code)) &&
+        x86_code::patch_jump(code, invalid, array_len(code)) &&
+        x86_code::patch_jump(code, no_memory, array_len(code))
+}
+
 pub fn argument(index: i32, argc: i32, argv: i32, validate: usize, dest: i32, windows: bool,
     frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let descriptor = x86_frame::slot(frame, 24) else { return false }
@@ -310,10 +348,14 @@ pub fn argument(index: i32, argc: i32, argv: i32, validate: usize, dest: i32, wi
         !x86_code::load(code, 1, 5, argc) || !x86_code::alu(code, 57, 1, 0) { return false }
     let outside = x86_code::jump(code, some(u8(6))) else { return false }
     let first = x86_frame::a0(windows)
-    return x86_code::imm(code, 1, 8) && x86_code::imul(code, 0, 1) &&
-        x86_code::load(code, 1, 5, argv) && x86_code::alu(code, 1, 1, 0) &&
-        x86_code::load(code, first, 1, 0) && x86_code::store(code, 5, descriptor, first) &&
-        x86_runtime::call(code, relocs, "strlen") && x86_code::store(code, 5, length, 0) &&
+    if !x86_code::imm(code, 1, 8) || !x86_code::imul(code, 0, 1) ||
+        !x86_code::load(code, 1, 5, argv) || !x86_code::alu(code, 1, 1, 0) ||
+        !x86_code::load(code, first, 1, 0) || !x86_code::store(code, 5, descriptor, first) { return false }
+    if windows {
+        return windows_argument(descriptor, dest, frame, code, relocs) &&
+            x86_code::patch_jump(code, outside, array_len(code))
+    }
+    return x86_runtime::call(code, relocs, "strlen") && x86_code::store(code, 5, length, 0) &&
         x86_code::store(code, 5, capacity, 0) &&
         x86_text::copy_utf8(descriptor, descriptor, length, validate, dest, windows, code, relocs) &&
         x86_code::patch_jump(code, outside, array_len(code))

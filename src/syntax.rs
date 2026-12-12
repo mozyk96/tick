@@ -480,6 +480,24 @@ impl Lexer<'_> {
                     };
                     text.push(escaped);
                 }
+                '@' => {
+                    let tail = &self.src[self.pos..];
+                    let escape = if tail.starts_with('@') {
+                        Some((1, '@'))
+                    } else if tail.starts_with("line@") {
+                        Some((5, '\n'))
+                    } else if tail.starts_with("tab@") {
+                        Some((4, '\t'))
+                    } else {
+                        None
+                    };
+                    if let Some((length, decoded)) = escape {
+                        self.pos += length;
+                        text.push(decoded);
+                    } else {
+                        text.push(ch);
+                    }
+                }
                 _ => text.push(ch),
             }
         }

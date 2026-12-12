@@ -31,6 +31,10 @@ fi
 "$linker" "$work/alias.o" -o "$work/alias.exe"
 "$runner" "$work/alias.exe" > "$work/alias.out"
 printf '42\n' | cmp - "$work/alias.out"
+"$runner" "$work/win-stage2.exe" emit-object bootstrap/text_escape_conformance.tk "$work/text-escape.o"
+"$linker" "$work/text-escape.o" -o "$work/text-escape.exe"
+"$runner" "$work/text-escape.exe" 'Ж 😀 "quote"' '' > "$work/text-escape.out"
+printf 'hé\t世界\n@literal\n{Tick}\t@line@\ntail@\nЖ 😀 "quote"\n\n' | cmp - "$work/text-escape.out"
 mkdir "$work/file-run"
 (
     cd "$work/file-run"
@@ -41,6 +45,8 @@ mkdir "$work/file-run"
 )
 (
     compiler="$PWD/$work/win-stage2.exe"
+    text_fixture="$PWD/bootstrap/text_escape_conformance.tk"
+    text_output="$PWD/$work/text-escape.out"
     cd "$work"
     "$runner" "$compiler" new project
     cd project/src
@@ -55,6 +61,10 @@ mkdir "$work/file-run"
         TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$compiler" run > run.out
         cmp example.out run.out
         test ! -e .tick-link-0
+        non_ascii="src/$(printf '\320\226').tk"
+        cp -- "$text_fixture" "$non_ascii"
+        TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$compiler" run "$non_ascii" -- 'Ж 😀 "quote"' '' > unicode.out
+        cmp "$text_output" unicode.out
         printf 'fn main(): i32 = 0\n' >"tests/$(printf '\320\226').tk"
         TICK_LINKER="$WIN_TICK_LINKER" "$runner" "$compiler" test > test.out
         grep -F '1 passed, 0 failed' test.out

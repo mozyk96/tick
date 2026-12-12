@@ -6,6 +6,13 @@ The Linux and Win64 bootstrap verifiers exercised qualified function and
 public type access through two aliases to the same file. Stage 0 and
 Stage 1 both rejected duplicate qualifiers and malformed aliases.
 
+Both compilers decode the approved `@line@`, `@tab@`, and `@@` escapes
+in literals and print templates. The Tick Win64 runtime now converts
+the CRT's wide argument vector to owned UTF-8 on demand. The bootstrap
+verifiers compared output bytes for Unicode text, quotes and an empty
+argument. Win64 also ran the fixture from a Unicode source path through
+the native project driver under Wine.
+
 Pending design decisions include argument binding and default evaluation
 rules, the external declaration and export forms for the C ABI, typed
 error propagation, the public target-selection syntax, and the `.tkl`

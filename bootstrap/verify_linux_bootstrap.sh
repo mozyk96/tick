@@ -36,6 +36,11 @@ env -i PATH= "$work/stage2" emit-object bootstrap/module_alias_conformance.tk "$
 "$work/alias" > "$work/alias.out"
 printf '42\n' | cmp - "$work/alias.out"
 
+env -i PATH= "$work/stage2" emit-object bootstrap/text_escape_conformance.tk "$work/text-escape.o"
+"$linker" "$work/text-escape.o" -o "$work/text-escape"
+"$work/text-escape" 'Ж 😀 "quote"' '' > "$work/text-escape.out"
+printf 'hé\t世界\n@literal\n{Tick}\t@line@\ntail@\nЖ 😀 "quote"\n\n' | cmp - "$work/text-escape.out"
+
 # Exercise the standard driver after independent object reproduction.
 "$work/stage2" build bootstrap/compiler.tk --release -o "$work/stage3-release"
 "$work/stage3" build bootstrap/compiler.tk --release -o "$work/stage4-release"

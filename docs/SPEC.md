@@ -134,6 +134,8 @@ overflow its underlying representation.
 `bool` literals are `true` and `false`. No implicit truthiness is provided.
 `text` is immutable UTF-8. Double-quoted literals support `\\`, `\"`,
 `\n`, `\r`, `\t`, and `\0`; raw line breaks inside them are invalid.
+The escapes `@line@`, `@tab@`, and `@@` emit LF, horizontal tab, and
+a literal `@`, respectively. Other uses of `@` remain literal.
 Double braces `{{` and `}}` produce literal braces. A literal passed directly
 to `print` can contain `{name}` for a scalar local or parameter; this writes
 the pieces in order without building a new text value. Interpolation in
