@@ -114,6 +114,11 @@ a floating-point field and a record containing a static text view.
 Both QEMU targets and Win32 Wine matched Linux AMD64. Larger records
 and their hidden-result ABI remain open.
 
+The Tick CLI accepts the reference's inline build option spellings.
+A Linux fixture checked inline backend, profile, optimization, target,
+CPU and output values, duplicate and invalid values, subcommand help
+and verbatim arguments following `run --`.
+
 ### Remaining work, in dependency order
 
 1. Extend the i686 and AArch64 scalar backends through the full private
