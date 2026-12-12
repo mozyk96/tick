@@ -104,12 +104,13 @@ fn conditional(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
     let yes = block(tokens, nodes, test.next, depth)
     if yes.error != 0 { return yes }
     let otherwise = syntax_expr::skip_newlines(tokens, yes.next)
-    if syntax_expr::token_at(tokens, otherwise).token.kind != 137 {
+    let branch = syntax_expr::token_at(tokens, otherwise).token.kind
+    if branch != 137 && branch != 148 {
         return syntax_expr::append(nodes, syntax_expr::Node(24, 0, keyword.start, yes.end,
             test.node, yes.node, 0, 0), yes.next, 0)
     }
-    let next = syntax_expr::skip_newlines(tokens, syntax_expr::advance(otherwise))
-    let no = if syntax_expr::token_at(tokens, next).token.kind == 136 {
+    let next = if branch == 148 { otherwise } else { syntax_expr::skip_newlines(tokens, syntax_expr::advance(otherwise)) }
+    let no = if branch == 148 || syntax_expr::token_at(tokens, next).token.kind == 136 {
         conditional(tokens, nodes, next, depth + 1)
     } else {
         block(tokens, nodes, next, depth)

@@ -6,6 +6,7 @@ use module(lexer_unicode)
 use module(loader)
 use module(semantic)
 use module(syntax_expr)
+use module(target)
 use module(text_util)
 
 pub struct Binding {
@@ -20,7 +21,7 @@ pub struct ExprContext {
     source: loader::Module
     binding: usize
     pointer_bits: u8
-    win64: bool
+    windows: bool
     amd64: bool
     process_args: bool
     argc: usize
@@ -322,6 +323,14 @@ pub fn hint(ctx: ExprContext, id: usize, tokens: lexer::Lexeme[], nodes: syntax_
         if node.op == 33 { return some(ir::ty_bool()) }
         return hint(ctx, node.a, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
     }
+    if node.tag == 10 {
+        let selected = target::condition(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, node.a, tokens, nodes)
+        if selected == 1 || selected == 2 {
+            let branch = if selected == 2 { node.b } else { node.c }
+            return hint(ctx, branch, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
+        }
+        if selected == 3 { return none }
+    }
     if node.tag == 9 || node.tag == 10 {
         let op = binary_operator(node.op)
         if comparison(op) || boolean_op(op) { return some(ir::ty_bool()) }
@@ -405,6 +414,13 @@ fn lower(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens: l
         return call(ctx, node, expected, tokens, nodes, imports, declarations,
             layouts, fields, signatures, params, bindings, exprs, args)
     }
+    if node.tag == 8 || node.tag == 9 {
+        let selected = target::evaluate(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, node, tokens, nodes)
+        if selected == 3 { return error(ctx, node, "E_TARGET", "invalid target condition") }
+        if selected != 0 {
+            return emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, if selected == 2 { 1 } else { 0 })
+        }
+    }
     if node.tag == 7 {
         let base = expression(ctx, node.a, none, tokens, nodes, imports, declarations,
             layouts, fields, signatures, params, bindings, exprs, args)
@@ -447,6 +463,18 @@ fn compound(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens
     let select = node.tag == 10
     let mut condition: usize = 0
     if select {
+        let selected = target::condition(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, node.a, tokens, nodes)
+        if selected == 3 { return error(ctx, node, "E_TARGET", "invalid target condition") }
+        if selected != 0 {
+            let branch = if selected == 2 { node.b } else { node.c }
+            let value = expression(ctx, branch, expected, tokens, nodes, imports, declarations,
+                layouts, fields, signatures, params, bindings, exprs, args)
+            if semantic::has_error(value.error) { return value }
+            if value.value.ty.kind == ir::ty_kind_void() {
+                return error(ctx, node, "E209", "if expression must produce a value")
+            }
+            return value
+        }
         let test = expression(ctx, node.a, some(ir::ty_bool()), tokens, nodes, imports, declarations,
             layouts, fields, signatures, params, bindings, exprs, args)
         if semantic::has_error(test.error) { return test }
@@ -957,7 +985,7 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
         return emit_node(ctx, node, exprs, index_ty, ir::k_local(), 0, ctx.argc, 0, 0, 0)
     }
     if kind == intrinsic_host_win64() {
-        return emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, if ctx.win64 { 1 } else { 0 })
+        return emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, if ctx.windows && ctx.amd64 { 1 } else { 0 })
     }
     if kind == ir::k_clock() {
         let ty = ir::ty_optional(ir::ty_usize(64)) else { return oom(ctx, node) }
@@ -1004,7 +1032,7 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
         if host_operation == 11 {
             if !ctx.amd64 { return error(ctx, node, "E_TARGET", "the SDK entropy source requires Linux or Windows x86-64") }
             if buf.buffer.len > 256 { return error(ctx, node, "E223", "the entropy buffer must be at most 256 bytes") }
-        } else if host_operation != 0 && !ctx.win64 {
+        } else if host_operation != 0 && !(ctx.windows && ctx.amd64) {
             return emit_node(ctx, node, exprs, ty, ir::k_none(), 0, 0, 0, 0, 0)
         }
         let create = emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, 0)

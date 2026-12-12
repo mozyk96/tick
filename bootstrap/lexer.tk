@@ -187,6 +187,7 @@ fn ident_kind(source: text, start: usize, stop: usize): u8 {
         matches(source, start, stop, "ref") {
         return 147
     }
+    if matches(source, start, stop, "elif") { return 148 }
     return 2
 }
 

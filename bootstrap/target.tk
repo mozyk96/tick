@@ -1,0 +1,61 @@
+use module(lexer)
+use module(loader)
+use module(syntax_expr)
+
+fn is_word(m: loader::Module, tokens: lexer::Lexeme[], label: usize, expected: text): bool {
+    return lexer::spelling(m.source, loader::mod_token(m, tokens, label), expected)
+}
+
+// 0 is a runtime condition, 1 and 2 are false and true, 3 is invalid.
+pub fn condition(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool,
+    id: usize, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[]): u8 {
+    let test = loader::mod_node(m, nodes, id) else { return 0 }
+    return evaluate(m, windows, pointer_bits, amd64, test, tokens, nodes)
+}
+
+pub fn evaluate(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool,
+    test: syntax_expr::Node, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[]): u8 {
+    if test.tag == 8 && test.op == 33 {
+        let operand = condition(m, windows, pointer_bits, amd64, test.a, tokens, nodes)
+        if operand == 1 { return 2 }
+        if operand == 2 { return 1 }
+        return operand
+    }
+    if test.tag != 9 { return 0 }
+    if test.op == 168 || test.op == 169 {
+        let left = condition(m, windows, pointer_bits, amd64, test.a, tokens, nodes)
+        let right = condition(m, windows, pointer_bits, amd64, test.b, tokens, nodes)
+        if left == 3 || right == 3 { return 3 }
+        if left == 0 || right == 0 { return 0 }
+        if test.op == 168 && (left == 1 || right == 1) { return 1 }
+        if test.op == 169 && (left == 2 || right == 2) { return 2 }
+        return if test.op == 168 { 2 } else { 1 }
+    }
+    let field = loader::mod_node(m, nodes, test.a) else { return 0 }
+    if field.tag != 7 { return 0 }
+    let base = loader::mod_node(m, nodes, field.a) else { return 0 }
+    if base.tag != 2 || !is_word(m, tokens, base.label, "target") { return 0 }
+    let os = is_word(m, tokens, field.label, "os")
+    let arch = is_word(m, tokens, field.label, "arch")
+    if !os && !arch { return 0 }
+    if test.op != 164 && test.op != 165 { return 3 }
+    let value = loader::mod_node(m, nodes, test.b) else { return 3 }
+    if value.tag != 2 { return 3 }
+    let mut matches = false
+    if os {
+        if is_word(m, tokens, value.label, "linux") {
+            matches = !windows
+        } else if is_word(m, tokens, value.label, "windows") {
+            matches = windows
+        } else { return 3 }
+    } else {
+        if is_word(m, tokens, value.label, "x86_64") {
+            matches = amd64
+        } else if is_word(m, tokens, value.label, "i686") {
+            matches = pointer_bits == 32
+        } else if is_word(m, tokens, value.label, "aarch64") {
+            matches = pointer_bits == 64 && !amd64
+        } else { return 3 }
+    }
+    return if matches == (test.op == 164) { 2 } else { 1 }
+}

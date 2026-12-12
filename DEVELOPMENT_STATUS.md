@@ -56,9 +56,12 @@ The combined Linux and Win64 bootstrap runs reproduced the compiler
 objects and passed the C round-trip fixture. It covered scalar register
 and stack arguments, a narrow signed result, and a C call into a Tick
 export retained by release pruning.
-Function pointer callbacks and aggregate and variadic ABI support remain
-open. Typed error propagation, public target selection and the `.tkl`
-package format still need design decisions.
+Target conditions now select a branch before type checking or runtime
+feature discovery. The focused program passed on Linux x86-64 and
+Win64 under Wine, covering `elif`, `else if`, `target.os`, `target.arch`,
+and inactive branches containing unresolved names and host operations.
+Typed errors, function-pointer callbacks, aggregate and variadic ABI
+support, and the `.tkl` package format remain open.
 
 The Tick-written compiler independently rebuilds on Linux x86-64 and Windows x86-64 under Wine. The Rust reference serves as Stage 0 for bootstrapping and recovery.
 

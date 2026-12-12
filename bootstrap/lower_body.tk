@@ -7,6 +7,7 @@ use module(loader)
 use module(lower_expr)
 use module(semantic)
 use module(syntax_expr)
+use module(target)
 use module(text_util)
 
 fn internal(m: loader::Module, node: syntax_expr::Node): diag::Diag? {
@@ -191,7 +192,7 @@ fn native_function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8
     return none
 }
 
-pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, win64: bool, amd64: bool,
+pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, windows: bool, amd64: bool,
     process_args: bool, heap_text: bool, has_validator: bool, validator: usize,
     tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
     declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
@@ -236,7 +237,7 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, w
         argv = next_arg
     }
     let entry = reserve(blocks, false) else { return some(semantic::allocation(m.id, body)) }
-    let ctx = lower_expr::ExprContext(m, head, pointer_bits, win64, amd64, process_args, argc, argv, has_validator, validator)
+    let ctx = lower_expr::ExprContext(m, head, pointer_bits, windows, amd64, process_args, argc, argv, has_validator, validator)
     if exported && process_args {
         // A C caller supplies no Tick argument vector.
         let zero = lower_expr::emit(exprs, ir::expression(ir::ty_usize(pointer_bits), ir::k_int(), 0,
@@ -300,7 +301,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
         if !flow.live {
             return failed(some(semantic::report(m.id, stmt, "E208", "unreachable statement after control transfer")))
         }
-        let ctx = lower_expr::ExprContext(m, head, base.pointer_bits, base.win64, base.amd64, base.process_args,
+        let ctx = lower_expr::ExprContext(m, head, base.pointer_bits, base.windows, base.amd64, base.process_args,
             base.argc, base.argv, base.has_validator, base.validator)
         if stmt.tag == 21 || stmt.tag == 22 {
             let mut annotation: ir::Ty? = none
@@ -442,6 +443,22 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
             continue
         }
         if stmt.tag == 24 {
+            let selected = target::condition(m, ctx.windows, ctx.pointer_bits, ctx.amd64, stmt.a, tokens, nodes)
+            if selected == 3 {
+                return failed(some(semantic::report(m.id, stmt, "E_TARGET", "invalid target condition")))
+            }
+            if selected != 0 {
+                let branch = if selected == 2 { stmt.b } else { stmt.c }
+                if branch != 0 {
+                    let selected_body = loader::mod_node(m, nodes, branch) else { return failed(internal(m, stmt)) }
+                    let result = statements(ctx, selected_body, ret, local_start, head, true, heap_text,
+                        flow, loop_target, tokens, nodes, imports, declarations, layouts, fields,
+                        signatures, params, bindings, contracts, exprs, args, ops, blocks)
+                    if semantic::has_error(result.error) { return result }
+                    flow = result.flow
+                }
+                continue
+            }
             let cond = lower_expr::expression(ctx, stmt.a, some(ir::ty_bool()), tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
             if semantic::has_error(cond.error) { return failed(cond.error) }
             let yes = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
@@ -575,7 +592,7 @@ fn range_loop(ctx: lower_expr::ExprContext, stmt: syntax_expr::Node, ret: ir::Ty
         !array_push(ops, ir::IrOp(ir::op_set(), limit, end.value.id)) {
         return failed(some(semantic::allocation(m.id, stmt)))
     }
-    let inside_ctx = lower_expr::ExprContext(m, array_len(bindings), ctx.pointer_bits, ctx.win64, ctx.amd64, ctx.process_args,
+    let inside_ctx = lower_expr::ExprContext(m, array_len(bindings), ctx.pointer_bits, ctx.windows, ctx.amd64, ctx.process_args,
         ctx.argc, ctx.argv, ctx.has_validator, ctx.validator)
     let header = reserve(blocks, true) else { return failed(some(semantic::allocation(m.id, stmt))) }
     let inside = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }
