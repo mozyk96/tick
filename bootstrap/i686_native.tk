@@ -209,8 +209,8 @@ fn argument_words(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[]): i32? {
         let index = checked_add(e.a, i) else { return none }
         let id = array_get(args, index) else { return none }
         let arg = array_get(exprs, id) else { return none }
-        if !representable(arg.ty) { return none }
-        let total = checked_add(words, if pair(arg.ty) { 2 } else { 1 }) else { return none }
+        if !representable(arg.ty) && native_regions::wide_words(arg.ty) == 0 { return none }
+        let total = checked_add(words, i32(value_words(arg.ty))) else { return none }
         words = total
     }
     return some(words)
@@ -237,15 +237,15 @@ fn place_argument(code: mut u8[], ty: ir::Ty, offset: i32, load: bool): i32? {
     return checked_add(next, 4)
 }
 
-fn stage_arguments(e: ir::IrExpr, nested: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+fn stage_arguments(e: ir::IrExpr, nested: i32, first: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
-    let mut offset: i32 = 0
+    let mut offset = first
     for i in 0..e.b {
         let index = checked_add(e.a, i) else { return false }
         let id = array_get(args, index) else { return false }
         let arg = array_get(exprs, id) else { return false }
-        if !expression(id, nested, exprs, args, code, refs, passes, report, data, platform) { return false }
-        let next = place_argument(code, arg.ty, offset, false) else { return false }
+        if !store_value(id, nested, offset, exprs, args, code, refs, passes, report, data, platform) { return false }
+        let next = checked_add(offset, i32(value_words(arg.ty)) * 4) else { return false }
         offset = next
     }
     return true
@@ -265,16 +265,29 @@ fn replace_parameters(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: m
     return true
 }
 
-fn arguments(e: ir::IrExpr, depth: i32, tail: bool, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+fn arguments(e: ir::IrExpr, depth: i32, tail: bool, result: i32?, forward: bool, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
     let words = argument_words(e, exprs, args) else { return false }
-    let size = checked_mul(words, 4) else { return false }
+    let first: i32 = if !tail && native_regions::wide_words(e.ty) != 0 { 4 } else { 0 }
+    let raw = checked_mul(words, 4) else { return false }
+    let size = checked_add(raw, first) else { return false }
     let used = checked_add(depth, size) else { return false }
     let align = checked_sub(8, used) else { return false }
     let area = checked_add(size, align & 15) else { return false }
     if area < 0 { return false }
     let nested = checked_add(depth, area) else { return false }
-    if !reserve(code, area) || !stage_arguments(e, nested, exprs, args, code, refs, passes, report, data, platform) { return false }
+    if !reserve(code, area) { return false }
+    if first != 0 {
+        if forward {
+            if !frame_word(code, 139, 0, 8) { return false }
+        } else {
+            let offset = result else { return false }
+            let place = checked_add(offset, area) else { return false }
+            if !stack_word(code, 141, 0, place) { return false }
+        }
+        if !outgoing(code, 137, 0) { return false }
+    }
+    if !stage_arguments(e, nested, first, exprs, args, code, refs, passes, report, data, platform) { return false }
     if tail {
         if !replace_parameters(e, exprs, args, code) { return false }
     } else if !call(e.c, code, refs) { return false }
@@ -573,13 +586,169 @@ fn bmi_shift(code: mut u8[], op: u8, signed: bool): bool {
     return instruction(code, 196, 226) && instruction(code, 112 | pp, 247) && array_push(code, 192)
 }
 
+fn copy_stack_to_pointer(code: mut u8[], words: u16, source: i32): bool {
+    for i in 0..words {
+        let offset = checked_add(source, i32(i) * 4) else { return false }
+        if !stack_word(code, 139, 0, offset) || !pointer_word(code, 137, 0, 1, i32(i) * 4) { return false }
+    }
+    return true
+}
+
+fn copy_pointer_to_stack(code: mut u8[], words: u16, start: i32, dest: i32): bool {
+    for i in 0..words {
+        let source = checked_add(start, i32(i) * 4) else { return false }
+        let offset = checked_add(dest, i32(i) * 4) else { return false }
+        if !pointer_word(code, 139, 0, 1, source) || !stack_word(code, 137, 0, offset) { return false }
+    }
+    return true
+}
+
+fn pointer_word(code: mut u8[], opcode: u8, reg: u8[0..7], base: u8[0..3], offset: i32): bool {
+    return instruction(code, opcode, x86_fields::modrm(2, reg, base)) &&
+        object_bytes::le(code, x86_code::signed32(offset), 4)
+}
+
+fn value_words(ty: ir::Ty): u16 {
+    let wide = native_regions::wide_words(ty)
+    if wide != 0 { return wide }
+    return if pair(ty) { 2 } else { 1 }
+}
+
+fn store_value(id: usize, depth: i32, dest: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    let value = array_get(exprs, id) else { return false }
+    if native_regions::wide_words(value.ty) != 0 {
+        return wide_into(value, depth, dest, exprs, args, code, refs, passes, report, data, platform)
+    }
+    if !expression(id, depth, exprs, args, code, refs, passes, report, data, platform) { return false }
+    let _end = place_argument(code, value.ty, dest, false) else { return false }
+    return true
+}
+
+fn wide_fields(e: ir::IrExpr, depth: i32, dest: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    let mut words: u16 = 0
+    for i in 0..e.b {
+        let index = checked_add(e.a, i) else { return false }
+        let field_id = array_get(args, index) else { return false }
+        let field = array_get(exprs, field_id) else { return false }
+        let next = checked_add(words, value_words(field.ty)) else { return false }
+        let offset = checked_add(dest, i32(words) * 4) else { return false }
+        if next > e.ty.words ||
+            !store_value(field_id, depth, offset, exprs, args, code, refs, passes, report, data, platform) { return false }
+        words = next
+    }
+    return words == e.ty.words
+}
+
+fn wide_select(e: ir::IrExpr, depth: i32, dest: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    if !expression(e.a, depth, exprs, args, code, refs, passes, report, data, platform) ||
+        !instruction(code, 133, 192) { return false }
+    let skip = x86_code::jump(code, some(u8(4))) else { return false }
+    if !store_value(e.b, depth, dest, exprs, args, code, refs, passes, report, data, platform) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, skip, array_len(code)) &&
+        store_value(e.c, depth, dest, exprs, args, code, refs, passes, report, data, platform) &&
+        x86_code::patch_jump(code, done, array_len(code))
+}
+
+fn wide_into(e: ir::IrExpr, depth: i32, dest: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    let words = native_regions::wide_words(e.ty)
+    if words == 0 { return false }
+    let kind = e.kind
+    if kind == ir::k_local() || kind == ir::k_move_local() {
+        return region_address(e.a, 1, code) && copy_pointer_to_stack(code, words, 0, dest)
+    }
+    if kind == ir::k_call() {
+        return arguments(e, depth, false, some(dest), false, exprs, args, code, refs, passes, report, data, platform)
+    }
+    if kind == ir::k_select() { return wide_select(e, depth, dest, exprs, args, code, refs, passes, report, data, platform) }
+    if kind == ir::k_record() { return wide_fields(e, depth, dest, exprs, args, code, refs, passes, report, data, platform) }
+    if kind == ir::k_some() {
+        let payload = checked_add(dest, 4) else { return false }
+        return store_value(e.a, depth, payload, exprs, args, code, refs, passes, report, data, platform) &&
+            immediate(code, 184, 1) && stack_word(code, 137, 0, dest)
+    }
+    if kind == ir::k_none() { return zero_wide(words, dest, code) }
+    if kind == ir::k_payload() || kind == ir::k_field() {
+        return project_wide(e, depth, some(dest), exprs, args, code, refs, passes, report, data, platform)
+    }
+    return false
+}
+
+fn zero_wide(words: u16, dest: i32, code: mut u8[]): bool {
+    if !instruction(code, 49, 192) { return false }
+    for i in 0..words {
+        let offset = checked_add(dest, i32(i) * 4) else { return false }
+        if !stack_word(code, 137, 0, offset) { return false }
+    }
+    return true
+}
+
+fn project_wide(e: ir::IrExpr, depth: i32, dest: i32?, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    let source = array_get(exprs, e.a) else { return false }
+    let words = native_regions::wide_words(source.ty)
+    let count = value_words(e.ty)
+    let word = if e.kind == ir::k_payload() { usize(1) } else if e.kind == ir::k_is_some() { usize(0) } else { e.b }
+    if word > 65535 { return false }
+    let end = checked_add(u16(word), count) else { return false }
+    if end > words { return false }
+    let bytes = i32(words) * 4
+    let nested = checked_add(depth, bytes) else { return false }
+    if !reserve(code, bytes) || !wide_into(source, nested, 0, exprs, args, code, refs, passes, report, data, platform) { return false }
+    let offset = i32(word) * 4
+    let target = dest else {
+        let _after = place_argument(code, e.ty, offset, true) else { return false }
+        return stack_adjust(code, -bytes)
+    }
+    let place = checked_add(target, bytes) else { return false }
+    return stack_word(code, 141, 1, offset) && copy_pointer_to_stack(code, count, 0, place) &&
+        stack_adjust(code, -bytes)
+}
+
+fn assign_wide(id: usize, local: usize, depth: i32, value: ir::IrExpr, exprs: ir::IrExpr[], args: usize[],
+    code: mut u8[], refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    let words = native_regions::wide_words(value.ty)
+    let bytes = i32(words) * 4
+    let nested = checked_add(depth, bytes) else { return false }
+    if !reserve(code, bytes) || !store_value(id, nested, 0, exprs, args, code, refs, passes, report, data, platform) {
+        return false
+    }
+    return region_address(local, 1, code) && copy_stack_to_pointer(code, words, 0) && stack_adjust(code, -bytes)
+}
+
+fn return_wide(depth: i32, value: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    if (passes & 64) != 0 && value.kind == ir::k_call() {
+        return arguments(value, depth, false, none, true, exprs, args, code, refs, passes, report, data, platform) &&
+            opt_fold::increment(report, 6)
+    }
+    let words = native_regions::wide_words(value.ty)
+    let bytes = i32(words) * 4
+    let nested = checked_add(depth, bytes) else { return false }
+    return reserve(code, bytes) && wide_into(value, nested, 0, exprs, args, code, refs, passes, report, data, platform) &&
+        frame_word(code, 139, 1, 8) && copy_stack_to_pointer(code, words, 0) &&
+        instruction(code, 137, 200) && stack_adjust(code, -bytes)
+}
+
+fn discard_wide(depth: i32, value: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    let bytes = i32(native_regions::wide_words(value.ty)) * 4
+    let nested = checked_add(depth, bytes) else { return false }
+    return reserve(code, bytes) && wide_into(value, nested, 0, exprs, args, code, refs, passes, report, data, platform) &&
+        stack_adjust(code, -bytes)
+}
+
 fn expression(id: usize, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
     let e = array_get(exprs, id) else { return false }
     let kind = e.kind
     if kind == ir::k_call() {
         if !representable(e.ty) && e.ty.kind != ir::ty_kind_void() { return false }
-        return arguments(e, depth, false, exprs, args, code, refs, passes, report, data, platform) &&
+        return arguments(e, depth, false, none, false, exprs, args, code, refs, passes, report, data, platform) &&
             (e.ty.kind != ir::ty_kind_f32() || sse(code, 102, 126, 192))
     }
     if kind == ir::k_file_open() {
@@ -612,6 +781,12 @@ fn expression(id: usize, depth: i32, exprs: ir::IrExpr[], args: usize[], code: m
     if kind == ir::k_text_byte() { return text_byte(e, depth, exprs, args, code, refs, passes, report, data, platform) }
     if !representable(e.ty) { return false }
     if kind == ir::k_record() { return record(e, depth, exprs, args, code, refs, passes, report, data, platform) }
+    if kind == ir::k_field() || kind == ir::k_is_some() || kind == ir::k_payload() {
+        let source = array_get(exprs, e.a) else { return false }
+        if native_regions::wide_words(source.ty) != 0 {
+            return project_wide(e, depth, none, exprs, args, code, refs, passes, report, data, platform)
+        }
+    }
     if kind == ir::k_field() {
         if !expression(e.a, depth, exprs, args, code, refs, passes, report, data, platform) { return false }
         if e.b == 0 { return true }
@@ -712,6 +887,13 @@ fn operations(b: ir::IrBlock, locals_size: i32, platform: Platform, ops: ir::IrO
         let op_index = checked_add(b.op_start, j) else { return false }
         let op = array_get(ops, op_index) else { return false }
         let value = array_get(exprs, op.expr) else { return false }
+        if native_regions::wide_words(value.ty) != 0 {
+            if op.kind == ir::op_set() {
+                if !assign_wide(op.expr, op.local, locals_size, value, exprs, args, code, refs, passes, report, data, platform) { return false }
+            } else if op.kind != ir::op_eval() ||
+                !discard_wide(locals_size, value, exprs, args, code, refs, passes, report, data, platform) { return false }
+            continue
+        }
         if op.kind == ir::op_set() && native_regions::storage(value.ty, 4) != 0 {
             if !init_region(op, value, locals_size, exprs, args, code, refs, passes, report, data, platform) { return false }
             continue
@@ -729,15 +911,37 @@ fn operations(b: ir::IrBlock, locals_size: i32, platform: Platform, ops: ir::IrO
     return true
 }
 
+fn copy_parameter(code: mut u8[], incoming: i32, words: u16): i32? {
+    for i in 0..words {
+        let offset = i32(i) * 4
+        let source = checked_add(incoming, offset) else { return none }
+        if !frame_word(code, 139, 0, source) || !pointer_word(code, 137, 0, 1, offset) { return none }
+    }
+    return checked_add(incoming, i32(words) * 4)
+}
+
 fn parameters(f: ir::IrFunction, fixed: i32, contracts: ir::Contract[], code: mut u8[]): bool {
-    let mut incoming: i32 = 8
+    let mut incoming: i32 = if native_regions::wide_words(f.ret) == 0 { 8 } else { 12 }
     let mut depth = fixed
     for i in 0..f.local_count {
         let index = checked_add(f.local_start, i) else { return false }
         let local = array_get(contracts, index) else { return false }
+        let words = native_regions::wide_words(local.ty)
+        if words != 0 {
+            let end = native_regions::end_of_region(depth, local.ty, 4, true) else { return false }
+            let neg = checked_sub(0, end) else { return false }
+            let dest = local_slot(i) else { return false }
+            if !frame_word(code, 141, 1, neg) || !frame_word(code, 137, 1, dest) { return false }
+            if i < f.param_count {
+                let after = copy_parameter(code, incoming, words) else { return false }
+                incoming = after
+            }
+            depth = end
+            continue
+        }
         if native_regions::storage(local.ty, 4) != 0 {
             if i < f.param_count { return false }
-            let end = native_regions::end_of_region(depth, local.ty, 4) else { return false }
+            let end = native_regions::end_of_region(depth, local.ty, 4, true) else { return false }
             let neg = checked_sub(0, end) else { return false }
             let dest = local_slot(i) else { return false }
             if !frame_word(code, 141, 0, neg) || !frame_word(code, 137, 0, dest) { return false }
@@ -757,11 +961,11 @@ fn parameters(f: ir::IrFunction, fixed: i32, contracts: ir::Contract[], code: mu
 
 fn function(id: usize, f: ir::IrFunction, platform: Platform, contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[],
     exprs: ir::IrExpr[], args: usize[], data: mut u8[], code: mut u8[], refs: mut elf_object::Reloc[], passes: u16, report: mut usize[]): bool {
-    if !representable(f.ret) && f.ret.kind != ir::ty_kind_void() { return false }
+    if !representable(f.ret) && native_regions::wide_words(f.ret) == 0 && f.ret.kind != ir::ty_kind_void() { return false }
     let bottom = local_slot(f.local_count) else { return false }
     let depth = checked_sub(0, bottom) else { return false }
     let fixed = checked_sub(depth, 8) else { return false }
-    let locals_size = native_regions::frame_depth(f, fixed, 0, 4, contracts) else { return false }
+    let locals_size = native_regions::frame_depth(f, fixed, 0, 4, true, contracts) else { return false }
     if !array_push(code, 85) || !instruction(code, 137, 229) || !reserve(code, locals_size) ||
         !parameters(f, fixed, contracts, code) { return false }
     let mut labels: usize[] = array_new()
@@ -781,11 +985,13 @@ fn function(id: usize, f: ir::IrFunction, platform: Platform, contracts: ir::Con
                 let value = array_get(exprs, b.term_expr) else { return false }
                 if (passes & 32) != 0 && value.kind == ir::k_call() && value.c == id && value.b == f.param_count &&
                     native_regions::tail_eligible(value, args, exprs) {
-                    if !arguments(value, locals_size, true, exprs, args, code, refs, passes, report, data, platform) ||
+                    if !arguments(value, locals_size, true, none, false, exprs, args, code, refs, passes, report, data, platform) ||
                         !branch(code, fixups, none, f.block_start) || !opt_fold::increment(report, 5) { return false }
                     continue
                 }
-                if !expression(b.term_expr, locals_size, exprs, args, code, refs, passes, report, data, platform) { return false }
+                if native_regions::wide_words(f.ret) != 0 {
+                    if !return_wide(locals_size, value, exprs, args, code, refs, passes, report, data, platform) { return false }
+                } else if !expression(b.term_expr, locals_size, exprs, args, code, refs, passes, report, data, platform) { return false }
             }
             if f.ret.kind == ir::ty_kind_f32() && !sse(code, 102, 110, 192) { return false }
             if !x86_code::leave_ret(code) { return false }

@@ -129,6 +129,12 @@ QEMU executed the native and baseline profiles with identical output.
 The native object contained ANDN, SHRX and SARX, and the baseline
 object used the legacy instructions.
 
+The i686 backends pass larger records and optionals by value and return
+them through the reference's hidden cdecl result pointer. A nested-record
+fixture with aliased assignment, text fields and optional results passed
+under QEMU and Wine. The Linux run with `--memory-opt` forwarded the
+caller's hidden result pointer and reported one transformation.
+
 ### Remaining work, in dependency order
 
 1. Extend the i686 and AArch64 scalar backends through the full private

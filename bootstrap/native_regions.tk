@@ -16,6 +16,11 @@ fn growable(ty: ir::Ty): bool {
     return single_word(elem)
 }
 
+pub fn wide_words(ty: ir::Ty): u16 {
+    if (ty.kind == ir::ty_kind_record() || ty.kind == ir::ty_kind_opt()) && ty.words > 2 { return ty.words }
+    return 0
+}
+
 pub fn storage(ty: ir::Ty, word: u32[4..8]): u32 {
     if growable(ty) && ty.access == ir::access_local() { return 3 * word }
     if ty.kind == ir::ty_kind_bytes() { return ty.len }
@@ -28,18 +33,18 @@ pub fn borrowed(ty: ir::Ty): bool {
         (ty.kind == ir::ty_kind_array() && ty.access != ir::access_local() && (growable(ty) || (ty.len != 0 && byte_elements(ty))))
 }
 
-pub fn end_of_region(depth: i32, ty: ir::Ty, word: u32[4..8]): i32? {
-    let bytes = storage(ty, word)
+pub fn end_of_region(depth: i32, ty: ir::Ty, word: u32[4..8], wide: bool): i32? {
+    let bytes = if wide && wide_words(ty) != 0 { u32(wide_words(ty)) * word } else { storage(ty, word) }
     if bytes > 2147483632 { return none }
     return checked_add(depth, i32(bytes))
 }
 
-pub fn frame_depth(f: ir::IrFunction, fixed: i32, align: i32, word: u32[4..8], contracts: ir::Contract[]): i32? {
+pub fn frame_depth(f: ir::IrFunction, fixed: i32, align: i32, word: u32[4..8], wide: bool, contracts: ir::Contract[]): i32? {
     let mut depth = fixed
     for i in 0..f.local_count {
         let index = checked_add(f.local_start, i) else { return none }
         let local = array_get(contracts, index) else { return none }
-        let end = end_of_region(depth, local.ty, word) else { return none }
+        let end = end_of_region(depth, local.ty, word, wide) else { return none }
         depth = end
     }
     let padded = checked_add(depth, align) else { return none }
@@ -51,7 +56,7 @@ pub fn tail_eligible(call: ir::IrExpr, args: usize[], exprs: ir::IrExpr[]): bool
         let index = checked_add(call.a, i) else { return false }
         let id = array_get(args, index) else { return false }
         let e = array_get(exprs, id) else { return false }
-        if e.kind == ir::k_borrow_bytes() && !e.buf.indirect { return false }
+        if (e.kind == ir::k_borrow_bytes() && !e.buf.indirect) || wide_words(e.ty) != 0 { return false }
     }
     return true
 }

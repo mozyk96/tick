@@ -596,7 +596,7 @@ fn parameters(f: ir::IrFunction, fixed: i32, contracts: ir::Contract[], code: mu
         let local = array_get(contracts, index) else { return false }
         if native_regions::storage(local.ty, 8) != 0 {
             if i < f.param_count { return false }
-            let end = native_regions::end_of_region(depth, local.ty, 8) else { return false }
+            let end = native_regions::end_of_region(depth, local.ty, 8, false) else { return false }
             let neg = checked_sub(0, end) else { return false }
             let dest = slot(i) else { return false }
             if !a64_code::address(code, 9, 29, neg) || !a64_code::memory(code, false, 9, 29, dest) { return false }
@@ -758,7 +758,7 @@ fn function(id: usize, f: ir::IrFunction, contracts: ir::Contract[], blocks: ir:
     let count = f.local_count
     if count > 134217710 { return false }
     let fixed = i32(count) * 16
-    let frame = native_regions::frame_depth(f, fixed, 15, 8, contracts) else { return false }
+    let frame = native_regions::frame_depth(f, fixed, 15, 8, false, contracts) else { return false }
     if !a64_code::enter(code) || !a64_code::reserve(code, frame) || !parameters(f, fixed, contracts, code) { return false }
     let mut labels: usize[] = array_new()
     let mut fixups: Fixup[] = array_new()
