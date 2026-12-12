@@ -336,6 +336,63 @@ fn region_write(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[
         a64_code::patch(code, done, array_len(code))
 }
 
+fn io_result(code: mut u8[]): bool {
+    if !a64_code::compare(code, 0, 31) { return false }
+    let failed = a64_code::jump(code, some(u8(4))) else { return false }
+    if !a64_code::mov(code, 1, 0) || !a64_code::imm(code, 0, 1) { return false }
+    let done = a64_code::jump(code, none) else { return false }
+    return a64_code::patch(code, failed, array_len(code)) && a64_code::mov(code, 0, 31) &&
+        a64_code::mov(code, 1, 31) && a64_code::patch(code, done, array_len(code))
+}
+
+fn file_open(e: ir::IrExpr, code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    let length = e.buf.len
+    if length == 0 || length > 4096 { return false }
+    let flags_ready = a64_code::compare(code, 0, 31) &&
+        a64_code::imm(code, 1, 577) && a64_code::rrr(code, 2592079872, 1, 31, 1)
+    if !flags_ready || !region_address(e.buf.local, 0, code) ||
+        !a64_code::rr(code, 960495616 | ((length - 1) << 10), 2, 0) ||
+        !a64_code::compare(code, 2, 31) { return false }
+    let bad = a64_code::jump(code, some(u8(1))) else { return false }
+    if !a64_code::imm(code, 2, 420) || !external("open", code, refs) ||
+        !normalize(code, ir::ty_i32()) { return false }
+    let done = a64_code::jump(code, none) else { return false }
+    return a64_code::patch(code, bad, array_len(code)) && a64_code::imm(code, 0, 18446744073709551615) &&
+        a64_code::patch(code, done, array_len(code)) && io_result(code)
+}
+
+fn io_transfer(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[]): bool {
+    if !a64_code::reserve(code, 16) || !expression(e.a, exprs, args, code, refs, passes, report, data) ||
+        !a64_code::memory(code, false, 0, 31, 0) ||
+        !expression(e.b, exprs, args, code, refs, passes, report, data) ||
+        !a64_code::memory(code, false, 0, 31, 8) ||
+        !expression(e.c, exprs, args, code, refs, passes, report, data) ||
+        !a64_code::memory(code, true, 3, 31, 8) || !a64_code::imm(code, 2, u64(e.buf.len)) ||
+        !a64_code::compare(code, 3, 2) { return false }
+    let outside = a64_code::jump(code, some(u8(8))) else { return false }
+    if !a64_code::rrr(code, 3405774848, 2, 2, 3) || !a64_code::compare(code, 0, 2) { return false }
+    let too_many = a64_code::jump(code, some(u8(8))) else { return false }
+    if !a64_code::mov(code, 2, 0) || !region_address(e.buf.local, 1, code) ||
+        !a64_code::rrr(code, 2332033024, 1, 1, 3) || !a64_code::memory(code, true, 0, 31, 0) ||
+        !external(if e.flag { "write" } else { "read" }, code, refs) { return false }
+    let done = a64_code::jump(code, none) else { return false }
+    let invalid = array_len(code)
+    return a64_code::patch(code, outside, invalid) && a64_code::patch(code, too_many, invalid) &&
+        a64_code::imm(code, 0, 18446744073709551615) && a64_code::patch(code, done, array_len(code)) &&
+        a64_code::address(code, 31, 31, 16) && io_result(code)
+}
+
+fn stdio(e: ir::IrExpr, code: mut u8[], refs: mut elf_object::Reloc[]): bool {
+    let write = e.kind == ir::k_write_bytes()
+    if !a64_code::imm(code, 0, if write { 1 } else { 0 }) || !region_address(e.buf.local, 1, code) ||
+        !a64_code::imm(code, 2, u64(e.buf.len)) || !external(if write { "write" } else { "read" }, code, refs) {
+        return false
+    }
+    if !write { return io_result(code) }
+    return a64_code::imm(code, 1, u64(e.buf.len)) && a64_code::compare(code, 0, 1) && a64_code::set(code, 0, 0)
+}
+
 fn expression(id: usize, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[]): bool {
     let e = array_get(exprs, id) else { return false }
@@ -343,6 +400,16 @@ fn expression(id: usize, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     if kind == ir::k_call() {
         return (representable(e.ty) || e.ty.kind == ir::ty_kind_void()) && arguments(e, exprs, args, code, refs, passes, report, data)
     }
+    if kind == ir::k_file_open() {
+        return expression(e.a, exprs, args, code, refs, passes, report, data) && file_open(e, code, refs)
+    }
+    if kind == ir::k_file_transfer() { return io_transfer(e, exprs, args, code, refs, passes, report, data) }
+    if kind == ir::k_file_close() {
+        return expression(e.a, exprs, args, code, refs, passes, report, data) &&
+            external("close", code, refs) && normalize(code, ir::ty_i32()) &&
+            a64_code::compare(code, 0, 31) && a64_code::set(code, 0, 0)
+    }
+    if kind == ir::k_read_bytes() || kind == ir::k_write_bytes() { return stdio(e, code, refs) }
     if kind == ir::k_borrow_bytes() { return region_address(e.buf.local, 0, code) }
     if kind == ir::k_buffer_byte() { return region_read(e, exprs, args, code, refs, passes, report, data) }
     if kind == ir::k_buffer_set() { return region_write(e, exprs, args, code, refs, passes, report, data) }

@@ -98,6 +98,11 @@ Win32 Wine. It exercised borrowed mutable buffers, initialized packed
 arrays, last-byte access, out-of-bounds results and a frame that
 crosses a stack page.
 
+File and standard-stream I/O passed byte-for-byte comparison with
+Linux AMD64 under both QEMU targets and Win32 Wine. The fixture exercised
+open, close, short reads, offset writes, rejected out-of-bounds transfers,
+embedded NUL bytes and binary stdin/stdout.
+
 ### Remaining work, in dependency order
 
 1. Extend the i686 and AArch64 scalar backends through the full private
