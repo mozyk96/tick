@@ -42,11 +42,16 @@ objects on each primary target. The SDK fixture ran without a dynamic
 interpreter on Linux. It also ran under Wine through the Win64 Tick
 driver with automatic bcrypt linking. The locked Rust test suite passed.
 
-Pending design decisions include argument binding and default evaluation
-rules, the external declaration and export forms for the C ABI, typed
-error propagation, the public target-selection syntax, and the `.tkl`
-package format. The existing grammar and mandatory checks remain the
-baseline for beta.5 work.
+The Tick compiler accepts named arguments and validates closed constant
+defaults at the declaration. The focused fixture exercises an imported
+function, reordered names, mixed arguments and positional calls. The SDK
+now exposes bounded binary files and growable byte-array operations, with
+cross-target fixtures for exact-size, oversized and empty files and
+invalid byte-array ranges.
+
+The approved C ABI spellings are `extern fn` and `export fn`. Their
+implementation is pending. Typed error propagation, public target
+selection and the `.tkl` package format still need design decisions.
 
 The Tick-written compiler independently rebuilds on Linux x86-64 and Windows x86-64 under Wine. The Rust reference serves as Stage 0 for bootstrapping and recovery.
 

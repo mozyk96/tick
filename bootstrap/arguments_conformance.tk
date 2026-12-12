@@ -1,0 +1,9 @@
+use module(argument_defaults) as d
+
+fn main(): i32 {
+    if d::pick(y: 7) != 5 { return 1 }
+    if d::pick(chosen: false, x: 1, y: 7) != 7 { return 2 }
+    if d::pick(8, y: 1) != 8 { return 3 }
+    if d::pick(10, 0, true) != 10 { return 4 }
+    return 0
+}

@@ -25,7 +25,7 @@ record     := ["pub"] "struct" name "{" (name ":" type) separated by NL+ "}"
 declaration:= ["pub"] "fn" name "(" parameters? ")" [":" type]
               (block | "=" expr)
 parameters := parameter ("," parameter)* ","?
-parameter  := ["mut"] name ":" ["mut"] type
+parameter  := ["mut"] name ":" ["mut"] type ["=" expr]
 type       := [name "::"] name ["[" integer? "]" | "?"]
             | scalar "[" signed-integer ".." signed-integer "]"
 block      := "{" (stmt separated by NL+)? "}"
@@ -40,7 +40,8 @@ stmt       := "let" ["mut"] name [":" type] "=" expr ["else" block]
 expr       := literal | name | call | "(" expr ")" | expr "." name
             | prefix expr | expr infix expr
             | "if" expr "{" expr "}" "else" ("{" expr "}" | if-expr)
-call       := [name "::"] name "(" (expr ("," expr)* ","?)? ")"
+call       := [name "::"] name "(" (argument ("," argument)* ","?)? ")"
+argument   := [name ":"] expr
 ```
 
 Bindings are lexical and initialized at declaration. Only `let mut`
@@ -51,6 +52,15 @@ Functions are resolved independently of declaration order. An expression body
 returns its value; a block for a non-void result must return a value on
 every reachable exit. A `void` function may fall through, use bare
 `return`, or return a `void` expression evaluated for its effects.
+
+Declared functions accept named arguments. A positional prefix may be
+followed by named arguments in any order. Each parameter can be supplied
+once. An omitted parameter must have a default. Defaults are closed
+constant expressions built from literals, operators and conditional
+expressions. The compiler type-checks them and verifies their range
+contracts at the declaration, even when all calls supply the parameter.
+The Tick-written compiler supports these forms.
+
 `break` and `continue` apply to the innermost loop. The integer range loop
 evaluates the lower then upper bound once, with a common integer type.
 It binds an immutable index and advances toward the upper bound, excluding
@@ -236,8 +246,9 @@ left unless noted):
 | Logical AND | `&&` |
 | Logical OR | `\|\|` |
 
-`&&`, `||`, and conditional expressions are lazy. Other operands and call
-arguments are evaluated left to right. The two operands of a binary
+`&&`, `||`, and conditional expressions are lazy. Other operands are
+evaluated left to right. Call arguments are evaluated in parameter order.
+For a positional call, this is left to right. The two operands of a binary
 operation use one representation. Comparisons yield `bool`; bools admit
 equality and logic but not ordering; text has no comparison or arithmetic.
 Integer division truncates toward zero, and remainder has the dividend's

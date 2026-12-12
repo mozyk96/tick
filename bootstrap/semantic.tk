@@ -15,6 +15,8 @@ pub struct Declaration {
 pub struct Parameter {
     name: text
     contract: ir::Contract
+    default_node: usize
+    default_expr: usize
 }
 
 pub struct Signature {
@@ -494,7 +496,7 @@ pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Le
                 return some(report(m.id, parameter, "E207", named_message("duplicate local `", name, "` in the same scope")))
             }
         }
-        if !array_push(params, Parameter(name, typed.contract)) { return some(oom) }
+        if !array_push(params, Parameter(name, typed.contract, parameter.b, 0)) { return some(oom) }
         next = link.b
     }
     let mut result = checked_type(ir::ty_void())

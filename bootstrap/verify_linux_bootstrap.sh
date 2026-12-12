@@ -35,6 +35,9 @@ env -i PATH= "$work/stage2" emit-object bootstrap/module_alias_conformance.tk "$
 "$linker" "$work/alias.o" -o "$work/alias"
 "$work/alias" > "$work/alias.out"
 printf '42\n' | cmp - "$work/alias.out"
+env -i PATH= "$work/stage2" emit-object bootstrap/arguments_conformance.tk "$work/arguments.o"
+"$linker" "$work/arguments.o" -o "$work/arguments"
+"$work/arguments"
 
 env -i PATH= "$work/stage2" emit-object bootstrap/text_escape_conformance.tk "$work/text-escape.o"
 "$linker" "$work/text-escape.o" -o "$work/text-escape"
@@ -47,6 +50,7 @@ env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/math_confor
 env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_text_conformance.tk "$work/stdlib-text.o"
 "$linker" "$work/stdlib-text.o" -o "$work/stdlib-text"
 "$work/stdlib-text"
+TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_bytes_conformance.tk
 env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_sys_conformance.tk "$work/stdlib-sys.o"
 "$linker" "$work/stdlib-sys.o" -o "$work/stdlib-sys"
 "$work/stdlib-sys" "$work/$(printf '\320\226').txt" "$work/math"

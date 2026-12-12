@@ -1,0 +1,25 @@
+use module(bytes)
+
+fn absent(value: usize?): bool {
+    let _index = value else { return true }
+    return false
+}
+
+fn main(): i32 {
+    let mut source: u8[] = array_new()
+    for i in usize(0)..usize(512) {
+        let value = u8(i & 255)
+        if !array_push(source, value) { return 1 }
+    }
+    let mut destination: u8[] = array_new()
+    if !absent(bytes::find(destination, 0)) { return 2 }
+    if bytes::append(destination, source, 512, 513) { return 3 }
+    if bytes::append(destination, source, 2, 1) || array_len(destination) != 0 { return 4 }
+    if !bytes::append(destination, source, 0, 256) { return 5 }
+    if bytes::equal(source, destination) { return 6 }
+    if !bytes::append(destination, source, 256, 512) { return 7 }
+    if !bytes::equal(source, destination) { return 8 }
+    let found = bytes::find(destination, 255) else { return 9 }
+    if found != 255 || !array_set(destination, 511, 0) { return 10 }
+    return if bytes::equal(source, destination) { 11 } else { 0 }
+}

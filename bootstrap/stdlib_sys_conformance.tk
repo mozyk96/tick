@@ -1,4 +1,5 @@
 use module(sys)
+use module(files)
 use module(text) as strings
 
 fn main(): i32 {
@@ -11,6 +12,45 @@ fn main(): i32 {
     let arguments: text[] = array_new()
     let status = sys::run(program, arguments) else { return 7 }
     if status != 0 { return 8 }
-    let _over_limit = sys::read_text(path, 13) else { return 0 }
-    return 9
+    if !rejects_short_limit(path) { return 9 }
+    return check_binary(path)
+}
+
+
+fn rejects_short_limit(path: text): bool {
+    let _over_limit = sys::read_text(path, 13) else { return true }
+    return false
+}
+
+fn rejects_large_file(path: text, buffer: mut u8[4096]): bool {
+    let _over_limit = files::read_bytes(path, buffer) else { return true }
+    return false
+}
+
+fn check_binary(path: text): i32 {
+    let mut bytes = zero_bytes(4096)
+    if !buffer_set(bytes, 4095, 255) { return 10 }
+    if !files::write_bytes(path, bytes, 4096) { return 11 }
+    if files::write_bytes(path, bytes, 4097) { return 12 }
+    if !buffer_set(bytes, 4095, 0) { return 13 }
+    let count = files::read_bytes(path, bytes) else { return 13 }
+    let last = buffer_byte(bytes, 4095) else { return 14 }
+    if count != 4096 || last != 255 { return 15 }
+
+    if !write_large_file(path) || !rejects_large_file(path, bytes) { return 18 }
+    let preserved = buffer_byte(bytes, 4095) else { return 19 }
+    if preserved != 255 { return 20 }
+    if !files::write_bytes(path, bytes, 0) { return 21 }
+    let empty = files::read_bytes(path, bytes) else { return 22 }
+    return if empty == 0 { 0 } else { 23 }
+}
+
+
+fn write_large_file(path: text): bool {
+    let mut oversized: u8[] = array_new()
+    for _i in usize(0)..usize(4097) {
+        if !array_push(oversized, 65) { return false }
+    }
+    let value = text_from_utf8(oversized) else { return false }
+    return files::write_text(path, value)
 }

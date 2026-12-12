@@ -6,7 +6,7 @@ use module(syntax_type)
 // Declaration nodes: 40 program (a=head, b=count); 41 import (label=name, a=alias token or 0);
 // 42 function (label=name, a=parameter-list head, b=return type or 0,
 // c=body, op=public); 43 record (label=name, a=field-list head, b=count,
-// op=public); 44 field or parameter (label=name, a=type). Function
+// op=public); 44 field or parameter (label=name, a=type, b=default or 0). Function
 // a=0 denotes no parameters; nonempty lists terminate with a link to 0.
 // Errors 48..51: fn, module, colon, required expression-body result type.
 
@@ -54,6 +54,12 @@ fn named_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: us
     if parameter { pos = syntax_expr::skip_newlines(tokens, pos) }
     let ty = syntax_type::parse(tokens, nodes, pos, parameter, mutable)
     if ty.error != 0 { return ty }
+    let equals = syntax_expr::skip_newlines(tokens, ty.next)
+    if parameter && syntax_expr::token_at(tokens, equals).token.kind == 61 {
+        let value = syntax_expr::parse(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(equals)), 1, true)
+        if value.error != 0 { return value }
+        return syntax_expr::append(nodes, syntax_expr::Node(44, 0, name.start, value.end, ty.node, value.node, 0, label), value.next, 0)
+    }
     return syntax_expr::append(nodes, syntax_expr::Node(44, 0, name.start, ty.end, ty.node, 0, 0, label), ty.next, 0)
 }
 

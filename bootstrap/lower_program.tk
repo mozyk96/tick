@@ -7,6 +7,8 @@ use module(loader)
 use module(lower_body)
 use module(lower_expr)
 use module(range)
+use module(range_eval)
+use module(range_state)
 use module(semantic)
 use module(syntax_expr)
 use module(text_util)
@@ -45,6 +47,62 @@ fn runtime_flags(source: text, token: lexer::Lexeme): u8 {
     return 0
 }
 
+// Default expressions are closed and effect-free. Lower and verify them
+// once in the declaration's module, including defaults that are never used.
+fn constant_default(m: loader::Module, id: usize, nodes: syntax_expr::Node[]): bool {
+    let node = loader::mod_node(m, nodes, id) else { return false }
+    if node.tag == 3 || node.tag == 4 || node.tag == 5 || (node.tag >= 144 && node.tag <= 146) {
+        return true
+    }
+    if node.tag == 8 { return constant_default(m, node.a, nodes) }
+    if node.tag == 9 || node.tag == 10 {
+        if !constant_default(m, node.a, nodes) || !constant_default(m, node.b, nodes) { return false }
+        return node.tag == 9 || constant_default(m, node.c, nodes)
+    }
+    return false
+}
+
+fn lower_defaults(pointer_bits: u8, win64: bool, amd64: bool,
+    modules: loader::Module[], imports: loader::ImportEdge[], tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], declarations: semantic::Declaration[], layouts: semantic::Layout[],
+    fields: semantic::Field[], signatures: semantic::Signature[], params: mut semantic::Parameter[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): diag::Diag? {
+    let invalid = diag::make(0, "E_INTERNAL", 0, 0, "invalid default argument arena")
+    let bindings: lower_expr::Binding[] = array_new()
+    let state: range_state::Value[] = array_new()
+    let contracts: ir::Contract[] = array_new()
+    let functions: ir::IrFunction[] = array_new()
+    let mut fuel: usize[] = array_new()
+    if !array_push(fuel, 4096) { return some(invalid) }
+    for i in 0..array_len(signatures) {
+        let sig = array_get(signatures, i) else { return some(invalid) }
+        let m = array_get(modules, sig.declaration.mod_id) else { return some(invalid) }
+        let ctx = lower_expr::ExprContext(m, 0, pointer_bits, win64, amd64, false, 0, 0, false, 0)
+        for j in 0..sig.count {
+            let index = checked_add(sig.start, j) else { return some(invalid) }
+            let param = array_get(params, index) else { return some(invalid) }
+            if param.default_node == 0 { continue }
+            let node = loader::mod_node(m, nodes, param.default_node) else { return some(invalid) }
+            if !constant_default(m, param.default_node, nodes) {
+                return some(semantic::report(m.id, node, "E224", "default argument must be a constant expression"))
+            }
+            let value = lower_expr::expression(ctx, param.default_node, some(param.contract.ty), tokens,
+                nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
+            if semantic::has_error(value.error) { return value.error }
+            if !array_set(fuel, 0, 4096) { return some(invalid) }
+            let checked = range_eval::expression(value.value.id, true, exprs, args, contracts, functions, state, fuel)
+            if semantic::has_error(checked.error) { return checked.error }
+            let expr = array_get(exprs, value.value.id) else { return some(invalid) }
+            let fitted = range_eval::fit(expr, checked.value, param.contract, true)
+            if semantic::has_error(fitted.error) { return fitted.error }
+            if !array_set(params, index, semantic::Parameter(param.name, param.contract, param.default_node, value.value.id)) {
+                return some(invalid)
+            }
+        }
+    }
+    return none
+}
+
 // The caller passes a loaded project and empty output arenas. Discard the
 // output arenas on error.
 pub fn lower(pointer_bits: u8, win64: bool, amd64: bool, modules: mut loader::Module[],
@@ -69,6 +127,9 @@ pub fn lower(pointer_bits: u8, win64: bool, amd64: bool, modules: mut loader::Mo
     let declared = semantic::declarations(modules, imports, tokens, nodes, pointer_bits,
         declarations, layouts, fields, slots, signatures, params)
     if semantic::has_error(declared) { return failed(declared) }
+    let defaults = lower_defaults(pointer_bits, win64, amd64, modules, imports, tokens, nodes,
+        declarations, layouts, fields, signatures, params, exprs, args)
+    if semantic::has_error(defaults) { return failed(defaults) }
     let mut validator: usize = 0
     if heap_text {
         validator = array_len(signatures)

@@ -2,12 +2,12 @@ use module(lexer)
 
 // Node indices refer to the caller-owned arena. Leaves (2..5, 144..146)
 // retain the original token index in label. Compound node layouts:
-//  6 Call: a=argument-list head, b=count, c=member token, label=first name
+//  6 Call: a=argument-list head, b=count, c=member token, label=first name, op=has named arguments
 //  7 Field: a=base, label=field-name token
 //  8 Unary: a=operand, op=operator token kind
 //  9 Binary: a=left, b=right, op=operator token kind
 // 10 If: a=condition, b=true branch, c=false branch
-// 11 List link: a=item, b=next link (count bounds traversal)
+// 11 List link: a=item, b=next link, label=named argument token when op=1
 pub struct Node {
     tag: u8
     op: u8
@@ -91,7 +91,7 @@ pub fn link(nodes: mut Node[], chain: Chain, item: Parsed): Chain? {
     }
     if chain.count == 0 { return some(Chain(added, added, 1)) }
     let previous = array_get(nodes, chain.tail) else { return none }
-    if !array_set(nodes, chain.tail, Node(11, 0, previous.start, previous.end, previous.a, added, 0, 0)) {
+    if !array_set(nodes, chain.tail, Node(11, previous.op, previous.start, previous.end, previous.a, added, 0, previous.label)) {
         return none
     }
     return some(Chain(chain.head, added, advance(chain.count)))
@@ -199,13 +199,24 @@ fn call(tokens: lexer::Lexeme[], nodes: mut Node[], name: usize, member: usize, 
     let mut pos = skip_newlines(tokens, first)
     let mut args = Chain(0, 0, 0)
     let mut children: u8 = 0
+    let mut named: u8 = 0
     if depth > 64 { return diagnostic(9, token_at(tokens, pos)) }
     while token_at(tokens, pos).token.kind != 41 {
+        let label = pos
+        let colon = skip_newlines(tokens, advance(pos))
+        let has_label = token_at(tokens, pos).token.kind == 2 && token_at(tokens, colon).token.kind == 58
+        if has_label { pos = skip_newlines(tokens, advance(colon)) }
         let arg = expression(tokens, nodes, pos, 0, depth + 1, true)
         if arg.error != 0 { return arg }
         children = larger(children, arg.depth)
         let next = link(nodes, args, arg) else {
             return Parsed(0, 0, 0, 10, arg.start, arg.end)
+        }
+        if has_label {
+            named = 1
+            if !array_set(nodes, next.tail, Node(11, 1, token_at(tokens, label).start, arg.end, arg.node, 0, 0, label)) {
+                return diagnostic(11, token_at(tokens, label))
+            }
         }
         args = next
         pos = arg.next
@@ -214,7 +225,7 @@ fn call(tokens: lexer::Lexeme[], nodes: mut Node[], name: usize, member: usize, 
     }
     let close = token_at(tokens, pos)
     if close.token.kind != 41 { return diagnostic(2, close) }
-    return append(nodes, Node(6, 0, token_at(tokens, name).start, close.token.end, args.head, args.count, member, name),
+    return append(nodes, Node(6, named, token_at(tokens, name).start, close.token.end, args.head, args.count, member, name),
         advance(pos), children)
 }
 

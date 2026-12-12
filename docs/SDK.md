@@ -76,6 +76,8 @@ imports and their dependencies.
 |---|---|
 | `math` | `gcd`, `lcm`, `isqrt`, `pow_u64`, `abs_i64`, `min_i64`, `max_i64`, `clamp_i64` |
 | `text` | `starts_with`, `ends_with`, `find`, `slice_bytes`, `concat`, `scalar_at`, `scalar_count` |
+| `bytes` | `equal`, `find`, `append` |
+| `files` | `read_text`, `write_text`, `read_bytes`, `write_bytes` |
 | `sys` | `argument_count`, `argument`, `run`, `read_text`, `write_text` |
 | `time` | `monotonic_millis` on the Tick-written Linux and Windows x86-64 compiler |
 | `entropy` | `fill` on the Tick-written Linux and Windows x86-64 compiler |
@@ -210,6 +212,18 @@ must be UTF-8 and are limited to 1 MiB per file.
 For all commands and flags, see `tick --help`. See [the language
 specification](SPEC.md) and [TKC format documentation](TKC.md) for implemented
 syntax and limitations.
+
+
+`files::read_bytes` reads a whole file into a writable `u8[4096]` and
+returns its length. It leaves the destination unchanged on I/O failure
+or if the file exceeds 4096 bytes. `files::write_bytes` writes a prefix
+of a fixed buffer. It checks the count before opening the destination.
+The `sys` text functions also remain available through `files`.
+
+`bytes::append` copies a half-open range from a separate growable byte
+array. Invalid ranges leave the destination unchanged. If allocation
+fails, the destination may contain a partial append. `bytes::find`
+returns the index of the first match.
 
 
 `time::monotonic_millis()` returns a millisecond reading suitable for
