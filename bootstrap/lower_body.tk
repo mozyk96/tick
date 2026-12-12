@@ -153,7 +153,7 @@ fn link_exit(blocks: mut ir::IrBlock[], id: usize, target: usize): bool {
         ir::term_jump(), 0, target, 0, old.widen))
 }
 
-pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8,
+pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, win64: bool,
     process_args: bool, heap_text: bool, has_validator: bool, validator: usize,
     tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
     declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
@@ -188,7 +188,7 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8,
         argv = next_arg
     }
     let entry = reserve(blocks, false) else { return some(semantic::allocation(m.id, body)) }
-    let ctx = lower_expr::ExprContext(m, head, pointer_bits, process_args, argc, argv, has_validator, validator)
+    let ctx = lower_expr::ExprContext(m, head, pointer_bits, win64, process_args, argc, argv, has_validator, validator)
     let lowered = statements(ctx, body, sig.result.ty, local_start, 0, sig.result.ty.kind == ir::ty_kind_void(), heap_text,
         Flow(entry, op_start, true), none, tokens, nodes, imports, declarations, layouts, fields,
         signatures, params, bindings, contracts, exprs, args, ops, blocks)
@@ -242,7 +242,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
         if !flow.live {
             return failed(some(semantic::report(m.id, stmt, "E208", "unreachable statement after control transfer")))
         }
-        let ctx = lower_expr::ExprContext(m, head, base.pointer_bits, base.process_args,
+        let ctx = lower_expr::ExprContext(m, head, base.pointer_bits, base.win64, base.process_args,
             base.argc, base.argv, base.has_validator, base.validator)
         if stmt.tag == 21 || stmt.tag == 22 {
             let mut annotation: ir::Ty? = none
@@ -517,7 +517,7 @@ fn range_loop(ctx: lower_expr::ExprContext, stmt: syntax_expr::Node, ret: ir::Ty
         !array_push(ops, ir::IrOp(ir::op_set(), limit, end.value.id)) {
         return failed(some(semantic::allocation(m.id, stmt)))
     }
-    let inside_ctx = lower_expr::ExprContext(m, array_len(bindings), ctx.pointer_bits, ctx.process_args,
+    let inside_ctx = lower_expr::ExprContext(m, array_len(bindings), ctx.pointer_bits, ctx.win64, ctx.process_args,
         ctx.argc, ctx.argv, ctx.has_validator, ctx.validator)
     let header = reserve(blocks, true) else { return failed(some(semantic::allocation(m.id, stmt))) }
     let inside = reserve(blocks, false) else { return failed(some(semantic::allocation(m.id, stmt))) }

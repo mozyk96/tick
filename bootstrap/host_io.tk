@@ -199,15 +199,7 @@ fn elf_host(): text? {
 }
 
 pub fn host_target(): text {
-    // Wine may expose procfs from its Unix host, so check the NT device
-    // namespace before interpreting the running ELF image.
-    let mut path = zero_bytes(4096)
-    if fill_path_buffer("\\\\.\\NUL", path) && windows_device(path) { return "x86_64-pc-windows-gnu" }
+    if __tick_host_win64() { return "x86_64-pc-windows-gnu" }
     let elf = elf_host() else { return "x86_64-unknown-linux-gnu" }
     return elf
-}
-
-fn windows_device(path: u8[4096]): bool {
-    let handle = file_open(path, false) else { return false }
-    return file_close(handle)
 }

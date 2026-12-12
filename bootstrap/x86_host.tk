@@ -19,7 +19,48 @@ fn from_signed(code: mut u8[], dest: i32): bool {
         x86_code::store(code, 5, dest, 0)
 }
 
-pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool, frame: mut x86_frame::Frame[],
+// RCX holds the UTF-16 path. Validate the opened object and transfer the
+// very same handle to the CRT descriptor used by file_read and file_close.
+fn windows_module_open(frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let handle = x86_frame::slot(frame, 8) else { return false }
+    let info = x86_frame::slot(frame, 56) else { return false }
+    if !x86_frame::reserve_outgoing(frame, 56) ||
+        !x86_code::imm(code, 2, 2147483648) || // GENERIC_READ
+        !x86_code::imm(code, 8, 1) || // FILE_SHARE_READ
+        !x86_code::imm(code, 9, 0) ||
+        !x86_code::imm(code, 0, 3) || !x86_code::store(code, 4, 32, 0) || // OPEN_EXISTING
+        !x86_code::imm(code, 0, 2097152) || !x86_code::store(code, 4, 40, 0) || // OPEN_REPARSE_POINT
+        !x86_code::imm(code, 0, 0) || !x86_code::store(code, 4, 48, 0) ||
+        !x86_runtime::call(code, relocs, "CreateFileW") ||
+        !x86_code::imm(code, 1, 18446744073709551615) || !x86_code::alu(code, 57, 0, 1) { return false }
+    let unopened = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::store(code, 5, handle, 0) || !x86_code::mov(code, 1, 0) ||
+        !x86_runtime::call(code, relocs, "GetFileType") ||
+        !x86_code::norm(code, 0, 32, false) || !x86_code::imm(code, 1, 1) ||
+        !x86_code::alu(code, 57, 0, 1) { return false } // FILE_TYPE_DISK
+    let device = x86_code::jump(code, some(u8(5))) else { return false }
+    if !x86_code::load(code, 1, 5, handle) || !x86_code::lea(code, 2, 5, info) ||
+        !x86_runtime::call(code, relocs, "GetFileInformationByHandle") ||
+        !x86_code::norm(code, 0, 32, false) || !x86_code::alu(code, 133, 0, 0) { return false }
+    let no_info = x86_code::jump(code, some(u8(4))) else { return false }
+    // The first field is DWORD attributes. Only the low 16 bits are tested.
+    if !x86_code::load(code, 0, 5, info) || !x86_code::imm(code, 1, 1040) ||
+        !x86_code::alu(code, 133, 0, 1) { return false } // DIRECTORY | REPARSE_POINT
+    let irregular = x86_code::jump(code, some(u8(5))) else { return false }
+    if !x86_code::load(code, 1, 5, handle) || !x86_code::imm(code, 2, 32896) || // O_BINARY | O_NOINHERIT
+        !x86_runtime::call(code, relocs, "_open_osfhandle") || !x86_code::norm(code, 0, 32, true) ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    let attached = x86_code::jump(code, some(u8(9))) else { return false }
+    let close = array_len(code)
+    return x86_code::patch_jump(code, device, close) && x86_code::patch_jump(code, no_info, close) &&
+        x86_code::patch_jump(code, irregular, close) &&
+        x86_code::load(code, 1, 5, handle) && x86_runtime::call(code, relocs, "CloseHandle") &&
+        x86_code::patch_jump(code, unopened, array_len(code)) &&
+        x86_code::imm(code, 0, 18446744073709551615) &&
+        x86_code::patch_jump(code, attached, array_len(code))
+}
+
+pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool, module_read: bool, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let length = buf.len
     if length == 0 || length > 4096 { return false }
@@ -47,12 +88,16 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
         invalid_utf8 = conversion_failed
         if !x86_code::lea(code, first, 5, wide) { return false }
     }
-    if !x86_code::load(code, 0, 5, create) || !x86_code::alu(code, 133, 0, 0) ||
-        !x86_code::set(code, 5, 0) || !x86_code::imm(code, second, delta) ||
-        !x86_code::imul(code, second, 0) || !x86_code::imm(code, third, mode) { return false }
-    if windows && !x86_code::lea(code, second, second, 32768) { return false }
-    if !x86_code::alu(code, 49, 0, 0) || !x86_runtime::call(code, relocs, name) ||
-        !x86_code::norm(code, 0, 32, true) { return false }
+    if windows && module_read {
+        if !windows_module_open(frame, code, relocs) { return false }
+    } else {
+        if !x86_code::load(code, 0, 5, create) || !x86_code::alu(code, 133, 0, 0) ||
+            !x86_code::set(code, 5, 0) || !x86_code::imm(code, second, delta) ||
+            !x86_code::imul(code, second, 0) || !x86_code::imm(code, third, mode) { return false }
+        if windows && !x86_code::lea(code, second, second, 32768) { return false }
+        if !x86_code::alu(code, 49, 0, 0) || !x86_runtime::call(code, relocs, name) ||
+            !x86_code::norm(code, 0, 32, true) { return false }
+    }
     let done = x86_code::jump(code, none) else { return false }
     return (!windows || x86_code::patch_jump(code, invalid_utf8, array_len(code))) &&
         x86_code::patch_jump(code, invalid, array_len(code)) &&

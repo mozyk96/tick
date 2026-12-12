@@ -440,7 +440,7 @@ fn host_operation(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], 
     }
     let first = x86_frame::slot(frame, 8) else { return false }
     if !emit(e.a, first, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
-    if kind == ir::k_file_open() { return x86_host::file_open(e.buf, place, first, dest, windows, frame, code, relocs) }
+    if kind == ir::k_file_open() { return x86_host::file_open(e.buf, place, first, dest, windows, e.flag, frame, code, relocs) }
     let offset = x86_frame::slot(frame, 8) else { return false }
     let count = x86_frame::slot(frame, 8) else { return false }
     return emit(e.b, offset, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&

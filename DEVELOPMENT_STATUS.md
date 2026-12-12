@@ -80,7 +80,7 @@ Windows host target selection, project filesystem operations and native
 Windows execution remain open.
 
 The current Linux Stage 2 and Stage 3 compiler objects match, with SHA-256
-`05149640c7b775c2762ac17b1d100feede4eec1d816825dc2416d454ff9e33e9`.
+`d73418952a0b05148f539cd9fd8d6ebc22f87f0cb13a46239405a9ea79e22315`.
 
 The Stage 0 reciprocal-division algorithm is shared by the Tick selectors
 for AMD64, i686 and AArch64. The quotient and remainder fixture at the
@@ -202,13 +202,16 @@ managed-text port and secondary-target optimization parity are deferred.
   independent Stage 2 and 3 objects with empty PATH, byte-identical
   optimized executables, frontend and TKC/TKS conformance, and the
   project scaffold, check, run, build, test and clean workflow.
-- Windows x86-64 cross-links and runs under Wine. A Windows-hosted Tick
-  compiler emitted an AMD64 COFF object using its default target. Its
-  self-build reaches `E_MODULE_IO` at the first import because the
-  module loader uses Linux path tests and procfs descriptor identity.
-  The standard CLI also needs native Windows project filesystem
-  operations before independent self-compilation and host-linking
-  reproducibility can be verified.
+- Win64 module reads open the final path component without following
+  reparse points, check the opened handle for a regular disk file, and
+  read through that same handle. The host choice for this path is fixed
+  when the compiler is built. Linux still rejects symlink imports.
+- `bootstrap/verify_windows_bootstrap.sh` reproduced the compiler under
+  Wine. The cross-emitted object and two Win64-hosted rebuild objects
+  match at SHA-256
+  `1685d59d008ff3b092750f276b0fea92d0157e29a77709863da701bdc83c2128`.
+  The external linker ran on Linux. The normal Win64 CLI still needs
+  native project filesystem operations and Windows-hosted linking.
 - Win64 `file_open` now converts UTF-8 paths with
   `MultiByteToWideChar` and calls `_wopen`. The bounds and NUL checks
   still run before opening a file. The Linux and Windows hosts emitted

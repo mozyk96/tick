@@ -47,7 +47,7 @@ fn runtime_flags(source: text, token: lexer::Lexeme): u8 {
 
 // The caller passes a loaded project and empty output arenas. Discard the
 // output arenas on error.
-pub fn lower(pointer_bits: u8, modules: mut loader::Module[],
+pub fn lower(pointer_bits: u8, win64: bool, modules: mut loader::Module[],
     imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[],
     layouts: mut semantic::Layout[], slots: mut u16[], contracts: mut ir::Contract[],
     exprs: mut ir::IrExpr[], args: mut usize[], ops: mut ir::IrOp[], blocks: mut ir::IrBlock[],
@@ -98,7 +98,7 @@ pub fn lower(pointer_bits: u8, modules: mut loader::Module[],
             entry = some(i)
         }
         let user = !heap_text || i != validator
-        let error = lower_body::function(m, sig, pointer_bits, process_args && user, heap_text, heap_text,
+        let error = lower_body::function(m, sig, pointer_bits, win64, process_args && user, heap_text, heap_text,
             validator, tokens, nodes, imports, declarations, layouts, fields, signatures,
             params, bindings, contracts, exprs, args, ops, blocks, functions)
         if semantic::has_error(error) { return failed(error) }

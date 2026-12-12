@@ -61,7 +61,7 @@ fn compile(input: text, output: text, check_only: bool, settings: Settings): i32
     let mut ops: ir::IrOp[] = array_new()
     let mut blocks: ir::IrBlock[] = array_new()
     let mut functions: ir::IrFunction[] = array_new()
-    let lowered = lower_program::lower(if settings.small { 32 } else { 64 }, modules, imports, tokens, nodes, layouts, slots,
+    let lowered = lower_program::lower(if settings.small { 32 } else { 64 }, settings.windows && !settings.small, modules, imports, tokens, nodes, layouts, slots,
         contracts, exprs, args, ops, blocks, functions)
     if semantic::has_error(lowered.error) {
         let error = lowered.error else { return 1 }

@@ -408,6 +408,8 @@ pub(crate) fn local_intrinsic(name: &str) -> Option<&str> {
             | "write_bytes"
             | "read_bytes"
             | "file_open"
+            | "__tick_open_module"
+            | "__tick_host_win64"
             | "file_read"
             | "file_write"
             | "file_close"
@@ -1231,9 +1233,10 @@ impl<'a> Lower<'a> {
                             Some("read_bytes") => {
                                 integer_type("usize", self.pointer_bits).and_then(Ty::optional)
                             }
-                            Some("buffer_set" | "write_bytes" | "array_set" | "array_push") => {
-                                Some(Ty::Bool)
-                            }
+                            Some(
+                                "buffer_set" | "write_bytes" | "array_set" | "array_push"
+                                | "__tick_host_win64",
+                            ) => Some(Ty::Bool),
                             Some("process_run") => crate::ir::I32.optional(),
                             Some("array_get") => args
                                 .first()
@@ -1529,6 +1532,15 @@ impl<'a> Lower<'a> {
                         Kind::WriteBytes(self.buffer_operand(buffer, false)?),
                         span,
                     ),
+                    ("__tick_host_win64", []) => node(Ty::Bool, Kind::Bool(false), span),
+                    ("__tick_open_module", [path]) => node(
+                        index_ty.optional().expect("usize is optional"),
+                        Kind::FileOpen(
+                            self.buffer_operand(path, false)?,
+                            Box::new(node(Ty::Bool, Kind::Bool(false), span)),
+                        ),
+                        span,
+                    ),
                     ("file_open", [path, create]) => node(
                         index_ty.optional().expect("usize is optional"),
                         Kind::FileOpen(
@@ -1614,7 +1626,8 @@ impl<'a> Lower<'a> {
                             name,
                             match name {
                                 "text_len" | "buffer_len" | "write_bytes" | "read_bytes" => 1,
-                                "file_close" => 1,
+                                "file_close" | "__tick_open_module" => 1,
+                                "__tick_host_win64" => 0,
                                 "file_open" | "process_run" => 2,
                                 "buffer_set" => 3,
                                 _ => 2,

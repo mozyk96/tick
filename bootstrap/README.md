@@ -1,5 +1,19 @@
 # Reproduce the beta.4 bootstrap probes
 
+Use the integrated scripts to check byte-for-byte object reproduction and
+run representative programs after self-compilation:
+
+```sh
+cargo build --locked
+sh bootstrap/verify_linux_bootstrap.sh
+CC=x86_64-w64-mingw32-gcc WINE=wine sh bootstrap/verify_windows_bootstrap.sh
+```
+
+The Windows script links the first Win64 compiler from a Linux-hosted
+Tick object and compares its output with two successive Win64-hosted
+rebuilds under Wine. The Win64 rebuilds use an external linker from the
+Linux test harness.
+
 Run from the repository root on x86-64 GNU/Linux with the Rust toolchain
 and the SDK's ordinary GCC-compatible system driver:
 

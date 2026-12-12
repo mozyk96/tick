@@ -109,6 +109,14 @@ fn descriptor_matches(path: text, fd: usize): bool {
 }
 
 fn read_dependency(path: text): text? {
+    if __tick_host_win64() {
+        let mut name = zero_bytes(4096)
+        if !host_io::fill_path_buffer(path, name) { return none }
+        let fd = __tick_open_module(name) else { return none }
+        let result = source_loader::read_text(fd)
+        if !file_close(fd) { return none }
+        return result
+    }
     let fd = source_loader::open_path(path) else { return none }
     let result = if descriptor_matches(path, fd) { source_loader::read_text(fd) } else { none }
     if !file_close(fd) { return none }
@@ -209,7 +217,7 @@ fn load_module_recursive(
             let dep_path = text_util::path_join(dir, file_name) else {
                 return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
             }
-            if host_io::path_test("-L", dep_path) || !host_io::path_test("-f", dep_path) {
+            if !__tick_host_win64() && (host_io::path_test("-L", dep_path) || !host_io::path_test("-f", dep_path)) {
                 return some(diag::make(mod_id, "E_MODULE_IO", istart, iend,
                     "expected a regular module file without a symbolic link"))
             }

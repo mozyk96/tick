@@ -20,6 +20,7 @@ pub struct ExprContext {
     source: loader::Module
     binding: usize
     pointer_bits: u8
+    win64: bool
     process_args: bool
     argc: usize
     argv: usize
@@ -756,8 +757,10 @@ fn builtin(ctx: ExprContext, node: syntax_expr::Node, name: text, expected: ir::
 
 fn intrinsic_arg_count(): u8 = 42
 fn intrinsic_buffer_len(): u8 = 43
+fn intrinsic_host_win64(): u8 = 44
 
 pub fn intrinsic_kind(name: text): u8 {
+    if text_util::text_eq(name, "__tick_host_win64") { return intrinsic_host_win64() }
     if text_util::text_eq(name, "arg_count") { return intrinsic_arg_count() }
     if text_util::text_eq(name, "arg_at") { return ir::k_arg_at() }
     if text_util::text_eq(name, "array_fill") { return ir::k_array_fill() }
@@ -774,7 +777,7 @@ pub fn intrinsic_kind(name: text): u8 {
     if text_util::text_eq(name, "buffer_set") { return ir::k_buffer_set() }
     if text_util::text_eq(name, "write_bytes") { return ir::k_write_bytes() }
     if text_util::text_eq(name, "read_bytes") { return ir::k_read_bytes() }
-    if text_util::text_eq(name, "file_open") { return ir::k_file_open() }
+    if text_util::text_eq(name, "file_open") || text_util::text_eq(name, "__tick_open_module") { return ir::k_file_open() }
     if text_util::text_eq(name, "file_read") || text_util::text_eq(name, "file_write") {
         return ir::k_file_transfer()
     }
@@ -796,7 +799,8 @@ fn intrinsic_hint(ctx: ExprContext, node: syntax_expr::Node, kind: u8, tokens: l
     if kind == ir::k_arg_at() || kind == ir::k_text_from_utf8() { return ir::ty_optional(ir::ty_text()) }
     if kind == ir::k_process_run() { return ir::ty_optional(ir::ty_i32()) }
     if kind == ir::k_buffer_set() || kind == ir::k_array_push() || kind == ir::k_array_set() ||
-        kind == ir::k_write_bytes() || kind == ir::k_file_close() { return some(ir::ty_bool()) }
+        kind == ir::k_write_bytes() || kind == ir::k_file_close() ||
+        kind == intrinsic_host_win64() { return some(ir::ty_bool()) }
     if kind == ir::k_array_get() {
         let first = child(ctx.source, nodes, node.a) else { return none }
         let arg = child(ctx.source, nodes, first.a) else { return none }
@@ -811,7 +815,7 @@ fn intrinsic_arity(kind: u8): usize {
     if kind == ir::k_array_set() || kind == ir::k_buffer_set() { return 3 }
     if kind == ir::k_text_byte() || kind == ir::k_array_push() || kind == ir::k_array_get() ||
         kind == ir::k_buffer_byte() || kind == ir::k_file_open() || kind == ir::k_process_run() { return 2 }
-    if kind == intrinsic_arg_count() { return 0 }
+    if kind == intrinsic_arg_count() || kind == intrinsic_host_win64() { return 0 }
     return 1
 }
 
@@ -823,18 +827,22 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
         let msg = semantic::named_message("`", name, "` is only allowed as a direct let initializer")
         return error(ctx, node, "E223", msg)
     }
+    let open_module = kind == ir::k_file_open() && text_util::text_eq(name, "__tick_open_module")
     if kind == ir::k_file_transfer() {
         if node.b != 2 && node.b != 4 {
             return error(ctx, node, "E223", "`file_read` and `file_write` expect 2 or 4 arguments")
         }
     } else {
-        let count = intrinsic_arity(kind)
+        let count = if open_module { 1 } else { intrinsic_arity(kind) }
         if node.b != count { return arity(ctx, node, name, count) }
     }
     let index_ty = ir::ty_usize(ctx.pointer_bits)
     if kind == intrinsic_arg_count() {
         if !ctx.process_args { return error(ctx, node, "E_INTERNAL", "argument slots were not reserved") }
         return emit_node(ctx, node, exprs, index_ty, ir::k_local(), 0, ctx.argc, 0, 0, 0)
+    }
+    if kind == intrinsic_host_win64() {
+        return emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, if ctx.win64 { 1 } else { 0 })
     }
     let first = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
     if kind == ir::k_text_len() || kind == ir::k_text_byte() || kind == ir::k_file_close() ||
@@ -869,6 +877,12 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
         if !ctx.has_validator { return error(ctx, node, "E_INTERNAL", "missing UTF-8 runtime validator") }
         let ty = ir::ty_optional(ir::ty_text()) else { return oom(ctx, node) }
         return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, ctx.validator, 0, 0, false)
+    }
+    if open_module {
+        let create = emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, 0)
+        if semantic::has_error(create.error) { return create }
+        let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
+        return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, create.value.id, 0, 0, true)
     }
     let second = child(ctx.source, nodes, first.b) else { return oom(ctx, node) }
     let mut expected = index_ty
