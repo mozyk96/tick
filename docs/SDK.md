@@ -92,6 +92,7 @@ SDK directory.
 | `time` | Monotonic milliseconds, Unix seconds, durations, deadlines, sleep, UTC calendar conversion and UTC timestamp parsing and formatting |
 | `mem` | Checked layout calculation and byte-array resizing, filling, copying, moving and comparison |
 | `random` | Seeded xorshift128, bounded samples, unit floats, byte-array shuffling and OS-backed random bytes |
+| `json` | RFC 8259 parser, exact number text, typed access, quoting, compact and indented serialization |
 | `entropy` | `fill` on the Tick-written Linux and Windows x86-64 compiler |
 | `crypto` | SHA-256, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-SHA-256, AES-GCM, ChaCha20-Poly1305, OS randomness, byte comparison, hexadecimal and Base64 |
 | `net` | Blocking IPv4 TCP `listen`, `local_port`, `connect`, `accept`, `receive`, `send`, `close` |
@@ -127,6 +128,23 @@ both the sample and the next state. `random.bounded` samples from
 `[0, bound)` using rejection sampling and returns `none` for an empty
 range. `random.secure_fill` and `random.secure_bytes` obtain their
 bytes from the OS instead of the deterministic generator.
+
+`json.parse(text)` returns a validated source-backed value. Objects and
+arrays are queried with `json.get(value, key)` and
+`json.item(value, index)`. A missing member is `none`. Typed accessors
+are `boolean`, `string`, `number`, `integer` and `unsigned`. Number
+text preserves the exact decimal spelling. Integer accessors reject
+fractions, exponents and values outside their respective 64-bit ranges.
+Duplicate object names are preserved by serialization, and `get`
+selects the last occurrence. The parser bounds containers to 64 nested
+levels and rejects escaped unpaired surrogates. Errors carry a UTF-8
+byte offset.
+
+`json.stringify(value)` emits compact text. Supply an indent width
+from 1 through 16 for pretty output. `json.quote` appends a properly
+escaped JSON string to a growable byte array. The parser accepted all
+95 mandatory valid cases and rejected all 188 mandatory invalid cases
+from JSONTestSuite revision `1ef36fa`. [JSONTestSuite](https://github.com/nst/JSONTestSuite/tree/1ef36fa01286573e846ac449e8683f8833c5b26a/test_parsing)
 
 `sys::read_text(path, max_bytes)` returns `none` on I/O errors, invalid
 UTF-8, or when the file exceeds the byte limit. `sys::write_text` creates

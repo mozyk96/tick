@@ -1,0 +1,378 @@
+// RFC 8259 JSON backed by immutable source spans.
+use module(text) as strings
+use module(hex)
+use module(mem)
+
+pub struct Value {
+    source: text
+    start: usize
+    end: usize
+    kind: u8
+}
+
+pub struct Error {
+    code: u8
+    offset: usize
+}
+
+struct Escape {
+    scalar: u32
+    next: usize
+}
+
+pub fn null_kind(): u8 = 0
+pub fn boolean_kind(): u8 = 1
+pub fn number_kind(): u8 = 2
+pub fn string_kind(): u8 = 3
+pub fn array_kind(): u8 = 4
+pub fn object_kind(): u8 = 5
+
+fn at(source: text, position: usize): u8 {
+    let byte = text_byte(source, position) else { return 0 }
+    return byte
+}
+
+fn advance(position: usize): usize {
+    let next = checked_add(position, usize(1)) else { return position }
+    return next
+}
+
+fn whitespace(byte: u8): bool {
+    return byte == 9 || byte == 10 || byte == 13 || byte == 32
+}
+
+fn skip(source: text, start: usize): usize {
+    let mut cursor = start
+    while whitespace(at(source, cursor)) { cursor = advance(cursor) }
+    return cursor
+}
+
+fn kind_of(byte: u8): u8 {
+    if byte == 110 { return null_kind() }
+    if byte == 116 || byte == 102 { return boolean_kind() }
+    if byte == 34 { return string_kind() }
+    if byte == 91 { return array_kind() }
+    if byte == 123 { return object_kind() }
+    return number_kind()
+}
+
+fn hex_scalar(source: text, start: usize): Result<Escape, Error> {
+    let mut cursor = start
+    let mut number: u32 = 0
+    for _ in 0..4 {
+        let nibble = hex::digit(at(source, cursor)) else { return error(Error(2, cursor)) }
+        number = ((number & 0xffff) << 4) | u32(nibble)
+        cursor = advance(cursor)
+    }
+    return Escape(number, cursor)
+}
+
+fn escaped(source: text, backslash: usize): Result<Escape, Error> {
+    let index = advance(backslash)
+    let byte = at(source, index)
+    let next = advance(index)
+    if byte == 34 || byte == 47 || byte == 92 { return Escape(u32(byte), next) }
+    if byte == 98 { return Escape(8, next) }
+    if byte == 102 { return Escape(12, next) }
+    if byte == 110 { return Escape(10, next) }
+    if byte == 114 { return Escape(13, next) }
+    if byte == 116 { return Escape(9, next) }
+    if byte != 117 { return error(Error(2, index)) }
+    let first = hex_scalar(source, next) else error cause { return error(cause) }
+    let upper = first.scalar
+    if upper < 0xd800 || upper > 0xdfff { return first }
+    if upper >= 0xdc00 || at(source, first.next) != 92 ||
+        at(source, advance(first.next)) != 117 { return error(Error(2, first.next)) }
+    let second_start = advance(advance(first.next))
+    let second = hex_scalar(source, second_start) else error cause { return error(cause) }
+    let lower = second.scalar
+    if lower < 0xdc00 || lower > 0xdfff { return error(Error(2, second_start)) }
+    return Escape(0x10000 + ((upper - 0xd800) << 10) + (lower - 0xdc00), second.next)
+}
+
+fn scan_string(source: text, start: usize): Result<usize, Error> {
+    if at(source, start) != 34 { return error(Error(1, start)) }
+    let mut cursor = advance(start)
+    loop {
+        let byte = at(source, cursor)
+        if byte == 34 { return advance(cursor) }
+        if byte < 32 { return error(Error(2, cursor)) }
+        if byte == 92 {
+            let item = escaped(source, cursor) else error cause { return error(cause) }
+            cursor = item.next
+        } else {
+            cursor = advance(cursor)
+        }
+    }
+}
+
+fn decimal(byte: u8): bool = byte >= 48 && byte <= 57
+
+fn digits(source: text, start: usize): usize {
+    let mut cursor = start
+    while decimal(at(source, cursor)) { cursor = advance(cursor) }
+    return cursor
+}
+
+fn scan_number(source: text, start: usize): Result<usize, Error> {
+    let mut cursor = start
+    if at(source, cursor) == 45 { cursor = advance(cursor) }
+    let first = at(source, cursor)
+    if !decimal(first) { return error(Error(1, cursor)) }
+    cursor = if first == 48 { advance(cursor) } else { digits(source, cursor) }
+    if at(source, cursor) == 46 {
+        let fraction = advance(cursor)
+        cursor = digits(source, fraction)
+        if fraction == cursor { return error(Error(1, cursor)) }
+    }
+    let marker = at(source, cursor)
+    if marker == 69 || marker == 101 {
+        cursor = advance(cursor)
+        let sign = at(source, cursor)
+        if sign == 43 || sign == 45 { cursor = advance(cursor) }
+        let exponent = digits(source, cursor)
+        if exponent == cursor { return error(Error(1, cursor)) }
+        cursor = exponent
+    }
+    return cursor
+}
+
+fn scan_literal(source: text, start: usize, expected: text): Result<usize, Error> {
+    let mut cursor = start
+    for i in usize(0)..text_len(expected) {
+        let byte = text_byte(expected, i) else { return error(Error(1, cursor)) }
+        if at(source, cursor) != byte { return error(Error(1, cursor)) }
+        cursor = advance(cursor)
+    }
+    return cursor
+}
+
+fn scan(source: text, start: usize, depth: u8): Result<usize, Error> {
+    let byte = at(source, start)
+    if byte == 34 { return scan_string(source, start) }
+    if byte == 116 { return scan_literal(source, start, "true") }
+    if byte == 102 { return scan_literal(source, start, "false") }
+    if byte == 110 { return scan_literal(source, start, "null") }
+    if byte == 91 || byte == 123 {
+        if depth >= 64 { return error(Error(3, start)) }
+        return scan_children(source, advance(start), byte == 123, depth + 1)
+    }
+    return scan_number(source, start)
+}
+
+fn next_value(source: text, start: usize, object: bool): Result<usize, Error> {
+    if !object { return start }
+    let key_end = scan_string(source, start) else error cause { return error(cause) }
+    let colon = skip(source, key_end)
+    if at(source, colon) != 58 { return error(Error(1, colon)) }
+    return skip(source, advance(colon))
+}
+
+fn scan_children(source: text, start: usize, object: bool, depth: u8): Result<usize, Error> {
+    let closing: u8 = if object { 125 } else { 93 }
+    let mut cursor = skip(source, start)
+    if at(source, cursor) == closing { return advance(cursor) }
+    loop {
+        let element = next_value(source, cursor, object) else error cause { return error(cause) }
+        let end = scan(source, element, depth) else error cause { return error(cause) }
+        let delimiter = skip(source, end)
+        let byte = at(source, delimiter)
+        if byte == closing { return advance(delimiter) }
+        if byte != 44 { return error(Error(1, delimiter)) }
+        cursor = skip(source, advance(delimiter))
+    }
+}
+
+pub fn parse(source: text): Result<Value, Error> {
+    let start = skip(source, 0)
+    let end = scan(source, start, 0) else error cause { return error(cause) }
+    let tail = skip(source, end)
+    if tail != text_len(source) { return error(Error(1, tail)) }
+    return Value(source, start, end, kind_of(at(source, start)))
+}
+
+fn within(value: Value): bool {
+    return value.start < value.end && value.end <= text_len(value.source)
+}
+
+fn key_equal(source: text, start: usize, end: usize, key: text): bool {
+    let mut cursor = advance(start)
+    let mut wanted: usize = 0
+    while cursor < end && at(source, cursor) != 34 {
+        let expected = strings::next_scalar(key, wanted) else { return false }
+        if at(source, cursor) == 92 {
+            let item = escaped(source, cursor) else error cause { return false }
+            if expected.value != item.scalar { return false }
+            cursor = item.next
+        } else {
+            let actual = strings::next_scalar(source, cursor) else { return false }
+            if expected.value != actual.value { return false }
+            cursor = actual.next
+        }
+        wanted = expected.next
+    }
+    return wanted == text_len(key)
+}
+
+// The last occurrence of a duplicate name wins.
+pub fn get(value: Value, key: text): Result<Value?, Error> {
+    if value.kind != object_kind() || !within(value) { return error(Error(4, value.start)) }
+    let source = value.source
+    let mut cursor = skip(source, advance(value.start))
+    let mut found: Value? = none
+    while cursor < value.end && at(source, cursor) != 125 {
+        let key_end = scan_string(source, cursor) else error cause { return error(cause) }
+        let colon = skip(source, key_end)
+        if at(source, colon) != 58 { return error(Error(1, colon)) }
+        let start = skip(source, advance(colon))
+        let end = scan(source, start, 0) else error cause { return error(cause) }
+        if end >= value.end { return error(Error(1, end)) }
+        if key_equal(source, cursor, key_end, key) { found = some(Value(source, start, end, kind_of(at(source, start)))) }
+        let delimiter = skip(source, end)
+        if at(source, delimiter) != 44 { break }
+        cursor = skip(source, advance(delimiter))
+    }
+    return found
+}
+
+pub fn item(value: Value, index: usize): Result<Value?, Error> {
+    if value.kind != array_kind() || !within(value) { return error(Error(4, value.start)) }
+    let source = value.source
+    let mut cursor = skip(source, advance(value.start))
+    let mut remaining = index
+    while cursor < value.end && at(source, cursor) != 93 {
+        let end = scan(source, cursor, 0) else error cause { return error(cause) }
+        if end >= value.end { return error(Error(1, end)) }
+        if remaining == 0 { return some(Value(source, cursor, end, kind_of(at(source, cursor)))) }
+        let next = checked_sub(remaining, usize(1)) else { return error(Error(1, end)) }
+        remaining = next
+        let delimiter = skip(source, end)
+        if at(source, delimiter) != 44 { break }
+        cursor = skip(source, advance(delimiter))
+    }
+    return none
+}
+
+pub fn boolean(value: Value): Result<bool, Error> {
+    if value.kind != boolean_kind() || !within(value) { return error(Error(4, value.start)) }
+    return at(value.source, value.start) == 116
+}
+
+pub fn number(value: Value): Result<text, Error> {
+    if value.kind != number_kind() || !within(value) { return error(Error(4, value.start)) }
+    let raw = strings::slice_bytes(value.source, value.start, value.end) else { return error(Error(5, value.start)) }
+    return raw
+}
+
+pub fn integer(value: Value): Result<i64, Error> {
+    if value.kind != number_kind() || !within(value) { return error(Error(4, value.start)) }
+    let number = strings::parse_i64_span(value.source, value.start, value.end) else error cause {
+        return error(Error(6, cause.offset))
+    }
+    return number
+}
+
+pub fn unsigned(value: Value): Result<u64, Error> {
+    if value.kind != number_kind() || !within(value) { return error(Error(4, value.start)) }
+    let number = strings::parse_u64_span(value.source, value.start, value.end) else error cause {
+        return error(Error(6, cause.offset))
+    }
+    return number
+}
+
+pub fn string(value: Value): Result<text, Error> {
+    if value.kind != string_kind() || !within(value) { return error(Error(4, value.start)) }
+    let mut bytes: u8[] = array_new()
+    let source = value.source
+    let mut cursor = advance(value.start)
+    while cursor < value.end {
+        let byte = at(source, cursor)
+        if byte == 34 && advance(cursor) == value.end {
+            let result = text_from_utf8(bytes) else { return error(Error(5, cursor)) }
+            return result
+        }
+        if byte < 32 || byte == 34 { return error(Error(2, cursor)) }
+        if byte == 92 {
+            let item = escaped(source, cursor) else error cause { return error(cause) }
+            let _ = strings::push_scalar(bytes, item.scalar) else error cause { return error(Error(5, cursor)) }
+            cursor = item.next
+        } else {
+            if !array_push(bytes, byte) { return error(Error(5, cursor)) }
+            cursor = advance(cursor)
+        }
+    }
+    return error(Error(2, cursor))
+}
+
+// Append one encoded JSON string, preserving the destination on failure.
+pub fn quote(value: text, output: mut u8[]): Result<void, Error> {
+    let initial = array_len(output)
+    if !append_quoted(value, output) {
+        let _restored = mem::truncate(output, initial)
+        return error(Error(5, 0))
+    }
+    return
+}
+
+fn append_quoted(value: text, output: mut u8[]): bool {
+    if !array_push(output, 34) { return false }
+    let digits = "0123456789abcdef"
+    for i in usize(0)..text_len(value) {
+        let byte = text_byte(value, i) else { return false }
+        if byte == 34 || byte == 92 {
+            if !array_push(output, 92) || !array_push(output, byte) { return false }
+        } else if byte < 32 {
+            let high = text_byte(digits, usize(byte >> 4)) else { return false }
+            let low = text_byte(digits, usize(byte & 15)) else { return false }
+            if !array_push(output, 92) || !array_push(output, 117) || !array_push(output, 48) ||
+                !array_push(output, 48) || !array_push(output, high) || !array_push(output, low) { return false }
+        } else if !array_push(output, byte) { return false }
+    }
+    return array_push(output, 34)
+}
+
+fn line(output: mut u8[], depth: usize, width: u8): bool {
+    if width == 0 { return true }
+    if !array_push(output, 10) { return false }
+    let spaces = checked_mul(depth, usize(width)) else { return false }
+    for _ in usize(0)..spaces {
+        if !array_push(output, 32) { return false }
+    }
+    return true
+}
+
+pub fn stringify(value: Value, indent: u8 = 0): Result<text, Error> {
+    if !within(value) || indent > 16 { return error(Error(4, value.start)) }
+    let valid_end = scan(value.source, value.start, 0) else error cause { return error(cause) }
+    if valid_end != value.end { return error(Error(1, valid_end)) }
+    let mut output: u8[] = array_new()
+    let mut depth: usize = 0
+    let mut quoted = false
+    let mut escaped_byte = false
+    let mut previous: u8 = 0
+    for i in value.start..value.end {
+        let byte = at(value.source, i)
+        if quoted {
+            if escaped_byte { escaped_byte = false }
+            else if byte == 92 { escaped_byte = true }
+            else if byte == 34 { quoted = false }
+            if !array_push(output, byte) { return error(Error(5, i)) }
+            continue
+        }
+        if whitespace(byte) { continue }
+        if byte == 125 || byte == 93 {
+            let outer = checked_sub(depth, usize(1)) else { return error(Error(1, i)) }
+            depth = outer
+            if previous != 123 && previous != 91 && !line(output, depth, indent) { return error(Error(5, i)) }
+        } else if (previous == 123 || previous == 91 || previous == 44) && !line(output, depth, indent) {
+            return error(Error(5, i))
+        }
+        if !array_push(output, byte) { return error(Error(5, i)) }
+        if byte == 34 { quoted = true }
+        if byte == 58 && indent != 0 && !array_push(output, 32) { return error(Error(5, i)) }
+        if byte == 123 || byte == 91 { depth = advance(depth) }
+        previous = byte
+    }
+    let result = text_from_utf8(output) else { return error(Error(5, value.start)) }
+    return result
+}

@@ -1,0 +1,65 @@
+use lib(std(file))
+use lib(std(json))
+use lib(std(text))
+
+fn main(): i32 {
+    let path = arg_at(0) else { return fixture() }
+    let input = file(path) else error cause {
+        return if cause.code == 5 { 1 } else { 2 }
+    }
+    let _parsed = json.parse(input) else error cause { return 1 }
+    return 0
+}
+
+fn fixture(): i32 {
+    let input = " {{ \"\\u0061\" : true , \"a\":false, \"array\":[null,\"\\uD83D\\uDE00\\n\",9007199254740993,1e900] }} "
+    let parsed = json.parse(input) else error cause { return 10 }
+    let choice = json.get(parsed, "a") else error cause { return 11 }
+    let found = choice else { return 12 }
+    let selected = json.boolean(found) else error cause { return 13 }
+    if selected { return 14 }
+    let values = json.get(parsed, "array") else error cause { return 15 }
+    let array = values else { return 16 }
+    let checked = contents(array)
+    if checked != 0 { return checked }
+    let compact = json.stringify(parsed) else error cause { return 17 }
+    if !text.equal(compact, "{{\"\\u0061\":true,\"a\":false,\"array\":[null,\"\\uD83D\\uDE00\\n\",9007199254740993,1e900]}}") { return 18 }
+    let pretty = json.stringify(parsed, 2) else error cause { return 19 }
+    let document = json.parse(pretty) else error cause { return 20 }
+    let recompressed = json.stringify(document) else error cause { return 21 }
+    if !text.equal(recompressed, compact) || !text.starts_with(pretty, "{{\n  \"\\u0061\": true") { return 22 }
+    return rejected()
+}
+
+fn contents(array: json::Value): i32 {
+    let zero = json.item(array, 0) else error cause { return 30 }
+    let null = zero else { return 31 }
+    if null.kind != json.null_kind() { return 32 }
+    let one = json.item(array, 1) else error cause { return 33 }
+    let quoted = one else { return 34 }
+    let string = json.string(quoted) else error cause { return 35 }
+    if !text.equal(string, "😀\n") { return 36 }
+    let two = json.item(array, 2) else error cause { return 37 }
+    let digits = two else { return 38 }
+    let exact = json.integer(digits) else error cause { return 39 }
+    let positive = json.unsigned(digits) else error cause { return 40 }
+    if exact != 9007199254740993 || positive != 9007199254740993 { return 41 }
+    let three = json.item(array, 3) else error cause { return 42 }
+    let exponent = three else { return 43 }
+    let number = json.number(exponent) else error cause { return 44 }
+    if !text.equal(number, "1e900") { return 45 }
+    let absent = json.item(array, 4) else error cause { return 46 }
+    let _missing = absent else { return 0 }
+    return 47
+}
+
+fn rejected(): i32 {
+    let _trailing = json.parse("[0,]") else error cause {
+        if cause.code != 1 || cause.offset != 3 { return 51 }
+        let _surrogate = json.parse("\"\\ud800\"") else error escape {
+            return if escape.code == 2 { 0 } else { 52 }
+        }
+        return 53
+    }
+    return 54
+}
