@@ -98,7 +98,7 @@ TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib
 "$linker" "$work/stdlib-crypto.o" -lbcrypt -o "$work/stdlib-crypto.exe"
 "$runner" "$work/stdlib-crypto.exe"
 TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib_services_conformance.tk "$work/stdlib-services.o"
-"$linker" "$work/stdlib-services.o" -lws2_32 -o "$work/stdlib-services.exe"
+"$linker" "$work/stdlib-services.o" -lbcrypt -lws2_32 -o "$work/stdlib-services.exe"
 timeout 15 "$runner" "$work/stdlib-services.exe"
 if [ -n "${WIN_TICK_LINKER:-}" ]; then
     TICK_STDLIB=stdlib TICK_LINKER="$WIN_TICK_LINKER" timeout 15 "$runner" "$work/win-stage2.exe" run bootstrap/stdlib_services_conformance.tk --release
@@ -114,6 +114,12 @@ done
 printf 'hé\r\nexcess\nfin' | "$runner" "$work/stdlib-io.exe" > "$work/stdio.out" 2> "$work/stdio.err"
 printf 'A\000B\n\377' | cmp - "$work/stdio.out"
 printf 'err\n\377' | cmp - "$work/stdio.err"
+printf 'a\377a\000b' | "$runner" "$work/stdlib-io.exe" binary
+for fixture in network sync hw process; do
+    TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object "bootstrap/stdlib_${fixture}_conformance.tk" "$work/$fixture.o"
+    "$linker" "$work/$fixture.o" -lws2_32 -lbcrypt -luser32 -o "$work/$fixture.exe"
+    timeout 20 "$runner" "$work/$fixture.exe" "$work/$fixture.exe"
+done
 TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib_host_conformance.tk "$work/stdlib-host.o"
 "$linker" "$work/stdlib-host.o" -lbcrypt -o "$work/stdlib-host.exe"
 "$runner" "$work/stdlib-host.exe"

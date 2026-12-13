@@ -77,7 +77,14 @@ TICK_STDLIB=stdlib "$work/stage2" build bootstrap/stdlib_io_conformance.tk -o "$
 printf 'hé\r\nexcess\nfin' | "$work/stdlib-io" > "$work/stdio.out" 2> "$work/stdio.err"
 printf 'A\000B\n\377' | cmp - "$work/stdio.out"
 printf 'err\n\377' | cmp - "$work/stdio.err"
-TICK_STDLIB=stdlib "$work/stage2" build bootstrap/stdlib_host_conformance.tk -o "$work/stdlib-host"
+printf 'a\377a\000b' | "$work/stdlib-io" binary
+for fixture in network sync hw process; do
+    TICK_STDLIB=stdlib "$work/stage2" build "bootstrap/stdlib_${fixture}_conformance.tk" --release -o "$work/$fixture"
+    timeout 20 "$work/$fixture" "$work/$fixture"
+done
+TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_host_conformance.tk
+# Remove unused pthread entry points before testing standalone syscall emission.
+TICK_STDLIB=stdlib "$work/stage2" build bootstrap/stdlib_host_conformance.tk --prune-functions -o "$work/stdlib-host"
 "$work/stdlib-host"
 if readelf -l "$work/stdlib-host" | grep -q INTERP; then
     exit 1
@@ -117,6 +124,8 @@ cmp "$work/stage3-release" "$work/stage4-release"
     test ! -e build/tick-build-0/program
     printf 'fn main(): i32 = 0\n' > tests/pass.tk
     "$work/stage2" test
+    "$work/stage2" test --filter pass | grep -F '1 passed, 0 failed, 0 filtered'
+    "$work/stage2" test --filter missing | grep -F '0 passed, 0 failed, 1 filtered'
     "$work/stage2" emit-library-object "$repo/bootstrap/package_export.tk" "$work/library-linux.o"
     "$work/stage2" emit-library-object "$repo/bootstrap/package_export.tk" "$work/library-win.o" --target x86_64-pc-windows-gnu
     "$work/stage2" pack arithmetic 1.2.3 "$repo/bootstrap/package_interface.tk" "$work/library.tkl" \
