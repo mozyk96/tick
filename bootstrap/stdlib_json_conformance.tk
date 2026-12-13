@@ -7,7 +7,13 @@ fn main(): i32 {
     let input = file(path) else error cause {
         return if cause.code == 5 { 1 } else { 2 }
     }
-    let _parsed = json.parse(input) else error cause { return 1 }
+    let value = json.parse(input) else error cause { return 1 }
+    let compact = json.stringify(value) else error cause { return 2 }
+    let pretty = json.stringify(value, 2) else error cause { return 2 }
+    let repeated = json.parse(pretty) else error cause { return 2 }
+    let final = json.stringify(repeated) else error cause { return 2 }
+    if !text.equal(compact, final) { return 2 }
+    print(compact)
     return 0
 }
 
