@@ -2,6 +2,7 @@ use lib(std(io))
 use lib(std(text))
 
 fn main(): i32 {
+    if arg_count() == 1 { return binary() }
     let mut buffer = zero_bytes(2048)
     let mut state: usize[2] = array_fill(usize(0), 2)
     let first = io.read_line(buffer, state, 3) else error cause { return 10 + i32(cause.code) }
@@ -31,4 +32,20 @@ fn output(): i32 {
     let _ = io.write_bytes(buffer, 1, 1) else error cause { return 70 + i32(cause.code) }
     let _ = io.write_error_bytes(buffer, 1, 1) else error cause { return 80 + i32(cause.code) }
     return 0
+}
+
+fn binary(): i32 {
+    let code = prefix()
+    if code != 0 { return code }
+    let mut bytes: u8[] = array_new()
+    let count = io.read_all(bytes, 3) else error cause { return 90 + i32(cause.code) }
+    let value = text_from_utf8(bytes) else { return 12 }
+    return if count == 3 && text.equal(value, "a\0b") { 0 } else { 13 }
+}
+
+fn prefix(): i32 {
+    let mut data = zero_bytes(4096)
+    let _ = io.read_exact(data, 2, 4094) else error cause { return 100 + i32(cause.code) }
+    let last = buffer_byte(data, 4095) else { return 14 }
+    return if last == 255 { 0 } else { 15 }
 }

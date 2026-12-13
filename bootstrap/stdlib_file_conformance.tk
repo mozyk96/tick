@@ -34,6 +34,19 @@ fn directory(path: text): i32 {
 }
 
 fn verify_move(path: text, folder: text, moved: text): i32 {
+    let mut names: text[] = array_new()
+    if !array_push(names, "keep") { return 17 }
+    let _unexpected = file.list(folder, names, 0) else error cause {
+        if cause.code != 2 || array_len(names) != 1 { return 18 }
+        let count = file.list(folder, names) else error reason { return 200 + i32(reason.code) }
+        let entry = array_get(names, 1) else { return 19 }
+        if count != 1 || !text.equal(entry, "moved") { return 20 }
+        return finish(path, folder, moved)
+    }
+    return 21
+}
+
+fn finish(path: text, folder: text, moved: text): i32 {
     let value = file(moved) else error reason { return 133 + i32(reason.code) }
     if !text.equal(value, "héllo!") { return 94 }
     let _ = file.remove(moved) else error reason { return 143 + i32(reason.code) }
@@ -80,11 +93,14 @@ fn read_tail(slot: mut usize[1]): i32 {
     let new = file.seek(slot, -2, file.from_end()) else error reason { return 100 + i32(reason.code) }
     if new != 4 { return 7 }
     let mut data = zero_bytes(4096)
-    let read = file.read_stream(slot, data, count: 4096) else error reason { return 110 + i32(reason.code) }
+    let current = file.position(slot) else error cause { return 22 }
+    if current != 4 { return 23 }
+    let _ = file.read_exact(slot, data, 2) else error reason { return 110 + i32(reason.code) }
     let first = buffer_byte(data, 0) else { return 8 }
     let eof = file.read_stream(slot, data) else error reason { return 120 + i32(reason.code) }
-    if read != 2 || first != 108 || eof != 0 { return 9 }
-    return 0
+    if first != 108 || eof != 0 { return 9 }
+    let _ = file.read_exact(slot, data, 1) else error cause { return if cause.code == 7 { 0 } else { 24 } }
+    return 25
 }
 
 fn binary(path: text): i32 {

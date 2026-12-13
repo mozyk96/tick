@@ -304,8 +304,8 @@ fn path_exists(windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): 
     let exists = x86_code::jump(code, some(if windows { u8(5) } else { u8(4) })) else { return false }
     if windows && (!x86_runtime::call(code, relocs, "GetLastError") ||
         !x86_code::norm(code, 0, 32, false)) { return false }
-    let missing = if windows { u64(2) } else { u64(18446744073709551614) }
-    let not_directory = if windows { u64(3) } else { u64(18446744073709551596) }
+    let missing: u64 = if windows { 2 } else { 18446744073709551614 }
+    let not_directory: u64 = if windows { 3 } else { 18446744073709551596 }
     if !x86_code::imm(code, 1, missing) || !x86_code::alu(code, 57, 0, 1) { return false }
     let first = x86_code::jump(code, some(u8(4))) else { return false }
     if !x86_code::imm(code, 1, not_directory) || !x86_code::alu(code, 57, 0, 1) { return false }
@@ -395,6 +395,15 @@ pub fn process_id(dest: i32, windows: bool, code: mut u8[], relocs: mut elf_obje
 pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool, module_read: bool, operation: usize, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if operation == 11 { return entropy(buf, place, dest, windows, code, relocs) }
+    if operation == 37 {
+        if buf.len != 4096 { return false }
+        if windows { return x86_code::imm(code, 0, 18446744073709551615) && from_signed(code, dest) }
+        // getdents64 reads the directory descriptor from the first word,
+        // leaving it intact across batches. The kernel writes at most 4088 bytes.
+        return x86_array::address(code, 6, place, buf.indirect) && x86_code::load(code, 7, 6, 0) &&
+            x86_code::lea(code, 6, 6, 8) && x86_code::imm(code, 2, 4088) &&
+            x86_code::syscall(code, 217) && from_signed(code, dest)
+    }
     if operation == 32 {
         return x86_hardware::cpu(buf, place, windows, frame, code, relocs) && from_signed(code, dest)
     }

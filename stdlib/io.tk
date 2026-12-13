@@ -82,3 +82,22 @@ pub fn read_line(buffer: mut u8[2048], state: mut usize[2], limit: usize = 10485
     let value = text_from_utf8(data) else { return error(Error(4)) }
     return some(value)
 }
+
+pub fn read_exact(buffer: mut u8[4096], count: usize, offset: usize = 0): Result<void, Error> {
+    let status = stream::read_exact(0, buffer, offset, count, true)
+    if status != 0 { return error(Error(status)) }
+    return
+}
+
+pub fn read_all(destination: mut u8[], limit: usize = 16777216): Result<usize, Error> {
+    let initial = array_len(destination)
+    let status = stream::read_all(0, limit, destination, true)
+    if status != 0 {
+        while array_len(destination) > initial {
+            let _byte = array_pop(destination) else { break }
+        }
+        return error(Error(status))
+    }
+    let count = checked_sub(array_len(destination), initial) else { return error(Error(1)) }
+    return count
+}

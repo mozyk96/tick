@@ -231,3 +231,133 @@ pub fn close(slot: mut usize[1]): Result<void, Error> {
     if !file_close(fd) { return error(Error(1)) }
     return
 }
+
+// Append names in filesystem order. A failure rolls back the whole batch.
+pub fn list(path: text, names: mut text[], limit: usize = 65536): Result<usize, Error> {
+    let start = array_len(names)
+    let end = checked_add(start, limit) else { return error(Error(2)) }
+    let result = if target.os == windows { list_windows(path, names, end) }
+        else { list_linux(path, names, end) }
+    let _ = result else error cause {
+        while array_len(names) > start {
+            let _removed = array_pop(names) else { break }
+        }
+        return error(cause)
+    }
+    let count = checked_sub(array_len(names), start) else { return error(Error(1)) }
+    return count
+}
+
+fn add_name(names: mut text[], name: text, end: usize): Result<void, Error> {
+    if strings::equal(name, ".") || strings::equal(name, "..") { return }
+    if array_len(names) >= end { return error(Error(2)) }
+    if !array_push(names, name) { return error(Error(3)) }
+    return
+}
+
+fn list_linux(path: text, names: mut text[], end: usize): Result<void, Error> {
+    let fd = descriptor(path, read_only()) else error cause { return error(cause) }
+    let result = enumerate_linux(fd, names, end)
+    let closed = file_close(fd)
+    let _ = result else error cause { return error(cause) }
+    if !closed { return error(Error(1)) }
+    return
+}
+
+fn enumerate_linux(fd: usize, names: mut text[], end: usize): Result<void, Error> {
+    let mut data = zero_bytes(4096)
+    for i in usize(0)..usize(8) {
+        if i > 7 || !buffer_set(data, i, u8((fd >> (i * 8)) & 255)) { return error(Error(1)) }
+    }
+    loop {
+        let count = __tick_directory_entries(data) else { return error(Error(1)) }
+        if count == 0 { return }
+        if count > 4088 { return error(Error(1)) }
+        let mut pos: usize = 8
+        let stop = count + 8
+        while pos < stop {
+            if pos > 4076 { return error(Error(1)) }
+            let lo = buffer_byte(data, pos + 16) else { return error(Error(1)) }
+            let hi = buffer_byte(data, pos + 17) else { return error(Error(1)) }
+            let length = usize(lo) | (usize(hi) << 8)
+            let next = checked_add(pos, length) else { return error(Error(1)) }
+            if length < 20 || next > stop { return error(Error(1)) }
+            let name = linux_name(data, pos + 19, next) else { return error(Error(5)) }
+            let _ = add_name(names, name, end) else error cause { return error(cause) }
+            pos = next
+        }
+    }
+}
+
+fn linux_name(data: u8[4096], start: usize, stop: usize): text? {
+    let mut bytes: u8[] = array_new()
+    for i in start..stop {
+        let byte = buffer_byte(data, i) else { return none }
+        if byte == 0 { return text_from_utf8(bytes) }
+        if !array_push(bytes, byte) { return none }
+    }
+    return none
+}
+
+fn list_windows(path: text, names: mut text[], end: usize): Result<void, Error> {
+    if text_len(path) == 0 { return error(Error(4)) }
+    let search = join(path, "*") else error cause { return error(cause) }
+    let mut data = zero_bytes(4096)
+    if !stream::encode_path(search, data) { return error(Error(4)) }
+    let first = __tick_win_find_first(data) else { return error(Error(1)) }
+    if first == 0 { return }
+    let result = enumerate_windows(data, names, end)
+    let _closed = __tick_win_find_close(data) else { return error(Error(1)) }
+    let _ = result else error cause { return error(cause) }
+    return
+}
+
+fn enumerate_windows(data: mut u8[4096], names: mut text[], end: usize): Result<void, Error> {
+    loop {
+        let name = windows_name(data) else { return error(Error(5)) }
+        let _ = add_name(names, name, end) else error cause { return error(cause) }
+        let next = __tick_win_find_next(data) else { return error(Error(1)) }
+        if next == 0 { return }
+    }
+}
+// WIN32_FIND_DATAW starts at byte 8. Its 260-unit filename starts at byte 52.
+fn windows_name(data: u8[4096]): text? {
+    let mut name: u8[] = array_new()
+    let mut offset: usize = 52
+    while offset < 572 {
+        let lo = buffer_byte(data, offset) else { return none }
+        let hi = buffer_byte(data, offset + 1) else { return none }
+        let unit = u32(lo) | (u32(hi) << 8)
+        if unit == 0 { return text_from_utf8(name) }
+        offset = offset + 2
+        let mut scalar = unit
+        if unit >= 55296 && unit <= 56319 {
+            if offset >= 572 { return none }
+            let tail_lo = buffer_byte(data, offset) else { return none }
+            let tail_hi = buffer_byte(data, offset + 1) else { return none }
+            let tail = u32(tail_lo) | (u32(tail_hi) << 8)
+            if tail < 56320 || tail > 57343 { return none }
+            scalar = 65536 + ((unit - 55296) << 10) + (tail - 56320)
+            offset = offset + 2
+        }
+        let _ = strings::push_scalar(name, scalar) else error cause { return none }
+    }
+    return none
+}
+
+pub fn position(slot: mut usize[1]): Result<usize, Error> {
+    return seek(slot, 0, from_current())
+}
+
+pub fn write_text(slot: mut usize[1], value: text): Result<void, Error> {
+    let fd = get_fd(slot) else { return error(Error(6)) }
+    if !stream::write_text(fd, value, false) { return error(Error(1)) }
+    return
+}
+
+pub fn read_exact(slot: mut usize[1], buffer: mut u8[4096], count: usize, offset: usize = 0): Result<void, Error> {
+    let fd = get_fd(slot) else { return error(Error(6)) }
+    let status = stream::read_exact(fd, buffer, offset, count, false)
+    if status != 0 { return error(Error(status)) }
+    return
+}

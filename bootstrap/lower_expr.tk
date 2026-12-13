@@ -1102,6 +1102,7 @@ fn host_buffer_operation(name: text): usize {
     if text_util::text_eq(name, "__tick_hw_memory") { return 33 }
     if text_util::text_eq(name, "__tick_hw_storage") { return 34 }
     if text_util::text_eq(name, "__tick_hw_power") { return 35 }
+    if text_util::text_eq(name, "__tick_directory_entries") { return 37 }
     if text_util::text_eq(name, "__tick_hw_display") { return 36 }
     return 0
 }
@@ -1287,7 +1288,7 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
     let write = kind == ir::k_array_set() || kind == ir::k_array_push() ||
         kind == ir::k_array_pop() || kind == ir::k_buffer_set() || kind == ir::k_read_bytes() ||
         (host_operation >= 6 && host_operation <= 11) || (host_operation >= 23 && host_operation <= 26) ||
-        (host_operation >= 32 && host_operation <= 36)
+        (host_operation >= 32 && host_operation <= 37)
     let buffer_node = child(ctx.source, nodes, first.a) else { return oom(ctx, node) }
     let buf = region(ctx, buffer_node, tokens, bindings, write, !array && kind != ir::k_text_from_utf8())
     if semantic::has_error(buf.error) { return Result(Value(0, ir::ty_void()), buf.error) }
@@ -1324,8 +1325,8 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
     }
     if open_module || host_operation != 0 {
         let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
-        if host_operation == 20 && buf.buffer.len != 4096 {
-            return error(ctx, buffer_node, "E223", "file moves require two 2048-byte spans in a 4096-byte buffer")
+        if (host_operation == 20 || host_operation == 37) && buf.buffer.len != 4096 {
+            return error(ctx, buffer_node, "E223", "this file operation requires a 4096-byte buffer")
         }
         if ctx.windows && ctx.amd64 {
             if (host_operation == 5 || host_operation == 12) && buf.buffer.len != 4096 {
