@@ -9,7 +9,7 @@ pub fn equals_name(line: text, length: usize, name: text): bool {
     for i in usize(0)..length {
         let value = text_byte(line, i) else { return false }
         let expected = text_byte(name, i) else { return false }
-        if ascii_lower(value) != expected { return false }
+        if ascii_lower(value) != ascii_lower(expected) { return false }
     }
     return true
 }
@@ -26,7 +26,8 @@ pub fn valid_request_header(line: text): bool {
     let delimiter = strings::find(line, ":") else { return false }
     if delimiter == 0 || equals_name(line, delimiter, "host") ||
         equals_name(line, delimiter, "content-length") || equals_name(line, delimiter, "transfer-encoding") ||
-        equals_name(line, delimiter, "connection") || equals_name(line, delimiter, "expect") { return false }
+        equals_name(line, delimiter, "connection") || equals_name(line, delimiter, "expect") ||
+        equals_name(line, delimiter, "trailer") || equals_name(line, delimiter, "upgrade") { return false }
     for i in usize(0)..text_len(line) {
         let byte = text_byte(line, i) else { return false }
         if i < delimiter && !header_name_byte(byte) { return false }

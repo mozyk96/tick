@@ -10,6 +10,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
 from threading import Thread
 
 
@@ -21,7 +22,21 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def do_HEAD(self):
+        self.send_response(200)
+        self.send_header('Content-Length', '120')
+        self.end_headers()
+
     def do_GET(self):
+        if self.path == '/slow':
+            time.sleep(2)
+        if self.path == '/redirect':
+            self.send_response(302)
+            self.send_header('Content-Type', 'text/html')
+            self.send_header('Location', '/json')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
         if self.path == '/downgrade':
             self.send_response(302)
             self.send_header('Location', f'http://127.0.0.1:{self.redirect_port}/json')
@@ -84,6 +99,16 @@ def verify_tick_server(probe, env):
                     b'Transfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\n'
                 )
                 conn.shutdown(socket.SHUT_WR)
+            with socket.create_connection(('127.0.0.1', port), timeout=3) as conn:
+                conn.sendall(
+                    b'POST /one HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\r\nx'
+                    b'GET /two HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'
+                )
+                with conn.makefile('rb') as response:
+                    result = response.read()
+                assert result.count(b'X-Test: ok\r\n') == 2, result
+                assert b'Content-Length: 2\r\n\r\nokHTTP/1.1 200 ' in result, result
+                assert result.endswith(b'\r\n\r\n0002\r\n\xff\0\r\n0001\r\n\0\r\n0\r\n\r\n'), result
             assert server.wait(timeout=15) == 0
         finally:
             if server.poll() is None:
@@ -141,6 +166,9 @@ def main():
             secure_url = f'https://localhost:{secure.server_port}'
             try:
                 run('get', plain_url + '/json')
+                run('head', plain_url + '/json')
+                run('redirect', plain_url + '/redirect')
+                run('timeout', plain_url + '/slow')
                 run('post', plain_url + '/post')
                 run('batch', plain_url + '/batch')
                 assert len(Handler.batch_connections) == 1, Handler.batch_connections

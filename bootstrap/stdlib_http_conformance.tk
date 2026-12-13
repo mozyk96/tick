@@ -14,6 +14,17 @@ fn main(): i32 {
     let trust = certificate(arg_at(2))
     let config = net_http::Client(curl, 5, 1048576, 4, trust)
     let mut headers: text[] = array_new()
+    if text.equal(mode, "timeout") {
+        let fast = net_http::Client(curl, 1, 4096, 0, trust)
+        let unexpected = net.http.request(fast, "GET", url, none, headers) else error cause {
+            return if cause.transport_status == 28 { 0 } else { 94 }
+        }
+        return 95
+    }
+    if text.equal(mode, "head") {
+        let reply = net.http.request(config, "HEAD", url, none, headers) else error cause { return 96 }
+        return if reply.status == 200 && text_len(reply.body) == 0 { 0 } else { 97 }
+    }
     if text.equal(mode, "batch") { return batch(config, url, headers) }
     if text.equal(mode, "download") {
         let destination = arg_at(4) else { return 9 }
@@ -40,6 +51,11 @@ fn main(): i32 {
         if text.equal(mode, "reject") && cause.code == 3 && cause.transport_status == 60 { return 0 }
         if text.equal(mode, "downgrade") && cause.code == 3 && cause.transport_status == 1 { return 0 }
         return 30 + i32(cause.code)
+    }
+    if text.equal(mode, "redirect") {
+        let got = net.http.header(response.headers, "Content-Type") else error cause { return 98 }
+        let kind = got else { return 99 }
+        return if response.status == 200 && text.equal(kind, "application/json") { 0 } else { 100 }
     }
     return if text.equal(mode, "trust") && response.status == 200 { 0 } else { 7 }
 }
@@ -79,6 +95,11 @@ fn serve(): i32 {
     let second = net.tcp.accept(listener) else error cause { return 47 }
     let bad = malformed(second)
     let _ = net.tcp.close(second) else error cause { return 48 }
+    let third = net.tcp.accept(listener) else error cause { return 63 }
+    let mut state: usize[2] = array_fill(usize(0), 2)
+    let streamed = persistent(third, state)
+    let _ = net.tcp.close(third) else error cause { return 64 }
+    if streamed != 0 { return streamed }
     let _ = net.tcp.close(listener) else error cause { return 49 }
     return bad
 }
@@ -101,4 +122,27 @@ fn malformed(socket: net_tcp::Socket): i32 {
         return if cause.code == 1 && array_len(bytes) == 0 { 0 } else { 61 }
     }
     return 62
+}
+
+fn persistent(socket: net_tcp::Socket, state: mut usize[2]): i32 {
+    let _ = net.tcp.timeout(socket, 2000) else error cause { return 65 }
+    let mut buffer = zero_bytes(4096)
+    return read_pair(socket, state, buffer)
+}
+
+fn read_pair(socket: net_tcp::Socket, state: mut usize[2], buffer: mut u8[4096]): i32 {
+    let mut bytes: u8[] = array_new()
+    let first = net.http.server.read_next(socket, buffer, state, bytes) else error cause { return 66 }
+    if !net.http.server.reusable(first) || first.body_bytes != 1 { return 67 }
+    let mut headers: text[] = array_new()
+    if !array_push(headers, "X-Test: ok") { return 68 }
+    let _ = net.http.server.reply(socket, 200, "ok", headers, keep_alive: true) else error cause { return 69 }
+    let second = net.http.server.read_next(socket, buffer, state, bytes) else error cause { return 70 }
+    if net.http.server.reusable(second) || !text.equal(second.target, "/two") { return 71 }
+    let _ = net.http.server.begin_chunks(socket, 200, headers) else error cause { return 72 }
+    if !buffer_set(buffer, 0, 255) || !buffer_set(buffer, 1, 0) { return 73 }
+    let _ = net.http.server.chunk(socket, buffer, 2) else error cause { return 74 }
+    let _ = net.http.server.chunk(socket, buffer, 1, 1) else error cause { return 75 }
+    let _ = net.http.server.end_chunks(socket) else error cause { return 76 }
+    return 0
 }

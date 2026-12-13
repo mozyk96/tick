@@ -379,3 +379,34 @@ fn read_text_body(path: text, limit: usize, status: u16): Result<text, Error> {
     let body = file(path, limit) else error cause { return error(Error(4, 0)) }
     return body
 }
+
+// Return one field from the final response (or a server request).
+// Earlier redirect/interim sections and trailers are excluded.
+pub fn header(headers: text, name: text, occurrence: usize = 0): Result<text?, Error> {
+    let mut lines: text[] = array_new()
+    let count = strings::split(headers, "\n", lines) else error cause { return error(Error(2, 0)) }
+    let mut start: usize = 0
+    for i in usize(0)..count {
+        let line = array_get(lines, i) else { return error(Error(4, 0)) }
+        if strings::starts_with(line, "HTTP/1.") {
+            let after = checked_add(i, usize(1)) else { return error(Error(4, 0)) }
+            start = after
+        }
+    }
+    let mut skip = occurrence
+    for i in start..count {
+        let line = array_get(lines, i) else { return error(Error(4, 0)) }
+        if text_len(line) == 0 || strings::equal(line, "\r") { break }
+        let split = strings::find(line, ":") else { return error(Error(4, 0)) }
+        if !fields::equals_name(line, split, name) { continue }
+        if skip > 0 {
+            skip = skip - 1
+            continue
+        }
+        let first = checked_add(split, usize(1)) else { return error(Error(4, 0)) }
+        let raw = strings::slice_bytes(line, first, text_len(line)) else { return error(Error(2, 0)) }
+        let value = strings::trim(raw) else { return error(Error(2, 0)) }
+        return some(value)
+    }
+    return none
+}
