@@ -1,10 +1,70 @@
-# Tick 1.0.0-beta.6 compiler and safety phase
+# Tick 1.0.0-beta.6
 
-Native memory-safety work continues from `2b2f86a`. **Beta.6 remains
-open**. The compiler-phase results below are historical. Standard-library
-expansion is deferred. The released version string stays at beta.5.
-The Rust compiler remains the recovery path. Secondary-target issues
-remain scheduled for RC.
+The primary release gates passed on 2026-12-13. The local checkpoint
+is `v1.0.0-beta.6`. The Rust compiler remains the recovery path.
+The Tick-written driver provides the SDK host operations.
+
+Start with the [SDK guide](docs/SDK.md), [API reference](docs/API.md)
+or [offline HTML](docs/API.html). The new examples read an owned
+stream, inspect hardware and serve and fetch a local HTTP response.
+
+- Callable SDK imports resolve through public `call`. Public nested
+  namespaces, aliases, named and default arguments, fields and `::`
+  remain available. The short `file.open` initializer uses a checked
+  caller frame slot. Directory listing, bounded exact reads and standard
+  streams use native transfers.
+- The SDK includes integer sets and text maps, process control,
+  scalar workers and semaphores, UTC and deterministic random APIs,
+  bounded JSON and TOML, cryptographic primitives, IP sockets and
+  hardware snapshots. See [known limitations](KNOWN_ISSUES.md).
+- The HTTP client uses curl with its TLS provider. Tick implements
+  the HTTP/1.1 server on TCP, including persistent reads and chunked
+  responses. HTTPS serving uses an optional TLS terminator. The suite
+  exercised stunnel with OpenSSL on the Linux host for both targets.
+
+## Final release verification
+
+The [release harness](bootstrap/verify_release.sh) passed both before
+and after the version change. The final object SHA-256 values were
+
+| Target | Reproduced by | SHA-256 |
+|---|---|---|
+| Linux x86-64 | Stage 2 and Stage 3 | `3e5fec86c216f2b7ce5915177ac910059950d3eea2177e28f814adaf7f08baf8` |
+| Windows x86-64 | Cross emission and two Wine-hosted rebuilds | `d7ebe9566737eb5d601fdff2464b51cd9f0390dfe444b2fb0895cc0cd3d2bf1d` |
+
+Independent object emission matched both digests. Both linked compilers
+reported beta.6 and passed `doctor`. Wine also ran the Windows linker.
+These comparisons cover objects, with no claim about linked PE timestamps.
+
+- Rust formatting, locked all-target checks, Clippy with denied warnings
+  and 72 default-feature tests passed. An additional locked run with
+  `cranelift-reference` passed 72 tests. Tick lexer, syntax, lowering,
+  frontend, TKC, TKS, CLI and bootstrap fixtures passed.
+- All 13 optimization switches were exercised alone and together.
+  Mixed native and LTO packages, whole-program reachability, C callbacks,
+  variadics, aggregate ABI and Win64 unwind data passed.
+- TSS matched 239 frozen contracts and 167 controls. Eight model tests
+  passed. Native memory checks covered 46 diagnostics, 54 allocation
+  runs and seeded execution traces on both targets.
+- JSONTestSuite passed 95 mandatory valid round trips and 188 required
+  rejections. Ten implementation-defined inputs were accepted and 25
+  rejected. TOML 1.0 passed 208 typed values and encoder round trips
+  and 509 rejections. The external corpora ran on Linux. Both targets
+  ran the focused format fixtures and crypto known-answer tests.
+- Socket and HTTP probes covered loopback IPv4 and IPv6, DNS, TCP, UDP,
+  truncation, pipelining, chunk framing, file upload and download,
+  timeout, redirects, connection reuse, invalid framing, test CA trust,
+  certificate and hostname failures, downgrade rejection and scratch cleanup.
+  All files in `examples/` with a `.tk` suffix ran on both targets.
+- Source formatting checks covered the bootstrap, SDK and examples.
+  The [reproduction instructions](bootstrap/README.md) list tool and
+  corpus requirements. No release was pushed or published.
+
+## Earlier compiler and safety phase
+
+The following notes describe the pre-integration checkpoints from
+`2b2f86a` onward. The final hashes and gate results above supersede
+the earlier compiler measurements.
 
 - Strict replay now validates all region consumers and rechecks the
   transformed CFG after pruning. A lost range proof triggers a fresh

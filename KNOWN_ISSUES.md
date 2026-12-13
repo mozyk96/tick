@@ -1,8 +1,32 @@
 # Known issues
 
-Maintain this list across releases. Linux x86-64 and Windows x86-64
-are the beta.4 release priorities. Secondary backends remain available
-with the limitations below.
+## Beta.6 verification boundary
+
+Linux x86-64 ran natively. Windows x86-64 ran under Wine with both
+cross-linking and Windows-hosted linking. For RC, repeat the Win64
+bootstrap and object comparisons on native Windows. Check Unicode
+console and path handling, filesystem permissions and sharing, inherited
+temporary-directory ACLs, process termination, worker and socket cleanup,
+IPv6, system trust and hostname rejection with the installed curl provider.
+Compare hardware results against native processor groups, physical
+memory, disk quotas, multi-adapter displays and battery readings.
+Secondary-target results below are historical.
+
+## HTTP and hardware limits
+
+The HTTP client requires a trusted curl executable at runtime. A client
+batch can reuse connections. Separate invocations have separate caches.
+The server accepts HTTP/1.1 origin-form requests with UTF-8 header lines,
+plus the OPTIONS asterisk form. Request bodies are bounded in memory.
+Streaming uploads and downloads on the client use files. HTTPS service
+requires a separate maintained TLS endpoint on a trusted local hop.
+See the [transport setup](docs/SDK.md#http-and-https) for the tested
+stunnel configuration. No TLS dependency is required to compile Tick.
+
+Hardware snapshots reflect information exposed by the host. Wine
+may expose virtual devices. Windows physical core count and dedicated
+GPU memory, and unavailable Linux sensors, are optional. CPU counts
+and physical RAM can exceed process or container limits.
 
 ## i686 managed text is rejected
 
@@ -69,8 +93,9 @@ and the execution environments used for verification.
 ## Native sharing and resource ownership
 
 The semaphore API requires the caller to keep the handle alive until
-all waits have completed. Tick does not yet expose safe native thread
-creation or mutable sharing across threads. Array loans and the
+all waits have completed. Worker entry points take a scalar and return
+a 32-bit status. General transfers of ownership and mutable sharing
+across threads remain deferred. Array loans and the
 existing frame-owned resource slots do not establish data-race
 freedom across native callbacks.
 

@@ -35,4 +35,3 @@ pub fn valid_request_header(line: text): bool {
     }
     return true
 }
-
