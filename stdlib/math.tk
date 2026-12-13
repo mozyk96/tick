@@ -1,4 +1,47 @@
 // Numeric helpers. Optional results report overflow or an invalid input.
+pub extern fn sqrt(value: f64): f64
+pub extern fn cbrt(value: f64): f64
+pub extern fn pow(base: f64, exponent: f64): f64
+pub extern fn sin(radians: f64): f64
+pub extern fn cos(radians: f64): f64
+pub extern fn tan(radians: f64): f64
+pub extern fn asin(value: f64): f64
+pub extern fn acos(value: f64): f64
+pub extern fn atan(value: f64): f64
+pub extern fn atan2(y: f64, x: f64): f64
+pub extern fn exp(value: f64): f64
+pub extern fn exp2(value: f64): f64
+pub extern fn log(value: f64): f64
+pub extern fn log2(value: f64): f64
+pub extern fn log10(value: f64): f64
+pub extern fn floor(value: f64): f64
+pub extern fn ceil(value: f64): f64
+pub extern fn trunc(value: f64): f64
+pub extern fn round(value: f64): f64
+pub extern fn hypot(x: f64, y: f64): f64
+pub extern fn fmin(left: f64, right: f64): f64
+pub extern fn fmax(left: f64, right: f64): f64
+pub extern fn copysign(magnitude: f64, sign: f64): f64
+
+pub fn pi(): f64 = 3.141592653589793
+pub fn e(): f64 = 2.718281828459045
+pub fn radians(degrees: f64): f64 = degrees * 0.017453292519943295
+pub fn degrees(radians: f64): f64 = radians * 57.29577951308232
+
+pub fn clamp_f64(value: f64, minimum: f64, maximum: f64): f64? {
+    if value != value || !(minimum <= maximum) { return none }
+    return some(if value < minimum { minimum } else if value > maximum { maximum } else { value })
+}
+
+pub fn lerp(start: f64, end: f64, fraction: f64): f64 {
+    if fraction == 0.0 { return start }
+    if fraction == 1.0 || start == end { return end }
+    if (start <= 0.0 && end >= 0.0) || (start >= 0.0 && end <= 0.0) {
+        return start * (1.0 - fraction) + end * fraction
+    }
+    return start + (end - start) * fraction
+}
+
 pub fn abs_f64(value: f64): f64 {
     if value == 0.0 { return 0.0 }
     return if value < 0.0 { -value } else { value }

@@ -82,14 +82,16 @@ SDK directory.
 
 | Module | Available functions |
 |---|---|
-| `math` | `gcd`, `lcm`, `isqrt`, `pow_u64`, `abs_i64`, `min_i64`, `max_i64`, `clamp_i64`, `abs_f64`, `sqrt_f64` |
-| `text` | `starts_with`, `ends_with`, `find`, `slice_bytes`, `concat`, `scalar_at`, `scalar_count` |
+| `math` | Checked integer helpers, floating-point roots, powers, trigonometry, logarithms, exponentials, rounding, interpolation and angle conversion |
+| `text` | UTF-8 validation, byte and scalar indexing, slicing, splitting, joining, trimming, replacing, text construction, decimal parsing and formatting |
 | `bytes` | `equal`, `find`, `append` |
 | `files` | `read_text`, `write_text`, `read_bytes`, `write_bytes` |
 | `file` | Callable UTF-8 read, binary read, write, append, exists, size, copy, rename, remove, mkdir, rmdir, open, stream reads and writes, seek, flush, close |
 | `io` | Standard-stream text and byte operations, buffered line reading |
 | `sys` | `argument_count`, `argument`, `run`, `execute`, `process_id`, `environment`, `cwd`, `chdir`, `os`, `architecture`, `read_text`, `write_text` |
-| `time` | `monotonic_millis`, `sleep_millis` |
+| `time` | Monotonic milliseconds, Unix seconds, durations, deadlines, sleep, UTC calendar conversion and UTC timestamp parsing and formatting |
+| `mem` | Checked layout calculation and byte-array resizing, filling, copying, moving and comparison |
+| `random` | Seeded xorshift128, bounded samples, unit floats, byte-array shuffling and OS-backed random bytes |
 | `entropy` | `fill` on the Tick-written Linux and Windows x86-64 compiler |
 | `crypto` | `sha256`, `write_sha256`, `random_bytes` |
 | `net` | Blocking IPv4 TCP `listen`, `local_port`, `connect`, `accept`, `receive`, `send`, `close` |
@@ -102,6 +104,29 @@ an invalid bound. Text search and slice positions are UTF-8 byte offsets.
 `text::scalar_at` returns the Unicode scalar at a byte offset and returns
 `none` at a continuation byte or outside the string. `text::scalar_count`
 counts Unicode scalars, so a grapheme can contribute several scalars.
+Scalar-indexed operations are named `scalar_offset` and `slice_scalars`.
+Decimal parsers report the failing byte offset and distinguish syntax
+from overflow. `split`, `append_bytes` and `push_scalar` restore the
+destination length on failure.
+
+`math.sqrt` and the other C floating-point functions use the platform
+math library on x86-64. The Linux driver adds `-lm` for direct calls to
+these functions. When manually linking an emitted Linux object that
+calls them, pass `-lm`. Win64 uses the C runtime selected by its linker.
+The earlier `sqrt_f64` and `pow_f64` keep their optional results.
+
+Construct a duration with `time.millis` or `time.seconds`. Deadlines
+use the monotonic clock, and calendar operations use Unix seconds.
+`time.parse_utc` accepts `YYYY-MM-DDTHH:MM:SSZ` for years 0000 through
+9999, using the proleptic Gregorian calendar. `time.format_utc` emits
+that form. Timestamp conversion checks calendar dates and uses whole
+seconds with no leap-second representation.
+
+`random.seed(high, low)` initializes reproducible state. A draw returns
+both the sample and the next state. `random.bounded` samples from
+`[0, bound)` using rejection sampling and returns `none` for an empty
+range. `random.secure_fill` and `random.secure_bytes` obtain their
+bytes from the OS instead of the deterministic generator.
 
 `sys::read_text(path, max_bytes)` returns `none` on I/O errors, invalid
 UTF-8, or when the file exceeds the byte limit. `sys::write_text` creates

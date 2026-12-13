@@ -1,0 +1,82 @@
+// Checked operations on caller-owned byte regions.
+pub struct Layout {
+    size: usize
+    alignment: usize
+}
+
+pub fn layout(size: usize, alignment: usize): Layout? {
+    let mask = checked_sub(alignment, usize(1)) else { return none }
+    if (alignment & mask) != 0 { return none }
+    let rounded = checked_add(size, mask) else { return none }
+    return some(Layout(rounded & ~mask, alignment))
+}
+
+pub fn truncate(bytes: mut u8[], length: usize): bool {
+    if length > array_len(bytes) { return false }
+    while array_len(bytes) > length {
+        let _dropped = array_pop(bytes) else { return false }
+    }
+    return true
+}
+
+// Grow with initialized bytes. Allocation failure preserves the old length.
+pub fn resize(bytes: mut u8[], length: usize, value: u8 = 0): bool {
+    let original = array_len(bytes)
+    if length < original { return truncate(bytes, length) }
+    for _ in original..length {
+        if !array_push(bytes, value) {
+            let _restored = truncate(bytes, original)
+            return false
+        }
+    }
+    return true
+}
+
+pub fn fill(bytes: mut u8[], start: usize, end: usize, value: u8): bool {
+    if start > end || end > array_len(bytes) { return false }
+    for i in start..end {
+        if !array_set(bytes, i, value) { return false }
+    }
+    return true
+}
+
+pub fn copy(destination: mut u8[], offset: usize, source: u8[], start: usize, end: usize): bool {
+    let count = checked_sub(end, start) else { return false }
+    let limit = checked_add(offset, count) else { return false }
+    if end > array_len(source) || limit > array_len(destination) { return false }
+    for i in usize(0)..count {
+        let from = checked_add(start, i) else { return false }
+        let into = checked_add(offset, i) else { return false }
+        let byte = array_get(source, from) else { return false }
+        if !array_set(destination, into, byte) { return false }
+    }
+    return true
+}
+
+// Source and destination may overlap within one region.
+pub fn move_bytes(bytes: mut u8[], destination: usize, start: usize, end: usize): bool {
+    let count = checked_sub(end, start) else { return false }
+    let limit = checked_add(destination, count) else { return false }
+    let length = array_len(bytes)
+    if end > length || limit > length { return false }
+    for i in usize(0)..count {
+        let delta = if destination > start { checked_sub(count, i + 1) } else { some(i) }
+        let step = delta else { return false }
+        let from = checked_add(start, step) else { return false }
+        let into = checked_add(destination, step) else { return false }
+        let byte = array_get(bytes, from) else { return false }
+        if !array_set(bytes, into, byte) { return false }
+    }
+    return true
+}
+
+pub fn compare(left: u8[], right: u8[]): i32 {
+    let a = array_len(left)
+    let b = array_len(right)
+    for i in usize(0)..(if a < b { a } else { b }) {
+        let x = array_get(left, i) else { return -1 }
+        let y = array_get(right, i) else { return 1 }
+        if x != y { return if x < y { -1 } else { 1 } }
+    }
+    return if a < b { -1 } else if a > b { 1 } else { 0 }
+}

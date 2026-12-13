@@ -1,0 +1,119 @@
+// Deterministic xorshift128 and an independent operating-system byte source.
+use module(entropy)
+use module(mem)
+
+pub struct State {
+    x: u32
+    y: u32
+    z: u32
+    w: u32
+}
+
+pub struct Sample {
+    state: State
+    value: u64
+}
+
+pub struct Unit {
+    state: State
+    value: f64
+}
+
+pub struct Error {
+    code: u8
+}
+
+pub fn seed(high: u64, low: u64 = 0): State {
+    let first = if high == 0 && low == 0 { u32(1) } else { u32(high >> 32) }
+    return State(first, u32(high & 4294967295), u32(low >> 32), u32(low & 4294967295))
+}
+
+// Marsaglia, Xorshift RNGs, JSS 8(14), 2003.
+fn step(state: State): State {
+    let mixed = state.x ^ ((state.x & 2097151) << 11)
+    let value = state.w ^ (state.w >> 19) ^ mixed ^ (mixed >> 8)
+    return State(state.y, state.z, state.w, value)
+}
+
+pub fn next(state: State): Sample {
+    let first = step(state)
+    let second = step(first)
+    return Sample(second, (u64(first.w) << 32) | u64(second.w))
+}
+
+// Draw from [0, bound) by rejecting the incomplete tail of a power-of-two range.
+pub fn bounded(state: State, bound: u64): Sample? {
+    let last = checked_sub(bound, u64(1)) else { return none }
+    let m1 = last | (last >> 1)
+    let m2 = m1 | (m1 >> 2)
+    let m4 = m2 | (m2 >> 4)
+    let m8 = m4 | (m4 >> 8)
+    let m16 = m8 | (m8 >> 16)
+    let mask = m16 | (m16 >> 32)
+    let mut cursor = state
+    loop {
+        let sample = next(cursor)
+        let value = sample.value & mask
+        if value < bound { return some(Sample(sample.state, value)) }
+        cursor = sample.state
+    }
+}
+
+pub fn unit(state: State): Unit {
+    let sample = next(state)
+    return Unit(sample.state, f64(sample.value >> 11) * 1.1102230246251565e-16)
+}
+
+pub fn index(state: State, length: usize): Sample? {
+    return bounded(state, u64(length))
+}
+
+// Fisher-Yates on a caller-owned byte array.
+pub fn shuffle(state: State, values: mut u8[]): State? {
+    let mut cursor = state
+    let mut end = array_len(values)
+    while end > 1 {
+        let sample = index(cursor, end) else { return none }
+        end = end - 1
+        let chosen = usize(sample.value)
+        let a = array_get(values, chosen) else { return none }
+        let b = array_get(values, end) else { return none }
+        if !array_set(values, chosen, b) || !array_set(values, end, a) { return none }
+        cursor = sample.state
+    }
+    return some(cursor)
+}
+
+pub fn secure_fill(buffer: mut u8[256]): Result<void, Error> {
+    if !entropy::fill(buffer) { return error(Error(1)) }
+    return
+}
+
+// Append bytes from the OS. On failure, restore the destination length.
+pub fn secure_bytes(destination: mut u8[], count: usize): Result<void, Error> {
+    let mut block = zero_bytes(256)
+    let initial = array_len(destination)
+    let mut left = count
+    while left != 0 {
+        if !entropy::fill(block) {
+            let _restored = mem::truncate(destination, initial)
+            return error(Error(1))
+        }
+        let take = if left < 256 { left } else { usize(256) }
+        if !append_block(destination, block, take) {
+            let _restored = mem::truncate(destination, initial)
+            return error(Error(2))
+        }
+        let remaining = checked_sub(left, take) else { return error(Error(2)) }
+        left = remaining
+    }
+    return
+}
+
+fn append_block(destination: mut u8[], block: u8[256], count: usize): bool {
+    for i in usize(0)..count {
+        let byte = buffer_byte(block, i) else { return false }
+        if !array_push(destination, byte) { return false }
+    }
+    return true
+}

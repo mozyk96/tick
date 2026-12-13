@@ -1,0 +1,103 @@
+use lib(std(mem))
+use lib(std(random))
+use lib(std(time))
+use lib(std(text))
+
+fn main(): i32 {
+    let memory = check_mem()
+    if memory != 0 { return memory }
+    let random = check_random()
+    if random != 0 { return random }
+    let strings = check_text()
+    if strings != 0 { return strings }
+    return check_time()
+}
+
+fn check_text(): i32 {
+    let signed = text.parse_i64("-9223372036854775808") else error cause { return 80 + i32(cause.code) }
+    let unsigned = text.parse_u64("18446744073709551615") else error cause { return 85 + i32(cause.code) }
+    let a = text.format_i64(signed) else error cause { return 90 + i32(cause.code) }
+    let b = text.format_u64(unsigned) else error cause { return 95 + i32(cause.code) }
+    if !text.equal(a, "-9223372036854775808") || !text.equal(b, "18446744073709551615") { return 96 }
+    let offset = text.scalar_offset("hé😀", 2) else { return 97 }
+    let subset = text.slice_scalars("hé😀", 1, 3) else { return 98 }
+    if offset != 3 || !text.equal(subset, "é😀") { return 99 }
+    let mut parts: text[] = array_new()
+    let count = text.split("aééb", "é", parts) else error cause { return 100 + i32(cause.code) }
+    let joined = text.join(parts, "/") else error cause { return 105 + i32(cause.code) }
+    if count != 3 || !text.equal(joined, "a//b") { return 106 }
+    let mut bytes: u8[] = array_new()
+    let _ = text.append_bytes(bytes, "é") else error cause { return 110 + i32(cause.code) }
+    let _ = text.push_scalar(bytes, 0x1f600) else error cause { return 115 + i32(cause.code) }
+    let built = text_from_utf8(bytes) else { return 116 }
+    if !text.valid_utf8(bytes) || !text.equal(built, subset) || !array_push(bytes, 255) ||
+        text.valid_utf8(bytes) { return 117 }
+    let _overflow = text.parse_i64("9223372036854775808") else error cause {
+        return if cause.code == 2 && cause.offset == 18 { 0 } else { 118 }
+    }
+    return 119
+}
+
+fn check_mem(): i32 {
+    let layout = mem.layout(13, 8) else { return 1 }
+    if layout.size != 16 || layout.alignment != 8 { return 2 }
+    let mut bytes: u8[] = array_new()
+    if !mem.resize(bytes, 6, 1) || !mem.fill(bytes, 1, 2, 2) ||
+        !mem.fill(bytes, 2, 3, 3) || !mem.move_bytes(bytes, 1, 0, 3) { return 3 }
+    let byte = array_get(bytes, 3) else { return 4 }
+    if byte != 3 || !mem.move_bytes(bytes, 0, 1, 4) || !mem.truncate(bytes, 3) { return 5 }
+    let mut source: u8[] = array_new()
+    if !mem.resize(source, 3, 9) { return 9 }
+    if mem.compare(bytes, source) != -1 || !mem.copy(bytes, 0, source, 0, 3) || mem.compare(bytes, source) != 0 { return 6 }
+    let invalid = mem.layout(13, 3) else { return 0 }
+    return if invalid.size != 0 { 7 } else { 8 }
+}
+
+fn check_random(): i32 {
+    let state = random.seed(4294967298, 12884901892)
+    let first = random.next(state)
+    if first.value != ((u64(2061) << 32) | u64(6175)) { return 10 }
+    let second = random.next(first.state)
+    if second.value != ((u64(4) << 32) | u64(8224)) { return 11 }
+    let index = random.index(state, 3) else { return 12 }
+    let unit = random.unit(state)
+    if index.value >= 3 || unit.value < 0.0 || unit.value >= 1.0 { return 13 }
+    let mut bytes: u8[] = array_new()
+    for i in 0..9 {
+        if !array_push(bytes, u8(i)) { return 14 }
+    }
+    let _shuffled = random.shuffle(state, bytes) else { return 15 }
+    let mut seen: u16 = 0
+    for i in 0..array_len(bytes) {
+        let byte = array_get(bytes, i) else { return 16 }
+        if byte >= 9 { return 17 }
+        seen = seen | (u16(1) << u16(byte))
+    }
+    if seen != 511 { return 18 }
+    let _ = random.secure_bytes(bytes, 300) else error cause { return 20 + i32(cause.code) }
+    if array_len(bytes) != 309 { return 19 }
+    let mut buffer = zero_bytes(256)
+    let _ = random.secure_fill(buffer) else error cause { return 25 + i32(cause.code) }
+    return 0
+}
+
+fn check_time(): i32 {
+    let duration = time.seconds(1) else error cause { return 30 + i32(cause.code) }
+    if duration.milliseconds != 1000 { return 31 }
+    let deadline = time.deadline(time.millis(0)) else error cause { return 35 + i32(cause.code) }
+    let left = time.remaining(deadline) else error cause { return 40 + i32(cause.code) }
+    if left.milliseconds != 0 { return 41 }
+    let _ = time.sleep(time.millis(1)) else error cause { return 45 + i32(cause.code) }
+    let epoch = time.parse_utc("1970-01-01T00:00:00Z") else error cause { return 50 + i32(cause.code) }
+    if epoch != 0 || time.leap_year(1900) || !time.leap_year(2000) { return 51 }
+    let old = time.parse_utc("1969-12-31T23:59:59Z") else error cause { return 55 + i32(cause.code) }
+    let rendered = time.format_utc(old) else error cause { return 60 + i32(cause.code) }
+    if old != -1 || !text.equal(rendered, "1969-12-31T23:59:59Z") { return 61 }
+    let earliest = time.format_utc(-62167219200) else error cause { return 65 + i32(cause.code) }
+    let latest = time.format_utc(253402300799) else error cause { return 70 + i32(cause.code) }
+    if !text.equal(earliest, "0000-01-01T00:00:00Z") || !text.equal(latest, "9999-12-31T23:59:59Z") { return 71 }
+    let _ = time.parse_utc("1900-02-29T00:00:00Z") else error cause {
+        return if cause.code == 2 { 0 } else { 75 + i32(cause.code) }
+    }
+    return 76
+}

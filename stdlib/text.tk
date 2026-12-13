@@ -1,4 +1,11 @@
 // Text offsets and lengths are measured in UTF-8 bytes.
+use module(mem)
+
+pub struct Error {
+    code: u8
+    offset: usize
+}
+
 fn matches_at(value: text, needle: text, start: usize): bool {
     let length = text_len(value)
     let available = checked_sub(length, start) else { return false }
@@ -113,6 +120,205 @@ pub fn next_scalar(value: text, start: usize): Scalar? {
     }
     let next = checked_add(start, width) else { return none }
     return some(Scalar(scalar, next))
+}
+
+// The index counts Unicode scalars. The result is a UTF-8 byte offset.
+pub fn scalar_offset(value: text, index: usize): usize? {
+    let mut offset: usize = 0
+    for _ in usize(0)..index {
+        let scalar = next_scalar(value, offset) else { return none }
+        offset = scalar.next
+    }
+    return some(offset)
+}
+
+pub fn slice_scalars(value: text, start: usize, end: usize): text? {
+    let first = scalar_offset(value, start) else { return none }
+    let last = scalar_offset(value, end) else { return none }
+    return slice_bytes(value, first, last)
+}
+
+pub fn append_bytes(destination: mut u8[], value: text): Result<void, Error> {
+    let original = array_len(destination)
+    if !append(destination, value, 0, text_len(value)) {
+        let _restored = mem::truncate(destination, original)
+        return error(Error(3, 0))
+    }
+    return
+}
+
+pub fn push_scalar(destination: mut u8[], scalar: u32): Result<void, Error> {
+    if scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff) { return error(Error(1, 0)) }
+    let original = array_len(destination)
+    if !encode_scalar(destination, scalar) {
+        let _restored = mem::truncate(destination, original)
+        return error(Error(3, 0))
+    }
+    return
+}
+
+fn encode_scalar(destination: mut u8[], scalar: u32): bool {
+    if scalar < 0x80 { return array_push(destination, u8(scalar)) }
+    let tail = u8(scalar & 63) | 0x80
+    if scalar < 0x800 {
+        return array_push(destination, u8((scalar >> 6) & 31) | 0xc0) && array_push(destination, tail)
+    }
+    let middle = u8((scalar >> 6) & 63) | 0x80
+    if scalar < 0x10000 {
+        return array_push(destination, u8((scalar >> 12) & 15) | 0xe0) &&
+            array_push(destination, middle) && array_push(destination, tail)
+    }
+    return array_push(destination, u8((scalar >> 18) & 7) | 0xf0) &&
+        array_push(destination, u8((scalar >> 12) & 63) | 0x80) &&
+        array_push(destination, middle) && array_push(destination, tail)
+}
+
+pub fn valid_utf8(bytes: u8[]): bool {
+    let length = array_len(bytes)
+    let mut cursor: usize = 0
+    while cursor < length {
+        let first = array_get(bytes, cursor) else { return false }
+        let next = checked_add(cursor, usize(1)) else { return false }
+        cursor = next
+        if first < 128 { continue }
+        if first < 194 || first > 244 { return false }
+        let width: usize = if first < 224 { 1 } else if first < 240 { 2 } else { 3 }
+        let end = checked_add(cursor, width) else { return false }
+        if end > length { return false }
+        let second = array_get(bytes, cursor) else { return false }
+        if (first == 224 && second < 160) || (first == 237 && second >= 160) ||
+            (first == 240 && second < 144) || (first == 244 && second >= 144) { return false }
+        for i in cursor..end {
+            let tail = array_get(bytes, i) else { return false }
+            if (tail & 192) != 128 { return false }
+        }
+        cursor = end
+    }
+    return true
+}
+
+pub fn split(value: text, separator: text, destination: mut text[]): Result<usize, Error> {
+    let width = text_len(separator)
+    if width == 0 { return error(Error(1, 0)) }
+    let initial = array_len(destination)
+    if !split_parts(value, separator, width, destination) {
+        while array_len(destination) > initial {
+            let _dropped = array_pop(destination) else { return error(Error(3, 0)) }
+        }
+        return error(Error(3, 0))
+    }
+    let count = checked_sub(array_len(destination), initial) else { return error(Error(3, 0)) }
+    return count
+}
+
+fn split_parts(value: text, separator: text, width: usize, destination: mut text[]): bool {
+    let length = text_len(value)
+    let mut first: usize = 0
+    let mut cursor: usize = 0
+    while cursor < length {
+        if matches_at(value, separator, cursor) {
+            let part = slice_bytes(value, first, cursor) else { return false }
+            if !array_push(destination, part) { return false }
+            let next = checked_add(cursor, width) else { return false }
+            first = next
+            cursor = next
+        } else {
+            let next = checked_add(cursor, usize(1)) else { return false }
+            cursor = next
+        }
+    }
+    let last = slice_bytes(value, first, length) else { return false }
+    return array_push(destination, last)
+}
+
+pub fn join(parts: text[], separator: text): Result<text, Error> {
+    let mut bytes: u8[] = array_new()
+    for i in usize(0)..array_len(parts) {
+        if i > 0 && !append(bytes, separator, 0, text_len(separator)) { return error(Error(3, i)) }
+        let part = array_get(parts, i) else { return error(Error(1, i)) }
+        if !append(bytes, part, 0, text_len(part)) { return error(Error(3, i)) }
+    }
+    let value = text_from_utf8(bytes) else { return error(Error(3, 0)) }
+    return value
+}
+
+fn digit(value: text, index: usize): u8? {
+    let byte = text_byte(value, index) else { return none }
+    if byte < 48 || byte > 57 { return none }
+    return some(byte - 48)
+}
+
+pub fn parse_u64_span(value: text, start: usize, end: usize): Result<u64, Error> {
+    if start >= end || end > text_len(value) { return error(Error(1, start)) }
+    let mut result: u64 = 0
+    for i in start..end {
+        let item = digit(value, i) else { return error(Error(1, i)) }
+        let shifted = checked_mul(result, u64(10)) else { return error(Error(2, i)) }
+        let next = checked_add(shifted, u64(item)) else { return error(Error(2, i)) }
+        result = next
+    }
+    return result
+}
+
+pub fn parse_u64(value: text): Result<u64, Error> {
+    return parse_u64_span(value, 0, text_len(value))
+}
+
+pub fn parse_i64_span(value: text, start: usize, end: usize): Result<i64, Error> {
+    if start >= end || end > text_len(value) { return error(Error(1, start)) }
+    let first = text_byte(value, start) else { return error(Error(1, start)) }
+    let negative = first == 45
+    let prefixed = negative || first == 43
+    let first_digit = if prefixed { checked_add(start, usize(1)) } else { some(start) }
+    let offset = first_digit else { return error(Error(1, start)) }
+    if offset == end { return error(Error(1, offset)) }
+    let mut result: i64 = 0
+    for i in offset..end {
+        let item = digit(value, i) else { return error(Error(1, i)) }
+        let shifted = checked_mul(result, i64(10)) else { return error(Error(2, i)) }
+        let signed = if negative { -i64(item) } else { i64(item) }
+        let next = checked_add(shifted, signed) else { return error(Error(2, i)) }
+        result = next
+    }
+    return result
+}
+
+pub fn parse_i64(value: text): Result<i64, Error> {
+    return parse_i64_span(value, 0, text_len(value))
+}
+
+fn decimal(value: u64, negative: bool): Result<text, Error> {
+    let mut reversed = zero_bytes(20)
+    let mut length: usize = 0
+    let mut remaining = value
+    loop {
+        let byte = u8(remaining % 10) + 48
+        if !buffer_set(reversed, length, byte) { return error(Error(2, 0)) }
+        let count = checked_add(length, usize(1)) else { return error(Error(2, 0)) }
+        length = count
+        remaining = remaining / 10
+        if remaining == 0 { break }
+    }
+    let mut output: u8[] = array_new()
+    if negative && !array_push(output, 45) { return error(Error(3, 0)) }
+    while length > 0 {
+        length = length - 1
+        let byte = buffer_byte(reversed, length) else { return error(Error(2, 0)) }
+        if !array_push(output, byte) { return error(Error(3, 0)) }
+    }
+    let formatted = text_from_utf8(output) else { return error(Error(3, 0)) }
+    return formatted
+}
+
+pub fn format_u64(value: u64): Result<text, Error> {
+    return decimal(value, false)
+}
+
+pub fn format_i64(value: i64): Result<text, Error> {
+    if value >= 0 { return decimal(u64(value), false) }
+    let shifted = value + 1
+    let magnitude = u64(-shifted) + 1
+    return decimal(magnitude, true)
 }
 
 pub fn trim(value: text): text? {

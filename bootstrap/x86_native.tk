@@ -523,13 +523,27 @@ fn kernel_entry(program: ir::Program, main: ir::IrFunction, code: mut u8[],
     return some(elf_object::SymbolRange(start, size, ""))
 }
 
+fn libm_symbol(name: text): bool {
+    return text_util::text_eq(name, "sqrt") || text_util::text_eq(name, "cbrt") || text_util::text_eq(name, "pow") ||
+        text_util::text_eq(name, "sin") || text_util::text_eq(name, "cos") || text_util::text_eq(name, "tan") ||
+        text_util::text_eq(name, "asin") || text_util::text_eq(name, "acos") || text_util::text_eq(name, "atan") ||
+        text_util::text_eq(name, "atan2") || text_util::text_eq(name, "exp") || text_util::text_eq(name, "exp2") ||
+        text_util::text_eq(name, "log") || text_util::text_eq(name, "log2") || text_util::text_eq(name, "log10") ||
+        text_util::text_eq(name, "floor") || text_util::text_eq(name, "ceil") || text_util::text_eq(name, "trunc") ||
+        text_util::text_eq(name, "round") || text_util::text_eq(name, "hypot") || text_util::text_eq(name, "fmin") ||
+        text_util::text_eq(name, "fmax") || text_util::text_eq(name, "copysign")
+}
+
 fn system_libraries(windows: bool, relocs: elf_object::Reloc[]): u8 {
-    if !windows { return 0 }
     let mut flags: u8 = 0
     for i in 0..array_len(relocs) {
         let reloc = array_get(relocs, i) else { return flags }
         if reloc.kind != 3 { continue }
         let name = reloc.name
+        if !windows {
+            if libm_symbol(name) { return 4 }
+            continue
+        }
         if text_util::text_eq(name, "BCryptGenRandom") { flags = flags | 1 }
         if text_util::text_eq(name, "WSAStartup") || text_util::text_eq(name, "closesocket") ||
             text_util::text_eq(name, "send") || text_util::text_eq(name, "recv") ||

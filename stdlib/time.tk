@@ -11,3 +11,170 @@ pub fn sleep_millis(duration: u32): bool {
 pub fn unix_seconds(): i64? {
     return __tick_unix_seconds()
 }
+
+pub struct Duration {
+    milliseconds: u64
+}
+
+pub struct Deadline {
+    clock_millis: u64
+}
+
+pub struct Utc {
+    year: u16
+    month: u8
+    day: u8
+    hour: u8
+    minute: u8
+    second: u8
+}
+
+pub struct Error {
+    code: u8
+}
+
+pub fn millis(value: u64): Duration = Duration(value)
+
+pub fn seconds(value: u64): Result<Duration, Error> {
+    let count = checked_mul(value, u64(1000)) else { return error(Error(2)) }
+    return Duration(count)
+}
+
+pub fn deadline(delay: Duration): Result<Deadline, Error> {
+    let now = monotonic_millis() else { return error(Error(1)) }
+    let end = checked_add(now, delay.milliseconds) else { return error(Error(2)) }
+    return Deadline(end)
+}
+
+pub fn remaining(deadline: Deadline): Result<Duration, Error> {
+    let now = monotonic_millis() else { return error(Error(1)) }
+    let distance = checked_sub(deadline.clock_millis, now) else { return Duration(0) }
+    return Duration(distance)
+}
+
+pub fn sleep(duration: Duration): Result<void, Error> {
+    let mut left = duration.milliseconds
+    while left > 0 {
+        // Win32 reserves 0xffffffff as INFINITE.
+        let chunk = if left < 4294967295 { left } else { u64(4294967294) }
+        if !sleep_millis(u32(chunk)) { return error(Error(1)) }
+        let next = checked_sub(left, chunk) else { return error(Error(2)) }
+        left = next
+    }
+    return
+}
+
+pub fn leap_year(year: u16): bool {
+    return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+fn month_days(year: u16, month: u8): u8 {
+    if month == 2 { return if leap_year(year) { 29 } else { 28 } }
+    if month == 4 || month == 6 || month == 9 || month == 11 { return 30 }
+    return 31
+}
+
+// Days relative to January 1 of year zero in the proleptic Gregorian calendar.
+fn days_before_year(year: u16): i64 {
+    let y = i64(year)
+    return y * 365 + (y + 3) / 4 - (y + 99) / 100 + (y + 399) / 400
+}
+
+pub fn timestamp(utc: Utc): Result<i64, Error> {
+    if utc.year > 9999 || utc.month < 1 || utc.month > 12 || utc.day < 1 ||
+        utc.day > month_days(utc.year, utc.month) || utc.hour > 23 ||
+        utc.minute > 59 || utc.second > 59 { return error(Error(2)) }
+    let first = checked_sub(days_before_year(utc.year), i64(719528)) else { return error(Error(2)) }
+    let mut days = first
+    for month in u8(1)..utc.month {
+        let next = checked_add(days, i64(month_days(utc.year, month))) else { return error(Error(2)) }
+        days = next
+    }
+    let date = checked_add(days, i64(utc.day) - 1) else { return error(Error(2)) }
+    let midnight = checked_mul(date, i64(86400)) else { return error(Error(2)) }
+    let clock = i64(utc.hour) * 3600 + i64(utc.minute) * 60 + i64(utc.second)
+    let seconds = checked_add(midnight, clock) else { return error(Error(2)) }
+    return seconds
+}
+
+pub fn utc(seconds: i64): Result<Utc, Error> {
+    if seconds < -62167219200 || seconds > 253402300799 { return error(Error(2)) }
+    let remainder = seconds % 86400
+    let date = seconds / 86400 + (if remainder < 0 { -1 } else { 0 })
+    let clock = if remainder < 0 { remainder + 86400 } else { remainder }
+    let ordinal = date + 719528
+    let mut start: u16 = 0
+    let mut end: u16 = 10000
+    while start < end {
+        let span = checked_sub(end, start) else { return error(Error(2)) }
+        let middle = checked_add(start, span / 2 + span % 2) else { return error(Error(2)) }
+        if days_before_year(middle) <= ordinal {
+            start = middle
+        } else {
+            let next = checked_sub(middle, u16(1)) else { return error(Error(2)) }
+            end = next
+        }
+    }
+    let first = checked_sub(ordinal, days_before_year(start)) else { return error(Error(2)) }
+    let mut day = first
+    for month in u8(1)..=u8(12) {
+        let count = i64(month_days(start, month))
+        if day >= 0 && day < count && day < 31 {
+            return Utc(start, month, u8(day + 1), u8(clock / 3600), u8(clock / 60 % 60), u8(clock % 60))
+        }
+        let left = checked_sub(day, count) else { return error(Error(2)) }
+        day = left
+    }
+    return error(Error(2))
+}
+
+fn digits(value: text, start: usize, end: usize): u16? {
+    let mut number: u16 = 0
+    for i in start..end {
+        let byte = text_byte(value, i) else { return none }
+        if byte < 48 || byte > 57 { return none }
+        let shifted = checked_mul(number, u16(10)) else { return none }
+        let next = checked_add(shifted, u16(byte) - 48) else { return none }
+        number = next
+    }
+    return some(number)
+}
+
+fn separator(value: text, offset: usize, expected: u8): bool {
+    let byte = text_byte(value, offset) else { return false }
+    return byte == expected
+}
+
+// Parse the UTC seconds form YYYY-MM-DDTHH:MM:SSZ.
+pub fn parse_utc(value: text): Result<i64, Error> {
+    if text_len(value) != 20 || !separator(value, 4, 45) || !separator(value, 7, 45) ||
+        !separator(value, 10, 84) || !separator(value, 13, 58) || !separator(value, 16, 58) ||
+        !separator(value, 19, 90) { return error(Error(3)) }
+    let year = digits(value, 0, 4) else { return error(Error(3)) }
+    let month = digits(value, 5, 7) else { return error(Error(3)) }
+    let day = digits(value, 8, 10) else { return error(Error(3)) }
+    let hour = digits(value, 11, 13) else { return error(Error(3)) }
+    let minute = digits(value, 14, 16) else { return error(Error(3)) }
+    let second = digits(value, 17, 19) else { return error(Error(3)) }
+    if month > 12 || day > 31 || hour > 23 || minute > 59 || second > 59 { return error(Error(2)) }
+    return timestamp(Utc(year, u8(month), u8(day), u8(hour), u8(minute), u8(second)))
+}
+
+fn pair(output: mut u8[20], index: usize, value: u8): bool {
+    let next = checked_add(index, usize(1)) else { return false }
+    return buffer_set(output, index, 48 + value / 10) && buffer_set(output, next, 48 + value % 10)
+}
+
+pub fn format_utc(seconds: i64): Result<text, Error> {
+    let date = utc(seconds) else error cause { return error(cause) }
+    let year = date.year
+    if year > 9999 { return error(Error(2)) }
+    let mut output = zero_bytes(20)
+    if !pair(output, 0, u8(year / 100)) || !pair(output, 2, u8(year % 100)) ||
+        !buffer_set(output, 4, 45) || !pair(output, 5, date.month) || !buffer_set(output, 7, 45) ||
+        !pair(output, 8, date.day) || !buffer_set(output, 10, 84) || !pair(output, 11, date.hour) ||
+        !buffer_set(output, 13, 58) || !pair(output, 14, date.minute) || !buffer_set(output, 16, 58) ||
+        !pair(output, 17, date.second) || !buffer_set(output, 19, 90) { return error(Error(3)) }
+    let value = text_from_utf8(output) else { return error(Error(4)) }
+    return value
+}

@@ -32,7 +32,32 @@ fn main(): i32 {
         let root = m::sqrt_f64(6.25) else { return 16 }
         if root != 2.5 || m::abs_f64(-4.5) != 4.5 { return 17 }
     }
-    return extra()
+    let basic = extra()
+    if basic != 0 { return basic }
+    return native_math()
+}
+
+fn close(left: f64, right: f64): bool = m.abs_f64(left - right) <= 1.0e-14
+
+fn native_math(): i32 {
+    let half_pi = m.pi() / 2.0
+    if m.sqrt(6.25) != 2.5 || !close(m.cbrt(-27.0), -3.0) || m.pow(2.0, 10.0) != 1024.0 { return 33 }
+    if !close(m.sin(half_pi), 1.0) || !close(m.cos(half_pi), 0.0) || !close(m.tan(half_pi / 2.0), 1.0) { return 34 }
+    if !close(m.asin(1.0), half_pi) || !close(m.acos(0.0), half_pi) || !close(m.atan(1.0), half_pi / 2.0) { return 35 }
+    if !close(m.atan2(1.0, 0.0), half_pi) || !close(m.exp(1.0), m.e()) || m.exp2(3.0) != 8.0 { return 36 }
+    if !close(m.log(m.e()), 1.0) || m.log2(16.0) != 4.0 || m.log10(100.0) != 2.0 { return 37 }
+    if m.floor(-2.5) != -3.0 || m.ceil(-2.5) != -2.0 || m.trunc(-2.5) != -2.0 || m.round(-2.5) != -3.0 { return 38 }
+    if m.hypot(3.0, 4.0) != 5.0 || m.lerp(-1.0e308, 1.0e308, 0.5) != 0.0 { return 39 }
+    if !close(m.radians(90.0), half_pi) || !close(m.degrees(half_pi), 90.0) { return 40 }
+    let clamped = m.clamp_f64(7.0, 2.0, 5.0) else { return 41 }
+    if clamped != 5.0 || m.fmin(1.0, 2.0) != 1.0 || m.fmax(1.0, 2.0) != 2.0 { return 42 }
+    let negative_zero = m.copysign(0.0, -1.0)
+    if m.copysign(1.0, m.sqrt(negative_zero)) != -1.0 { return 43 }
+    let nan = m.sqrt(-1.0)
+    if nan == nan || m.fmin(nan, 3.0) != 3.0 { return 44 }
+    let tiny = 2.2250738585072014e-308 / 2.0
+    if tiny <= 0.0 || m.sqrt(tiny) == 0.0 { return 45 }
+    return 0
 }
 
 fn extra(): i32 {

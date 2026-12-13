@@ -56,13 +56,14 @@ env -i PATH= "$work/stage2" emit-object bootstrap/text_escape_conformance.tk "$w
 printf 'hé\t世界\n@literal\n{Tick}\t@line@\ntail@\nЖ 😀 "quote"\n\n' | cmp - "$work/text-escape.out"
 
 env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/math_conformance.tk "$work/math.o"
-"$linker" "$work/math.o" -o "$work/math"
+"$linker" "$work/math.o" -lm -o "$work/math"
 "$work/math"
 env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_text_conformance.tk "$work/stdlib-text.o"
 "$linker" "$work/stdlib-text.o" -o "$work/stdlib-text"
 "$work/stdlib-text"
 TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_bytes_conformance.tk
 TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_collections_conformance.tk --release
+TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_compute_conformance.tk --release
 TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_testing_conformance.tk --release
 TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_crypto_conformance.tk --release
 TICK_STDLIB=stdlib timeout 15 "$work/stage2" run bootstrap/stdlib_services_conformance.tk --release
