@@ -1,4 +1,5 @@
 use lib(std(collections)) as coll
+use lib(std(text))
 
 fn expect(values: i64[], items: i64[]): bool {
     if array_len(values) != array_len(items) { return false }
@@ -41,7 +42,8 @@ fn repeated(): i32 {
     let mut wanted: i64[] = array_new()
     if !array_push(wanted, 1) || !array_push(wanted, 2) || !array_push(wanted, 3) ||
         !array_push(wanted, 3) || !array_push(wanted, 3) { return 35 }
-    return if expect(values, wanted) { 0 } else { 36 }
+    if !expect(values, wanted) { return 36 }
+    return update(values)
 }
 
 fn main(): i32 {
@@ -55,4 +57,24 @@ fn main(): i32 {
     }
     let _unexpected = missing
     return 3
+}
+
+fn update(values: mut i64[]): i32 {
+    let size = coll.dedup(values) else error cause { return 37 }
+    let added = coll.insert(values, -1) else error cause { return 38 }
+    let duplicate = coll.insert(values, 2) else error cause { return 39 }
+    let removed = coll.remove(values, 1) else error cause { return 40 }
+    let first = coll.binary_search(values, -1) else { return 41 }
+    if size != 3 || !added || duplicate || !removed || first != 0 || array_len(values) != 3 { return 42 }
+    let mut entries: coll::Entry[] = array_new()
+    let key = text.concat("Ж", "a") else { return 43 }
+    let a = coll.put(entries, key, "one") else error cause { return 44 }
+    let b = coll.put(entries, "Ж", key) else error cause { return 45 }
+    let c = coll.put(entries, "", "empty") else error cause { return 46 }
+    let replaced = coll.put(entries, key, "two") else error cause { return 47 }
+    let erased = coll.erase(entries, "Ж") else error cause { return 48 }
+    let value = coll.get(entries, key) else { return 49 }
+    if !a || !b || !c || replaced || !erased || array_len(entries) != 2 || !text.equal(value, "two") { return 50 }
+    let _missing = coll.get(entries, "Ж") else { return 0 }
+    return 51
 }
