@@ -115,7 +115,7 @@ fn compile_unit(input: text, source: text, check_only: bool, settings: Settings,
     for _i in 0..optimize::report_size() {
         if !array_push(report_counts, 0) { return Compilation(1, false, 0) }
     }
-    if !optimize::run(settings.passes, functions, blocks, ops, exprs, args, report_counts) {
+    if !optimize::run(lowered.program.entry, settings.passes, functions, blocks, ops, exprs, args, report_counts) {
         print("error: native optimization failed")
         return Compilation(1, false, 0)
     }
@@ -143,8 +143,8 @@ fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layo
     contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: mut ir::IrExpr[],
     args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): x86_native::ObjectResult {
     let mut selected: ir::IrFunction[] = array_new()
-    if (settings.passes & 16) != 0 {
-        let pruned = optimize::prune(program, functions, blocks, ops, exprs, args, selected, report_counts) else {
+    if (settings.passes & 4112) != 0 {
+        let pruned = optimize::prune((settings.passes & 4096) != 0, program, functions, blocks, ops, exprs, args, selected, report_counts) else {
             return x86_native::ObjectResult(some(diag::make(0, "E_INTERNAL", 0, 0, "failed to remap called functions")), false, 0)
         }
         return target_object(pruned, settings, layouts, slots, contracts, blocks, ops, exprs, args, selected, report_counts, bytes)
@@ -380,7 +380,7 @@ fn help() {
     print("--cpu <generic|native|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4|znver3|i686|armv8-a>,")
     print("--backend native and --profile <debug|release> (or --release).")
     print("Independent optimizations: --sccp --const-fold --math-opt --dce --prune-functions")
-    print("--tail-call --memory-opt --fast-div --simd --copy-prop --bounds-opt --lto. Use --explain-opt for a pass report.")
+    print("--tail-call --memory-opt --fast-div --simd --copy-prop --bounds-opt --lto --whole-program. Use --explain-opt for a pass report.")
     print("Build, run, and test accept repeatable --link <file> inputs.")
     print("Build also accepts -o, --output <file> (must not already exist).")
     print("Omit the path to find project.tkc in the current directory or its ancestors.")

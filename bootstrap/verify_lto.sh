@@ -42,7 +42,8 @@ CLIENT
 "$compiler" build --lto --explain-opt -o ../merged > ../report
 grep '1 opaque' ../report
 grep -E -- '--lto .*: [1-9]' ../report
-for file in ../plain ../merged; do
+"$compiler" build --whole-program --lto --release -o ../whole
+for file in ../plain ../merged ../whole; do
     "$file" > ../output
     printf 'once\n' | cmp - ../output
     nm "$file" | grep -E ' T unused$'

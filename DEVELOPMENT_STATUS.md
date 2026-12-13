@@ -12,6 +12,8 @@ Beta.6 remains open pending its standard-library phase.
 
 5. Opt-in TICKTKL2 packages carry both AMD64 objects plus source-backed, versioned syntax IR. Closed units require ordered matching export signatures. The loader validates every encoded node against reparsing and reconstructs typed IR in the combined arenas. A mixed TICKTKL1/TICKTKL2 probe reported three inlines, retained an unused export and evaluated an effectful argument once. A corrupt node and mismatched interface were rejected. AMD64 Windows LTO and managed-memory probes ran under Wine.
 
+6. Whole-program mode propagates unanimous literal arguments into private entry blocks and shares root-based pruning. Mixed archive builds with and without WPO retained the unused export. Linux and Wine Win64 callback, variadic and aggregate ABI probes passed with all thirteen technologies, and Win64 retained unwind data.
+
 # Development status — 1.0.0-beta.5
 
 The local `v1.0.0-beta.4` tag records the primary-target release checkpoint.

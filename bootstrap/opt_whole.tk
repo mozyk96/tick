@@ -1,0 +1,76 @@
+// Meet direct-call arguments by parameter slot. Unseen is distinct from
+// nonconstant. Scanning even dead calls can only lose opportunities.
+use module(ir)
+use module(opt_fold)
+
+fn collect(entry: usize, functions: ir::IrFunction[], exprs: ir::IrExpr[], args: usize[],
+    exposed: mut bool[], values: mut opt_fold::Constant[]): bool {
+    for i in 0..array_len(functions) {
+        let f = array_get(functions, i) else { return false }
+        if !array_push(exposed, f.exported || i == entry) { return false }
+        let end = checked_add(f.param_start, f.param_count) else { return false }
+        while array_len(values) < end {
+            if !array_push(values, opt_fold::Constant(255, 0)) { return false }
+        }
+    }
+    for i in 0..array_len(exprs) {
+        let e = array_get(exprs, i) else { return false }
+        if e.kind == ir::k_function_ref() || (e.kind == ir::k_native_call() && e.op == 3) {
+            if !array_set(exposed, e.c, true) { return false }
+        } else if e.kind == ir::k_arg_at() {
+            if !array_set(exposed, e.d, true) { return false }
+        } else if e.kind == ir::k_text_from_utf8() {
+            if !array_set(exposed, e.a, true) { return false }
+        } else if e.kind == ir::k_call() {
+            let f = array_get(functions, e.c) else { return false }
+            if f.param_count != e.b { return false }
+            for j in 0..e.b {
+                let index = checked_add(e.a, j) else { return false }
+                let id = array_get(args, index) else { return false }
+                let arg = array_get(exprs, id) else { return false }
+                let slot = checked_add(f.param_start, j) else { return false }
+                let prev = array_get(values, slot) else { return false }
+                let fact = opt_fold::constant(arg)
+                let same = prev.kind == 255 || (prev.kind == fact.kind && prev.bits == fact.bits)
+                if !array_set(values, slot, if same { fact } else { opt_fold::unknown() }) { return false }
+            }
+        }
+    }
+    return true
+}
+
+pub fn run(entry: usize, functions: ir::IrFunction[], blocks: mut ir::IrBlock[],
+    ops: mut ir::IrOp[], exprs: mut ir::IrExpr[], args: mut usize[], report: mut usize[]): bool {
+    let mut exposed: bool[] = array_new()
+    let mut values: opt_fold::Constant[] = array_new()
+    let mut facts: opt_fold::Constant[] = array_new()
+    if !collect(entry, functions, exprs, args, exposed, values) { return false }
+    for i in 0..array_len(functions) {
+        let external = array_get(exposed, i) else { return false }
+        let f = array_get(functions, i) else { return false }
+        if external || f.param_count == 0 { continue }
+        // Restrict propagation to the entry block. Later blocks may have
+        // different incoming definitions. Block folding kills overwritten facts.
+        while array_len(facts) < f.local_count {
+            if !array_push(facts, opt_fold::unknown()) { return false }
+        }
+        let mut useful = false
+        for j in 0..f.local_count {
+            let mut value = opt_fold::unknown()
+            if j < f.param_count {
+                let slot = checked_add(f.param_start, j) else { return false }
+                let arg = array_get(values, slot) else { return false }
+                if arg.kind != 0 && arg.kind != 255 {
+                    value = arg
+                    useful = true
+                }
+            }
+            if !array_set(facts, j, value) { return false }
+        }
+        if !useful { continue }
+        let b = array_get(blocks, f.block_start) else { return false }
+        let new = opt_fold::block(b, f, opt_fold::Options(true, false, 12), facts, ops, exprs, args, report) else { return false }
+        if !array_set(blocks, f.block_start, new) { return false }
+    }
+    return true
+}
