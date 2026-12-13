@@ -21,6 +21,8 @@ pub struct Cpu {
     avx2_hardware: bool
     aes: bool
     sha: bool
+    avx: bool
+    avx2: bool
 }
 
 pub struct Memory {
@@ -207,6 +209,8 @@ pub fn cpu(): Result<Cpu, Error> {
     let leaf1c = cpu_word(data, 60) else { return error(Error(1)) }
     let leaf1d = cpu_word(data, 64) else { return error(Error(1)) }
     let leaf7 = cpu_word(data, 68) else { return error(Error(1)) }
+    let xcr0 = cpu_word(data, 76) else { return error(Error(1)) }
+    let avx = (leaf1c & 0x10000000) != 0 && (xcr0 & 6) == 6
     let count = cpu_word(data, 72) else { return error(Error(1)) }
     let cores = if target.os == windows {
         Topology(if count == 0 { none } else { some(count) }, none)
@@ -214,7 +218,7 @@ pub fn cpu(): Result<Cpu, Error> {
     let frequency: u64? = if target.os == linux { read_number("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq") } else { none }
     return Cpu(vendor, model, sys.architecture(), cores.logical, cores.physical, frequency,
         (leaf1d & 0x04000000) != 0, (leaf1c & 0x10000000) != 0, (leaf7 & 32) != 0,
-        (leaf1c & 0x02000000) != 0, (leaf7 & 0x20000000) != 0)
+        (leaf1c & 0x02000000) != 0, (leaf7 & 0x20000000) != 0, avx, avx && (leaf7 & 32) != 0)
 }
 
 fn kb(source: text, key: text): u64? {

@@ -6,6 +6,7 @@ fn main(): i32 {
     let vendor = cpu.vendor else { return 1 }
     let logical = cpu.logical_cores else { return 2 }
     if text_len(vendor) != 12 || logical == 0 || !cpu.sse2 || !text.equal(cpu.architecture, "x86_64") { return 3 }
+    if (cpu.avx && !cpu.avx_hardware) || (cpu.avx2 && (!cpu.avx || !cpu.avx2_hardware)) { return 8 }
     let memory = hw.memory() else error cause { return 20 + i32(cause.code) }
     if memory.total == 0 { return 4 }
     let storage = hw.storage() else error cause { return 30 + i32(cause.code) }
@@ -17,7 +18,14 @@ fn main(): i32 {
 }
 
 fn optional_hardware(): i32 {
-    let _gpu = hw.gpu()
+    let mut cards: hw::Gpu[] = array_new()
+    let count = hw.gpu_list(cards, 15) else error cause { return 9 }
+    if count != array_len(cards) { return 10 }
+    for i in usize(0)..count {
+        let card = array_get(cards, i) else { return 11 }
+        let selected = hw.gpu(card.index) else { return 12 }
+        if selected.index > 15 { return 13 }
+    }
     let _temperature = hw.cpu_temperature_millicelsius()
     let battery = hw.battery()
     let found = battery else { return 0 }

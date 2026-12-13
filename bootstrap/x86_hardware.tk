@@ -27,7 +27,14 @@ pub fn cpu(buf: ir::Buffer, place: i32, windows: bool, frame: mut x86_frame::Fra
         !x86_code::alu(code, 57, 11, 0) { return false }
     let no_features = x86_code::jump(code, some(u8(2))) else { return false }
     if !cpuid(1, code) || !x86_code::store_width(code, 10, 60, 1, 4) ||
-        !x86_code::store_width(code, 10, 64, 2, 4) || !x86_code::imm(code, 0, 7) ||
+        !x86_code::store_width(code, 10, 64, 2, 4) || !x86_code::imm(code, 0, 0x08000000) ||
+        !x86_code::alu(code, 133, 1, 0) { return false }
+    // Only execute XGETBV when CPUID reports OSXSAVE. Record XCR0 independently
+    // of hardware support so callers can distinguish usable AVX registers.
+    let no_xsave = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::imm(code, 1, 0) || !array_push(code, 15) || !array_push(code, 1) ||
+        !array_push(code, 208) || !x86_code::store_width(code, 10, 76, 0, 4) { return false }
+    if !x86_code::patch_jump(code, no_xsave, array_len(code)) || !x86_code::imm(code, 0, 7) ||
         !x86_code::alu(code, 57, 11, 0) { return false }
     let no_extended_features = x86_code::jump(code, some(u8(2))) else { return false }
     if !cpuid(7, code) || !x86_code::store_width(code, 10, 68, 3, 4) { return false }
