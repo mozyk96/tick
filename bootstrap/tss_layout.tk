@@ -160,6 +160,11 @@ fn representation(e: ir::IrExpr, exprs: ir::IrExpr[]): bool {
         let result = ir::ty_inner(e.ty) else { return false }
         return integer(result) && integer_operand(exprs, e.a) && index(exprs, e.b) && index(exprs, e.c)
     }
+    if kind == ir::k_file_seek() {
+        let offset = operand(exprs, e.b) else { return false }
+        return optional(e.ty, ir::ty_usize(64)) && index(exprs, e.a) &&
+            ir::ty_eq(offset.ty, ir::ty_int(true, 64)) && index(exprs, e.c)
+    }
     if kind == ir::k_arg_at() {
         let next = checked_add(e.b, 1) else { return false }
         return e.c == next && optional(e.ty, ir::ty_text()) && index(exprs, e.a)

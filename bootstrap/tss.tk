@@ -54,7 +54,7 @@ fn writes(e: ir::IrExpr): bool {
     let k = e.kind
     if k == ir::k_borrow_bytes() { return e.ty.access == ir::access_write() }
     if k == ir::k_file_transfer() { return !e.flag }
-    if k == ir::k_file_open() { return e.b >= 6 && e.b <= 11 }
+    if k == ir::k_file_open() { return (e.b >= 6 && e.b <= 11) || e.b == 23 }
     return k == ir::k_read_bytes() || k == ir::k_array_push() || k == ir::k_array_pop() ||
         k == ir::k_buffer_set() || k == ir::k_array_set()
 }
@@ -88,13 +88,14 @@ pub fn permits(e: ir::IrExpr, owner: ir::Contract, exprs: ir::IrExpr[]): bool {
     if !same_type(item, ir::ty_u8()) { return false }
     if k == ir::k_text_from_utf8() { return true }
     if dynamic { return false }
-    if k == ir::k_file_transfer() { return e.op <= 1 || (e.op == 2 && !e.flag && ty.len == 16) }
+    if k == ir::k_file_transfer() { return e.op <= 1 || e.op == 3 || (e.op == 2 && !e.flag && ty.len == 16) }
     if k == ir::k_file_open() {
-        if e.b == 5 || e.b == 12 { return ty.len == 4096 }
+        if e.b == 5 || e.b == 12 || e.b == 20 { return ty.len == 4096 }
         if e.b == 7 { return ty.len >= 52 }
         if e.b >= 8 && e.b <= 10 { return ty.len >= 600 }
         if e.b == 11 { return ty.len <= 256 }
         if e.b == 13 || e.b == 14 { return ty.len == 16 }
+        if e.b >= 15 && e.b <= 23 { return ty.len > 0 && ty.len <= 4096 }
         return e.b <= 6
     }
     return k == ir::k_read_bytes() || k == ir::k_write_bytes()

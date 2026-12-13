@@ -405,7 +405,7 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
             x86_process::run(executable, e.buf, place, dest, heap, state.windows, layouts, slots, frame, code, relocs)
     }
     if kind == ir::k_text_from_utf8() || kind == ir::k_arg_at() ||
-        kind == ir::k_file_open() || kind == ir::k_file_transfer() || kind == ir::k_file_close() ||
+        kind == ir::k_file_open() || kind == ir::k_file_transfer() || kind == ir::k_file_close() || kind == ir::k_file_seek() ||
         kind == ir::k_read_bytes() || kind == ir::k_write_bytes() {
         return host_operation(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs)
     }
@@ -578,6 +578,15 @@ fn host_operation(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], 
         let argv = array_get(locals, e.c) else { return false }
         return x86_host::argument(index, argc, argv, e.d, dest, windows, frame, code, relocs)
     }
+    if kind == ir::k_file_seek() {
+        let fd = x86_frame::slot(frame, 8) else { return false }
+        let offset = x86_frame::slot(frame, 8) else { return false }
+        let origin = x86_frame::slot(frame, 8) else { return false }
+        return emit(e.a, fd, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+            emit(e.b, offset, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+            emit(e.c, origin, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+            x86_host::file_seek(fd, offset, origin, dest, windows, code, relocs)
+    }
     let place = array_get(locals, e.buf.local) else { return false }
     if kind == ir::k_text_from_utf8() {
         return x86_host::text_from_utf8(e.buf, place, e.a, dest, windows, frame, code, relocs)
@@ -593,5 +602,5 @@ fn host_operation(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], 
     let count = x86_frame::slot(frame, 8) else { return false }
     return emit(e.b, offset, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
         emit(e.c, count, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
-        x86_host::transfer(e.buf, place, e.flag, e.op == 1, first, offset, count, dest, windows, code, relocs)
+        x86_host::transfer(e.buf, place, e.flag, e.op, first, offset, count, dest, windows, frame, code, relocs)
 }

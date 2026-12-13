@@ -97,11 +97,15 @@ fn windows_path_call(operation: usize, code: mut u8[], relocs: mut elf_object::R
     if operation == 1 {
         return x86_runtime::call(code, relocs, "GetFileAttributesW") && x86_code::norm(code, 0, 32, true)
     }
-    let name = if operation == 2 { "CreateDirectoryW" } else if operation == 3 { "RemoveDirectoryW" }
-        else if operation == 4 { "DeleteFileW" } else if operation == 12 { "MoveFileExW" } else { "CreateHardLinkW" }
-    if operation == 2 && !x86_code::imm(code, 2, 0) { return false }
+    let name = if operation == 2 || operation == 17 { "CreateDirectoryW" }
+        else if operation == 3 || operation == 18 { "RemoveDirectoryW" }
+        else if operation == 4 || operation == 19 { "DeleteFileW" }
+        else if operation == 12 || operation == 20 { "MoveFileExW" }
+        else if operation == 22 { "SetCurrentDirectoryW" } else { "CreateHardLinkW" }
+    if (operation == 2 || operation == 17) && !x86_code::imm(code, 2, 0) { return false }
     if operation == 5 && !x86_code::imm(code, 8, 0) { return false }
     if operation == 12 && !x86_code::imm(code, 8, 9) { return false }
+    if operation == 20 && !x86_code::imm(code, 8, 0) { return false }
     if !x86_runtime::call(code, relocs, name) || !x86_code::norm(code, 0, 32, false) ||
         !x86_code::alu(code, 133, 0, 0) { return false }
     if operation == 4 {
@@ -227,9 +231,91 @@ fn linux_regular(frame: mut x86_frame::Frame[], code: mut u8[]): bool {
 }
 
 fn raw_transfer(write: bool, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
-    if !windows { return x86_code::syscall(code, if write { 1 } else { 0 }) }
+    if !windows {
+        let start = array_len(code)
+        if !x86_code::syscall(code, if write { 1 } else { 0 }) ||
+            !x86_code::imm(code, 1, 18446744073709551612) || !x86_code::alu(code, 57, 0, 1) { return false }
+        let interrupted = x86_code::jump(code, some(u8(4))) else { return false }
+        return x86_code::patch_jump(code, interrupted, start)
+    }
     let name = if write { "_write" } else { "_read" }
     return x86_runtime::call(code, relocs, name) && x86_code::norm(code, 0, 32, true)
+}
+
+fn create_open(windows: bool, append: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if windows {
+        // _O_WRONLY | _O_CREAT | _O_NOINHERIT | _O_BINARY, plus append or exclusive.
+        let flags = if append { u64(33161) } else { u64(34177) }
+        return x86_code::imm(code, 2, flags) && x86_code::imm(code, 8, 384) &&
+            x86_code::alu(code, 49, 0, 0) && x86_runtime::call(code, relocs, "_wopen") &&
+            x86_code::norm(code, 0, 32, true)
+    }
+    // O_WRONLY | O_CREAT | O_CLOEXEC, plus append or exclusive.
+    let flags = if append { u64(525377) } else { u64(524481) }
+    return x86_code::mov(code, 6, 7) && x86_code::imm(code, 7, 18446744073709551516) &&
+        x86_code::imm(code, 2, flags) && x86_code::imm(code, 10, 420) && x86_code::syscall(code, 257)
+}
+
+fn linux_move(code: mut u8[]): bool {
+    // renameat2(AT_FDCWD, source, AT_FDCWD, destination, RENAME_NOREPLACE)
+    return x86_code::lea(code, 10, 7, 2048) && x86_code::mov(code, 6, 7) &&
+        x86_code::imm(code, 7, 18446744073709551516) && x86_code::mov(code, 2, 7) &&
+        x86_code::imm(code, 8, 1) && x86_code::syscall(code, 316)
+}
+
+fn current_directory(buf: ir::Buffer, place: i32, dest: i32, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let count = buf.len
+    if count == 0 || count > 4096 { return false }
+    if !windows {
+        return x86_array::address(code, 7, place, buf.indirect) && x86_code::imm(code, 6, u64(count)) &&
+            x86_code::syscall(code, 79) && x86_code::lea(code, 0, 0, -1) && from_signed(code, dest)
+    }
+    let wide = x86_frame::slot(frame, (i32(count) * 2 + 7) & -8) else { return false }
+    if !x86_frame::reserve_outgoing(frame, 64) || !x86_code::imm(code, 1, u64(count)) ||
+        !x86_code::lea(code, 2, 5, wide) || !x86_runtime::call(code, relocs, "GetCurrentDirectoryW") ||
+        !x86_code::norm(code, 0, 32, false) || !x86_code::alu(code, 133, 0, 0) { return false }
+    let unavailable = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::imm(code, 1, u64(count)) || !x86_code::alu(code, 57, 0, 1) { return false }
+    let outside = x86_code::jump(code, some(u8(3))) else { return false }
+    if !x86_code::lea(code, 8, 5, wide) || !x86_array::address(code, 0, place, buf.indirect) ||
+        !x86_code::store(code, 4, 32, 0) || !x86_code::imm(code, 0, u64(count)) ||
+        !x86_code::store(code, 4, 40, 0) || !windows_narrow(code, relocs) ||
+        !x86_code::lea(code, 0, 0, -1) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    let failed = array_len(code)
+    return x86_code::patch_jump(code, unavailable, failed) && x86_code::patch_jump(code, outside, failed) &&
+        x86_code::imm(code, 0, 18446744073709551615) && x86_code::patch_jump(code, done, array_len(code)) &&
+        from_signed(code, dest)
+}
+
+fn path_exists(windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if windows {
+        if !windows_path_call(1, code, relocs) ||
+            !x86_code::imm(code, 1, 18446744073709551615) || !x86_code::alu(code, 57, 0, 1) { return false }
+    } else {
+        // faccessat(AT_FDCWD, path, F_OK)
+        if !x86_code::mov(code, 6, 7) || !x86_code::imm(code, 7, 18446744073709551516) ||
+            !x86_code::imm(code, 2, 0) || !x86_code::syscall(code, 269) ||
+            !x86_code::alu(code, 133, 0, 0) { return false }
+    }
+    let exists = x86_code::jump(code, some(if windows { u8(5) } else { u8(4) })) else { return false }
+    if windows && (!x86_runtime::call(code, relocs, "GetLastError") ||
+        !x86_code::norm(code, 0, 32, false)) { return false }
+    let missing = if windows { u64(2) } else { u64(18446744073709551614) }
+    let not_directory = if windows { u64(3) } else { u64(18446744073709551596) }
+    if !x86_code::imm(code, 1, missing) || !x86_code::alu(code, 57, 0, 1) { return false }
+    let first = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::imm(code, 1, not_directory) || !x86_code::alu(code, 57, 0, 1) { return false }
+    let second = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::imm(code, 0, 18446744073709551615) { return false }
+    let failed = x86_code::jump(code, none) else { return false }
+    let absent = array_len(code)
+    if !x86_code::patch_jump(code, first, absent) || !x86_code::patch_jump(code, second, absent) ||
+        !x86_code::imm(code, 0, 0) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, exists, array_len(code)) && x86_code::imm(code, 0, 1) &&
+        x86_code::patch_jump(code, failed, array_len(code)) && x86_code::patch_jump(code, done, array_len(code))
 }
 
 fn entropy(buf: ir::Buffer, place: i32, dest: i32, windows: bool,
@@ -307,18 +393,19 @@ pub fn process_id(dest: i32, windows: bool, code: mut u8[], relocs: mut elf_obje
 pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: bool, module_read: bool, operation: usize, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if operation == 11 { return entropy(buf, place, dest, windows, code, relocs) }
+    if operation == 23 { return current_directory(buf, place, dest, windows, frame, code, relocs) }
     if operation == 13 || operation == 14 {
         return x86_network::open(buf, place, operation == 14, windows, frame, code, relocs) && handle_result(code, windows, dest)
     }
-    if operation >= 8 && buf.len < 600 { return false }
+    if operation >= 8 && operation <= 10 && buf.len < 600 { return false }
     if operation == 7 && buf.len < 52 { return false }
     if windows && (operation == 9 || operation == 10) {
         return windows_find(operation, buf, place, code, relocs) && from_signed(code, dest)
     }
-    let pair = windows && (operation == 5 || operation == 12)
+    let pair = operation == 20 || (windows && (operation == 5 || operation == 12))
     if pair && buf.len != 4096 { return false }
     let length = if pair { u32(2048) } else { buf.len }
-    if length == 0 || length > 4096 || (operation > 10 && !pair) { return false }
+    if length == 0 || length > 4096 || operation > 22 { return false }
     let first = x86_frame::a0(windows)
     let second = x86_frame::a1(windows)
     let third = x86_frame::a2(windows)
@@ -341,8 +428,8 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
             let valid = x86_code::jump(code, some(u8(5))) else { return false }
             if !x86_code::patch_jump(code, invalid_second, array_len(code)) { return false }
             let invalid_target = x86_code::jump(code, none) else { return false }
-            let first_path = if operation == 12 { wide } else { target }
-            let second_path = if operation == 12 { target } else { wide }
+            let first_path = if operation == 5 { target } else { wide }
+            let second_path = if operation == 5 { wide } else { target }
             if !x86_code::patch_jump(code, valid, array_len(code)) || !x86_code::lea(code, 2, 5, second_path) ||
                 !x86_code::lea(code, 1, 5, first_path) || !windows_path_call(operation, code, relocs) { return false }
             let done = x86_code::jump(code, none) else { return false }
@@ -354,7 +441,25 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
         }
         if !x86_code::lea(code, first, 5, wide) { return false }
     }
-    if windows && operation == 6 {
+    let mut invalid_pair = invalid
+    if !windows && pair {
+        if !x86_code::load_byte(code, 0, first, 4095) || !x86_code::alu(code, 133, 0, 0) { return false }
+        let bad = x86_code::jump(code, some(u8(5))) else { return false }
+        invalid_pair = bad
+    }
+    if operation == 15 || operation == 21 {
+        if !create_open(windows, operation == 15, code, relocs) { return false }
+    } else if operation == 16 {
+        if !path_exists(windows, code, relocs) { return false }
+    } else if operation >= 17 && !windows {
+        if operation == 20 {
+            if !linux_move(code) { return false }
+        } else {
+            let call = if operation == 17 { u64(83) } else if operation == 18 { u64(84) }
+                else if operation == 22 { u64(80) } else { u64(87) }
+            if !x86_code::imm(code, 6, 493) || !x86_code::syscall(code, call) { return false }
+        }
+    } else if windows && operation == 6 {
         if !windows_environment(buf, place, frame, code, relocs) { return false }
     } else if windows && operation == 8 {
         if !windows_find(operation, buf, place, code, relocs) { return false }
@@ -376,13 +481,63 @@ pub fn file_open(buf: ir::Buffer, place: i32, create: i32, dest: i32, windows: b
     } else if !linux_open(create, code) { return false }
     let done = x86_code::jump(code, none) else { return false }
     return (!windows || x86_code::patch_jump(code, invalid_utf8, array_len(code))) &&
+        (windows || !pair || x86_code::patch_jump(code, invalid_pair, array_len(code))) &&
         x86_code::patch_jump(code, invalid, array_len(code)) &&
         x86_code::imm(code, 0, 18446744073709551615) &&
         x86_code::patch_jump(code, done, array_len(code)) && from_signed(code, dest)
 }
 
-pub fn transfer(buf: ir::Buffer, place: i32, write: bool, network: bool, fd: i32, offset: i32, count: i32,
-    dest: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+fn windows_stdio_transfer(write: bool, frame: mut x86_frame::Frame[], code: mut u8[],
+    relocs: mut elf_object::Reloc[]): bool {
+    let address = x86_frame::slot(frame, 8) else { return false }
+    let count = x86_frame::slot(frame, 8) else { return false }
+    let transferred = x86_frame::slot(frame, 8) else { return false }
+    if !x86_frame::reserve_outgoing(frame, 40) || !x86_code::store(code, 5, address, 2) ||
+        !x86_code::store(code, 5, count, 8) ||
+        !x86_code::imm(code, 0, 2) || !x86_code::alu(code, 57, 0, 1) { return false }
+    let other = x86_code::jump(code, some(u8(2))) else { return false }
+    // STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, and STD_ERROR_HANDLE are -10, -11, -12.
+    if !x86_code::imm(code, 0, 18446744073709551606) || !x86_code::alu(code, 41, 0, 1) ||
+        !x86_code::mov(code, 1, 0) || !x86_runtime::call(code, relocs, "GetStdHandle") ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    let missing = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::imm(code, 1, 18446744073709551615) || !x86_code::alu(code, 57, 0, 1) { return false }
+    let invalid = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::mov(code, 1, 0) || !x86_code::imm(code, 0, 0) || !x86_code::store(code, 4, 32, 0) ||
+        !x86_code::load(code, 2, 5, address) || !x86_code::load(code, 8, 5, count) ||
+        !x86_code::lea(code, 9, 5, transferred) ||
+        !x86_runtime::call(code, relocs, if write { "WriteFile" } else { "ReadFile" }) ||
+        !x86_code::norm(code, 0, 32, false) || !x86_code::alu(code, 133, 0, 0) { return false }
+    let success = x86_code::jump(code, some(u8(5))) else { return false }
+    if !write {
+        if !x86_runtime::call(code, relocs, "GetLastError") || !x86_code::norm(code, 0, 32, false) ||
+            !x86_code::imm(code, 1, 109) || !x86_code::alu(code, 57, 0, 1) { return false } // ERROR_BROKEN_PIPE
+        let pipe_eof = x86_code::jump(code, some(u8(4))) else { return false }
+        if !x86_code::imm(code, 1, 38) || !x86_code::alu(code, 57, 0, 1) { return false } // ERROR_HANDLE_EOF
+        let failed = x86_code::jump(code, some(u8(5))) else { return false }
+        if !x86_code::patch_jump(code, pipe_eof, array_len(code)) || !x86_code::imm(code, 0, 0) { return false }
+        let eof = x86_code::jump(code, none) else { return false }
+        if !x86_code::patch_jump(code, failed, array_len(code)) { return false }
+        return finish_windows_stdio(other, missing, invalid, success, some(eof), transferred, code)
+    }
+    return finish_windows_stdio(other, missing, invalid, success, none, transferred, code)
+}
+
+fn finish_windows_stdio(other: usize, missing: usize, invalid: usize, success: usize, eof: usize?,
+    transferred: i32, code: mut u8[]): bool {
+    let failure = array_len(code)
+    if !x86_code::patch_jump(code, other, failure) || !x86_code::patch_jump(code, missing, failure) ||
+        !x86_code::patch_jump(code, invalid, failure) || !x86_code::imm(code, 0, 18446744073709551615) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    if !x86_code::patch_jump(code, success, array_len(code)) ||
+        !x86_code::load_width(code, 0, 5, transferred, 4) ||
+        !x86_code::patch_jump(code, done, array_len(code)) { return false }
+    let finished_at_eof = eof else { return true }
+    return x86_code::patch_jump(code, finished_at_eof, array_len(code))
+}
+
+pub fn transfer(buf: ir::Buffer, place: i32, write: bool, op: u8, fd: i32, offset: i32, count: i32,
+    dest: i32, windows: bool, frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     if !x86_code::load(code, 1, 5, offset) || !x86_code::imm(code, 2, u64(buf.len)) ||
         !x86_code::alu(code, 57, 2, 1) { return false }
     let outside = x86_code::jump(code, some(u8(2))) else { return false }
@@ -394,7 +549,8 @@ pub fn transfer(buf: ir::Buffer, place: i32, write: bool, network: bool, fd: i32
     let third = x86_frame::a2(windows)
     if !x86_code::mov(code, third, 0) || !x86_array::address(code, second, place, buf.indirect) ||
         !x86_code::alu(code, 1, second, 1) || !x86_code::load(code, first, 5, fd) { return false }
-    let transferred = if network { x86_network::transfer(write, windows, code, relocs) }
+    let transferred = if op == 1 { x86_network::transfer(write, windows, code, relocs) }
+        else if windows && op == 3 { windows_stdio_transfer(write, frame, code, relocs) }
         else { raw_transfer(write, windows, code, relocs) }
     if !transferred { return false }
     let done = x86_code::jump(code, none) else { return false }
@@ -410,7 +566,44 @@ pub fn scalar_operation(op: u8, fd: i32, dest: i32, windows: bool, frame: mut x8
     if op == 2 { return x86_network::accept(fd, windows, frame, code, relocs) && handle_result(code, windows, dest) }
     if op == 3 { return x86_wait::sleep_millis(fd, dest, windows, frame, code, relocs) }
     if op == 4 { return x86_wait::semaphore(fd, windows, code, relocs) && handle_result(code, windows, dest) }
+    if op == 8 {
+        if !x86_code::load(code, x86_frame::a0(windows), 5, fd) { return false }
+        let flushed = if windows { x86_runtime::call(code, relocs, "_commit") && x86_code::norm(code, 0, 32, true) }
+            else { x86_code::syscall(code, 74) }
+        return flushed && x86_code::alu(code, 133, 0, 0) &&
+            x86_code::set(code, 4, 0) && x86_code::store(code, 5, dest, 0)
+    }
+    if op == 9 { return file_size(fd, dest, windows, frame, code, relocs) }
     return op <= 7 && x86_wait::semaphore_use(op, fd, dest, windows, frame, code, relocs)
+}
+
+fn file_size(fd: i32, dest: i32, windows: bool, frame: mut x86_frame::Frame[], code: mut u8[],
+    relocs: mut elf_object::Reloc[]): bool {
+    if !x86_code::load(code, x86_frame::a0(windows), 5, fd) { return false }
+    if windows { return x86_runtime::call(code, relocs, "_filelengthi64") && from_signed(code, dest) }
+    let stat = x86_frame::slot(frame, 144) else { return false }
+    let bytes = checked_add(stat, 48) else { return false }
+    if !x86_code::lea(code, 6, 5, stat) || !x86_code::syscall(code, 5) ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    let failed = x86_code::jump(code, some(u8(8))) else { return false }
+    return x86_code::load(code, 0, 5, bytes) &&
+        x86_code::patch_jump(code, failed, array_len(code)) && from_signed(code, dest)
+}
+
+pub fn file_seek(fd: i32, offset: i32, origin: i32, dest: i32, windows: bool, code: mut u8[],
+    relocs: mut elf_object::Reloc[]): bool {
+    let whence = x86_frame::a2(windows)
+    if !x86_code::load(code, whence, 5, origin) || !x86_code::imm(code, 0, 2) ||
+        !x86_code::alu(code, 57, 0, whence) { return false }
+    let invalid = x86_code::jump(code, some(u8(2))) else { return false }
+    if !x86_code::load(code, x86_frame::a0(windows), 5, fd) ||
+        !x86_code::load(code, x86_frame::a1(windows), 5, offset) { return false }
+    let sought = if windows { x86_runtime::call(code, relocs, "_lseeki64") } else { x86_code::syscall(code, 8) }
+    if !sought { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, invalid, array_len(code)) &&
+        x86_code::imm(code, 0, 18446744073709551615) &&
+        x86_code::patch_jump(code, done, array_len(code)) && from_signed(code, dest)
 }
 
 pub fn socket_address(buf: ir::Buffer, place: i32, fd: i32, dest: i32, windows: bool, frame: mut x86_frame::Frame[],

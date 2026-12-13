@@ -1,0 +1,34 @@
+use lib(std(io))
+use lib(std(text))
+
+fn main(): i32 {
+    let mut buffer = zero_bytes(2048)
+    let mut state: usize[2] = array_fill(usize(0), 2)
+    let first = io.read_line(buffer, state, 3) else error cause { return 10 + i32(cause.code) }
+    let one = first else { return 1 }
+    if !text.equal(one, "hé") { return 2 }
+    let rejected = io.read_line(buffer, state, 2) else error cause {
+        if cause.code != 2 { return 20 + i32(cause.code) }
+        return finish(buffer, state)
+    }
+    return 3
+}
+
+fn finish(buffer: mut u8[2048], state: mut usize[2]): i32 {
+    let last = io.read_line(buffer, state) else error cause { return 30 + i32(cause.code) }
+    let two = last else { return 4 }
+    if !text.equal(two, "fin") { return 5 }
+    let end = io.read_line(buffer, state) else error cause { return 40 + i32(cause.code) }
+    let _unexpected = end else { return output() }
+    return 6
+}
+
+fn output(): i32 {
+    let _ = io.write("A\0B\n") else error cause { return 50 + i32(cause.code) }
+    let _ = io.write_error("err\n") else error cause { return 60 + i32(cause.code) }
+    let mut buffer = zero_bytes(4096)
+    if !buffer_set(buffer, 1, 255) { return 7 }
+    let _ = io.write_bytes(buffer, 1, 1) else error cause { return 70 + i32(cause.code) }
+    let _ = io.write_error_bytes(buffer, 1, 1) else error cause { return 80 + i32(cause.code) }
+    return 0
+}

@@ -1,0 +1,197 @@
+// Whole-file and streaming operations for Linux and Windows x86-64.
+use module(stream)
+
+pub struct Error {
+    code: u8
+}
+
+pub fn read_only(): u8 = 0
+pub fn truncate(): u8 = 1
+pub fn append_mode(): u8 = 2
+
+pub fn from_start(): usize = 0
+pub fn from_current(): usize = 1
+pub fn from_end(): usize = 2
+
+fn descriptor(path: text, mode: u8): Result<usize, Error> {
+    let mut name = zero_bytes(4096)
+    if !stream::encode_path(path, name) { return error(Error(4)) }
+    let opened = if mode == append_mode() { __tick_file_append(name) }
+        else { file_open(name, mode == truncate()) }
+    let fd = opened else { return error(Error(1)) }
+    return fd
+}
+
+// Append the file to a caller-owned array. Failure restores its prior length.
+pub fn bytes(path: text, destination: mut u8[], max_bytes: usize = 18446744073709551615): Result<usize, Error> {
+    let fd = descriptor(path, read_only()) else error cause { return error(cause) }
+    let initial = array_len(destination)
+    let status = stream::read_all(fd, max_bytes, destination)
+    let closed = file_close(fd)
+    if status == 0 && closed {
+        let added = checked_sub(array_len(destination), initial) else { return error(Error(1)) }
+        return added
+    }
+    while array_len(destination) > initial {
+        let _byte = array_pop(destination) else { return error(Error(1)) }
+    }
+    return error(Error(if status == 0 { 1 } else { status }))
+}
+
+pub fn call(path: text, max_bytes: usize = 18446744073709551615): Result<text, Error> {
+    let mut data: u8[] = array_new()
+    let _count = bytes(path, data, max_bytes) else error cause { return error(cause) }
+    let value = text_from_utf8(data) else { return error(Error(5)) }
+    return value
+}
+
+fn write_mode(path: text, value: text, mode: u8): Result<void, Error> {
+    let fd = descriptor(path, mode) else error cause { return error(cause) }
+    let written = stream::write_text(fd, value, false)
+    let closed = file_close(fd)
+    if !written || !closed { return error(Error(1)) }
+    return
+}
+
+pub fn write(path: text, data: text): Result<void, Error> {
+    let _ = write_mode(path, data, truncate()) else error cause { return error(cause) }
+    return
+}
+
+pub fn append(path: text, data: text): Result<void, Error> {
+    let _ = write_mode(path, data, append_mode()) else error cause { return error(cause) }
+    return
+}
+
+pub fn exists(path: text): Result<bool, Error> {
+    let mut name = zero_bytes(4096)
+    if !stream::encode_path(path, name) { return error(Error(4)) }
+    let found = __tick_file_exists(name) else { return error(Error(1)) }
+    return found != 0
+}
+
+pub fn size(path: text): Result<usize, Error> {
+    let fd = descriptor(path, read_only()) else error cause { return error(cause) }
+    let size = __tick_file_size(fd)
+    if !file_close(fd) { return error(Error(1)) }
+    let count = size else { return error(Error(1)) }
+    return count
+}
+
+fn mutate(path: text, operation: u8): Result<void, Error> {
+    let mut name = zero_bytes(4096)
+    if !stream::encode_path(path, name) { return error(Error(4)) }
+    let result = if operation == 0 { __tick_file_mkdir(name) }
+        else if operation == 1 { __tick_file_rmdir(name) }
+        else { __tick_file_unlink(name) }
+    let _changed = result else { return error(Error(1)) }
+    return
+}
+
+pub fn mkdir(path: text): Result<void, Error> {
+    let _ = mutate(path, 0) else error cause { return error(cause) }
+    return
+}
+
+pub fn rmdir(path: text): Result<void, Error> {
+    let _ = mutate(path, 1) else error cause { return error(cause) }
+    return
+}
+
+pub fn remove(path: text): Result<void, Error> {
+    let _ = mutate(path, 2) else error cause { return error(cause) }
+    return
+}
+
+// Move within a filesystem. An existing destination is an error.
+pub fn rename(source: text, destination: text): Result<void, Error> {
+    let mut names = zero_bytes(4096)
+    if !stream::encode_path_at(source, names, 0, 2048) ||
+        !stream::encode_path_at(destination, names, 2048, 2048) { return error(Error(4)) }
+    let _moved = __tick_file_move(names) else { return error(Error(1)) }
+    return
+}
+
+fn open_new(path: text): Result<usize, Error> {
+    let mut name = zero_bytes(4096)
+    if !stream::encode_path(path, name) { return error(Error(4)) }
+    let fd = __tick_file_create_new(name) else { return error(Error(1)) }
+    return fd
+}
+
+// Copy into a new file. A transfer failure can leave partial output.
+pub fn copy(source: text, destination: text): Result<void, Error> {
+    let input = descriptor(source, read_only()) else error cause { return error(cause) }
+    let output = open_new(destination) else error cause {
+        let _closed = file_close(input)
+        return error(cause)
+    }
+    let copied = copy_stream(input, output)
+    let closed_input = file_close(input)
+    let closed_output = file_close(output)
+    if !copied || !closed_input || !closed_output { return error(Error(1)) }
+    return
+}
+
+fn copy_stream(input: usize, output: usize): bool {
+    let mut buffer = zero_bytes(4096)
+    loop {
+        let count = file_read(input, buffer) else { return false }
+        if count == 0 { return true }
+        if !stream::write_all(output, buffer, 0, count, false) { return false }
+    }
+}
+
+// An initialized frame slot cannot be copied or escape a borrow. The slot
+// must start at zero and must only be modified through this module.
+pub fn open(path: text, slot: mut usize[1], mode: u8 = 0): Result<void, Error> {
+    let state = array_get(slot, 0) else { return error(Error(6)) }
+    if state != 0 || mode > append_mode() { return error(Error(6)) }
+    let fd = descriptor(path, mode) else error cause { return error(cause) }
+    let encoded = checked_add(fd, usize(1)) else {
+        let _closed = file_close(fd)
+        return error(Error(1))
+    }
+    if !array_set(slot, 0, encoded) {
+        let _closed = file_close(fd)
+        return error(Error(6))
+    }
+    return
+}
+
+fn get_fd(slot: usize[1]): usize? {
+    let state = array_get(slot, 0) else { return none }
+    return checked_sub(state, usize(1))
+}
+
+pub fn read_stream(slot: mut usize[1], buffer: mut u8[4096], offset: usize = 0, count: usize = 4096): Result<usize, Error> {
+    let fd = get_fd(slot) else { return error(Error(6)) }
+    let got = file_read(fd, buffer, offset, count) else { return error(Error(1)) }
+    return got
+}
+
+pub fn write_stream(slot: mut usize[1], buffer: u8[4096], count: usize, offset: usize = 0): Result<void, Error> {
+    let fd = get_fd(slot) else { return error(Error(6)) }
+    if !stream::write_all(fd, buffer, offset, count, false) { return error(Error(1)) }
+    return
+}
+
+pub fn seek(slot: mut usize[1], offset: i64, origin: usize = 0): Result<usize, Error> {
+    let fd = get_fd(slot) else { return error(Error(6)) }
+    if origin > from_end() { return error(Error(6)) }
+    let position = __tick_file_seek(fd, offset, origin) else { return error(Error(1)) }
+    return position
+}
+
+pub fn flush(slot: mut usize[1]): Result<void, Error> {
+    let fd = get_fd(slot) else { return error(Error(6)) }
+    if !__tick_file_flush(fd) { return error(Error(1)) }
+    return
+}
+
+pub fn close(slot: mut usize[1]): Result<void, Error> {
+    let fd = get_fd(slot) else { return error(Error(6)) }
+    if !array_set(slot, 0, usize(0)) { return error(Error(6)) }
+    if !file_close(fd) { return error(Error(1)) }
+    return
+}

@@ -1,0 +1,73 @@
+// Shared descriptor transfers. Callers own the descriptor and its cleanup.
+pub fn encode_path(path: text, name: mut u8[4096]): bool {
+    return encode_path_at(path, name, 0, 4096)
+}
+
+pub fn encode_path_at(path: text, name: mut u8[4096], offset: usize, capacity: usize): bool {
+    let length = text_len(path)
+    if length == 0 || length >= capacity { return false }
+    for i in 0..length {
+        let byte = text_byte(path, i) else { return false }
+        let index = checked_add(offset, i) else { return false }
+        if byte == 0 || !buffer_set(name, index, byte) { return false }
+    }
+    let terminator = checked_add(offset, length) else { return false }
+    return buffer_set(name, terminator, 0)
+}
+
+pub fn write_text(fd: usize, value: text, standard: bool): bool {
+    let mut chunk = zero_bytes(4096)
+    let length = text_len(value)
+    let mut offset: usize = 0
+    while offset < length {
+        let remaining = checked_sub(length, offset) else { return false }
+        let count = if remaining < 4096 { remaining } else { usize(4096) }
+        for i in 0..count {
+            let index = checked_add(offset, i) else { return false }
+            let byte = text_byte(value, index) else { return false }
+            if !buffer_set(chunk, i, byte) { return false }
+        }
+        if !write_all(fd, chunk, 0, count, standard) { return false }
+        let next = checked_add(offset, count) else { return false }
+        offset = next
+    }
+    return true
+}
+
+pub fn write_all(fd: usize, buffer: u8[4096], offset: usize, count: usize, standard: bool): bool {
+    if offset > 4096 { return false }
+    let available = checked_sub(usize(4096), offset) else { return false }
+    if count > available { return false }
+    let mut cursor = offset
+    let mut pending = count
+    while pending != 0 {
+        let transfer = if standard { __tick_stdio_write(fd, buffer, cursor, pending) }
+            else { file_write(fd, buffer, cursor, pending) }
+        let written = transfer else { return false }
+        if written == 0 || written > pending { return false }
+        let next = checked_add(cursor, written) else { return false }
+        let left = checked_sub(pending, written) else { return false }
+        cursor = next
+        pending = left
+    }
+    return true
+}
+
+// Status 1 is an I/O error, 2 is a size limit, and 3 is an allocation error.
+pub fn read_all(fd: usize, limit: usize, destination: mut u8[]): u8 {
+    let mut chunk = zero_bytes(4096)
+    let mut remaining = limit
+    loop {
+        // At the limit, probe for EOF without consuming the rest of the input.
+        let request = if remaining < 4096 { remaining + 1 } else { usize(4096) }
+        let count = file_read(fd, chunk, 0, request) else { return 1 }
+        if count == 0 { return 0 }
+        if count > remaining { return 2 }
+        let next = checked_sub(remaining, count) else { return 1 }
+        remaining = next
+        for i in 0..count {
+            let byte = buffer_byte(chunk, i) else { return 1 }
+            if !array_push(destination, byte) { return 3 }
+        }
+    }
+}

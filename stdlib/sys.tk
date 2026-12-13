@@ -1,5 +1,19 @@
 // Portable host services, independent of the platform-specific SDK modules.
 use module(files)
+use module(stream)
+
+pub struct Error {
+    code: u8
+}
+
+pub fn os(): text {
+    return if target.os == linux { "linux" } else if target.os == windows { "windows" } else { "unknown" }
+}
+
+pub fn architecture(): text {
+    return if target.arch == x86_64 { "x86_64" } else if target.arch == aarch64 { "aarch64" }
+        else if target.arch == i686 { "i686" } else { "unknown" }
+}
 
 pub fn argument_count(): usize {
     return arg_count()
@@ -15,6 +29,38 @@ pub fn process_id(): u32? {
 
 pub fn run(program: text, arguments: text[]): i32? {
     return process_run(program, arguments)
+}
+
+pub fn execute(program: text, arguments: text[]): Result<i32, Error> {
+    let status = process_run(program, arguments) else { return error(Error(1)) }
+    return status
+}
+
+pub fn cwd(): Result<text, Error> {
+    if target.arch != x86_64 { return error(Error(4)) }
+    let mut name = zero_bytes(4096)
+    let count = __tick_sys_cwd(name) else { return error(Error(1)) }
+    if count >= 4096 { return error(Error(1)) }
+    return decode_path(name, count)
+}
+
+fn decode_path(name: u8[4096], count: usize): Result<text, Error> {
+    let mut bytes: u8[] = array_new()
+    for i in 0..count {
+        let byte = buffer_byte(name, i) else { return error(Error(1)) }
+        if !array_push(bytes, byte) { return error(Error(3)) }
+    }
+    let path = text_from_utf8(bytes) else { return error(Error(3)) }
+    return path
+}
+
+// Changes the working directory for the entire process.
+pub fn chdir(path: text): Result<void, Error> {
+    if target.arch != x86_64 { return error(Error(4)) }
+    let mut name = zero_bytes(4096)
+    if !stream::encode_path(path, name) { return error(Error(2)) }
+    let _changed = __tick_sys_chdir(name) else { return error(Error(1)) }
+    return
 }
 
 pub fn read_text(path: text, max_bytes: usize): text? {

@@ -1,0 +1,84 @@
+// Standard streams use bounded, untranslated transfers.
+use module(stream)
+
+pub struct Error {
+    code: u8
+}
+
+pub fn read(buffer: mut u8[4096], offset: usize = 0, count: usize = 4096): Result<usize, Error> {
+    let read = __tick_stdio_read(0, buffer, offset, count) else { return error(Error(1)) }
+    return read
+}
+
+pub fn write_bytes(buffer: u8[4096], count: usize, offset: usize = 0): Result<void, Error> {
+    if !stream::write_all(1, buffer, offset, count, true) { return error(Error(1)) }
+    return
+}
+
+pub fn write_error_bytes(buffer: u8[4096], count: usize, offset: usize = 0): Result<void, Error> {
+    if !stream::write_all(2, buffer, offset, count, true) { return error(Error(1)) }
+    return
+}
+
+pub fn write(value: text): Result<void, Error> {
+    if !stream::write_text(1, value, true) { return error(Error(1)) }
+    return
+}
+
+pub fn write_error(value: text): Result<void, Error> {
+    if !stream::write_text(2, value, true) { return error(Error(1)) }
+    return
+}
+
+// The caller initializes state to [0, 0] and reuses it with the same buffer.
+// A completed line excludes LF and the CR immediately before LF.
+pub fn read_line(buffer: mut u8[2048], state: mut usize[2], limit: usize = 1048576): Result<text?, Error> {
+    let initial = array_get(state, 0) else { return error(Error(1)) }
+    let extent = array_get(state, 1) else { return error(Error(1)) }
+    if initial > extent || extent > 2048 { return error(Error(1)) }
+    let mut cursor = initial
+    let mut end = extent
+    let mut data: u8[] = array_new()
+    let mut terminated = false
+    let mut overflow = false
+    let mut allocation_failed = false
+    // Keep one extra byte for a possible CR in CRLF.
+    let soft_limit = checked_add(limit, usize(1))
+    loop {
+        if cursor == end {
+            let filled = __tick_stdio_read(0, buffer) else { return error(Error(1)) }
+            cursor = 0
+            end = filled
+            if filled == 0 { break }
+        }
+        let byte = buffer_byte(buffer, cursor) else { return error(Error(1)) }
+        let next = checked_add(cursor, usize(1)) else { return error(Error(1)) }
+        cursor = next
+        if byte == 10 {
+            terminated = true
+            break
+        }
+        if overflow || allocation_failed { continue }
+        let length = array_len(data)
+        let maximum = soft_limit else {
+            allocation_failed = !array_push(data, byte)
+            continue
+        }
+        overflow = length == maximum
+        if !overflow { allocation_failed = !array_push(data, byte) }
+    }
+    if !array_set(state, 0, cursor) || !array_set(state, 1, end) { return error(Error(1)) }
+    if allocation_failed { return error(Error(3)) }
+    let length = array_len(data)
+    if !terminated && length == 0 && !overflow { return none }
+    if terminated && length > 0 {
+        let last = length - 1
+        let tail = array_get(data, last) else { return error(Error(1)) }
+        if tail == 13 {
+            let _dropped = array_pop(data) else { return error(Error(1)) }
+        }
+    }
+    if overflow || array_len(data) > limit { return error(Error(2)) }
+    let value = text_from_utf8(data) else { return error(Error(4)) }
+    return some(value)
+}

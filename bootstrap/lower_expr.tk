@@ -1081,6 +1081,15 @@ fn host_buffer_operation(name: text): usize {
     if text_util::text_eq(name, "__tick_win_move") { return 12 }
     if text_util::text_eq(name, "__tick_tcp_connect") { return 13 }
     if text_util::text_eq(name, "__tick_tcp_listen") { return 14 }
+    if text_util::text_eq(name, "__tick_file_append") { return 15 }
+    if text_util::text_eq(name, "__tick_file_exists") { return 16 }
+    if text_util::text_eq(name, "__tick_file_mkdir") { return 17 }
+    if text_util::text_eq(name, "__tick_file_rmdir") { return 18 }
+    if text_util::text_eq(name, "__tick_file_unlink") { return 19 }
+    if text_util::text_eq(name, "__tick_file_move") { return 20 }
+    if text_util::text_eq(name, "__tick_file_create_new") { return 21 }
+    if text_util::text_eq(name, "__tick_sys_chdir") { return 22 }
+    if text_util::text_eq(name, "__tick_sys_cwd") { return 23 }
     return 0
 }
 
@@ -1092,6 +1101,8 @@ fn host_scalar_operation(name: text): u8 {
     if text_util::text_eq(name, "__tick_semaphore_wait") { return 5 }
     if text_util::text_eq(name, "__tick_semaphore_signal") { return 6 }
     if text_util::text_eq(name, "__tick_semaphore_close") { return 7 }
+    if text_util::text_eq(name, "__tick_file_flush") { return 8 }
+    if text_util::text_eq(name, "__tick_file_size") { return 9 }
     return 0
 }
 
@@ -1123,11 +1134,13 @@ pub fn intrinsic_kind(name: text): u8 {
     if text_util::text_eq(name, "read_bytes") { return ir::k_read_bytes() }
     if text_util::text_eq(name, "file_open") || text_util::text_eq(name, "__tick_open_module") || host_buffer_operation(name) != 0 { return ir::k_file_open() }
     if text_util::text_eq(name, "file_read") || text_util::text_eq(name, "file_write") ||
+        text_util::text_eq(name, "__tick_stdio_read") || text_util::text_eq(name, "__tick_stdio_write") ||
         text_util::text_eq(name, "__tick_tcp_recv") || text_util::text_eq(name, "__tick_tcp_send") ||
         text_util::text_eq(name, "__tick_tcp_address") {
         return ir::k_file_transfer()
     }
     if text_util::text_eq(name, "file_close") || host_scalar_operation(name) != 0 { return ir::k_file_close() }
+    if text_util::text_eq(name, "__tick_file_seek") { return ir::k_file_seek() }
     if text_util::text_eq(name, "process_run") { return ir::k_process_run() }
     if text_util::text_eq(name, "zero_bytes") { return ir::k_zero_bytes() }
     return 0
@@ -1141,6 +1154,7 @@ fn intrinsic_hint(ctx: ExprContext, node: syntax_expr::Node, kind: u8, tokens: l
     if kind == ir::k_read_bytes() || kind == ir::k_file_open() || kind == ir::k_file_transfer() {
         return ir::ty_optional(index_ty)
     }
+    if kind == ir::k_file_seek() { return ir::ty_optional(index_ty) }
     if kind == ir::k_clock() { return ir::ty_optional(ir::ty_usize(64)) }
     if kind == ir::k_buffer_byte() || kind == ir::k_text_byte() { return ir::ty_optional(ir::ty_u8()) }
     if kind == ir::k_arg_at() || kind == ir::k_text_from_utf8() { return ir::ty_optional(ir::ty_text()) }
@@ -1176,7 +1190,8 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
     }
     let open_module = kind == ir::k_file_open() && text_util::text_eq(name, "__tick_open_module")
     let host_operation = host_buffer_operation(name)
-    if !ctx.amd64 && (text_util::text_starts_with(name, "__tick_tcp_") || host_scalar_operation(name) != 0) {
+    if !ctx.amd64 && (text_util::text_starts_with(name, "__tick_tcp_") || host_scalar_operation(name) != 0 ||
+        host_operation >= 15 || kind == ir::k_file_seek()) {
         return error(ctx, node, "E_TARGET", "this SDK host operation requires Linux or Windows x86-64")
     }
     if kind == ir::k_file_transfer() {
@@ -1186,7 +1201,8 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
             return error(ctx, node, "E223", "`file_read` and `file_write` expect 2 or 4 arguments")
         }
     } else {
-        let count = if open_module || host_operation != 0 { 1 } else { intrinsic_arity(kind) }
+        let count = if open_module || host_operation != 0 { 1 }
+            else if kind == ir::k_file_seek() { 3 } else { intrinsic_arity(kind) }
         if node.b != count { return arity(ctx, node, name, count) }
     }
     let index_ty = ir::ty_usize(ctx.pointer_bits)
@@ -1224,7 +1240,7 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
         return emit_node(ctx, node, exprs, ir::ty_f64(), kind, ir::un_sqrt(), value.value.id, 0, 0, 0)
     }
     if kind == ir::k_text_len() || kind == ir::k_text_byte() || kind == ir::k_file_close() ||
-        kind == ir::k_arg_at() || kind == ir::k_file_transfer() || kind == ir::k_process_run() {
+        kind == ir::k_arg_at() || kind == ir::k_file_transfer() || kind == ir::k_process_run() || kind == ir::k_file_seek() {
         return scalar_intrinsic(ctx, node, name, kind, first, tokens, nodes, imports, declarations,
             layouts, fields, signatures, params, bindings, exprs, args)
     }
@@ -1233,7 +1249,7 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
         kind == ir::k_array_pop() || kind == ir::k_array_capacity()
     let write = kind == ir::k_array_set() || kind == ir::k_array_push() ||
         kind == ir::k_array_pop() || kind == ir::k_buffer_set() || kind == ir::k_read_bytes() ||
-        (host_operation >= 6 && host_operation <= 11)
+        (host_operation >= 6 && host_operation <= 11) || host_operation == 23
     let buffer_node = child(ctx.source, nodes, first.a) else { return oom(ctx, node) }
     let buf = region(ctx, buffer_node, tokens, bindings, write, !array && kind != ir::k_text_from_utf8())
     if semantic::has_error(buf.error) { return Result(Value(0, ir::ty_void()), buf.error) }
@@ -1270,6 +1286,9 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
     }
     if open_module || host_operation != 0 {
         let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
+        if host_operation == 20 && buf.buffer.len != 4096 {
+            return error(ctx, buffer_node, "E223", "file moves require two 2048-byte spans in a 4096-byte buffer")
+        }
         if ctx.windows && ctx.amd64 {
             if (host_operation == 5 || host_operation == 12) && buf.buffer.len != 4096 {
                 return error(ctx, buffer_node, "E223", "paired Windows paths require two 2048-byte spans in a 4096-byte buffer")
@@ -1286,7 +1305,7 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
         } else if host_operation == 11 {
             if !ctx.amd64 { return error(ctx, node, "E_TARGET", "the SDK entropy source requires Linux or Windows x86-64") }
             if buf.buffer.len > 256 { return error(ctx, node, "E223", "the entropy buffer must be at most 256 bytes") }
-        } else if host_operation != 0 && !(ctx.windows && ctx.amd64) {
+        } else if host_operation != 0 && host_operation < 15 && !(ctx.windows && ctx.amd64) {
             return emit_node(ctx, node, exprs, ty, ir::k_none(), 0, 0, 0, 0, 0)
         }
         let create = emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, 0)
@@ -1340,7 +1359,7 @@ fn scalar_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind:
     }
     if kind == ir::k_file_close() {
         let op = host_scalar_operation(name)
-        if op == 2 || op == 4 {
+        if op == 2 || op == 4 || op == 9 {
             let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
             return emit_node(ctx, node, exprs, ty, kind, op, lhs.value.id, 0, 0, 0)
         }
@@ -1353,6 +1372,17 @@ fn scalar_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind:
             lhs.value.id, ctx.argc, ctx.argv, ctx.validator, 0, 0.0, "", ir::Buffer(0, 0, false), ir::ty_void()))
     }
     let second = child(ctx.source, nodes, first.b) else { return oom(ctx, node) }
+    if kind == ir::k_file_seek() {
+        let third = child(ctx.source, nodes, second.b) else { return oom(ctx, node) }
+        let offset = expression(ctx, second.a, some(ir::ty_int(true, 64)), tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+        if semantic::has_error(offset.error) { return offset }
+        let origin = expression(ctx, third.a, some(index_ty), tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+        if semantic::has_error(origin.error) { return origin }
+        let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
+        return emit_node(ctx, node, exprs, ty, kind, 0, lhs.value.id, offset.value.id, origin.value.id, 0)
+    }
     if kind == ir::k_text_byte() {
         let index = expression(ctx, second.a, some(index_ty), tokens, nodes, imports, declarations,
             layouts, fields, signatures, params, bindings, exprs, args)
@@ -1372,7 +1402,9 @@ fn scalar_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind:
     }
     let network = text_util::text_starts_with(name, "__tick_tcp_")
     let address = text_util::text_eq(name, "__tick_tcp_address")
-    let write = text_util::text_eq(name, "file_write") || text_util::text_eq(name, "__tick_tcp_send")
+    let standard = text_util::text_starts_with(name, "__tick_stdio_")
+    let write = text_util::text_eq(name, "file_write") || text_util::text_eq(name, "__tick_tcp_send") ||
+        text_util::text_eq(name, "__tick_stdio_write")
     let buf = region(ctx, buffer_node, tokens, bindings, !write, true)
     if semantic::has_error(buf.error) { return Result(Value(0, ir::ty_void()), buf.error) }
     if address && buf.buffer.len != 16 { return error(ctx, node, "E223", "IPv4 socket addresses require a 16-byte buffer") }
@@ -1393,8 +1425,9 @@ fn scalar_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind:
     if semantic::has_error(offset.error) { return offset }
     if semantic::has_error(count.error) { return count }
     let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
-    if network {
-        return emit(exprs, ir::IrExpr(ty, kind, if address { 2 } else { 1 }, write, ctx.source.id, node.start, node.end,
+    if network || (standard && ctx.amd64) {
+        let op: u8 = if address { 2 } else if network { 1 } else { 3 }
+        return emit(exprs, ir::IrExpr(ty, kind, op, write, ctx.source.id, node.start, node.end,
             lhs.value.id, offset.value.id, count.value.id, 0, 0, 0.0, "", buf.buffer, ir::ty_void()))
     }
     return buffer_value(ctx, node, exprs, ty, kind, buf.buffer, lhs.value.id, offset.value.id, count.value.id, write)

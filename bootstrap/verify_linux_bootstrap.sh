@@ -69,6 +69,11 @@ TICK_STDLIB=stdlib timeout 15 "$work/stage2" run bootstrap/stdlib_services_confo
 env -i PATH= TICK_STDLIB=stdlib "$work/stage2" emit-object bootstrap/stdlib_sys_conformance.tk "$work/stdlib-sys.o"
 "$linker" "$work/stdlib-sys.o" -o "$work/stdlib-sys"
 "$work/stdlib-sys" "$work/$(printf '\320\226').txt" "$work/math"
+TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_file_conformance.tk --release -- "$work/$(printf '\320\227').txt"
+TICK_STDLIB=stdlib "$work/stage2" build bootstrap/stdlib_io_conformance.tk -o "$work/stdlib-io"
+printf 'hé\r\nexcess\nfin' | "$work/stdlib-io" > "$work/stdio.out" 2> "$work/stdio.err"
+printf 'A\000B\n\377' | cmp - "$work/stdio.out"
+printf 'err\n\377' | cmp - "$work/stdio.err"
 TICK_STDLIB=stdlib "$work/stage2" build bootstrap/stdlib_host_conformance.tk -o "$work/stdlib-host"
 "$work/stdlib-host"
 if readelf -l "$work/stdlib-host" | grep -q INTERP; then

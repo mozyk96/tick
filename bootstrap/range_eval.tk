@@ -304,11 +304,17 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         return Result(top, none)
     }
     if kind != ir::k_binary() && kind != ir::k_checked() && kind != ir::k_array_set() &&
-        kind != ir::k_buffer_set() && kind != ir::k_text_byte() && kind != ir::k_file_transfer() {
+        kind != ir::k_buffer_set() && kind != ir::k_text_byte() && kind != ir::k_file_transfer() &&
+        kind != ir::k_file_seek() {
         return internal(e)
     }
     let rhs = expression(e.b, strict, exprs, args, contracts, functions, state, fuel, findings, scope, 0)
     if semantic::has_error(rhs.error) { return rhs }
+    if kind == ir::k_file_seek() {
+        let origin = expression(e.c, strict, exprs, args, contracts, functions, state, fuel, findings, scope, 0)
+        if semantic::has_error(origin.error) { return origin }
+        return Result(top, none)
+    }
     if kind == ir::k_file_transfer() {
         let count = expression(e.c, strict, exprs, args, contracts, functions, state, fuel, findings, scope, 0)
         if semantic::has_error(count.error) { return count }

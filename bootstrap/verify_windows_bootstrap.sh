@@ -106,6 +106,14 @@ fi
 TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib_sys_conformance.tk "$work/stdlib-sys.o"
 "$linker" "$work/stdlib-sys.o" -o "$work/stdlib-sys.exe"
 "$runner" "$work/stdlib-sys.exe" "$work/$(printf '\320\226').txt" "$work/math.exe"
+for fixture in file io; do
+    TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object "bootstrap/stdlib_${fixture}_conformance.tk" "$work/stdlib-$fixture.o"
+    "$linker" "$work/stdlib-$fixture.o" -o "$work/stdlib-$fixture.exe"
+done
+"$runner" "$work/stdlib-file.exe" "$work/$(printf '\320\227').txt"
+printf 'hé\r\nexcess\nfin' | "$runner" "$work/stdlib-io.exe" > "$work/stdio.out" 2> "$work/stdio.err"
+printf 'A\000B\n\377' | cmp - "$work/stdio.out"
+printf 'err\n\377' | cmp - "$work/stdio.err"
 TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib_host_conformance.tk "$work/stdlib-host.o"
 "$linker" "$work/stdlib-host.o" -lbcrypt -o "$work/stdlib-host.exe"
 "$runner" "$work/stdlib-host.exe"

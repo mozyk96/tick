@@ -86,7 +86,9 @@ SDK directory.
 | `text` | `starts_with`, `ends_with`, `find`, `slice_bytes`, `concat`, `scalar_at`, `scalar_count` |
 | `bytes` | `equal`, `find`, `append` |
 | `files` | `read_text`, `write_text`, `read_bytes`, `write_bytes` |
-| `sys` | `argument_count`, `argument`, `run`, `process_id`, `read_text`, `write_text` |
+| `file` | Callable UTF-8 read, binary read, write, append, exists, size, copy, rename, remove, mkdir, rmdir, open, stream reads and writes, seek, flush, close |
+| `io` | Standard-stream text and byte operations, buffered line reading |
+| `sys` | `argument_count`, `argument`, `run`, `execute`, `process_id`, `environment`, `cwd`, `chdir`, `os`, `architecture`, `read_text`, `write_text` |
 | `time` | `monotonic_millis`, `sleep_millis` |
 | `entropy` | `fill` on the Tick-written Linux and Windows x86-64 compiler |
 | `crypto` | `sha256`, `write_sha256`, `random_bytes` |
@@ -107,6 +109,45 @@ or truncates a file and reports I/O failure with `false`. A write can
 fail after replacing part of the file. `sys::run` passes arguments
 directly to an executable and returns its exit status or `none` if it
 cannot execute it.
+
+On Linux and Win64, `file(path)` reads UTF-8 text. Pass `max_bytes` to
+bound the read. `file.bytes(path, destination)` appends bytes to a
+caller-owned growable array and returns the number appended. It restores
+the original length on failure. `file.exists(path)` returns a successful
+`false` for a missing path. `file.rename` moves within a filesystem to
+a new name. `file.copy` creates a new destination and may leave partial
+output on transfer failure.
+
+Allocate a stream slot with `let mut slot: usize[1] = array_fill(usize(0), 1)`
+and pass it to `file.open(path, slot)`. Use the slot only through the
+file API. Call `file.close(slot)` on every exit path. The slot is
+invalidated even when native close reports failure. A successful
+zero-byte read with a nonzero request denotes EOF. Streams use
+caller-owned transfer buffers. Use a separate function for the
+4096-byte transfer buffer when the caller owns the slot, to stay
+within the frame storage budget.
+
+File errors carry a `code` field. The values are 1 for a host or
+transfer error, 2 for the read limit, 3 for allocation failure, 4 for
+an invalid path encoding or extent, 5 for a UTF-8 conversion failure
+or allocation failure during conversion, and 6 for invalid stream
+state or options. Open streams require explicit cleanup because the
+language has no general resource destructor.
+
+`io.read_line` uses a caller-owned `u8[2048]` buffer and a zero-initialized
+`usize[2]` cursor. Reuse both for the next line. It strips LF and an
+immediately preceding CR, returns `none` at EOF and consumes an
+oversize line before reporting error 2. Other error codes are 1 for a
+transfer or state failure, 3 for allocation failure and 4 for UTF-8
+conversion or allocation failure during conversion. The standard
+output and error APIs write directly, with no SDK output buffer.
+
+`sys.execute` passes arguments directly and returns a typed failure
+when the child cannot be run. `sys.cwd` returns the current UTF-8
+working directory. `sys.chdir` changes it for the entire process.
+System errors carry code 1 for a host failure, 2 for an invalid path,
+3 for allocation or conversion failure and 4 for an unsupported
+architecture.
 
 The Tick compiler supports the time, crypto, TCP, and semaphore host
 services on Linux and Windows x86-64. TCP sends and receives report the

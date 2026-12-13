@@ -9,6 +9,8 @@ fn main(): i32 {
     if target.arch == x86_64 {
         let pid = sys::process_id() else { return 24 }
         if pid == 0 { return 25 }
+        let location = check_directory()
+        if location != 0 { return location }
     }
     if sys::argument_count() != 2 { return 1 }
     let path = sys::argument(0) else { return 2 }
@@ -19,10 +21,24 @@ fn main(): i32 {
     let arguments: text[] = array_new()
     let status = sys::run(program, arguments) else { return 7 }
     if status != 0 { return 8 }
+    let executed = sys.execute(program, arguments) else error reason { return 90 + i32(reason.code) }
+    if executed != 0 { return 91 }
     if !rejects_short_limit(path) { return 9 }
     let binary = check_binary(path)
     if binary != 0 { return binary }
     return check_arrays(path)
+}
+
+fn check_directory(): i32 {
+    let original = sys.cwd() else error cause { return 50 + i32(cause.code) }
+    let _ = sys.chdir("..") else error cause { return 55 + i32(cause.code) }
+    let parent = sys.cwd() else error cause { return 60 + i32(cause.code) }
+    let _ = sys.chdir(original) else error cause { return 65 + i32(cause.code) }
+    let restored = sys.cwd() else error cause { return 70 + i32(cause.code) }
+    if strings.equal(original, parent) || !strings.equal(original, restored) { return 75 }
+    if !strings.equal(sys.architecture(), "x86_64") { return 76 }
+    let expected = if target.os == windows { "windows" } else { "linux" }
+    return if strings.equal(sys.os(), expected) { 0 } else { 77 }
 }
 
 fn check_environment(): i32 {

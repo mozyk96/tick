@@ -1,45 +1,19 @@
 // Bounded text and binary file operations.
-fn encode_path(path: text, name: mut u8[4096]): bool {
-    let length = text_len(path)
-    if length == 0 || length >= 4096 { return false }
-    for i in 0..length {
-        let byte = text_byte(path, i) else { return false }
-        if byte == 0 || !buffer_set(name, i, byte) { return false }
-    }
-    return buffer_set(name, length, 0)
-}
+use module(stream)
 
 fn open(path: text, write: bool): usize? {
     let mut name = zero_bytes(4096)
-    if !encode_path(path, name) { return none }
+    if !stream::encode_path(path, name) { return none }
     return file_open(name, write)
-}
-
-fn read_all(fd: usize, limit: usize, bytes: mut u8[]): bool {
-    let mut chunk = zero_bytes(4096)
-    let mut remaining = limit
-    loop {
-        // At the limit, probe for EOF without draining more of the input.
-        let request = if remaining < 4096 { remaining + 1 } else { usize(4096) }
-        let count = file_read(fd, chunk, 0, request) else { return false }
-        if count == 0 { return true }
-        if count > remaining { return false }
-        let next = checked_sub(remaining, count) else { return false }
-        remaining = next
-        for i in 0..count {
-            let byte = buffer_byte(chunk, i) else { return false }
-            if !array_push(bytes, byte) { return false }
-        }
-    }
 }
 
 // Append a complete file. On failure, restore the destination's original length.
 pub fn read_array(path: text, max_bytes: usize, destination: mut u8[]): bool {
     let fd = open(path, false) else { return false }
     let original = array_len(destination)
-    let read = read_all(fd, max_bytes, destination)
+    let read = stream::read_all(fd, max_bytes, destination)
     let closed = file_close(fd)
-    if read && closed { return true }
+    if read == 0 && closed { return true }
     while array_len(destination) > original {
         let _byte = array_pop(destination) else { return false }
     }
@@ -52,28 +26,9 @@ pub fn read_text(path: text, max_bytes: usize): text? {
     return text_from_utf8(bytes)
 }
 
-fn write_all(fd: usize, value: text): bool {
-    let mut chunk = zero_bytes(4096)
-    let length = text_len(value)
-    let mut offset: usize = 0
-    while offset < length {
-        let remaining = checked_sub(length, offset) else { return false }
-        let count = if remaining < 4096 { remaining } else { usize(4096) }
-        for i in 0..count {
-            let index = checked_add(offset, i) else { return false }
-            let byte = text_byte(value, index) else { return false }
-            if !buffer_set(chunk, i, byte) { return false }
-        }
-        if !write_chunk(fd, chunk, count) { return false }
-        let next = checked_add(offset, count) else { return false }
-        offset = next
-    }
-    return true
-}
-
 pub fn write_text(path: text, value: text): bool {
     let fd = open(path, true) else { return false }
-    let written = write_all(fd, value)
+    let written = stream::write_text(fd, value, false)
     let closed = file_close(fd)
     return written && closed
 }
@@ -110,23 +65,11 @@ fn read_chunk(fd: usize, buffer: mut u8[4096]): usize? {
     return some(used)
 }
 
-fn write_chunk(fd: usize, buffer: u8[4096], count: usize): bool {
-    let mut done: usize = 0
-    while done < count {
-        let pending = checked_sub(count, done) else { return false }
-        let written = file_write(fd, buffer, done, pending) else { return false }
-        if written == 0 || written > pending { return false }
-        let next = checked_add(done, written) else { return false }
-        done = next
-    }
-    return true
-}
-
 // Create or truncate the file and write the specified prefix.
 pub fn write_bytes(path: text, buffer: u8[4096], count: usize): bool {
     if count > 4096 { return false }
     let fd = open(path, true) else { return false }
-    let written = write_chunk(fd, buffer, count)
+    let written = stream::write_all(fd, buffer, 0, count, false)
     let closed = file_close(fd)
     return written && closed
 }
@@ -143,7 +86,7 @@ fn write_array_chunks(fd: usize, bytes: u8[]): bool {
             let byte = array_get(bytes, index) else { return false }
             if !buffer_set(chunk, i, byte) { return false }
         }
-        if !write_chunk(fd, chunk, count) { return false }
+        if !stream::write_all(fd, chunk, 0, count, false) { return false }
         let next = checked_add(offset, count) else { return false }
         offset = next
     }
