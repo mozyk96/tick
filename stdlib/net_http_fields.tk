@@ -1,0 +1,37 @@
+use module(text) as strings
+
+fn ascii_lower(byte: u8): u8 {
+    return if byte >= 65 && byte <= 90 { byte + 32 } else { byte }
+}
+
+pub fn equals_name(line: text, length: usize, name: text): bool {
+    if length != text_len(name) { return false }
+    for i in usize(0)..length {
+        let value = text_byte(line, i) else { return false }
+        let expected = text_byte(name, i) else { return false }
+        if ascii_lower(value) != expected { return false }
+    }
+    return true
+}
+
+pub fn header_name_byte(value: u8): bool {
+    return (value >= 48 && value <= 57) || (value >= 65 && value <= 90) ||
+        (value >= 97 && value <= 122) || value == 33 || value == 35 || value == 36 ||
+        value == 37 || value == 38 || value == 39 || value == 42 || value == 43 ||
+        value == 45 || value == 46 || value == 94 || value == 95 || value == 96 ||
+        value == 124 || value == 126
+}
+
+pub fn valid_request_header(line: text): bool {
+    let delimiter = strings::find(line, ":") else { return false }
+    if delimiter == 0 || equals_name(line, delimiter, "host") ||
+        equals_name(line, delimiter, "content-length") || equals_name(line, delimiter, "transfer-encoding") ||
+        equals_name(line, delimiter, "connection") || equals_name(line, delimiter, "expect") { return false }
+    for i in usize(0)..text_len(line) {
+        let byte = text_byte(line, i) else { return false }
+        if i < delimiter && !header_name_byte(byte) { return false }
+        if i > delimiter && ((byte < 32 && byte != 9) || byte == 127) { return false }
+    }
+    return true
+}
+

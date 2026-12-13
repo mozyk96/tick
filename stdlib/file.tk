@@ -1,5 +1,6 @@
 // Whole-file and streaming operations for Linux and Windows x86-64.
 use module(stream)
+use module(text) as strings
 
 pub struct Error {
     code: u8
@@ -91,6 +92,41 @@ fn mutate(path: text, operation: u8): Result<void, Error> {
 pub fn mkdir(path: text): Result<void, Error> {
     let _ = mutate(path, 0) else error cause { return error(cause) }
     return
+}
+
+// New directory with mode 0700 on Linux. On Windows it inherits the
+// parent directory's ACL, so use a parent with the intended access.
+pub fn mkdir_private(path: text): Result<void, Error> {
+    let mut name = zero_bytes(4096)
+    if !stream::encode_path(path, name) { return error(Error(4)) }
+    let _created = __tick_file_private_mkdir(name) else { return error(Error(1)) }
+    return
+}
+
+fn separator(byte: u8): bool {
+    return byte == 47 || (target.os == windows && byte == 92)
+}
+
+pub fn join(parent: text, name: text): Result<text, Error> {
+    let right = text_byte(name, 0) else { return parent }
+    let length = text_len(parent)
+    if length == 0 || separator(right) { return name }
+    if target.os == windows {
+        let colon = text_byte(name, 1) else { return join_relative(parent, name, length) }
+        if colon == 58 { return name }
+    }
+    return join_relative(parent, name, length)
+}
+
+fn join_relative(parent: text, name: text, length: usize): Result<text, Error> {
+    let index = checked_sub(length, usize(1)) else { return error(Error(4)) }
+    let last = text_byte(parent, index) else { return error(Error(4)) }
+    let mut bytes: u8[] = array_new()
+    let _ = strings::append_bytes(bytes, parent) else error cause { return error(Error(3)) }
+    if !separator(last) && !array_push(bytes, 47) { return error(Error(3)) }
+    let _ = strings::append_bytes(bytes, name) else error cause { return error(Error(3)) }
+    let joined = text_from_utf8(bytes) else { return error(Error(3)) }
+    return joined
 }
 
 pub fn rmdir(path: text): Result<void, Error> {

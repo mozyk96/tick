@@ -33,7 +33,7 @@ Usage: tick <command> [options]
   build [path]                        Build a project or .tk file
   run [path] [-- <args>...]            Build and run a project or .tk file
   check [path]                        Check a project or .tk file
-  test [project]                      Build and run independent tests/*.tk
+  test [project] [--filter name]      Build and run independent tests/*.tk
   fmt [file.tkc] [--check]             Print canonical TKC, or check formatting
   clean [path]                        Remove Tick-generated build artifacts
   doctor                              Verify that native compilation works
@@ -116,6 +116,7 @@ struct Options {
     technologies: Technologies,
     explain: bool,
     program_args: Vec<OsString>,
+    test_filter: Option<String>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -159,6 +160,9 @@ impl Options {
                     .map_err(|_| format!("error: {flag} requires UTF-8 text"))
             };
             match flag {
+                "--filter" if command == "test" => {
+                    set_once(&mut options.test_filter, string_value(value()?)?, flag)?;
+                }
                 "--explain-opt" if build_options && inline.is_none() => {
                     options.explain = true;
                 }
@@ -461,7 +465,7 @@ fn work(command: &str, arguments: &[OsString]) -> CliResult<i32> {
         explain: options.explain || settings.explain,
     };
     if command == "test" {
-        return test_project(&input, build_options);
+        return test_project(&input, build_options, options.test_filter.as_deref());
     }
     let entry = io_at(&input.entry, input.entry.canonicalize())?;
     if input.manifest.is_some() && !entry.starts_with(&input.root) {
@@ -520,19 +524,24 @@ fn exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
-fn test_project(input: &Input, options: BuildOptions<'_>) -> CliResult<i32> {
+fn test_project(input: &Input, options: BuildOptions<'_>, filter: Option<&str>) -> CliResult<i32> {
     if input.manifest.is_none() {
         return Err("error: tick test expects a project directory".into());
     }
     let tests = input.root.join("tests");
     let mut entries = Vec::new();
+    let mut filtered = 0;
     if directory_exists(&tests)? {
         for entry in io_at(&tests, fs::read_dir(&tests))? {
             let entry = io_at(&tests, entry)?;
             if entry.path().extension().is_some_and(|ext| ext == "tk")
                 && io_at(&entry.path(), entry.file_type())?.is_file()
             {
-                entries.push(entry.path());
+                if filter.is_none_or(|name| entry.file_name().to_string_lossy().contains(name)) {
+                    entries.push(entry.path());
+                } else {
+                    filtered += 1;
+                }
             }
         }
     }
@@ -561,7 +570,12 @@ fn test_project(input: &Input, options: BuildOptions<'_>) -> CliResult<i32> {
             }
         }
     }
-    println!("{} passed; {failed} failed", entries.len() - failed);
+    let passed = entries.len() - failed;
+    if filter.is_some() {
+        println!("{passed} passed, {failed} failed, {filtered} filtered");
+    } else {
+        println!("{passed} passed; {failed} failed");
+    }
     Ok(i32::from(failed != 0))
 }
 

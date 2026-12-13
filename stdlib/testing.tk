@@ -35,3 +35,30 @@ pub fn near_f64(actual: f64, expected: f64, tolerance: f64, label: text): bool {
     print("FAIL: {label}. Expected {expected} within {tolerance}, got {actual}")
     return false
 }
+
+pub fn equal_bool(actual: bool, expected: bool, label: text): bool {
+    if actual == expected { return true }
+    print("FAIL: {label}. Expected {expected}, got {actual}")
+    return false
+}
+
+pub fn expect_failure(failed: bool, label: text): bool {
+    if failed { return true }
+    print("FAIL: {label}. Expected failure")
+    return false
+}
+
+pub struct Measurement {
+    iterations: u64
+    elapsed_millis: u64
+}
+
+pub fn start(): u64? {
+    return __tick_sdk_clock()
+}
+
+pub fn measure(started: u64, iterations: u64): Measurement? {
+    let ended = start() else { return none }
+    let elapsed = checked_sub(ended, started) else { return none }
+    return some(Measurement(iterations, elapsed))
+}

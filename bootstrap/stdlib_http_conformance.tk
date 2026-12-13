@@ -1,0 +1,104 @@
+use lib(std(net))
+use lib(std(net_tcp))
+use lib(std(net_http))
+use lib(std(io))
+use lib(std(text))
+
+fn main(): i32 {
+    let mode = arg_at(0) else { return 1 }
+    if text.equal(mode, "server") { return serve() }
+    let url = arg_at(1) else { return 2 }
+    let configured = net.http.client()
+    let exe = arg_at(3)
+    let curl = executable(exe, configured.executable)
+    let trust = certificate(arg_at(2))
+    let config = net_http::Client(curl, 5, 1048576, 4, trust)
+    let mut headers: text[] = array_new()
+    if text.equal(mode, "batch") { return batch(config, url, headers) }
+    if text.equal(mode, "download") {
+        let destination = arg_at(4) else { return 9 }
+        let _ = net.http.get_to(config, url, destination, headers) else error cause { return 80 + i32(cause.code) }
+        return 0
+    }
+    if text.equal(mode, "get") {
+        let result = if text.equal(curl, configured.executable) { net.http.get(url) }
+            else { net.http.request(config, "GET", url, none, headers) }
+        let response = result else error cause { return 10 + i32(cause.code) }
+        if response.status != 200 { return 3 }
+        let parsed = net.http.json_body(response) else error cause { return 4 }
+        return if parsed.kind == 5 { 0 } else { 5 }
+    }
+    if text.equal(mode, "post") {
+        if !array_push(headers, "Content-Type: application/json") { return 8 }
+        let payload = "{{\"message\":\"Tick\"}}"
+        let result = if text.equal(curl, configured.executable) { net.http.post(url, payload, "application/json") }
+            else { net.http.request(config, "POST", url, some(payload), headers) }
+        let response = result else error cause { return 20 + i32(cause.code) }
+        return if response.status == 201 && text.equal(response.body, "{{\"message\":\"Tick\"}}") { 0 } else { 6 }
+    }
+    let response = net.http.request(config, "GET", url, none, headers) else error cause {
+        if text.equal(mode, "reject") && cause.code == 3 && cause.transport_status == 60 { return 0 }
+        if text.equal(mode, "downgrade") && cause.code == 3 && cause.transport_status == 1 { return 0 }
+        return 30 + i32(cause.code)
+    }
+    return if text.equal(mode, "trust") && response.status == 200 { 0 } else { 7 }
+}
+
+fn batch(config: net_http::Client, url: text, headers: text[]): i32 {
+    let mut urls: text[] = array_new()
+    let mut responses: net_http::Response[] = array_new()
+    if !array_push(urls, url) || !array_push(urls, url) { return 85 }
+    let count = net.http.get_many(config, urls, headers, responses) else error cause { return 90 + i32(cause.code) }
+    if count != 2 || array_len(responses) != 2 { return 86 }
+    let first = array_get(responses, 0) else { return 87 }
+    let second = array_get(responses, 1) else { return 88 }
+    return if first.status == 200 && second.status == 200 && text.equal(first.body, second.body) { 0 } else { 89 }
+}
+
+fn certificate(value: text?): text? {
+    let path = value else { return none }
+    if text_len(path) == 0 { return none }
+    return some(path)
+}
+
+fn executable(value: text?, fallback: text): text {
+    let path = value else { return fallback }
+    return if text_len(path) == 0 { fallback } else { path }
+}
+
+fn serve(): i32 {
+    let listener = net.tcp.listen("127.0.0.1:0") else error cause { return 40 }
+    let endpoint = net.tcp.local(listener) else error cause { return 41 }
+    let port = text.format_u64(u64(endpoint.port)) else error cause { return 42 }
+    let info = text.concat(port, "\n") else { return 43 }
+    let _ = io.write(info) else error cause { return 44 }
+    let first = net.tcp.accept(listener) else error cause { return 45 }
+    let result = receive(first)
+    let _ = net.tcp.close(first) else error cause { return 46 }
+    if result != 0 { return result }
+    let second = net.tcp.accept(listener) else error cause { return 47 }
+    let bad = malformed(second)
+    let _ = net.tcp.close(second) else error cause { return 48 }
+    let _ = net.tcp.close(listener) else error cause { return 49 }
+    return bad
+}
+
+fn receive(socket: net_tcp::Socket): i32 {
+    let _ = net.tcp.timeout(socket, 1000) else error cause { return 50 }
+    let mut bytes: u8[] = array_new()
+    let request = net.http.server.read(socket, bytes, 100) else error cause { return 50 + i32(cause.code) }
+    let body = text_from_utf8(bytes) else { return 54 }
+    if !text.equal(request.method, "POST") || !text.equal(request.target, "/upload?q=x") ||
+        !text.equal(body, "abcdef") || request.body_bytes != 6 { return 55 }
+    let _ = net.http.server.respond(socket, 201, body) else error cause { return 56 }
+    return 0
+}
+
+fn malformed(socket: net_tcp::Socket): i32 {
+    let _ = net.tcp.timeout(socket, 1000) else error cause { return 60 }
+    let mut bytes: u8[] = array_new()
+    let _unexpected = net.http.server.read(socket, bytes, 100) else error cause {
+        return if cause.code == 1 && array_len(bytes) == 0 { 0 } else { 61 }
+    }
+    return 62
+}

@@ -402,7 +402,14 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
         let executable = x86_frame::value_slot(frame, ir::ty_text()) else { return false }
         let place = array_get(locals, e.buf.local) else { return false }
         return emit(e.a, executable, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
-            x86_process::run(executable, e.buf, place, dest, heap, state.windows, layouts, slots, frame, code, relocs)
+            x86_process::run(executable, e.buf, place, dest, heap, state.windows, e.flag, layouts, slots, frame, code, relocs)
+    }
+    if kind == ir::k_thread_start() {
+        let entry = x86_frame::slot(frame, 8) else { return false }
+        let input = x86_frame::slot(frame, 8) else { return false }
+        return emit(e.a, entry, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+            emit(e.b, input, exprs, args, locals, layouts, slots, frame, code, data, relocs) &&
+            x86_host::start_thread(entry, input, dest, state.windows, frame, code, relocs)
     }
     if kind == ir::k_text_from_utf8() || kind == ir::k_arg_at() ||
         kind == ir::k_file_open() || kind == ir::k_file_transfer() || kind == ir::k_file_close() || kind == ir::k_file_seek() ||

@@ -19,14 +19,17 @@ fn startup(frame: mut x86_frame::Frame[], code: mut u8[], relocs: mut elf_object
         x86_code::norm(code, 0, 32, true) && x86_code::alu(code, 133, 0, 0)
 }
 
-fn allocate(windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+fn allocate(windows: bool, v6: bool, datagram: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let family: u64 = if v6 { if windows { 23 } else { 10 } } else { 2 }
+    let kind: u64 = if datagram { 2 } else { 1 }
+    let protocol: u64 = if datagram { 17 } else { 6 }
     if windows {
-        return x86_code::imm(code, 1, 2) && x86_code::imm(code, 2, 1) && x86_code::imm(code, 8, 6) &&
+        return x86_code::imm(code, 1, family) && x86_code::imm(code, 2, kind) && x86_code::imm(code, 8, protocol) &&
             x86_code::imm(code, 9, 0) && x86_code::imm(code, 0, 0) && x86_code::store(code, 4, 32, 0) &&
             x86_code::imm(code, 0, 128) && x86_code::store(code, 4, 40, 0) &&
             x86_runtime::call(code, relocs, "WSASocketW")
     }
-    return x86_code::imm(code, 7, 2) && x86_code::imm(code, 6, 524289) && x86_code::imm(code, 2, 6) &&
+    return x86_code::imm(code, 7, family) && x86_code::imm(code, 6, 524288 | kind) && x86_code::imm(code, 2, protocol) &&
         x86_code::syscall(code, 41)
 }
 
@@ -39,9 +42,13 @@ fn failure_test(windows: bool, code: mut u8[]): usize? {
     return x86_code::jump(code, some(u8(8)))
 }
 
-pub fn open(buf: ir::Buffer, place: i32, listening: bool, windows: bool, frame: mut x86_frame::Frame[],
+pub fn open(buf: ir::Buffer, place: i32, mode: u8, windows: bool, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
-    if buf.len != 16 { return false }
+    let v6 = buf.len == 28
+    if !v6 && buf.len != 16 { return false }
+    let datagram = mode >= 2
+    let binding = mode == 1 || mode == 2
+    let listening = mode == 1
     let fd = x86_frame::slot(frame, 8) else { return false }
     let mut startup_failed: usize = 0
     if windows {
@@ -49,15 +56,15 @@ pub fn open(buf: ir::Buffer, place: i32, listening: bool, windows: bool, frame: 
         let failed = x86_code::jump(code, some(u8(5))) else { return false }
         startup_failed = failed
     }
-    if !allocate(windows, code, relocs) { return false }
+    if !allocate(windows, v6, datagram, code, relocs) { return false }
     let unavailable = failure_test(windows, code) else { return false }
     let first = x86_frame::a0(windows)
     let second = x86_frame::a1(windows)
     let third = x86_frame::a2(windows)
-    let name = if listening { "bind" } else { "connect" }
-    let syscall: u64 = if listening { 49 } else { 42 }
+    let name = if binding { "bind" } else { "connect" }
+    let syscall: u64 = if binding { 49 } else { 42 }
     if !x86_code::store(code, 5, fd, 0) || !x86_code::mov(code, first, 0) ||
-        !x86_array::address(code, second, place, buf.indirect) || !x86_code::imm(code, third, 16) ||
+        !x86_array::address(code, second, place, buf.indirect) || !x86_code::imm(code, third, u64(buf.len)) ||
         !invoke(name, syscall, windows, code, relocs) || !x86_code::alu(code, 133, 0, 0) { return false }
     let bound = x86_code::jump(code, some(u8(5))) else { return false }
     let mut ready = bound
@@ -117,12 +124,127 @@ pub fn transfer(write: bool, windows: bool, code: mut u8[], relocs: mut elf_obje
         x86_code::syscall(code, if write { 44 } else { 45 })
 }
 
+pub fn datagram(buf: ir::Buffer, place: i32, write: bool, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let address: u8[0..15] = if windows { 11 } else { 8 }
+    let length: u8[0..15] = if windows { 0 } else { 9 }
+    if !x86_array::address(code, address, place, buf.indirect) ||
+        !x86_code::lea(code, address, address, 4064) { return false }
+    if write {
+        if !x86_code::load_byte(code, length, address, 0) || !x86_code::imm(code, 10, 2) ||
+            !x86_code::alu(code, 57, length, 10) { return false }
+        let v4 = x86_code::jump(code, some(u8(4))) else { return false }
+        if !x86_code::imm(code, length, 28) { return false }
+        let done = x86_code::jump(code, none) else { return false }
+        if !x86_code::patch_jump(code, v4, array_len(code)) || !x86_code::imm(code, length, 16) ||
+            !x86_code::patch_jump(code, done, array_len(code)) { return false }
+    } else {
+        let socklen = x86_frame::slot(frame, 8) else { return false }
+        if !x86_code::imm(code, length, 28) || !x86_code::store(code, 5, socklen, length) ||
+            !x86_code::lea(code, length, 5, socklen) { return false }
+    }
+    if windows {
+        if !x86_frame::reserve_outgoing(frame, 48) || !x86_code::imm(code, 9, 0) ||
+            !x86_code::store(code, 4, 32, address) || !x86_code::store(code, 4, 40, length) { return false }
+        return invoke(if write { "sendto" } else { "recvfrom" }, 0, true, code, relocs)
+    }
+    // MSG_TRUNC reports the full datagram size so the caller can reject a short buffer.
+    return x86_code::imm(code, 10, if write { 16384 } else { 32 }) &&
+        x86_code::syscall(code, if write { 44 } else { 45 })
+}
+
 pub fn local_address(buf: ir::Buffer, place: i32, fd: i32, windows: bool, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
-    if buf.len != 16 { return false }
+    if buf.len != 16 && buf.len != 28 { return false }
     let length = x86_frame::slot(frame, 8) else { return false }
-    return x86_code::imm(code, 0, 16) && x86_code::store(code, 5, length, 0) &&
+    return x86_code::imm(code, 0, u64(buf.len)) && x86_code::store(code, 5, length, 0) &&
         x86_code::load(code, x86_frame::a0(windows), 5, fd) &&
         x86_array::address(code, x86_frame::a1(windows), place, buf.indirect) &&
         x86_code::lea(code, x86_frame::a2(windows), 5, length) && invoke("getsockname", 51, windows, code, relocs)
+}
+
+pub fn timeout(buf: ir::Buffer, place: i32, receive: bool, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if buf.len != 24 { return false }
+    let descriptor = x86_frame::a0(windows)
+    let option = x86_frame::a2(windows)
+    let value: u8[0..15] = if windows { 9 } else { 10 }
+    let name: u64 = if windows { if receive { 4102 } else { 4101 } } else { if receive { 20 } else { 21 } }
+    if !x86_array::address(code, value, place, buf.indirect) ||
+        !x86_code::load(code, descriptor, value, 0) || !x86_code::lea(code, value, value, 8) ||
+        !x86_code::imm(code, x86_frame::a1(windows), if windows { 65535 } else { 1 }) ||
+        !x86_code::imm(code, option, name) { return false }
+    if windows {
+        if !x86_frame::reserve_outgoing(frame, 40) || !x86_code::imm(code, 0, 4) ||
+            !x86_code::store(code, 4, 32, 0) { return false }
+    } else if !x86_code::imm(code, 8, 16) { return false }
+    return invoke("setsockopt", 54, windows, code, relocs)
+}
+
+// ANSI Winsock and POSIX getaddrinfo use different pointer slots after
+// ai_addrlen. Copy the selected sockaddr before releasing the list.
+pub fn resolve(buf: ir::Buffer, place: i32, family: u8, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if buf.len != 256 { return false }
+    let hints = x86_frame::slot(frame, 48) else { return false }
+    let result = x86_frame::slot(frame, 8) else { return false }
+    let size = x86_frame::slot(frame, 8) else { return false }
+    let pointer = x86_frame::slot(frame, 8) else { return false }
+    if !x86_array::address(code, 0, place, buf.indirect) || !x86_code::load_byte(code, 0, 0, 255) ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    let invalid = x86_code::jump(code, some(u8(5))) else { return false }
+    let mut unavailable = invalid
+    if windows {
+        if !startup(frame, code, relocs) { return false }
+        let failed = x86_code::jump(code, some(u8(5))) else { return false }
+        unavailable = failed
+    }
+    let af: u64 = if family == 4 { 2 } else if family == 6 { if windows { 23 } else { 10 } } else { 0 }
+    let family_slot = checked_add(hints, 4) else { return false }
+    let kind_slot = checked_add(hints, 8) else { return false }
+    if !x86_frame::clear(code, hints, 6) || !x86_frame::clear(code, result, 1) ||
+        !x86_frame::clear(code, size, 1) || !x86_code::imm(code, 0, af) ||
+        !x86_code::store_width(code, 5, family_slot, 0, 4) || !x86_code::imm(code, 0, 1) ||
+        !x86_code::store_width(code, 5, kind_slot, 0, 4) ||
+        !x86_array::address(code, x86_frame::a0(windows), place, buf.indirect) ||
+        !x86_code::imm(code, x86_frame::a1(windows), 0) ||
+        !x86_code::lea(code, x86_frame::a2(windows), 5, hints) ||
+        !x86_code::lea(code, if windows { 9 } else { 1 }, 5, result) ||
+        !x86_runtime::call(code, relocs, "getaddrinfo") || !x86_code::norm(code, 0, 32, true) ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    let failed = x86_code::jump(code, some(u8(5))) else { return false }
+    if !x86_code::load(code, 0, 5, result) || !x86_code::alu(code, 133, 0, 0) { return false }
+    let empty = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::load_width(code, 1, 0, 4, 4) || !x86_code::imm(code, 2, 2) ||
+        !x86_code::alu(code, 57, 1, 2) { return false }
+    let ipv4 = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::imm(code, 2, if windows { 23 } else { 10 }) || !x86_code::alu(code, 57, 1, 2) { return false }
+    let other = x86_code::jump(code, some(u8(5))) else { return false }
+    if !x86_code::imm(code, 2, 28) { return false }
+    let ipv6 = x86_code::jump(code, none) else { return false }
+    if !x86_code::patch_jump(code, ipv4, array_len(code)) || !x86_code::imm(code, 2, 16) ||
+        !x86_code::patch_jump(code, ipv6, array_len(code)) ||
+        !x86_code::load_width(code, 1, 0, 16, if windows { 8 } else { 4 }) ||
+        !x86_code::alu(code, 57, 1, 2) { return false }
+    let short = x86_code::jump(code, some(u8(2))) else { return false }
+    if !x86_code::load(code, 1, 0, if windows { 32 } else { 24 }) || !x86_code::alu(code, 133, 1, 1) { return false }
+    let no_address = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::store(code, 5, size, 2) || !x86_code::store(code, 5, pointer, 1) ||
+        !x86_array::address(code, x86_frame::a0(windows), place, buf.indirect) ||
+        !x86_code::load(code, x86_frame::a1(windows), 5, pointer) ||
+        !x86_code::load(code, x86_frame::a2(windows), 5, size) ||
+        !x86_runtime::call(code, relocs, "memcpy") { return false }
+    let release = array_len(code)
+    if !x86_code::patch_jump(code, other, release) || !x86_code::patch_jump(code, short, release) ||
+        !x86_code::patch_jump(code, no_address, release) || !x86_code::load(code, x86_frame::a0(windows), 5, result) ||
+        !x86_runtime::call(code, relocs, "freeaddrinfo") { return false }
+    let cleanup = array_len(code)
+    if !x86_code::patch_jump(code, failed, cleanup) || !x86_code::patch_jump(code, empty, cleanup) ||
+        (windows && !x86_runtime::call(code, relocs, "WSACleanup")) ||
+        !x86_code::load(code, 0, 5, size) || !x86_code::lea(code, 0, 0, -1) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    let reject = array_len(code)
+    return x86_code::patch_jump(code, invalid, reject) &&
+        (!windows || x86_code::patch_jump(code, unavailable, reject)) &&
+        x86_code::imm(code, 0, 18446744073709551615) && x86_code::patch_jump(code, done, array_len(code))
 }

@@ -172,13 +172,13 @@ fn argument_string(bytes: i32, len: i32, out: i32, windows: bool, frame: mut x86
     return cstring(code, relocs, failures, bytes, len, out)
 }
 
-fn execute_windows(executable: i32, argv: i32, dest: i32, code: mut u8[],
+fn execute_windows(executable: i32, argv: i32, dest: i32, spawn: bool, code: mut u8[],
     relocs: mut elf_object::Reloc[], failures: mut usize[]): bool {
     let payload = x86_frame::part(dest, 1) else { return false }
-    return x86_code::imm(code, 1, 0) && x86_code::load(code, 2, 5, executable) &&
+    return x86_code::imm(code, 1, if spawn { 1 } else { 0 }) && x86_code::load(code, 2, 5, executable) &&
         x86_code::load(code, 8, 5, argv) && x86_runtime::call(code, relocs, "_wspawnvp") &&
         x86_code::imm(code, 1, 18446744073709551615) && x86_code::alu(code, 57, 0, 1) &&
-        fail_if(code, failures, some(u8(4))) && x86_code::norm(code, 0, 32, true) &&
+        fail_if(code, failures, some(u8(4))) && (spawn || x86_code::norm(code, 0, 32, true)) &&
         x86_code::store(code, 5, payload, 0) && set_slot(code, dest, 1)
 }
 
@@ -186,7 +186,7 @@ fn close(code: mut u8[], relocs: mut elf_object::Reloc[], fd: i32): bool {
     return x86_code::load(code, 7, 5, fd) && x86_runtime::call(code, relocs, "close")
 }
 
-fn execute(executable: i32, argv: i32, dest: i32, frame: mut x86_frame::Frame[],
+fn execute(executable: i32, argv: i32, dest: i32, spawn: bool, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[], failures: mut usize[]): bool {
     let pipe = x86_frame::slot(frame, 8) else { return false }
     let write_end = checked_add(pipe, 4) else { return false }
@@ -208,10 +208,17 @@ fn execute(executable: i32, argv: i32, dest: i32, frame: mut x86_frame::Frame[],
     let fork_failure = x86_code::jump(code, some(u8(8))) else { return false }
     if !close(code, relocs, child_fd) || !set_slot(code, status, 0) ||
         !x86_code::load(code, 7, 5, parent_fd) || !x86_code::lea(code, 6, 5, status) ||
-        !x86_code::imm(code, 2, 4) || !x86_runtime::call(code, relocs, "read") ||
-        !x86_code::store(code, 5, read_count, 0) || !close(code, relocs, parent_fd) ||
-        !x86_code::load(code, 7, 5, pid) || !x86_code::lea(code, 6, 5, status) ||
-        !x86_code::imm(code, 2, 0) || !x86_runtime::call(code, relocs, "waitpid") ||
+        !x86_code::imm(code, 2, 4) || !restart(code, 0) ||
+        !x86_code::store(code, 5, read_count, 0) || !close(code, relocs, parent_fd) { return false }
+    if spawn {
+        if !test(code, read_count) { return false }
+        let failed = x86_code::jump(code, some(u8(5))) else { return false }
+        if !x86_code::load(code, 0, 5, pid) || !x86_code::store(code, 5, payload, 0) ||
+            !set_slot(code, dest, 1) || !fail_if(code, failures, none) ||
+            !x86_code::patch_jump(code, failed, array_len(code)) { return false }
+    }
+    if !x86_code::load(code, 7, 5, pid) || !x86_code::lea(code, 6, 5, status) ||
+        !x86_code::imm(code, 2, 0) || !x86_code::imm(code, 10, 0) || !restart(code, 61) ||
         !x86_code::norm(code, 0, 32, true) || !x86_code::alu(code, 133, 0, 0) ||
         !fail_if(code, failures, some(u8(8))) ||
         !test(code, read_count) || !fail_if(code, failures, some(u8(5))) ||
@@ -236,6 +243,87 @@ fn execute(executable: i32, argv: i32, dest: i32, frame: mut x86_frame::Frame[],
     return array_push(code, 15) && array_push(code, 11)
 }
 
+pub fn restart(code: mut u8[], syscall: u64): bool {
+    let retry = array_len(code)
+    if !x86_code::syscall(code, syscall) ||
+        !x86_code::imm(code, 1, 18446744073709551612) || !x86_code::alu(code, 57, 0, 1) { return false }
+    let interrupted = x86_code::jump(code, some(u8(4))) else { return false }
+    return x86_code::patch_jump(code, interrupted, retry)
+}
+
+fn valid_handle(handle: i32, windows: bool, code: mut u8[]): usize? {
+    let arg = x86_frame::a0(windows)
+    if !x86_code::load(code, arg, 5, handle) || !x86_code::alu(code, 133, arg, arg) { return none }
+    return x86_code::jump(code, some(u8(14)))
+}
+
+pub fn wait(handle: i32, windows: bool, thread: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let invalid = valid_handle(handle, windows, code) else { return false }
+    let status = x86_frame::slot(frame, 8) else { return false }
+    if windows {
+        if !x86_code::imm(code, 2, 4294967295) || !x86_runtime::call(code, relocs, "WaitForSingleObject") ||
+            !x86_code::norm(code, 0, 32, false) || !x86_code::alu(code, 133, 0, 0) { return false }
+        let missing = x86_code::jump(code, some(u8(5))) else { return false }
+        if !x86_code::load(code, 1, 5, handle) || !x86_code::lea(code, 2, 5, status) ||
+            !x86_runtime::call(code, relocs, if thread { "GetExitCodeThread" } else { "GetExitCodeProcess" }) ||
+            !x86_code::norm(code, 0, 32, false) ||
+            !x86_code::alu(code, 133, 0, 0) { return false }
+        let unknown = x86_code::jump(code, some(u8(4))) else { return false }
+        if !x86_code::load(code, 1, 5, handle) || !x86_runtime::call(code, relocs, "CloseHandle") ||
+            !x86_code::norm(code, 0, 32, false) || !x86_code::alu(code, 133, 0, 0) { return false }
+        let unclosed = x86_code::jump(code, some(u8(4))) else { return false }
+        if !x86_code::load_width(code, 0, 5, status, 4) { return false }
+        let success = x86_code::jump(code, none) else { return false }
+        let failure = array_len(code)
+        return x86_code::patch_jump(code, invalid, failure) && x86_code::patch_jump(code, missing, failure) &&
+            x86_code::patch_jump(code, unknown, failure) && x86_code::patch_jump(code, unclosed, failure) &&
+            x86_code::imm(code, 0, 18446744073709551615) && x86_code::patch_jump(code, success, array_len(code))
+    }
+    if thread {
+        if !x86_code::lea(code, 6, 5, status) || !x86_runtime::call(code, relocs, "pthread_join") ||
+            !x86_code::norm(code, 0, 32, false) || !x86_code::alu(code, 133, 0, 0) { return false }
+        let failed = x86_code::jump(code, some(u8(5))) else { return false }
+        if !x86_code::load_width(code, 0, 5, status, 4) { return false }
+        let done = x86_code::jump(code, none) else { return false }
+        let failure = array_len(code)
+        return x86_code::patch_jump(code, invalid, failure) && x86_code::patch_jump(code, failed, failure) &&
+            x86_code::imm(code, 0, 18446744073709551615) && x86_code::patch_jump(code, done, array_len(code))
+    }
+    if !x86_code::imm(code, 0, 2147483647) || !x86_code::alu(code, 57, 0, 7) { return false }
+    let oversized = x86_code::jump(code, some(u8(2))) else { return false }
+    if !x86_code::lea(code, 6, 5, status) || !x86_code::imm(code, 2, 0) || !x86_code::imm(code, 10, 0) ||
+        !restart(code, 61) || !x86_code::alu(code, 133, 0, 0) { return false }
+    let unavailable = x86_code::jump(code, some(u8(8))) else { return false }
+    if !x86_code::load_width(code, 0, 5, status, 4) { return false }
+    let success = x86_code::jump(code, none) else { return false }
+    let failure = array_len(code)
+    return x86_code::patch_jump(code, invalid, failure) && x86_code::patch_jump(code, oversized, failure) &&
+        x86_code::patch_jump(code, unavailable, failure) && x86_code::imm(code, 0, 18446744073709551615) &&
+        x86_code::patch_jump(code, success, array_len(code))
+}
+
+pub fn terminate(handle: i32, dest: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let invalid = valid_handle(handle, windows, code) else { return false }
+    let mut oversized = invalid
+    if windows {
+        if !x86_code::imm(code, 2, 143) || !x86_runtime::call(code, relocs, "TerminateProcess") ||
+            !x86_code::norm(code, 0, 32, false) { return false }
+    } else {
+        if !x86_code::imm(code, 0, 2147483647) || !x86_code::alu(code, 57, 0, 7) { return false }
+        let large = x86_code::jump(code, some(u8(2))) else { return false }
+        oversized = large
+        if !x86_code::imm(code, 6, 15) || !x86_code::syscall(code, 62) { return false }
+    }
+    if !x86_code::alu(code, 133, 0, 0) || !x86_code::set(code, if windows { 5 } else { 4 }, 0) { return false }
+    let success = x86_code::jump(code, none) else { return false }
+    let failure = array_len(code)
+    return x86_code::patch_jump(code, invalid, failure) &&
+        (windows || x86_code::patch_jump(code, oversized, failure)) &&
+        x86_code::imm(code, 0, 0) && x86_code::patch_jump(code, success, array_len(code)) &&
+        x86_code::store(code, 5, dest, 0)
+}
+
 fn cleanup(argc: i32, argv: i32, windows: bool, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let index = x86_frame::slot(frame, 8) else { return false }
@@ -257,7 +345,7 @@ fn cleanup(argc: i32, argv: i32, windows: bool, frame: mut x86_frame::Frame[],
         x86_runtime::call(code, relocs, "free") && x86_code::patch_jump(code, no_array, array_len(code))
 }
 
-pub fn run(text_slot: i32, buf: ir::Buffer, place: i32, dest: i32, heap: bool, windows: bool,
+pub fn run(text_slot: i32, buf: ir::Buffer, place: i32, dest: i32, heap: bool, windows: bool, spawn: bool,
     layouts: semantic::Layout[], slots: u16[], frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let length = x86_frame::part(text_slot, 1) else { return false }
@@ -276,8 +364,8 @@ pub fn run(text_slot: i32, buf: ir::Buffer, place: i32, dest: i32, heap: bool, w
     } else if !cstring(code, relocs, failures, text_slot, length, executable) { return false }
     if !argv_fill(buf, place, argc, argv, first, windows, frame, code, relocs, failures) { return false }
     if windows {
-        if !execute_windows(executable, argv, dest, code, relocs, failures) { return false }
-    } else if !execute(executable, argv, dest, frame, code, relocs, failures) { return false }
+        if !execute_windows(executable, argv, dest, spawn, code, relocs, failures) { return false }
+    } else if !execute(executable, argv, dest, spawn, frame, code, relocs, failures) { return false }
     let end = array_len(code)
     for i in 0..array_len(failures) {
         let field = array_get(failures, i) else { return false }

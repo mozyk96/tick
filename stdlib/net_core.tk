@@ -1,0 +1,67 @@
+use module(net_addr) as address
+
+pub fn socket(endpoint: address::Endpoint, mode: u8): usize? {
+    if endpoint.ip.version == 6 {
+        let mut packed = zero_bytes(28)
+        if !address::pack_v6(endpoint, packed) { return none }
+        return if mode == 0 { __tick_tcp_connect(packed) } else if mode == 1 { __tick_tcp_listen(packed) }
+            else if mode == 2 { __tick_udp_bind(packed) } else { __tick_udp_connect(packed) }
+    }
+    let mut packed = zero_bytes(16)
+    if !address::pack_v4(endpoint, packed) { return none }
+    return if mode == 0 { __tick_tcp_connect(packed) } else if mode == 1 { __tick_tcp_listen(packed) }
+        else if mode == 2 { __tick_udp_bind(packed) } else { __tick_udp_connect(packed) }
+}
+
+pub fn local(fd: usize): address::Endpoint? {
+    let mut packed = zero_bytes(28)
+    let _success = __tick_tcp_address(fd, packed) else { return none }
+    return address::unpack(packed)
+}
+
+pub fn accept(fd: usize): usize? = __tick_tcp_accept(fd)
+pub fn close(fd: usize): bool = __tick_tcp_close(fd)
+
+pub fn receive(fd: usize, buffer: mut u8[4096], offset: usize, count: usize): usize? {
+    return __tick_tcp_recv(fd, buffer, offset, count)
+}
+
+pub fn send(fd: usize, buffer: u8[4096], offset: usize, count: usize): usize? {
+    return __tick_tcp_send(fd, buffer, offset, count)
+}
+
+pub fn send_all(fd: usize, buffer: u8[4096], offset: usize, count: usize): bool {
+    if offset > 4096 || count > 4096 - offset { return false }
+    let mut cursor = offset
+    let mut left = count
+    while left > 0 {
+        let transferred = send(fd, buffer, cursor, left) else { return false }
+        if transferred == 0 || transferred > left { return false }
+        let next = checked_add(cursor, transferred) else { return false }
+        let pending = checked_sub(left, transferred) else { return false }
+        cursor = next
+        left = pending
+    }
+    return true
+}
+
+fn put_word(buffer: mut u8[24], offset: usize, word: u64): bool {
+    for i in usize(0)..usize(8) {
+        if i > 7 { return false }
+        let index = checked_add(offset, i) else { return false }
+        if !buffer_set(buffer, index, u8((word >> (u64(i) * 8)) & 255)) { return false }
+    }
+    return true
+}
+
+pub fn timeout(fd: usize, millis: u32, read: bool): bool {
+    let mut buffer = zero_bytes(24)
+    if !put_word(buffer, 0, u64(fd)) { return false }
+    if target.os == windows {
+        if !put_word(buffer, 8, u64(millis)) { return false }
+    } else if !put_word(buffer, 8, u64(millis) / 1000) ||
+        !put_word(buffer, 16, (u64(millis) % 1000) * 1000) { return false }
+    let status = if read { __tick_socket_recv_timeout(buffer) } else { __tick_socket_send_timeout(buffer) }
+    let _set = status else { return false }
+    return true
+}

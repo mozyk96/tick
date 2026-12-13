@@ -1,0 +1,79 @@
+use module(net_addr) as address
+use module(net_core) as core
+use module(net_dns) as dns
+
+pub struct Socket {
+    handle: usize
+}
+
+pub struct Error {
+    code: u8
+}
+
+pub struct Datagram {
+    count: usize
+    source: address::Endpoint
+}
+
+fn open(specification: text, mode: u8): Result<Socket, Error> {
+    let host = address::split(specification) else error cause { return error(Error(1)) }
+    let ip = dns::resolve(host.host) else error cause { return error(Error(2)) }
+    let fd = core::socket(address::Endpoint(ip, host.port), mode) else { return error(Error(3)) }
+    return Socket(fd)
+}
+
+pub fn bind(specification: text): Result<Socket, Error> = open(specification, 2)
+pub fn connect(specification: text): Result<Socket, Error> = open(specification, 3)
+
+pub fn local(socket: Socket): Result<address::Endpoint, Error> {
+    let endpoint = core::local(socket.handle) else { return error(Error(3)) }
+    return endpoint
+}
+
+// The last 32 bytes of the buffer hold the native address. A truncated
+// datagram reports an error. A zero-byte datagram is a success.
+pub fn receive_from(socket: Socket, buffer: mut u8[4096], count: usize = 4064, offset: usize = 0): Result<Datagram, Error> {
+    let transferred = __tick_udp_recvfrom(socket.handle, buffer, offset, count) else { return error(Error(3)) }
+    let mut packed = zero_bytes(28)
+    for i in usize(0)..usize(28) {
+        let at = checked_add(usize(4064), i) else { return error(Error(3)) }
+        let byte = buffer_byte(buffer, at) else { return error(Error(3)) }
+        if !buffer_set(packed, i, byte) { return error(Error(3)) }
+    }
+    let source = address::unpack(packed) else { return error(Error(3)) }
+    return Datagram(transferred, source)
+}
+
+pub fn receive(socket: Socket, buffer: mut u8[4096], count: usize = 4064, offset: usize = 0): Result<usize, Error> {
+    let packet = receive_from(socket, buffer, count, offset) else error cause { return error(cause) }
+    return packet.count
+}
+
+pub fn send_to(socket: Socket, endpoint: address::Endpoint, buffer: mut u8[4096],
+    count: usize, offset: usize = 0): Result<void, Error> {
+    if endpoint.ip.version != 4 && endpoint.ip.version != 6 { return error(Error(1)) }
+    if offset > 4064 || count > 4064 - offset { return error(Error(1)) }
+    for i in usize(0)..usize(28) {
+        let at = checked_add(usize(4064), i) else { return error(Error(3)) }
+        if !buffer_set(buffer, at, address::octet(endpoint, i)) { return error(Error(3)) }
+    }
+    let transferred = __tick_udp_sendto(socket.handle, buffer, offset, count) else { return error(Error(3)) }
+    if transferred != count { return error(Error(3)) }
+    return
+}
+
+pub fn send(socket: Socket, buffer: u8[4096], count: usize, offset: usize = 0): Result<void, Error> {
+    let transferred = core::send(socket.handle, buffer, offset, count) else { return error(Error(3)) }
+    if transferred != count { return error(Error(3)) }
+    return
+}
+
+pub fn close(socket: Socket): Result<void, Error> {
+    if !core::close(socket.handle) { return error(Error(3)) }
+    return
+}
+
+pub fn timeout(socket: Socket, milliseconds: u32, receive: bool = true): Result<void, Error> {
+    if !core::timeout(socket.handle, milliseconds, receive) { return error(Error(3)) }
+    return
+}

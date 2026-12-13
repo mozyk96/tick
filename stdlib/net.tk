@@ -1,4 +1,10 @@
-// Blocking TCP over IPv4 on Linux and Windows x86-64.
+// Networking namespaces and the compatible IPv4 TCP interface.
+use module(net_core) as core
+pub use module(net_addr) as address
+pub use module(net_dns) as dns
+pub use module(net_tcp) as tcp
+pub use module(net_udp) as udp
+pub use module(net_http) as http
 pub struct IPv4 {
     a: u8
     b: u8
@@ -45,39 +51,26 @@ pub fn parse_ipv4(value: text): IPv4? {
     return some(IPv4(a, b, c, u8(number)))
 }
 
-fn address(ip: IPv4, port: u16, bytes: mut u8[16]): bool {
-    return buffer_set(bytes, 0, 2) && buffer_set(bytes, 2, u8(port >> 8)) &&
-        buffer_set(bytes, 3, u8(port & 255)) && buffer_set(bytes, 4, ip.a) &&
-        buffer_set(bytes, 5, ip.b) && buffer_set(bytes, 6, ip.c) && buffer_set(bytes, 7, ip.d)
+fn endpoint(ip: IPv4, port: u16): address::Endpoint {
+    return address::Endpoint(address::ipv4(ip.a, ip.b, ip.c, ip.d), port)
 }
 
 pub fn connect(ip: IPv4, port: u16): Socket? {
-    let mut bytes = zero_bytes(16)
-    if !address(ip, port, bytes) { return none }
-    let fd = __tick_tcp_connect(bytes) else { return none }
+    let fd = core::socket(endpoint(ip, port), 0) else { return none }
     return some(Socket(fd))
 }
 
 pub fn listen(ip: IPv4, port: u16): Socket? {
-    let mut bytes = zero_bytes(16)
-    if !address(ip, port, bytes) { return none }
-    let fd = __tick_tcp_listen(bytes) else { return none }
+    let fd = core::socket(endpoint(ip, port), 1) else { return none }
     return some(Socket(fd))
 }
 
 pub fn local_address(socket: Socket): SocketAddress? {
-    let mut bytes = zero_bytes(16)
-    let _success = __tick_tcp_address(socket.handle, bytes) else { return none }
-    let family = buffer_byte(bytes, 0) else { return none }
-    let family_high = buffer_byte(bytes, 1) else { return none }
-    if family != 2 || family_high != 0 { return none }
-    let high = buffer_byte(bytes, 2) else { return none }
-    let low = buffer_byte(bytes, 3) else { return none }
-    let a = buffer_byte(bytes, 4) else { return none }
-    let b = buffer_byte(bytes, 5) else { return none }
-    let c = buffer_byte(bytes, 6) else { return none }
-    let d = buffer_byte(bytes, 7) else { return none }
-    return some(SocketAddress(IPv4(a, b, c, d), (u16(high) << 8) | u16(low)))
+    let endpoint = core::local(socket.handle) else { return none }
+    if endpoint.ip.version != 4 { return none }
+    let octets = endpoint.ip.first
+    return some(SocketAddress(IPv4(u8((octets >> 24) & 255), u8((octets >> 16) & 255),
+        u8((octets >> 8) & 255), u8(octets & 255)), endpoint.port))
 }
 
 pub fn local_port(socket: Socket): u16? {
@@ -86,35 +79,23 @@ pub fn local_port(socket: Socket): u16? {
 }
 
 pub fn accept(listener: Socket): Socket? {
-    let fd = __tick_tcp_accept(listener.handle) else { return none }
+    let fd = core::accept(listener.handle) else { return none }
     return some(Socket(fd))
 }
 
 // A successful receive of zero bytes with a nonzero count indicates EOF.
 pub fn receive(socket: Socket, bytes: mut u8[4096], offset: usize, count: usize): usize? {
-    return __tick_tcp_recv(socket.handle, bytes, offset, count)
+    return core::receive(socket.handle, bytes, offset, count)
 }
 
 pub fn send(socket: Socket, bytes: u8[4096], offset: usize, count: usize): usize? {
-    return __tick_tcp_send(socket.handle, bytes, offset, count)
+    return core::send(socket.handle, bytes, offset, count)
 }
 
-// Send the requested range, retrying short sends. Failure may follow a partial send.
 pub fn send_all(socket: Socket, bytes: u8[4096], offset: usize, count: usize): bool {
-    if offset > 4096 || count > 4096 - offset { return false }
-    let mut position = offset
-    let mut remaining = count
-    while remaining != 0 {
-        let sent = send(socket, bytes, position, remaining) else { return false }
-        if sent == 0 || sent > remaining { return false }
-        let next = checked_add(position, sent) else { return false }
-        position = next
-        let pending = checked_sub(remaining, sent) else { return false }
-        remaining = pending
-    }
-    return true
+    return core::send_all(socket.handle, bytes, offset, count)
 }
 
 pub fn close(socket: Socket): bool {
-    return __tick_tcp_close(socket.handle)
+    return core::close(socket.handle)
 }

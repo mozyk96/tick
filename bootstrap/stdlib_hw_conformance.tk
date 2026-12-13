@@ -1,0 +1,26 @@
+use lib(std(hw))
+use lib(std(text))
+
+fn main(): i32 {
+    let cpu = hw.cpu() else error cause { return 10 + i32(cause.code) }
+    let vendor = cpu.vendor else { return 1 }
+    let logical = cpu.logical_cores else { return 2 }
+    if text_len(vendor) != 12 || logical == 0 || !cpu.sse2 || !text.equal(cpu.architecture, "x86_64") { return 3 }
+    let memory = hw.memory() else error cause { return 20 + i32(cause.code) }
+    if memory.total == 0 { return 4 }
+    let storage = hw.storage() else error cause { return 30 + i32(cause.code) }
+    if storage.total == 0 || storage.available > storage.free { return 5 }
+    let missing = hw.storage("tick-hardware-conformance-path-that-does-not-exist") else error cause {
+        return optional_hardware()
+    }
+    return 6
+}
+
+fn optional_hardware(): i32 {
+    let _gpu = hw.gpu()
+    let _temperature = hw.cpu_temperature_millicelsius()
+    let battery = hw.battery()
+    let found = battery else { return 0 }
+    let percent = found.percent else { return 0 }
+    return if percent <= 100 { 0 } else { 7 }
+}

@@ -229,7 +229,9 @@ fn link(object: text, executable: text, libraries: text[], settings: Settings, c
     }
     if settings.windows && (packaged || (compiled.system_libraries & 1) != 0) && !array_push(args, "-lbcrypt") { return false }
     if settings.windows && (packaged || (compiled.system_libraries & 2) != 0) && !array_push(args, "-lws2_32") { return false }
+    if settings.windows && (compiled.system_libraries & 8) != 0 && !array_push(args, "-luser32") { return false }
     if !settings.windows && (compiled.system_libraries & 4) != 0 && !array_push(args, "-lm") { return false }
+    if !settings.windows && (compiled.system_libraries & 16) != 0 && !array_push(args, "-pthread") { return false }
     if !array_push(args, "-o") || !array_push(args, executable) { return false }
     let fallback = linker_driver(settings, host_io::host_target())
     let driver = with_default(host_io::environment("TICK_LINKER"), fallback)
@@ -409,7 +411,7 @@ fn help() {
     print("  build [path]                        Build a project or .tk file")
     print("  run [path] [-- <args>...]            Build and run a project or .tk file")
     print("  check [path]                        Check a project or .tk file")
-    print("  test [project]                      Build and run independent tests/*.tk")
+    print("  test [project] [--filter name]      Build and run independent tests/*.tk")
     print("  fmt [file.tkc] [--check]             Print canonical TKC, or check formatting")
     print("  clean [path]                        Remove Tick-generated build artifacts")
     print("  doctor                              Verify that native compilation works")
@@ -452,6 +454,7 @@ fn takes_value(flag: text): u8 {
     if text_util::text_eq(flag, "--target") { return 5 }
     if text_util::text_eq(flag, "--cpu") { return 6 }
     if text_util::text_eq(flag, "--link") { return 7 }
+    if text_util::text_eq(flag, "--filter") { return 8 }
     return 0
 }
 
@@ -501,6 +504,7 @@ fn command(name: text, count: usize): i32 {
     let mut profile: u8 = 0
     let mut architecture: text? = none
     let mut target_override: text? = none
+    let mut test_filter: text? = none
     let mut backend_seen = false
     let mut passes: u16 = 0
     let mut explain = false
@@ -530,6 +534,8 @@ fn command(name: text, count: usize): i32 {
                 architecture = some(argument)
             } else if pending == 7 {
                 if !array_push(libraries, argument) { return 1 }
+            } else if pending == 8 {
+                test_filter = some(argument)
             }
             pending = 0
         } else if run && text_util::text_eq(argument, "--") {
@@ -549,6 +555,7 @@ fn command(name: text, count: usize): i32 {
                 if value_flag == 4 && backend_seen { return usage() }
                 if value_flag == 5 && has_text(target_override) { return usage() }
                 if value_flag == 6 && has_text(architecture) { return usage() }
+                if value_flag == 8 && (!test || has_text(test_filter)) { return usage() }
                 pending = value_flag
             } else {
                 let pass = optimize::option(argument)
@@ -600,7 +607,7 @@ fn command(name: text, count: usize): i32 {
     }
     if test {
         if !located.manifest { return usage() }
-        return test_project(located.root, libraries, settings)
+        return test_project(located.root, libraries, settings, test_filter)
     }
     return build(source, located.root, output, run, program_args, libraries, settings)
 }
@@ -666,15 +673,42 @@ fn linux_target(triple: text): bool {
     return true
 }
 
-fn test_project(root: text, libraries: text[], settings: Settings): i32 {
+fn matches_test(path: text, filter: text?): bool {
+    let needle = filter else { return true }
+    let base = text_util::path_base(path)
+    let width = text_len(needle)
+    let last = checked_sub(text_len(base), width) else { return false }
+    for i in usize(0)..=last {
+        if test_name_at(base, needle, i, width) { return true }
+    }
+    return false
+}
+
+fn test_name_at(base: text, needle: text, start: usize, width: usize): bool {
+    for i in usize(0)..width {
+        let index = checked_add(start, i) else { return false }
+        let actual = text_byte(base, index) else { return false }
+        let expected = text_byte(needle, i) else { return false }
+        if actual != expected { return false }
+    }
+    return true
+}
+
+fn test_project(root: text, libraries: text[], settings: Settings, filter: text?): i32 {
     let dir = text_util::path_join(root, "tests") else { return 1 }
     let mut tests: text[] = array_new()
     let arguments: text[] = array_new()
     if !artifacts::list(dir, "f", "*.tk", tests) { return 1 }
     let mut failures: usize = 0
     let mut passes: usize = 0
+    let mut skipped: usize = 0
     for i in 0..array_len(tests) {
         let path = array_get(tests, i) else { return 1 }
+        if !matches_test(path, filter) {
+            let next = checked_add(skipped, usize(1)) else { return 1 }
+            skipped = next
+            continue
+        }
         print("test {path}")
         let status = build(path, root, none, true, arguments, libraries, settings)
         if status == 0 {
@@ -686,7 +720,8 @@ fn test_project(root: text, libraries: text[], settings: Settings): i32 {
             print("{path}: test exited with status {status}")
         }
     }
-    print("{passes} passed, {failures} failed")
+    if has_text(filter) { print("{passes} passed, {failures} failed, {skipped} filtered") }
+    else { print("{passes} passed, {failures} failed") }
     return if failures == 0 { 0 } else { 1 }
 }
 

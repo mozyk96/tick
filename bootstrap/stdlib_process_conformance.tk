@@ -1,0 +1,43 @@
+use lib(std(sys))
+use lib(std(text))
+use lib(std(time))
+
+fn main(): i32 {
+    let mode = arg_at(0) else { return 1 }
+    if text.equal(mode, "child") {
+        let quoted = arg_at(1) else { return 2 }
+        let empty = arg_at(2) else { return 3 }
+        return if text.equal(quoted, "Ж \"quoted\"") && text_len(empty) == 0 { 23 } else { 4 }
+    }
+    if text.equal(mode, "sleeper") {
+        let _done = time.sleep_millis(10000)
+        return 5
+    }
+    let mut arguments: text[] = array_new()
+    let mut child: usize[1] = array_fill(usize(0), 1)
+    if !array_push(arguments, "child") || !array_push(arguments, "Ж \"quoted\"") || !array_push(arguments, "") { return 6 }
+    let _ = sys.spawn(mode, arguments, child) else error cause { return 10 + i32(cause.code) }
+    let result = sys.wait(child) else error cause { return 20 + i32(cause.code) }
+    let code = result.code else { return 7 }
+    if code != 23 { return 8 }
+    let _stale = sys.wait(child) else error cause {
+        if cause.code != 5 { return 9 }
+        return terminate(mode, child)
+    }
+    return 10
+}
+
+fn terminate(program: text, child: mut usize[1]): i32 {
+    let mut arguments: text[] = array_new()
+    if !array_push(arguments, "sleeper") { return 30 }
+    let _ = sys.spawn(program, arguments, child) else error cause { return 30 + i32(cause.code) }
+    let _ = sys.terminate(child) else error cause { return 40 + i32(cause.code) }
+    let result = sys.wait(child) else error cause { return 50 + i32(cause.code) }
+    if target.os == windows {
+        let code = result.code else { return 60 }
+        return if code == 143 { 0 } else { 61 }
+    } else {
+        let signal = result.signal else { return 62 }
+        return if signal == 15 { 0 } else { 63 }
+    }
+}

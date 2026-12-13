@@ -1,0 +1,418 @@
+use module(file)
+use module(stream)
+use module(text) as strings
+use module(hex)
+use module(collections)
+use module(sys)
+
+pub struct Error {
+    code: u8
+}
+
+pub struct Cpu {
+    vendor: text?
+    model: text?
+    architecture: text
+    logical_cores: u32?
+    physical_cores: u32?
+    cpu0_khz: u64?
+    sse2: bool
+    avx_hardware: bool
+    avx2_hardware: bool
+    aes: bool
+    sha: bool
+}
+
+pub struct Memory {
+    total: u64
+    available: u64?
+}
+
+pub struct Storage {
+    total: u64
+    free: u64
+    available: u64
+}
+
+pub struct Gpu {
+    index: u32
+    name: text?
+    vendor: u32?
+    device: u32?
+    driver: text?
+    vram: u64?
+    available_vram: u64?
+}
+
+pub struct Battery {
+    percent: u8?
+    charging: bool?
+}
+
+struct Property {
+    key: text
+    value: text
+    next: usize
+}
+
+struct Topology {
+    logical: u32?
+    physical: u32?
+}
+
+fn read_small(path: text, maximum: usize): text? {
+    let value = file(path, maximum) else error cause { return none }
+    return some(value)
+}
+
+fn format(value: u64): text? {
+    let rendered = strings::format_u64(value) else error cause { return none }
+    return some(rendered)
+}
+
+fn property(source: text, start: usize, separator: u8): Property? {
+    let length = text_len(source)
+    let mut end = length
+    let mut split = length
+    for i in start..length {
+        let byte = text_byte(source, i) else { return none }
+        if byte == 10 {
+            end = i
+            break
+        }
+        if byte == separator && split == length { split = i }
+    }
+    let following = if end == length { some(end) } else { checked_add(end, usize(1)) }
+    let next = following else { return none }
+    if split >= end { return some(Property("", "", next)) }
+    let value_start = checked_add(split, usize(1)) else { return none }
+    let key_raw = strings::slice_bytes(source, start, split) else { return none }
+    let value_raw = strings::slice_bytes(source, value_start, end) else { return none }
+    let key = strings::trim(key_raw) else { return none }
+    let value = strings::trim(value_raw) else { return none }
+    return some(Property(key, value, next))
+}
+
+fn field(source: text, key: text, separator: u8): text? {
+    let mut cursor: usize = 0
+    while cursor < text_len(source) {
+        let item = property(source, cursor, separator) else { return none }
+        if strings::equal(key, item.key) { return some(item.value) }
+        cursor = item.next
+    }
+    return none
+}
+
+fn decimal(source: text): u64? {
+    let value = strings::parse_u64(source) else error cause { return none }
+    return some(value)
+}
+
+fn read_number(path: text): u64? {
+    let raw = read_small(path, 128) else { return none }
+    let trimmed = strings::trim(raw) else { return none }
+    return decimal(trimmed)
+}
+
+fn read_hex(path: text): u32? {
+    let raw = read_small(path, 128) else { return none }
+    let value = strings::trim(raw) else { return none }
+    let start: usize = if strings::starts_with(value, "0x") { 2 } else { 0 }
+    let length = text_len(value)
+    let count = checked_sub(length, start) else { return none }
+    if count == 0 || count > 8 { return none }
+    let mut result: u32 = 0
+    for i in start..length {
+        let byte = text_byte(value, i) else { return none }
+        let digit = hex::digit(byte) else { return none }
+        result = ((result & 0x0fffffff) << 4) | u32(digit)
+    }
+    return some(result)
+}
+
+fn topology(): Topology {
+    let source = read_small("/proc/cpuinfo", 4194304) else { return Topology(none, none) }
+    let mut cursor: usize = 0
+    let mut logical: u32 = 0
+    let mut package: u64? = none
+    let mut core: u64? = none
+    let mut ids: i64[] = array_new()
+    let mut valid = true
+    while cursor < text_len(source) {
+        let item = property(source, cursor, 58) else { return Topology(none, none) }
+        cursor = item.next
+        if strings::equal(item.key, "processor") {
+            let count = checked_add(logical, u32(1)) else { return Topology(none, none) }
+            logical = count
+            package = none
+            core = none
+        } else if strings::equal(item.key, "physical id") {
+            package = decimal(item.value)
+        } else if strings::equal(item.key, "core id") {
+            core = decimal(item.value)
+        } else {
+            continue
+        }
+        let package_id = package else { continue }
+        let core_id = core else { continue }
+        if package_id > 0x7fffffff || core_id > 0xffffffff ||
+            !array_push(ids, i64((package_id << 32) | core_id)) { valid = false }
+        package = none
+        core = none
+    }
+    if logical == 0 { return Topology(none, none) }
+    if !valid || array_len(ids) != usize(logical) || !collections::sort(ids) { return Topology(some(logical), none) }
+    let mut previous: i64 = -1
+    let mut cores: u32 = 0
+    for i in usize(0)..array_len(ids) {
+        let id = array_get(ids, i) else { return Topology(some(logical), none) }
+        if id != previous {
+            let count = checked_add(cores, u32(1)) else { return Topology(some(logical), none) }
+            cores = count
+            previous = id
+        }
+    }
+    return Topology(some(logical), some(cores))
+}
+
+fn cpu_text(buffer: u8[80], start: usize, count: usize): text? {
+    let mut bytes: u8[] = array_new()
+    for i in usize(0)..count {
+        let offset = checked_add(start, i) else { return none }
+        let byte = buffer_byte(buffer, offset) else { return none }
+        if byte == 0 { break }
+        if !array_push(bytes, byte) { return none }
+    }
+    let data = text_from_utf8(bytes) else { return none }
+    let trimmed = strings::trim(data) else { return none }
+    return if text_len(trimmed) == 0 { none } else { some(trimmed) }
+}
+
+fn cpu_word(buffer: u8[80], start: usize): u32? {
+    let mut word: u32 = 0
+    for i in usize(0)..usize(4) {
+        if i >= 4 { return none }
+        let index = checked_add(start, i) else { return none }
+        let byte = buffer_byte(buffer, index) else { return none }
+        word = word | (u32(byte) << (u32(i) * 8))
+    }
+    return some(word)
+}
+
+pub fn cpu(): Result<Cpu, Error> {
+    let mut data = zero_bytes(80)
+    let _available = __tick_hw_cpu(data) else { return error(Error(1)) }
+    let vendor = cpu_text(data, 0, 12)
+    let model = cpu_text(data, 12, 48)
+    let leaf1c = cpu_word(data, 60) else { return error(Error(1)) }
+    let leaf1d = cpu_word(data, 64) else { return error(Error(1)) }
+    let leaf7 = cpu_word(data, 68) else { return error(Error(1)) }
+    let count = cpu_word(data, 72) else { return error(Error(1)) }
+    let cores = if target.os == windows {
+        Topology(if count == 0 { none } else { some(count) }, none)
+    } else { topology() }
+    let frequency: u64? = if target.os == linux { read_number("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq") } else { none }
+    return Cpu(vendor, model, sys.architecture(), cores.logical, cores.physical, frequency,
+        (leaf1d & 0x04000000) != 0, (leaf1c & 0x10000000) != 0, (leaf7 & 32) != 0,
+        (leaf1c & 0x02000000) != 0, (leaf7 & 0x20000000) != 0)
+}
+
+fn kb(source: text, key: text): u64? {
+    let value = field(source, key, 58) else { return none }
+    if !strings::ends_with(value, " kB") { return none }
+    let end = checked_sub(text_len(value), usize(3)) else { return none }
+    let number = strings::parse_u64_span(value, 0, end) else error cause { return none }
+    return checked_mul(number, u64(1024))
+}
+
+fn windows_memory(): Result<Memory, Error> {
+    let mut bytes = zero_bytes(64)
+    let _available = __tick_hw_memory(bytes) else { return error(Error(1)) }
+    let mut total: u64 = 0
+    let mut available: u64 = 0
+    for i in usize(0)..usize(8) {
+        if i > 7 { return error(Error(1)) }
+        let first = buffer_byte(bytes, i + 8) else { return error(Error(1)) }
+        let second = buffer_byte(bytes, i + 16) else { return error(Error(1)) }
+        let shift = u64(i) * 8
+        total = total | (u64(first) << shift)
+        available = available | (u64(second) << shift)
+    }
+    return Memory(total, some(available))
+}
+
+pub fn memory(): Result<Memory, Error> {
+    if target.os == windows {
+        return windows_memory()
+    } else {
+        let raw = read_small("/proc/meminfo", 262144) else { return error(Error(1)) }
+        let total = kb(raw, "MemTotal") else { return error(Error(1)) }
+        return Memory(total, kb(raw, "MemAvailable"))
+    }
+}
+
+fn storage_word(bytes: u8[4096], start: usize): u64? {
+    let mut word: u64 = 0
+    for i in usize(0)..usize(8) {
+        if i > 7 { return none }
+        let offset = checked_add(start, i) else { return none }
+        let byte = buffer_byte(bytes, offset) else { return none }
+        word = word | (u64(byte) << (u64(i) * 8))
+    }
+    return some(word)
+}
+
+pub fn storage(path: text = "."): Result<Storage, Error> {
+    let mut bytes = zero_bytes(4096)
+    if !stream::encode_path(path, bytes) { return error(Error(2)) }
+    let _metadata = __tick_hw_storage(bytes) else { return error(Error(1)) }
+    let total = storage_word(bytes, 0) else { return error(Error(1)) }
+    let free = storage_word(bytes, 8) else { return error(Error(1)) }
+    let available = storage_word(bytes, 16) else { return error(Error(1)) }
+    if target.os == windows {
+        return Storage(total, free, available)
+    } else {
+        let scale = storage_word(bytes, 24) else { return error(Error(1)) }
+        if scale == 0 { return error(Error(1)) }
+        let size = checked_mul(total, scale) else { return error(Error(1)) }
+        let spare = checked_mul(free, scale) else { return error(Error(1)) }
+        let accessible = checked_mul(available, scale) else { return error(Error(1)) }
+        return Storage(size, spare, accessible)
+    }
+}
+
+fn file_under(directory: text, name: text): text? {
+    let path = file.join(directory, name) else error cause { return none }
+    return read_small(path, 16384)
+}
+
+fn number_under(directory: text, name: text): u64? {
+    let path = file.join(directory, name) else error cause { return none }
+    return read_number(path)
+}
+
+fn hex_under(directory: text, name: text): u32? {
+    let path = file.join(directory, name) else error cause { return none }
+    return read_hex(path)
+}
+
+pub fn gpu(index: u32 = 0): Gpu? {
+    if target.os == windows {
+        return windows_gpu(index)
+    } else {
+        let suffix = format(u64(index)) else { return none }
+        let card = strings::concat("/sys/class/drm/card", suffix) else { return none }
+        let directory = file.join(card, "device") else error cause { return none }
+        let info = file_under(directory, "uevent") else { return none }
+        let vram = number_under(directory, "mem_info_vram_total")
+        let used = number_under(directory, "mem_info_vram_used")
+        return some(Gpu(index, field(info, "PRODUCT_NAME", 61), hex_under(directory, "vendor"),
+            hex_under(directory, "device"), field(info, "DRIVER", 61), vram, available(vram, used)))
+    }
+}
+
+fn display_text(bytes: u8[1024], start: usize): text? {
+    let mut output: u8[] = array_new()
+    for i in usize(0)..usize(512) {
+        let offset = checked_add(start, i) else { return none }
+        let byte = buffer_byte(bytes, offset) else { return none }
+        if byte == 0 { break }
+        if !array_push(output, byte) { return none }
+    }
+    if array_len(output) == 0 { return none }
+    return text_from_utf8(output)
+}
+
+fn pci_id(value: text?, prefix: text): u32? {
+    let text = value else { return none }
+    let key = strings::find(text, prefix) else { return none }
+    let start = checked_add(key, text_len(prefix)) else { return none }
+    let mut result: u32 = 0
+    for i in usize(0)..usize(4) {
+        let offset = checked_add(start, i) else { return none }
+        let byte = text_byte(text, offset) else { return none }
+        let nibble = hex::digit(byte) else { return none }
+        result = ((result & 0x0fffffff) << 4) | u32(nibble)
+    }
+    return some(result)
+}
+
+fn windows_gpu(index: u32): Gpu? {
+    let mut bytes = zero_bytes(1024)
+    for i in usize(0)..usize(4) {
+        if i > 3 || !buffer_set(bytes, i, u8((index >> u32(i * 8)) & 255)) { return none }
+    }
+    let _snapshot = __tick_hw_display(bytes) else { return none }
+    let name = display_text(bytes, 0)
+    let id = display_text(bytes, 512)
+    return some(Gpu(index, name, pci_id(id, "VEN_"), pci_id(id, "DEV_"), none, none, none))
+}
+
+fn available(total: u64?, used: u64?): u64? {
+    let all = total else { return none }
+    let occupied = used else { return none }
+    return checked_sub(all, occupied)
+}
+
+pub fn gpu_list(destination: mut Gpu[], maximum_index: u32 = 63): Result<usize, Error> {
+    let initial = array_len(destination)
+    for i in u32(0)..=maximum_index {
+        let item = gpu(i) else { continue }
+        if !array_push(destination, item) {
+            while array_len(destination) > initial {
+                let _removed = array_pop(destination) else { break }
+            }
+            return error(Error(3))
+        }
+    }
+    let count = checked_sub(array_len(destination), initial) else { return error(Error(3)) }
+    return count
+}
+
+fn windows_battery(): Battery? {
+    let mut data = zero_bytes(16)
+    let _available = __tick_hw_power(data) else { return none }
+    let status = buffer_byte(data, 1) else { return none }
+    let percent = buffer_byte(data, 2) else { return none }
+    if status == 255 || (status & 128) != 0 { return none }
+    return some(Battery(if percent <= 100 { some(percent) } else { none }, some((status & 8) != 0)))
+}
+
+pub fn battery(): Battery? {
+    if target.os == windows {
+        return windows_battery()
+    } else {
+        for i in u32(0)..u32(16) {
+            let suffix = format(u64(i)) else { return none }
+            let directory = strings::concat("/sys/class/power_supply/BAT", suffix) else { return none }
+            let status = file_under(directory, "status") else { continue }
+            let trimmed = strings::trim(status) else { return none }
+            let charging = if strings::equal(trimmed, "Charging") { some(true) }
+                else if strings::equal(trimmed, "Discharging") || strings::equal(trimmed, "Full") ||
+                    strings::equal(trimmed, "Not charging") { some(false) } else { none }
+            let raw = number_under(directory, "capacity")
+            let percent = raw else { return some(Battery(none, charging)) }
+            return some(Battery(if percent <= 100 { some(u8(percent)) } else { none }, charging))
+        }
+        return none
+    }
+}
+
+pub fn cpu_temperature_millicelsius(): i64? {
+    if target.os != linux {
+        return none
+    } else {
+        for i in u32(0)..u32(32) {
+            let suffix = format(u64(i)) else { return none }
+            let directory = strings::concat("/sys/class/thermal/thermal_zone", suffix) else { return none }
+            let raw = file_under(directory, "type") else { continue }
+            let kind = strings::trim(raw) else { continue }
+            if !strings::equal(kind, "x86_pkg_temp") { continue }
+            let current = file_under(directory, "temp") else { continue }
+            let temperature = strings::trim(current) else { continue }
+            let value = strings::parse_i64(temperature) else error cause { continue }
+            return some(value)
+        }
+        return none
+    }
+}

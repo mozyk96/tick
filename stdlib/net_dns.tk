@@ -1,0 +1,26 @@
+// Synchronous OS name service. Numeric IP literals use the same address API.
+use module(net_addr) as address
+
+pub struct Error {
+    code: u8
+}
+
+pub fn resolve(host: text, version: u8 = 0): Result<address::Ip, Error> {
+    let length = text_len(host)
+    if length == 0 || length > 255 || (version != 0 && version != 4 && version != 6) { return error(Error(1)) }
+    let mut buffer = zero_bytes(256)
+    for i in usize(0)..length {
+        let byte = text_byte(host, i) else { return error(Error(1)) }
+        if byte < 33 || byte >= 127 || !buffer_set(buffer, i, byte) { return error(Error(1)) }
+    }
+    let result = if version == 4 { __tick_dns_resolve_v4(buffer) }
+        else if version == 6 { __tick_dns_resolve_v6(buffer) } else { __tick_dns_resolve(buffer) }
+    let _resolved = result else { return error(Error(2)) }
+    let mut packed = zero_bytes(28)
+    for i in usize(0)..usize(28) {
+        let byte = buffer_byte(buffer, i) else { return error(Error(2)) }
+        if !buffer_set(packed, i, byte) { return error(Error(2)) }
+    }
+    let endpoint = address::unpack(packed) else { return error(Error(2)) }
+    return endpoint.ip
+}

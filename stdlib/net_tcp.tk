@@ -1,0 +1,75 @@
+use module(net_addr) as address
+use module(net_core) as core
+use module(net_dns) as dns
+
+pub struct Socket {
+    handle: usize
+}
+
+pub struct Error {
+    code: u8
+}
+
+pub fn connect(address: text): Result<Socket, Error> {
+    let host = address::split(address) else error cause { return error(Error(1)) }
+    let ip = dns::resolve(host.host) else error cause { return error(Error(2)) }
+    let endpoint = address::Endpoint(ip, host.port)
+    let first = core::socket(endpoint, 0)
+    let fd = first else {
+        let alternate: u8 = if ip.version == 4 { 6 } else { 4 }
+        let other = dns::resolve(host.host, alternate) else error cause { return error(Error(3)) }
+        return connect_to(address::Endpoint(other, host.port))
+    }
+    return Socket(fd)
+}
+
+pub fn connect_to(endpoint: address::Endpoint): Result<Socket, Error> {
+    let fd = core::socket(endpoint, 0) else { return error(Error(3)) }
+    return Socket(fd)
+}
+
+pub fn listen(address: text): Result<Socket, Error> {
+    let host = address::split(address) else error cause { return error(Error(1)) }
+    let ip = dns::resolve(host.host) else error cause { return error(Error(2)) }
+    return listen_at(address::Endpoint(ip, host.port))
+}
+
+pub fn listen_at(endpoint: address::Endpoint): Result<Socket, Error> {
+    let fd = core::socket(endpoint, 1) else { return error(Error(3)) }
+    return Socket(fd)
+}
+
+pub fn local(socket: Socket): Result<address::Endpoint, Error> {
+    let endpoint = core::local(socket.handle) else { return error(Error(3)) }
+    return endpoint
+}
+
+pub fn accept(listener: Socket): Result<Socket, Error> {
+    let fd = core::accept(listener.handle) else { return error(Error(3)) }
+    return Socket(fd)
+}
+
+pub fn receive(socket: Socket, buffer: mut u8[4096], offset: usize = 0, count: usize = 4096): Result<usize, Error> {
+    let transferred = core::receive(socket.handle, buffer, offset, count) else { return error(Error(3)) }
+    return transferred
+}
+
+pub fn send(socket: Socket, buffer: u8[4096], count: usize, offset: usize = 0): Result<usize, Error> {
+    let transferred = core::send(socket.handle, buffer, offset, count) else { return error(Error(3)) }
+    return transferred
+}
+
+pub fn send_all(socket: Socket, buffer: u8[4096], count: usize, offset: usize = 0): Result<void, Error> {
+    if !core::send_all(socket.handle, buffer, offset, count) { return error(Error(3)) }
+    return
+}
+
+pub fn close(socket: Socket): Result<void, Error> {
+    if !core::close(socket.handle) { return error(Error(3)) }
+    return
+}
+
+pub fn timeout(socket: Socket, milliseconds: u32, receive: bool = true): Result<void, Error> {
+    if !core::timeout(socket.handle, milliseconds, receive) { return error(Error(3)) }
+    return
+}

@@ -93,6 +93,7 @@ pub fn k_array_capacity(): u8 = 49
 pub fn k_checked_convert(): u8 = 50
 pub fn k_search_drop(): u8 = 51
 pub fn k_file_seek(): u8 = 52
+pub fn k_thread_start(): u8 = 53
 
 // Op kinds
 pub fn op_set(): u8 = 1

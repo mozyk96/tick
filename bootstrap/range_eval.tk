@@ -295,7 +295,7 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
     if kind == ir::k_file_open() {
         // Win64 SOCKET is pointer-sized. Only CRT descriptors and the
         // remaining bounded host results have a 32-bit upper bound.
-        if e.b == 13 || e.b == 14 { return Result(top, none) }
+        if e.b == 13 || e.b == 14 || e.b == 27 || e.b == 28 { return Result(top, none) }
         return Result(range_state::optional(3, int_bounds(0, 4294967295)), none)
     }
     if kind == ir::k_array_fill() || kind == ir::k_array_get() || kind == ir::k_array_push() ||
@@ -305,7 +305,7 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
     }
     if kind != ir::k_binary() && kind != ir::k_checked() && kind != ir::k_array_set() &&
         kind != ir::k_buffer_set() && kind != ir::k_text_byte() && kind != ir::k_file_transfer() &&
-        kind != ir::k_file_seek() {
+        kind != ir::k_file_seek() && kind != ir::k_thread_start() {
         return internal(e)
     }
     let rhs = expression(e.b, strict, exprs, args, contracts, functions, state, fuel, findings, scope, 0)

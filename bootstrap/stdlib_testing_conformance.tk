@@ -7,5 +7,9 @@ fn main(): i32 {
     if !check::equal_text("Grüße", "Grüße", "text") { return 4 }
     if !check::near_f64(1.05, 1.0, 0.1, "near") { return 5 }
     if !check::near_f64(1.0, 1.0, 0.0, "exact") { return 6 }
+    if !check.equal_bool(false, false, "bool") || !check.expect_failure(true, "expected failure") { return 7 }
+    let start = check.start() else { return 8 }
+    let measured = check.measure(start, 100) else { return 9 }
+    if measured.iterations != 100 { return 10 }
     return 0
 }

@@ -6,6 +6,11 @@ pub struct Error {
     code: u8
 }
 
+pub struct Exit {
+    code: u32?
+    signal: u8?
+}
+
 pub fn os(): text {
     return if target.os == linux { "linux" } else if target.os == windows { "windows" } else { "unknown" }
 }
@@ -34,6 +39,37 @@ pub fn run(program: text, arguments: text[]): i32? {
 pub fn execute(program: text, arguments: text[]): Result<i32, Error> {
     let status = process_run(program, arguments) else { return error(Error(1)) }
     return status
+}
+
+// The caller supplies a zero-initialized process slot and waits exactly once.
+pub fn spawn(program: text, arguments: text[], child: mut usize[1]): Result<void, Error> {
+    let current = array_get(child, 0) else { return error(Error(5)) }
+    if current != 0 { return error(Error(5)) }
+    let handle = __tick_process_spawn(program, arguments) else { return error(Error(1)) }
+    if handle == 0 || !array_set(child, 0, handle) { return error(Error(5)) }
+    return
+}
+
+pub fn wait(child: mut usize[1]): Result<Exit, Error> {
+    let handle = array_get(child, 0) else { return error(Error(5)) }
+    if handle == 0 { return error(Error(5)) }
+    let status = __tick_process_wait(handle) else { return error(Error(1)) }
+    if !array_set(child, 0, usize(0)) { return error(Error(5)) }
+    if target.os == windows {
+        return Exit(some(u32(status & 0xffffffff)), none)
+    } else {
+        let signal = u8(status & 127)
+        if signal != 0 { return Exit(none, some(signal)) }
+        return Exit(some(u32((status >> 8) & 255)), none)
+    }
+}
+
+// A successful termination request still requires a wait.
+pub fn terminate(child: mut usize[1]): Result<void, Error> {
+    let handle = array_get(child, 0) else { return error(Error(5)) }
+    if handle == 0 { return error(Error(5)) }
+    if !__tick_process_terminate(handle) { return error(Error(1)) }
+    return
 }
 
 pub fn cwd(): Result<text, Error> {

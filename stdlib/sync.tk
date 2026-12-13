@@ -3,6 +3,28 @@ pub struct Semaphore {
     handle: usize
 }
 
+pub struct Error {
+    code: u8
+}
+
+// The callback receives a scalar. Tick regions and managed values are
+// owned by the activation that created them.
+pub fn spawn(entry: extern fn(usize): u32, argument: usize, slot: mut usize[1]): Result<void, Error> {
+    let current = array_get(slot, 0) else { return error(Error(2)) }
+    if current != 0 { return error(Error(2)) }
+    let handle = __tick_thread_start(entry, argument) else { return error(Error(1)) }
+    if handle == 0 || !array_set(slot, 0, handle) { return error(Error(2)) }
+    return
+}
+
+pub fn join(slot: mut usize[1]): Result<u32, Error> {
+    let handle = array_get(slot, 0) else { return error(Error(2)) }
+    if handle == 0 { return error(Error(2)) }
+    let value = __tick_thread_join(handle) else { return error(Error(1)) }
+    if !array_set(slot, 0, usize(0)) { return error(Error(2)) }
+    return u32(value & 0xffffffff)
+}
+
 // Each successful open must be closed once, after all waiters have finished.
 pub fn semaphore(initial: u32): Semaphore? {
     if initial > 2147483647 { return none }

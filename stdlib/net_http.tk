@@ -1,0 +1,381 @@
+// HTTP/1.1 client using the optional curl transport. Certificate and
+// hostname checks use curl's configured TLS provider and trust store.
+use module(file)
+use module(sys)
+use module(text) as strings
+use module(entropy)
+use module(hex)
+use module(mem)
+use module(json)
+use module(net_http_fields) as fields
+pub use module(net_http_server) as server
+
+pub struct Client {
+    executable: text
+    timeout_seconds: u32
+    max_body: usize
+    redirects: u8
+    ca_file: text?
+}
+
+pub struct Response {
+    status: u16
+    headers: text
+    body: text
+}
+
+pub struct Metadata {
+    status: u16
+    headers: text
+}
+
+pub struct Error {
+    code: u8
+    transport_status: i32
+}
+
+struct Paths {
+    directory: text
+    input: text
+    fields: text
+    output: text
+    response_headers: text
+}
+
+pub fn client(): Client {
+    let executable = if target.os == windows { "curl.exe" } else { "curl" }
+    return Client(executable, 30, 16777216, 0, none)
+}
+
+pub fn get(url: text): Result<Response, Error> {
+    let headers: text[] = array_new()
+    return request(client(), "GET", url, none, headers)
+}
+
+pub fn post(url: text, body: text, content_type: text = "text/plain; charset=utf-8"): Result<Response, Error> {
+    let header = strings::concat("Content-Type: ", content_type) else { return error(Error(2, 0)) }
+    let mut headers: text[] = array_new()
+    if !array_push(headers, header) { return error(Error(2, 0)) }
+    return request(client(), "POST", url, some(body), headers)
+}
+
+pub fn request(config: Client, method: text, url: text, body: text?, headers: text[]): Result<Response, Error> {
+    let mut bytes: u8[] = array_new()
+    let metadata = request_bytes(config, method, url, body, headers, bytes) else error cause { return error(cause) }
+    let text = text_from_utf8(bytes) else { return error(Error(5, 0)) }
+    return Response(metadata.status, metadata.headers, text)
+}
+
+pub fn json_body(response: Response): Result<json::Value, json::Error> {
+    return json.parse(response.body)
+}
+
+fn supported_method(method: text): bool {
+    return strings::equal(method, "GET") || strings::equal(method, "HEAD") ||
+        strings::equal(method, "POST") || strings::equal(method, "PUT") ||
+        strings::equal(method, "PATCH") || strings::equal(method, "DELETE") ||
+        strings::equal(method, "OPTIONS")
+}
+
+fn valid_url(url: text): bool {
+    let https = strings::starts_with(url, "https://")
+    if !https && !strings::starts_with(url, "http://") { return false }
+    let authority: usize = if https { 8 } else { 7 }
+    let length = text_len(url)
+    if authority >= length { return false }
+    let mut host = true
+    for i in authority..length {
+        let byte = text_byte(url, i) else { return false }
+        if byte <= 32 || byte == 127 || byte == 92 { return false }
+        if byte == 47 || byte == 63 || byte == 35 {
+            if i == authority { return false }
+            host = false
+        }
+        if host && byte == 64 { return false }
+    }
+    return true
+}
+
+fn key_text(): text? {
+    let mut source = zero_bytes(256)
+    if !entropy::fill(source) { return none }
+    let mut bytes: u8[] = array_new()
+    for i in usize(0)..usize(16) {
+        let byte = buffer_byte(source, i) else { return none }
+        if !array_push(bytes, byte) { return none }
+    }
+    let text = hex::encode(bytes) else error cause { return none }
+    return strings::concat("tick-http-", text)
+}
+
+fn scratch_paths(directory: text): Result<Paths, Error> {
+    let input = file.join(directory, "request.bin") else error cause { return error(Error(2, 0)) }
+    let fields = file.join(directory, "request.headers") else error cause { return error(Error(2, 0)) }
+    let output = file.join(directory, "body.bin") else error cause { return error(Error(2, 0)) }
+    let headers = file.join(directory, "response.headers") else error cause { return error(Error(2, 0)) }
+    return Paths(directory, input, fields, output, headers)
+}
+
+fn temp_root(): text? {
+    if target.os == windows {
+        return sys.environment("TEMP")
+    } else {
+        let directory = sys.environment("TMPDIR") else { return some("/tmp") }
+        return if text_len(directory) == 0 { some("/tmp") } else { some(directory) }
+    }
+}
+
+fn reserve(parent: text): Result<Paths, Error> {
+    for _ in 0..8 {
+        let key = key_text() else { return error(Error(2, 0)) }
+        let directory = file.join(parent, key) else error cause { return error(Error(2, 0)) }
+        let _ = file.mkdir_private(directory) else error cause { continue }
+        let paths = scratch_paths(directory) else error cause {
+            let _ = file.rmdir(directory) else error detail { return error(Error(6, 0)) }
+            return error(cause)
+        }
+        return paths
+    }
+    return error(Error(2, 0))
+}
+
+fn remove(path: text): bool {
+    let exists = file.exists(path) else error cause { return false }
+    if !exists { return true }
+    let _ = file.remove(path) else error cause { return false }
+    return true
+}
+
+fn cleanup(paths: Paths): bool {
+    let request = remove(paths.input)
+    let fields = remove(paths.fields)
+    let body = remove(paths.output)
+    let headers = remove(paths.response_headers)
+    let _ = file.rmdir(paths.directory) else error cause { return false }
+    return request && fields && body && headers
+}
+
+fn pair(args: mut text[], option: text, argument: text): bool {
+    return array_push(args, option) && array_push(args, argument)
+}
+
+fn request_arguments(config: Client, method: text, url: text, paths: Paths, args: mut text[]): bool {
+    let timeout = strings::format_u64(u64(config.timeout_seconds)) else error cause { return false }
+    let body_limit = strings::format_u64(u64(config.max_body)) else error cause { return false }
+    let protocol = if strings::starts_with(url, "https://") { "=https" } else { "=http,https" }
+    if !array_push(args, "--disable") || !array_push(args, "--silent") ||
+        !array_push(args, "--http1.1") || !array_push(args, "--globoff") ||
+        !pair(args, "--proto", protocol) || !pair(args, "--proto-redir", protocol) ||
+        !pair(args, "--max-time", timeout) || !pair(args, "--max-filesize", body_limit) ||
+        !pair(args, "--dump-header", paths.response_headers) || !pair(args, "--output", paths.output) {
+        return false
+    }
+    if config.redirects > 0 {
+        let redirects = strings::format_u64(u64(config.redirects)) else error cause { return false }
+        if !array_push(args, "--location") || !pair(args, "--max-redirs", redirects) { return false }
+    }
+    let ca = config.ca_file
+    if !ca_option(ca, args) { return false }
+    if strings::equal(method, "HEAD") { return array_push(args, "--head") }
+    if strings::equal(method, "GET") || strings::equal(method, "POST") { return true }
+    return pair(args, "--request", method)
+}
+
+fn ca_option(ca: text?, args: mut text[]): bool {
+    let path = ca else { return true }
+    return pair(args, "--cacert", path)
+}
+
+fn request_body(paths: Paths, method: text, body: text?, args: mut text[]): bool {
+    let value = body else {
+        if !strings::equal(method, "POST") { return true }
+        return pair(args, "--data-binary", "")
+    }
+    if strings::equal(method, "GET") || strings::equal(method, "HEAD") { return false }
+    let _ = file.write(paths.input, value) else error cause { return false }
+    let reference = strings::concat("@@", paths.input) else { return false }
+    return pair(args, "--data-binary", reference)
+}
+
+fn request_headers(headers: text[], path: text, args: mut text[]): bool {
+    if array_len(headers) == 0 { return true }
+    let lines = strings::join(headers, "\n") else error cause { return false }
+    let value = strings::concat(lines, "\n") else { return false }
+    let _ = file.write(path, value) else error cause { return false }
+    let reference = strings::concat("@@", path) else { return false }
+    return pair(args, "--header", reference)
+}
+
+fn response_status(value: text): u16? {
+    let mut cursor: usize = 0
+    let mut status: u16 = 0
+    let length = text_len(value)
+    for i in usize(0)..length {
+        let byte = text_byte(value, i) else { return none }
+        if byte != 10 { continue }
+        let signature = checked_add(cursor, usize(9)) else { return none }
+        let after = checked_add(signature, usize(3)) else { return none }
+        if after < i {
+            let prefix_end = checked_add(cursor, usize(7)) else { return none }
+            let prefix = strings::slice_bytes(value, cursor, prefix_end) else { return none }
+            if strings::equal(prefix, "HTTP/1.") {
+                let parsed = strings::parse_u64_span(value, signature, after) else error cause { return none }
+                if parsed < 100 || parsed > 599 { return none }
+                status = u16(parsed)
+            }
+        }
+        let next = checked_add(i, usize(1)) else { return none }
+        cursor = next
+    }
+    return if status >= 100 { some(status) } else { none }
+}
+
+fn perform(config: Client, method: text, url: text, body: text?, headers: text[], paths: Paths): Result<Metadata, Error> {
+    let mut arguments: text[] = array_new()
+    if !request_arguments(config, method, url, paths, arguments) ||
+        !request_body(paths, method, body, arguments) ||
+        !request_headers(headers, paths.fields, arguments) || !pair(arguments, "--url", url) {
+        return error(Error(2, 0))
+    }
+    let status = sys.execute(config.executable, arguments) else error cause { return error(Error(3, 0)) }
+    if status != 0 { return error(Error(3, status)) }
+    let fields = file(paths.response_headers, 262144) else error cause { return error(Error(4, 0)) }
+    let code = response_status(fields) else { return error(Error(4, 0)) }
+    return Metadata(code, fields)
+}
+
+fn validate(config: Client, method: text, url: text, headers: text[]): Result<void, Error> {
+    if !valid_url(url) || !supported_method(method) || config.timeout_seconds == 0 ||
+        config.max_body == 0 || config.redirects > 20 { return error(Error(1, 0)) }
+    for i in usize(0)..array_len(headers) {
+        let line = array_get(headers, i) else { return error(Error(1, 0)) }
+        if !fields::valid_request_header(line) { return error(Error(1, 0)) }
+    }
+    return
+}
+
+pub fn request_bytes(config: Client, method: text, url: text, body: text?, headers: text[],
+    output: mut u8[]): Result<Metadata, Error> {
+    let _ = validate(config, method, url, headers) else error cause { return error(cause) }
+    let parent = temp_root() else { return error(Error(2, 0)) }
+    let paths = reserve(parent) else error cause { return error(cause) }
+    let response = perform(config, method, url, body, headers, paths) else error cause {
+        let _clean = cleanup(paths)
+        return error(cause)
+    }
+    let initial = array_len(output)
+    if !strings::equal(method, "HEAD") && response.status != 204 && response.status != 304 {
+        let _read = file.bytes(paths.output, output, config.max_body) else error cause {
+            let _clean = cleanup(paths)
+            return error(Error(4, 0))
+        }
+    }
+    if !cleanup(paths) {
+        let _restored = mem::truncate(output, initial)
+        return error(Error(6, 0))
+    }
+    return response
+}
+
+fn parent_directory(path: text): text? {
+    let mut last: usize? = none
+    for i in usize(0)..text_len(path) {
+        let byte = text_byte(path, i) else { return none }
+        if byte == 47 || (target.os == windows && byte == 92) { last = some(i) }
+    }
+    let separator = last else { return some(".") }
+    let end = checked_add(separator, usize(1)) else { return none }
+    return strings::slice_bytes(path, 0, end)
+}
+
+// Stream the body to a scratch file on the destination filesystem and
+// publish it only after the transfer succeeds. Existing files are preserved.
+pub fn get_to(config: Client, url: text, destination: text, headers: text[]): Result<Metadata, Error> {
+    let _ = validate(config, "GET", url, headers) else error cause { return error(cause) }
+    let parent = parent_directory(destination) else { return error(Error(2, 0)) }
+    let paths = reserve(parent) else error cause { return error(cause) }
+    let result = download(config, url, destination, headers, paths)
+    let removed = cleanup(paths)
+    let metadata = result else error cause { return error(cause) }
+    if !removed { return error(Error(6, 0)) }
+    return metadata
+}
+
+fn download(config: Client, url: text, destination: text, headers: text[], paths: Paths): Result<Metadata, Error> {
+    let result = perform(config, "GET", url, none, headers, paths) else error cause { return error(cause) }
+    let present = file.exists(paths.output) else error cause { return error(Error(4, 0)) }
+    if !present {
+        let _ = file.write(paths.output, "") else error cause { return error(Error(4, 0)) }
+    }
+    let length = file.size(paths.output) else error cause { return error(Error(4, 0)) }
+    if length > config.max_body { return error(Error(4, 0)) }
+    let _ = file.rename(paths.output, destination) else error cause { return error(Error(4, 0)) }
+    return result
+}
+
+// Batch GETs use one curl invocation so its connection cache is shared.
+// On failure no responses are appended to the destination.
+pub fn get_many(config: Client, urls: text[], headers: text[], destination: mut Response[]): Result<usize, Error> {
+    let length = array_len(urls)
+    if length == 0 { return usize(0) }
+    if length > 64 { return error(Error(1, 0)) }
+    let parent = temp_root() else { return error(Error(2, 0)) }
+    let mut paths: Paths[] = array_new()
+    let initial = array_len(destination)
+    let result = batch(config, urls, headers, destination, parent, paths)
+    let mut removed = true
+    for i in usize(0)..array_len(paths) {
+        let item = array_get(paths, i) else { break }
+        if !cleanup(item) { removed = false }
+    }
+    let _ = result else error cause {
+        rollback(destination, initial)
+        return error(cause)
+    }
+    if !removed {
+        rollback(destination, initial)
+        return error(Error(6, 0))
+    }
+    return length
+}
+
+fn rollback(destination: mut Response[], initial: usize) {
+    while array_len(destination) > initial {
+        let _item = array_pop(destination) else { break }
+    }
+}
+
+fn batch(config: Client, urls: text[], headers: text[], destination: mut Response[],
+    parent: text, paths: mut Paths[]): Result<void, Error> {
+    let mut args: text[] = array_new()
+    // --disable needs to be the first argument and --fail-early is global.
+    if !array_push(args, "--disable") || !array_push(args, "--fail-early") { return error(Error(2, 0)) }
+    for i in usize(0)..array_len(urls) {
+        let url = array_get(urls, i) else { return error(Error(1, 0)) }
+        let _ = validate(config, "GET", url, headers) else error cause { return error(cause) }
+        let item = reserve(parent) else error cause { return error(cause) }
+        if !array_push(paths, item) {
+            let _clean = cleanup(item)
+            return error(Error(2, 0))
+        }
+        if i > 0 && !array_push(args, "--next") { return error(Error(2, 0)) }
+        if !request_arguments(config, "GET", url, item, args) ||
+            !request_headers(headers, item.fields, args) || !pair(args, "--url", url) { return error(Error(2, 0)) }
+    }
+    let status = sys.execute(config.executable, args) else error cause { return error(Error(3, 0)) }
+    if status != 0 { return error(Error(3, status)) }
+    for i in usize(0)..array_len(paths) {
+        let item = array_get(paths, i) else { return error(Error(4, 0)) }
+        let headers = file(item.response_headers, 262144) else error cause { return error(Error(4, 0)) }
+        let status = response_status(headers) else { return error(Error(4, 0)) }
+        let value = read_text_body(item.output, config.max_body, status) else error cause { return error(cause) }
+        if !array_push(destination, Response(status, headers, value)) { return error(Error(2, 0)) }
+    }
+    return
+}
+
+fn read_text_body(path: text, limit: usize, status: u16): Result<text, Error> {
+    if status == 204 || status == 304 { return "" }
+    let body = file(path, limit) else error cause { return error(Error(4, 0)) }
+    return body
+}

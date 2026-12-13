@@ -1,0 +1,153 @@
+// x86-64 host hardware snapshots. Native output is copied into checked buffers.
+use module(elf_object)
+use module(ir)
+use module(x86_array)
+use module(x86_code)
+use module(x86_frame)
+use module(x86_runtime)
+
+fn cpuid(leaf: u64, code: mut u8[]): bool {
+    return x86_code::imm(code, 0, leaf) && x86_code::imm(code, 1, 0) &&
+        array_push(code, 15) && array_push(code, 162)
+}
+
+pub fn cpu(buf: ir::Buffer, place: i32, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if buf.len != 80 { return false }
+    let saved = x86_frame::slot(frame, 8) else { return false }
+    if !x86_code::store(code, 5, saved, 3) || !x86_array::address(code, 10, place, buf.indirect) ||
+        !x86_code::imm(code, 0, 0) { return false }
+    for i in i32(0)..i32(10) {
+        if i < 0 || i > 9 { return false }
+        if !x86_code::store(code, 10, i * 8, 0) { return false }
+    }
+    if !cpuid(0, code) || !x86_code::mov(code, 11, 0) ||
+        !x86_code::store_width(code, 10, 0, 3, 4) || !x86_code::store_width(code, 10, 4, 2, 4) ||
+        !x86_code::store_width(code, 10, 8, 1, 4) || !x86_code::imm(code, 0, 1) ||
+        !x86_code::alu(code, 57, 11, 0) { return false }
+    let no_features = x86_code::jump(code, some(u8(2))) else { return false }
+    if !cpuid(1, code) || !x86_code::store_width(code, 10, 60, 1, 4) ||
+        !x86_code::store_width(code, 10, 64, 2, 4) || !x86_code::imm(code, 0, 7) ||
+        !x86_code::alu(code, 57, 11, 0) { return false }
+    let no_extended_features = x86_code::jump(code, some(u8(2))) else { return false }
+    if !cpuid(7, code) || !x86_code::store_width(code, 10, 68, 3, 4) { return false }
+    let brand = array_len(code)
+    if !x86_code::patch_jump(code, no_features, brand) || !x86_code::patch_jump(code, no_extended_features, brand) ||
+        !cpuid(0x80000000, code) || !x86_code::imm(code, 1, 0x80000004) || !x86_code::alu(code, 57, 0, 1) { return false }
+    let no_brand = x86_code::jump(code, some(u8(2))) else { return false }
+    for i in i32(0)..i32(3) {
+        if i < 0 || i > 2 { return false }
+        let first = 12 + i * 16
+        if !cpuid(0x80000002 + u64(i), code) || !x86_code::store_width(code, 10, first, 0, 4) ||
+            !x86_code::store_width(code, 10, first + 4, 3, 4) ||
+            !x86_code::store_width(code, 10, first + 8, 1, 4) ||
+            !x86_code::store_width(code, 10, first + 12, 2, 4) { return false }
+    }
+    if !x86_code::patch_jump(code, no_brand, array_len(code)) || !x86_code::load(code, 3, 5, saved) { return false }
+    if windows {
+        if !x86_code::imm(code, 1, 65535) || !x86_runtime::call(code, relocs, "GetActiveProcessorCount") ||
+            !x86_array::address(code, 2, place, buf.indirect) || !x86_code::store_width(code, 2, 72, 0, 4) {
+            return false
+        }
+    }
+    return x86_code::imm(code, 0, 0)
+}
+
+pub fn memory(buf: ir::Buffer, place: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if buf.len != 64 { return false }
+    if !windows { return x86_code::imm(code, 0, 18446744073709551615) }
+    return x86_array::address(code, 1, place, buf.indirect) && x86_code::imm(code, 0, 64) &&
+        x86_code::store_width(code, 1, 0, 0, 4) && x86_runtime::call(code, relocs, "GlobalMemoryStatusEx") &&
+        status(code)
+}
+
+fn status(code: mut u8[]): bool {
+    return x86_code::norm(code, 0, 32, false) && x86_code::alu(code, 133, 0, 0) &&
+        x86_code::set(code, 5, 0) && x86_code::lea(code, 0, 0, -1)
+}
+
+pub fn power(buf: ir::Buffer, place: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if buf.len != 16 { return false }
+    if !windows { return x86_code::imm(code, 0, 18446744073709551615) }
+    return x86_array::address(code, 1, place, buf.indirect) &&
+        x86_runtime::call(code, relocs, "GetSystemPowerStatus") && status(code)
+}
+
+fn display_string(source: i32, target: i32, buf: ir::Buffer, place: i32, code: mut u8[],
+    relocs: mut elf_object::Reloc[]): bool {
+    return x86_array::address(code, 0, place, buf.indirect) && x86_code::lea(code, 0, 0, target) &&
+        x86_code::store(code, 4, 32, 0) && x86_code::imm(code, 0, 512) &&
+        x86_code::store(code, 4, 40, 0) && x86_code::imm(code, 0, 0) &&
+        x86_code::store(code, 4, 48, 0) && x86_code::store(code, 4, 56, 0) &&
+        x86_code::imm(code, 1, 65001) && x86_code::imm(code, 2, 128) && x86_code::lea(code, 8, 5, source) &&
+        x86_code::imm(code, 9, 4294967295) && x86_runtime::call(code, relocs, "WideCharToMultiByte") &&
+        x86_code::norm(code, 0, 32, false) && x86_code::alu(code, 133, 0, 0)
+}
+
+pub fn display(buf: ir::Buffer, place: i32, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if buf.len != 1024 { return false }
+    if !windows { return x86_code::imm(code, 0, 18446744073709551615) }
+    let info = x86_frame::slot(frame, 840) else { return false }
+    let name = checked_add(info, 68) else { return false }
+    let id = checked_add(info, 328) else { return false }
+    let flags = checked_add(info, 324) else { return false }
+    if !x86_frame::reserve_outgoing(frame, 64) || !x86_array::address(code, 0, place, buf.indirect) ||
+        !x86_code::load_width(code, 2, 0, 0, 4) || !x86_code::imm(code, 0, 840) ||
+        !x86_code::store_width(code, 5, info, 0, 4) || !x86_code::imm(code, 1, 0) ||
+        !x86_code::lea(code, 8, 5, info) || !x86_code::imm(code, 9, 0) ||
+        !x86_runtime::call(code, relocs, "EnumDisplayDevicesW") || !x86_code::norm(code, 0, 32, false) ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    let absent = x86_code::jump(code, some(u8(4))) else { return false }
+    // Skip legacy mirroring drivers, which aren't display adapters.
+    if !x86_code::load_width(code, 0, 5, flags, 4) || !x86_code::imm(code, 1, 8) ||
+        !x86_code::alu(code, 133, 0, 1) { return false }
+    let mirror = x86_code::jump(code, some(u8(5))) else { return false }
+    if !display_string(name, 0, buf, place, code, relocs) { return false }
+    let bad_name = x86_code::jump(code, some(u8(4))) else { return false }
+    if !display_string(id, 512, buf, place, code, relocs) { return false }
+    let bad_id = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::imm(code, 0, 0) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    let invalid = array_len(code)
+    return x86_code::patch_jump(code, absent, invalid) && x86_code::patch_jump(code, mirror, invalid) &&
+        x86_code::patch_jump(code, bad_name, invalid) && x86_code::patch_jump(code, bad_id, invalid) &&
+        x86_code::imm(code, 0, 18446744073709551615) && x86_code::patch_jump(code, done, array_len(code))
+}
+
+// The path is already checked and widened on Windows by x86_host.file_open.
+pub fn storage(buf: ir::Buffer, place: i32, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if buf.len != 4096 { return false }
+    if windows {
+        let available = x86_frame::slot(frame, 8) else { return false }
+        let total = x86_frame::slot(frame, 8) else { return false }
+        let free = x86_frame::slot(frame, 8) else { return false }
+        if !x86_code::lea(code, 2, 5, available) || !x86_code::lea(code, 8, 5, total) ||
+            !x86_code::lea(code, 9, 5, free) || !x86_runtime::call(code, relocs, "GetDiskFreeSpaceExW") ||
+            !status(code) || !x86_code::alu(code, 133, 0, 0) { return false }
+        let failed = x86_code::jump(code, some(u8(8))) else { return false }
+        return x86_array::address(code, 2, place, buf.indirect) &&
+            x86_code::load(code, 1, 5, total) && x86_code::store(code, 2, 0, 1) &&
+            x86_code::load(code, 1, 5, free) && x86_code::store(code, 2, 8, 1) &&
+            x86_code::load(code, 1, 5, available) && x86_code::store(code, 2, 16, 1) &&
+            x86_code::patch_jump(code, failed, array_len(code))
+    }
+    let stat = x86_frame::slot(frame, 120) else { return false }
+    if !x86_code::lea(code, 6, 5, stat) || !x86_code::syscall(code, 137) ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    let failed = x86_code::jump(code, some(u8(8))) else { return false }
+    let blocks = checked_add(stat, 16) else { return false }
+    let free = checked_add(stat, 24) else { return false }
+    let available = checked_add(stat, 32) else { return false }
+    let fragment = checked_add(stat, 72) else { return false }
+    let block_size = checked_add(stat, 8) else { return false }
+    if !x86_array::address(code, 2, place, buf.indirect) ||
+        !x86_code::load(code, 1, 5, blocks) || !x86_code::store(code, 2, 0, 1) ||
+        !x86_code::load(code, 1, 5, free) || !x86_code::store(code, 2, 8, 1) ||
+        !x86_code::load(code, 1, 5, available) || !x86_code::store(code, 2, 16, 1) ||
+        !x86_code::load(code, 1, 5, fragment) || !x86_code::alu(code, 133, 1, 1) { return false }
+    let valid = x86_code::jump(code, some(u8(5))) else { return false }
+    return x86_code::load(code, 1, 5, block_size) && x86_code::patch_jump(code, valid, array_len(code)) &&
+        x86_code::store(code, 2, 24, 1) && x86_code::patch_jump(code, failed, array_len(code))
+}

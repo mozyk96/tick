@@ -541,12 +541,17 @@ fn system_libraries(windows: bool, relocs: elf_object::Reloc[]): u8 {
         if reloc.kind != 3 { continue }
         let name = reloc.name
         if !windows {
-            if libm_symbol(name) { return 4 }
+            if libm_symbol(name) { flags = flags | 4 }
+            if text_util::text_eq(name, "pthread_create") || text_util::text_eq(name, "pthread_join") {
+                flags = flags | 16
+            }
             continue
         }
         if text_util::text_eq(name, "BCryptGenRandom") { flags = flags | 1 }
+        if text_util::text_eq(name, "EnumDisplayDevicesW") { flags = flags | 8 }
         if text_util::text_eq(name, "WSAStartup") || text_util::text_eq(name, "closesocket") ||
             text_util::text_eq(name, "send") || text_util::text_eq(name, "recv") ||
+            text_util::text_eq(name, "sendto") || text_util::text_eq(name, "recvfrom") ||
             text_util::text_eq(name, "getsockname") { flags = flags | 2 }
     }
     return flags

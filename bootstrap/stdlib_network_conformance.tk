@@ -1,0 +1,58 @@
+use lib(std(net))
+use lib(std(net_tcp))
+
+fn main(): i32 {
+    let resolve = net.dns.resolve("localhost", 4) else error cause { return 1 }
+    if resolve.version != 4 { return 2 }
+    let ipv4 = tcp("127.0.0.1:0")
+    if ipv4 != 0 { return ipv4 }
+    let ipv6 = tcp("[::1]:0")
+    if ipv6 != 0 { return ipv6 }
+    return udp()
+}
+
+fn tcp(bind: text): i32 {
+    let server = net.tcp.listen(bind) else error cause { return 10 + i32(cause.code) }
+    let endpoint = net.tcp.local(server) else error cause { return 20 + i32(cause.code) }
+    let client = net.tcp.connect_to(endpoint) else error cause { return 30 + i32(cause.code) }
+    let accepted = net.tcp.accept(server) else error cause { return 40 + i32(cause.code) }
+    let _ = net.tcp.timeout(accepted, 1000) else error cause { return 50 + i32(cause.code) }
+    let result = exchange(client, accepted)
+    let _ = net.tcp.close(accepted) else error cause { return 60 + i32(cause.code) }
+    let _ = net.tcp.close(client) else error cause { return 65 + i32(cause.code) }
+    let _ = net.tcp.close(server) else error cause { return 70 + i32(cause.code) }
+    return result
+}
+
+fn exchange(client: net_tcp::Socket, server: net_tcp::Socket): i32 {
+    let mut bytes = zero_bytes(4096)
+    if !buffer_set(bytes, 0, 255) || !buffer_set(bytes, 1, 42) { return 74 }
+    let _ = net.tcp.send_all(client, bytes, 2) else error cause { return 75 }
+    if !buffer_set(bytes, 0, 0) || !buffer_set(bytes, 1, 0) { return 76 }
+    let first = net.tcp.receive(server, bytes, count: 1) else error cause { return 77 }
+    let second = net.tcp.receive(server, bytes, offset: 1, count: 1) else error cause { return 78 }
+    let a = buffer_byte(bytes, 0) else { return 79 }
+    let b = buffer_byte(bytes, 1) else { return 80 }
+    return if first == 1 && second == 1 && a == 255 && b == 42 { 0 } else { 81 }
+}
+
+fn udp(): i32 {
+    let first = net.udp.bind("127.0.0.1:0") else error cause { return 90 + i32(cause.code) }
+    let second = net.udp.bind("127.0.0.1:0") else error cause { return 95 + i32(cause.code) }
+    let address = net.udp.local(second) else error cause { return 100 + i32(cause.code) }
+    let _ = net.udp.timeout(second, 1000) else error cause { return 105 + i32(cause.code) }
+    let mut bytes = zero_bytes(4096)
+    if !buffer_set(bytes, 0, 17) { return 110 }
+    let _ = net.udp.send_to(first, address, bytes, 1) else error cause { return 111 }
+    let datagram = net.udp.receive_from(second, bytes) else error cause { return 112 }
+    let origin = net.udp.local(first) else error cause { return 113 }
+    let byte = buffer_byte(bytes, 0) else { return 114 }
+    if datagram.count != 1 || byte != 17 || origin.port != datagram.source.port { return 115 }
+    let _ = net.udp.send_to(first, address, bytes, 2) else error cause { return 116 }
+    let _truncated = net.udp.receive_from(second, bytes, 1) else error expected {
+        let _ = net.udp.close(first) else error cause { return 117 }
+        let _ = net.udp.close(second) else error cause { return 118 }
+        return if expected.code == 3 { 0 } else { 119 }
+    }
+    return 120
+}

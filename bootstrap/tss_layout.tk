@@ -171,7 +171,8 @@ fn representation(e: ir::IrExpr, exprs: ir::IrExpr[]): bool {
     }
     if kind == ir::k_process_run() {
         let text = operand(exprs, e.a) else { return false }
-        return optional(e.ty, ir::ty_i32()) && text.ty.kind == ir::ty_kind_text()
+        let status = if e.flag { ir::ty_usize(64) } else { ir::ty_i32() }
+        return optional(e.ty, status) && text.ty.kind == ir::ty_kind_text()
     }
     if kind == ir::k_text_from_utf8() {
         return optional(e.ty, ir::ty_text())
@@ -215,6 +216,15 @@ fn argument(e: ir::IrExpr, i: usize, args: usize[], exprs: ir::IrExpr[]): ir::Ir
 
 fn matches(e: ir::IrExpr, layouts: semantic::Layout[], fields: semantic::Field[], args: usize[],
     exprs: ir::IrExpr[], contracts: ir::Contract[], functions: ir::IrFunction[]): bool {
+    if e.kind == ir::k_thread_start() {
+        let entry = operand(exprs, e.a) else { return false }
+        let signature = semantic::function_layout(entry.ty, layouts) else { return false }
+        let result = field(signature, 0, fields) else { return false }
+        let argument = field(signature, 1, fields) else { return false }
+        return signature.field_count == 2 && ir::ty_eq(result.ty, ir::ty_int(false, 32)) &&
+            ir::ty_eq(argument.ty, ir::ty_usize(64)) && optional(e.ty, ir::ty_usize(64)) &&
+            index(exprs, e.b)
+    }
     if e.kind == ir::k_record() {
         let layout = product(e.ty, layouts) else { return false }
         if e.b != layout.field_count { return false }
