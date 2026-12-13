@@ -14,6 +14,20 @@ fn main(): i32 {
     let trust = certificate(arg_at(2))
     let config = net_http::Client(curl, 5, 1048576, 4, trust)
     let mut headers: text[] = array_new()
+    if text.equal(mode, "upload") {
+        let path = arg_at(4) else { return 101 }
+        let mut bytes: u8[] = array_new()
+        let reply = net.http.put_from(config, url, path, headers, bytes) else error cause { return 102 }
+        return if reply.status == 204 && array_len(bytes) == 0 { 0 } else { 103 }
+    }
+    if text.equal(mode, "conflict") {
+        let mut bytes: u8[] = array_new()
+        if !array_push(bytes, 1) { return 104 }
+        let unexpected = net.http.request_bytes(config, "GET", url, none, headers, bytes) else error cause {
+            return if array_len(bytes) == 1 && (cause.code == 3 || cause.code == 4) { 0 } else { 105 }
+        }
+        return 106
+    }
     if text.equal(mode, "timeout") {
         let fast = net_http::Client(curl, 1, 4096, 0, trust)
         let unexpected = net.http.request(fast, "GET", url, none, headers) else error cause {

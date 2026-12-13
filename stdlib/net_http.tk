@@ -186,6 +186,11 @@ fn ca_option(ca: text?, args: mut text[]): bool {
     return pair(args, "--cacert", path)
 }
 
+fn request_payload(paths: Paths, method: text, body: text?, upload: text?, args: mut text[]): bool {
+    let path = upload else { return request_body(paths, method, body, args) }
+    return pair(args, "--upload-file", path)
+}
+
 fn request_body(paths: Paths, method: text, body: text?, args: mut text[]): bool {
     let value = body else {
         if !strings::equal(method, "POST") { return true }
@@ -206,7 +211,32 @@ fn request_headers(headers: text[], path: text, args: mut text[]): bool {
     return pair(args, "--header", reference)
 }
 
+// Validate framing even when a transport chooses one of two conflicting fields.
 fn response_status(value: text): u16? {
+    let mut lines: text[] = array_new()
+    let count = strings::split(value, "\n", lines) else error cause { return none }
+    let mut length = false
+    let mut transfer = false
+    for i in usize(0)..count {
+        let line = array_get(lines, i) else { return none }
+        if strings::starts_with(line, "HTTP/1.") {
+            length = false
+            transfer = false
+            continue
+        }
+        let colon = strings::find(line, ":") else { continue }
+        if fields::equals_name(line, colon, "content-length") {
+            if length || transfer { return none }
+            length = true
+        } else if fields::equals_name(line, colon, "transfer-encoding") {
+            if length || transfer { return none }
+            transfer = true
+        }
+    }
+    return final_status(value)
+}
+
+fn final_status(value: text): u16? {
     let mut cursor: usize = 0
     let mut status: u16 = 0
     let length = text_len(value)
@@ -230,10 +260,11 @@ fn response_status(value: text): u16? {
     return if status >= 100 { some(status) } else { none }
 }
 
-fn perform(config: Client, method: text, url: text, body: text?, headers: text[], paths: Paths): Result<Metadata, Error> {
+fn perform(config: Client, method: text, url: text, body: text?, headers: text[], paths: Paths,
+    upload: text? = none): Result<Metadata, Error> {
     let mut arguments: text[] = array_new()
     if !request_arguments(config, method, url, paths, arguments) ||
-        !request_body(paths, method, body, arguments) ||
+        !request_payload(paths, method, body, upload, arguments) ||
         !request_headers(headers, paths.fields, arguments) || !pair(arguments, "--url", url) {
         return error(Error(2, 0))
     }
@@ -256,10 +287,23 @@ fn validate(config: Client, method: text, url: text, headers: text[]): Result<vo
 
 pub fn request_bytes(config: Client, method: text, url: text, body: text?, headers: text[],
     output: mut u8[]): Result<Metadata, Error> {
+    return transfer(config, method, url, body, headers, output, none)
+}
+
+pub fn put_from(config: Client, url: text, source: text, headers: text[],
+    output: mut u8[]): Result<Metadata, Error> {
+    if text_len(source) == 0 || strings::equal(source, "-") || strings::equal(source, ".") {
+        return error(Error(1, 0))
+    }
+    return transfer(config, "PUT", url, none, headers, output, some(source))
+}
+
+fn transfer(config: Client, method: text, url: text, body: text?, headers: text[],
+    output: mut u8[], upload: text?): Result<Metadata, Error> {
     let _ = validate(config, method, url, headers) else error cause { return error(cause) }
     let parent = temp_root() else { return error(Error(2, 0)) }
     let paths = reserve(parent) else error cause { return error(cause) }
-    let response = perform(config, method, url, body, headers, paths) else error cause {
+    let response = perform(config, method, url, body, headers, paths, upload) else error cause {
         let _clean = cleanup(paths)
         return error(cause)
     }

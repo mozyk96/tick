@@ -22,6 +22,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def do_PUT(self):
+        received = self.rfile.read(int(self.headers['Content-Length']))
+        self.send_response(204 if received == bytes(range(256)) * 500 else 400)
+        self.end_headers()
+
     def do_HEAD(self):
         self.send_response(200)
         self.send_header('Content-Length', '120')
@@ -47,6 +52,8 @@ class Handler(BaseHTTPRequestHandler):
             self.batch_connections.add(self.client_address)
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
+        if self.path == '/conflict':
+            self.send_header('Content-Length', '7')
         self.send_header('Transfer-Encoding', 'chunked')
         self.end_headers()
         self.wfile.write(b'4\r\n{"x"\r\n3\r\n:1}\r\n0\r\nX-Result: ok\r\n\r\n')
@@ -139,6 +146,8 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix='tick-http-verify-') as temporary:
         base = Path(temporary)
+        env['TMPDIR'] = native_path(base)
+        env['TEMP'] = native_path(base)
         ca, ca_key = base / 'ca.pem', base / 'ca.key'
         cert, key, request = base / 'cert.pem', base / 'key.pem', base / 'request.pem'
         extensions = base / 'extensions.cnf'
@@ -169,6 +178,10 @@ def main():
                 run('head', plain_url + '/json')
                 run('redirect', plain_url + '/redirect')
                 run('timeout', plain_url + '/slow')
+                run('conflict', plain_url + '/conflict')
+                upload = base / 'binary.dat'
+                upload.write_bytes(bytes(range(256)) * 500)
+                run('upload', plain_url + '/put', destination=upload)
                 run('post', plain_url + '/post')
                 run('batch', plain_url + '/batch')
                 assert len(Handler.batch_connections) == 1, Handler.batch_connections
@@ -182,6 +195,7 @@ def main():
             finally:
                 plain.shutdown()
                 secure.shutdown()
+            assert not list(base.glob('tick-http-*')), 'leaked HTTP scratch directory'
 
     verify_tick_server(probe, env)
     print('HTTP client, TLS validation, and HTTP/1.1 server checks passed')
