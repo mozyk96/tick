@@ -3,6 +3,7 @@ use module(artifacts)
 use module(diag)
 use module(host_io)
 use module(ir)
+use module(range)
 use module(tss)
 use module(unit_ir)
 use module(lexer)
@@ -95,6 +96,19 @@ fn compile_unit(input: text, source: text, check_only: bool, settings: Settings,
         return Compilation(1, false, 0)
     }
 
+    let result = lower_and_emit(check_only, settings, modules, imports, tokens, nodes, bytes)
+    if result.status != 0 { return result }
+    if text_len(scratch) != 0 && array_len(link_inputs) != 0 && !packages::extract(scratch, library_data, link_inputs, artifacts) {
+        print("error: cannot extract target library objects")
+        return Compilation(1, false, 0)
+    }
+    return result
+}
+
+fn rewrites(passes: u16): bool = (passes & (31 | 1024 | 2048 | 4096)) != 0
+
+fn lower_and_emit(check_only: bool, settings: Settings, modules: mut loader::Module[],
+    imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[], bytes: mut u8[]): Compilation {
     let mut layouts: semantic::Layout[] = array_new()
     let mut slots: u16[] = array_new()
     let mut contracts: ir::Contract[] = array_new()
@@ -109,8 +123,10 @@ fn compile_unit(input: text, source: text, check_only: bool, settings: Settings,
         let error = lowered.error else { return Compilation(1, false, 0) }
         return Compilation(report(error, modules), false, 0)
     }
-    if settings.explain && (settings.passes & 512) != 0 && !tss::explain(exprs) { return Compilation(1, false, 0) }
-    if check_only { return Compilation(0, false, 0) }
+    if check_only {
+        if settings.explain && (settings.passes & 512) != 0 && !tss::explain(exprs) { return Compilation(1, false, 0) }
+        return Compilation(0, false, 0)
+    }
     let mut report_counts: usize[] = array_new()
     for _i in 0..optimize::report_size() {
         if !array_push(report_counts, 0) { return Compilation(1, false, 0) }
@@ -124,13 +140,23 @@ fn compile_unit(input: text, source: text, check_only: bool, settings: Settings,
         ops, exprs, args, functions, report_counts, bytes)
     if semantic::has_error(emitted.error) {
         let error = emitted.error else { return Compilation(1, false, 0) }
+        // A rewrite can lose a path refinement, e.g. by substituting a copy
+        // in the guard but not its successors. Discard that entire IR. Retry
+        // once from the same loaded syntax, including decoded portable units.
+        if rewrites(settings.passes) && array_len(bytes) == 0 &&
+            (text_util::text_eq(error.code, "E303") || text_util::text_eq(error.code, "E305") ||
+            text_util::text_eq(error.code, "E306") || text_util::text_eq(error.code, "E301")) {
+            if lowered.program.heap_text {
+                let _validator = array_pop(modules) else { return Compilation(1, false, 0) }
+            }
+            if settings.explain { print("  TSS: discarded IR rewrites after loss of a required proof") }
+            let safe = Settings(settings.passes & (32 | 64 | 128 | 256 | 512), settings.explain,
+                settings.cpu, settings.windows, settings.small, settings.arm, settings.package_root, settings.library)
+            return lower_and_emit(false, safe, modules, imports, tokens, nodes, bytes)
+        }
         return Compilation(report(error, modules), false, 0)
     }
     if settings.explain && !optimize::explain(settings.passes, report_counts, !settings.small && !settings.arm, settings.cpu.features) { return Compilation(1, false, 0) }
-    if text_len(scratch) != 0 && array_len(link_inputs) != 0 && !packages::extract(scratch, library_data, link_inputs, artifacts) {
-        print("error: cannot extract target library objects")
-        return Compilation(1, false, 0)
-    }
     return Compilation(0, emitted.kernel_entry, emitted.system_libraries)
 }
 
@@ -153,8 +179,20 @@ fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layo
 }
 
 fn target_object(program: ir::Program, settings: Settings, layouts: semantic::Layout[], slots: u16[],
-    contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[],
+    contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: mut ir::IrExpr[],
     args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): x86_native::ObjectResult {
+    // Rebuild facts after value/CFG rewrites and function ID remapping.
+    // Backend-only switches do not mutate the already verified arenas.
+    if rewrites(settings.passes) {
+        if !tss::invalidate(exprs) {
+            return x86_native::ObjectResult(some(diag::make(0, "E304", 0, 0, "cannot reset safety certificates")), false, 0)
+        }
+        let verified = range::verify(functions, contracts, blocks, ops, exprs, args)
+        if semantic::has_error(verified) { return x86_native::ObjectResult(verified, false, 0) }
+    }
+    if settings.explain && (settings.passes & 512) != 0 && !tss::explain(exprs) {
+        return x86_native::ObjectResult(some(diag::make(0, "E304", 0, 0, "cannot read safety certificates")), false, 0)
+    }
     if settings.arm {
         let result = aarch64_native::object(program, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts)
         return x86_native::ObjectResult(result, false, 0)

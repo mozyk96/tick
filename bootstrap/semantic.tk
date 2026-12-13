@@ -338,7 +338,7 @@ fn apply_type(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Lexeme[
         if ir::int_less(hi, lo) || !ir::interval_contains(bounds, lo) || !ir::interval_contains(bounds, hi) {
             return bad_type(report(m.id, node, "E205", "invalid inclusive range for type"))
         }
-        return TypeResult(ir::Contract(ty, ir::Interval(true, lo, hi)), none)
+        return TypeResult(ir::Contract(ty, ir::Interval(true, lo, hi), false), none)
     }
     return checked_type(ty)
 }

@@ -42,11 +42,8 @@ fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
         let slot = checked_add(f.local_start, op.local) else { return internal }
         let contract = array_get(contracts, slot) else { return internal }
         let e = array_get(exprs, op.expr) else { return internal }
-        if ir::ty_is_region(contract.ty) {
-            if !ir::ty_eq(contract.ty, e.ty) || contract.ty.access != ir::access_local() ||
-                (e.kind != ir::k_array_fill() && e.kind != ir::k_array_new() && e.kind != ir::k_zero_bytes()) {
-                return internal
-            }
+        if !tss::same_type(contract.ty, e.ty) || (ir::ty_is_region(contract.ty) && !tss::initializes(e, exprs)) {
+            return range_eval::error(e.mod_id, e.start, e.end, "E302", "TSS: initializer does not match the destination storage")
         }
         let fitted = range_eval::fit(e, value.value, contract, strict)
         if semantic::has_error(fitted.error) { return fitted }

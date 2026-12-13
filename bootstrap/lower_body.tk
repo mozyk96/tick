@@ -475,6 +475,9 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
             }
             if initial.ty.kind == ir::ty_kind_void() { return failed(some(semantic::report(m.id, stmt, "E209", "cannot bind a void value"))) }
             if stmt.a == 0 { contract = ir::contract_from_ty(initial.ty) }
+            if ir::ty_is_region(contract.ty) {
+                contract = ir::Contract(contract.ty, contract.range, (stmt.op & 1) != 0)
+            }
             let name = loader::token_text(m, tokens, stmt.label) else { return failed(some(semantic::allocation(m.id, stmt))) }
             if duplicate_in_scope(bindings, head, scope, name) {
                 return failed(some(semantic::report(m.id, stmt, "E207", semantic::named_message("duplicate local `", name, "` in the same scope"))))

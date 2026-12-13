@@ -132,6 +132,7 @@ pub struct Interval {
 pub struct Contract {
     ty: Ty
     range: Interval
+    writable: bool
 }
 
 pub struct Buffer {
@@ -362,7 +363,7 @@ pub fn ty_bounds(t: Ty): Interval {
 }
 
 pub fn contract_from_ty(t: Ty): Contract {
-    return Contract(t, ty_bounds(t))
+    return Contract(t, ty_bounds(t), t.access == access_write())
 }
 
 pub fn interval_none(): Interval {

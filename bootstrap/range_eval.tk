@@ -2,6 +2,7 @@
 // bounds for invalid results. Only the strict replay can authorize emission.
 use module(diag)
 use module(ir)
+use module(ir_walk)
 use module(tss)
 use module(range_int)
 use module(range_state)
@@ -33,7 +34,8 @@ pub fn spend(fuel: mut usize[], cost: usize): bool {
 }
 
 pub fn fit(e: ir::IrExpr, value: range_state::Value, contract: ir::Contract, strict: bool): Result {
-    if contract.range.has_range && value.kind == 1 && !range_int::covers(contract.range, value.limits) {
+    if contract.range.has_range && (value.kind != 1 || !value.limits.has_range ||
+        ir::int_less(value.limits.hi, value.limits.lo) || !range_int::covers(contract.range, value.limits)) {
         if strict { return fail(e, "E305", "calculated integer range exceeds the required range") }
         return Result(range_state::integer(contract.range), none)
     }
@@ -76,12 +78,6 @@ fn checked(op: u8, lhs: range_state::Value, rhs: range_state::Value, ty: ir::Ty)
     return range_state::optional(3, payload)
 }
 
-fn uses_buffer(kind: u8): bool {
-    return (kind >= ir::k_array_len() && kind <= ir::k_file_transfer()) ||
-        kind == ir::k_process_run() || kind == ir::k_text_from_utf8() ||
-        kind == ir::k_array_pop() || kind == ir::k_array_capacity()
-}
-
 pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
     contracts: ir::Contract[], functions: ir::IrFunction[],
     state: range_state::Value[], fuel: mut usize[], findings: mut tss::Finding[], local_start: usize): Result {
@@ -100,13 +96,27 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
     if kind == ir::k_none() { return Result(range_state::optional(1, ir::interval_none()), none) }
     if kind == ir::k_local() || kind == ir::k_move_local() || kind == ir::k_drop_local() {
         let local = array_get(state, e.a) else { return internal(e) }
+        if strict {
+            let index = checked_add(local_start, e.a) else { return internal(e) }
+            let owner = array_get(contracts, index) else { return internal(e) }
+            let value_ty = if kind == ir::k_drop_local() { e.extra_ty } else { e.ty }
+            if ir::ty_is_region(owner.ty) || !tss::same_type(value_ty, owner.ty) {
+                return fail(e, "E302", "TSS: local value does not match its storage type")
+            }
+        }
         if local.kind != 0 { return fit(e, local, ir::contract_from_ty(e.ty), strict) }
         if strict { return fail(e, "E302", "local is not definitely initialized") }
         return Result(top, none)
     }
-    if uses_buffer(kind) {
+    if ir_walk::buffer(kind) {
         let buffer = array_get(state, e.buf.local) else { return internal(e) }
-        if strict && buffer.kind == 0 { return fail(e, "E302", "buffer is not definitely initialized") }
+        if strict {
+            let slot = checked_add(local_start, e.buf.local) else { return internal(e) }
+            let owner = array_get(contracts, slot) else { return internal(e) }
+            if buffer.kind != 5 || buffer.flags != owner.ty.access || !tss::permits(e, owner, exprs) {
+                return fail(e, "E302", "TSS: use a live initialized region of the required type and extent, with a writable loan for mutation")
+            }
+        }
         if kind == ir::k_array_len() || kind == ir::k_array_drop() || kind == ir::k_text_from_utf8() ||
             kind == ir::k_write_bytes() || kind == ir::k_borrow_bytes() ||
             kind == ir::k_array_pop() || kind == ir::k_array_capacity() { return Result(top, none) }
@@ -140,6 +150,18 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
                 let param = checked_add(param_start, i) else { return internal(e) }
                 let contract = array_get(contracts, param) else { return internal(e) }
                 let param_expr = array_get(exprs, arg) else { return internal(e) }
+                if strict {
+                    if !tss::same_type(param_expr.ty, contract.ty) ||
+                        ir::ty_is_region(contract.ty) != (param_expr.kind == ir::k_borrow_bytes()) {
+                        return fail(param_expr, "E215", "TSS: argument representation does not match the parameter")
+                    }
+                    if param_expr.kind == ir::k_borrow_bytes() {
+                        if !spend(fuel, i) { return budget(e.mod_id, e.start, e.end) }
+                        if !tss::disjoint(e, i, param_expr, args, exprs) {
+                            return fail(param_expr, "E223", "TSS: exclusive loan overlaps another argument")
+                        }
+                    }
+                }
                 let fitted = fit(param_expr, value.value, contract, strict)
                 if semantic::has_error(fitted.error) { return fitted }
             }
@@ -151,13 +173,6 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
     if strict && tss::access(kind) {
         let slot = checked_add(local_start, e.buf.local) else { return internal(e) }
         let owner = array_get(contracts, slot) else { return internal(e) }
-        let region = array_get(state, e.buf.local) else { return internal(e) }
-        let write = kind == ir::k_buffer_set() || kind == ir::k_array_set()
-        if region.kind != 5 || region.flags != owner.ty.access || !ir::ty_is_region(owner.ty) ||
-            owner.ty.len != e.buf.len || e.buf.indirect != (region.flags != ir::access_local()) ||
-            (write && region.flags == ir::access_read()) {
-            return fail(e, "E302", "TSS v1: missing active region or permitted loan for this access")
-        }
         let verdict = tss::classify(e, owner.ty, lhs.value.limits, exprs)
         if !array_push(findings, tss::Finding(id, verdict)) { return budget(e.mod_id, e.start, e.end) }
     }
@@ -182,6 +197,10 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
     if kind == ir::k_checked_convert() { return Result(top, none) }
     if kind == ir::k_convert() {
         if e.ty.kind == ir::ty_kind_f32() || e.ty.kind == ir::ty_kind_f64() { return Result(top, none) }
+        // C variadic promotion of bool to int.
+        if lhs.value.kind == 2 && ir::ty_eq(e.ty, ir::ty_i32()) {
+            return Result(range_state::integer(int_bounds(0, 1)), none)
+        }
         return fit(e, lhs.value, ir::contract_from_ty(e.ty), strict)
     }
     if kind == ir::k_unary() {
@@ -229,7 +248,12 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         if !present && kind == ir::k_binary() { return Result(range_state::boolean(0), none) }
         return fit(e, merged, ir::contract_from_ty(e.ty), strict)
     }
-    if kind == ir::k_file_open() { return Result(range_state::optional(3, int_bounds(0, 4294967295)), none) }
+    if kind == ir::k_file_open() {
+        // Win64 SOCKET is pointer-sized. Only CRT descriptors and the
+        // remaining bounded host results have a 32-bit upper bound.
+        if e.b == 13 || e.b == 14 { return Result(top, none) }
+        return Result(range_state::optional(3, int_bounds(0, 4294967295)), none)
+    }
     if kind == ir::k_array_fill() || kind == ir::k_array_get() || kind == ir::k_array_push() ||
         kind == ir::k_buffer_byte() || kind == ir::k_arg_at() || kind == ir::k_process_run() ||
         kind == ir::k_field() || kind == ir::k_text_len() || kind == ir::k_file_close() {

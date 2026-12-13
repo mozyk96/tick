@@ -1,10 +1,16 @@
 # Tick 1.0.0-beta.6 compiler and safety phase
 
-The compiler and safety phase is implemented and verified on Linux x86-64
-and Windows x86-64 under Wine. **Beta.6 remains open** pending its
-standard-library phase. The released version string stays at beta.5.
+Native memory-safety work continues from `2b2f86a`. **Beta.6 remains
+open**. The compiler-phase results below are historical. Standard-library
+expansion is deferred. The released version string stays at beta.5.
 The Rust compiler remains the recovery path. Secondary-target issues
 remain scheduled for RC.
+
+- Strict replay now validates all region consumers and rechecks the
+  transformed CFG after pruning. A lost range proof triggers a fresh
+  lowering from the same syntax without IR rewrites. The focused Linux
+  suite, a copy-refinement reproducer and eight independent solver checks
+  with positive and negative controls passed.
 
 The [optimization registry](docs/OPTIMIZATIONS.md) now includes
 `--bounds-opt`, `--copy-prop`, `--lto` and `--whole-program`. Existing

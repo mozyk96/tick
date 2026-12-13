@@ -22,6 +22,107 @@ pub fn guard(f: Facts, size: u64, offset: u64, width: u64, alignment: u64, write
     return 1
 }
 
+// Region identity is the activation and local, never an address. An indirect
+// region denotes a loan from an ancestor activation. Check the representation
+// as well as the length, even on paths retaining dynamic bounds checks.
+fn element(ty: ir::Ty): ir::Ty? {
+    if ty.kind == ir::ty_kind_array() { return ir::ty_inner(ty) }
+    if ty.kind == ir::ty_kind_bytes() || ty.kind == ir::ty_kind_byte_ref() { return some(ir::ty_u8()) }
+    return none
+}
+
+pub fn same_type(a: ir::Ty, b: ir::Ty): bool {
+    return ir::ty_eq(a, b) && a.words == b.words && a.elem_words == b.elem_words
+}
+
+fn stored(id: usize, ty: ir::Ty, exprs: ir::IrExpr[]): bool {
+    let source = array_get(exprs, id) else { return false }
+    return same_type(source.ty, ty)
+}
+
+pub fn initializes(e: ir::IrExpr, exprs: ir::IrExpr[]): bool {
+    let ty = e.ty
+    if ty.access != ir::access_local() { return false }
+    if e.kind == ir::k_array_new() { return ty.kind == ir::ty_kind_array() && ty.len == 0 }
+    if ty.len == 0 { return false }
+    if e.kind == ir::k_zero_bytes() { return ty.kind == ir::ty_kind_bytes() }
+    let item = element(ty) else { return false }
+    return e.kind == ir::k_array_fill() && stored(e.a, item, exprs)
+}
+
+fn writes(e: ir::IrExpr): bool {
+    let k = e.kind
+    if k == ir::k_borrow_bytes() { return e.ty.access == ir::access_write() }
+    if k == ir::k_file_transfer() { return !e.flag }
+    if k == ir::k_file_open() { return e.b >= 6 && e.b <= 11 }
+    return k == ir::k_read_bytes() || k == ir::k_array_push() || k == ir::k_array_pop() ||
+        k == ir::k_buffer_set() || k == ir::k_array_set()
+}
+
+pub fn permits(e: ir::IrExpr, owner: ir::Contract, exprs: ir::IrExpr[]): bool {
+    let ty = owner.ty
+    let item = element(ty) else { return false }
+    let k = e.kind
+    let dynamic = ty.len == 0
+    if e.buf.len != ty.len || e.buf.indirect != (ty.access != ir::access_local()) ||
+        ty.access > ir::access_write() || (dynamic && ty.kind != ir::ty_kind_array()) ||
+        (writes(e) && (!owner.writable || ty.access == ir::access_read())) { return false }
+    if k == ir::k_borrow_bytes() {
+        let loan = element(e.ty) else { return false }
+        return e.ty.len == ty.len && same_type(loan, item) &&
+            (e.ty.access == ir::access_read() || e.ty.access == ir::access_write())
+    }
+    if k == ir::k_array_drop() {
+        return ty.kind == ir::ty_kind_array() && !e.buf.indirect && same_type(e.extra_ty, item)
+    }
+    if k == ir::k_array_len() || k == ir::k_array_capacity() { return dynamic }
+    if k == ir::k_array_push() { return dynamic && stored(e.a, item, exprs) }
+    if k == ir::k_array_pop() || k == ir::k_array_get() || k == ir::k_buffer_byte() {
+        let value = ir::ty_inner(e.ty) else { return false }
+        return e.ty.kind == ir::ty_kind_opt() && same_type(value, item) &&
+            (k != ir::k_array_pop() || dynamic)
+    }
+    if k == ir::k_array_set() || k == ir::k_buffer_set() { return stored(e.b, item, exprs) }
+    if k == ir::k_process_run() { return same_type(item, ir::ty_text()) }
+    if !same_type(item, ir::ty_u8()) { return false }
+    if k == ir::k_text_from_utf8() { return true }
+    if dynamic { return false }
+    if k == ir::k_file_transfer() { return e.op <= 1 || (e.op == 2 && !e.flag && ty.len == 16) }
+    if k == ir::k_file_open() {
+        if e.b == 5 || e.b == 12 { return ty.len == 4096 }
+        if e.b == 7 { return ty.len >= 52 }
+        if e.b >= 8 && e.b <= 10 { return ty.len >= 600 }
+        if e.b == 11 { return ty.len <= 256 }
+        if e.b == 13 || e.b == 14 { return ty.len == 16 }
+        return e.b <= 6
+    }
+    return k == ir::k_read_bytes() || k == ir::k_write_bytes()
+}
+
+// Arguments are evaluated before any callee loan becomes active. Replaying
+// the loan set at the call prevents a rewrite from merging exclusive roots.
+pub fn disjoint(call: ir::IrExpr, position: usize, loan: ir::IrExpr, args: usize[], exprs: ir::IrExpr[]): bool {
+    for i in 0..position {
+        let index = checked_add(call.a, i) else { return false }
+        let id = array_get(args, index) else { return false }
+        let other = array_get(exprs, id) else { return false }
+        if other.kind == ir::k_borrow_bytes() && other.buf.local == loan.buf.local &&
+            (writes(loan) || writes(other)) { return false }
+    }
+    return true
+}
+
+// Never import a verdict from a previous CFG or a cloned expression.
+pub fn invalidate(exprs: mut ir::IrExpr[]): bool {
+    for i in 0..array_len(exprs) {
+        let e = array_get(exprs, i) else { return false }
+        if e.d != 0 && access(e.kind) && !array_set(exprs, i,
+            ir::IrExpr(e.ty, e.kind, e.op, e.flag, e.mod_id, e.start, e.end, e.a, e.b, e.c,
+                0, e.uval, e.fval, e.text_val, e.buf, e.extra_ty)) { return false }
+    }
+    return true
+}
+
 pub struct Finding {
     id: usize
     result: usize

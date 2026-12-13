@@ -1261,6 +1261,17 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
     }
     if open_module || host_operation != 0 {
         let ty = ir::ty_optional(index_ty) else { return oom(ctx, node) }
+        if ctx.windows && ctx.amd64 {
+            if (host_operation == 5 || host_operation == 12) && buf.buffer.len != 4096 {
+                return error(ctx, buffer_node, "E223", "paired Windows paths require two 2048-byte spans in a 4096-byte buffer")
+            }
+            if host_operation == 7 && buf.buffer.len < 52 {
+                return error(ctx, buffer_node, "E223", "Windows file metadata requires at least 52 writable bytes")
+            }
+            if host_operation >= 8 && host_operation <= 10 && buf.buffer.len < 600 {
+                return error(ctx, buffer_node, "E223", "Windows directory enumeration requires at least 600 writable bytes")
+            }
+        }
         if host_operation == 13 || host_operation == 14 {
             if buf.buffer.len != 16 { return error(ctx, node, "E223", "IPv4 socket addresses require a 16-byte buffer") }
         } else if host_operation == 11 {
