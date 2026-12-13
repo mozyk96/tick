@@ -16,6 +16,16 @@ if "$compiler" fmt "$work/input.tk" --check; then exit 1; fi
 for src in stdlib/*.tk bootstrap/*.tk examples/*.tk; do
     "$compiler" fmt --check "$src"
 done
+cat > "$work/escape.tk" <<'TK'
+use lib(std(file)) as fs
+fn main(): i32 {
+    let mut stream = fs.open("data.txt") else error cause { return 1 }
+    let copy = stream
+    return 0
+}
+TK
+if "$compiler" check "$work/escape.tk" > "$work/negative" 2>&1; then exit 1; fi
+grep -F 'error[E223]' "$work/negative"
 for fixture in json toml; do
     "$compiler" build "bootstrap/stdlib_${fixture}_conformance.tk" --release -o "$work/$fixture"
     "$work/$fixture"

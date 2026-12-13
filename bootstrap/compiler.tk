@@ -929,7 +929,7 @@ fn main(): i32 {
     let name = arg_at(0) else { return 2 }
     if text_util::text_eq(name, "--version") || text_util::text_eq(name, "-V") || text_util::text_eq(name, "version") {
         if count != 1 { return usage() }
-        print("tick 1.0.0-beta.5")
+        print("tick 1.0.0-beta.6")
         return 0
     }
     if text_util::text_eq(name, "--help") || text_util::text_eq(name, "-h") || text_util::text_eq(name, "help") {
