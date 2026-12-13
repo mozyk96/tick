@@ -706,22 +706,24 @@ impl Resolver<'_> {
             return Ok(Some(symbol));
         }
         let symbol = self.symbols[self.index].get(name);
-        if symbol.is_none() && !builtin(name) && local_intrinsic(name).is_none() {
-            if let Some(binding) = self.imports[self.index].get(name) {
-                return match self.symbols[binding.target].get("call") {
-                    Some(symbol) if !symbol.record && symbol.public => Ok(Some(symbol)),
-                    Some(symbol) if !symbol.record => Err(Diag::new(
-                        "E_MODULE_PRIVATE",
-                        span.clone(),
-                        format!("function `{name}::call` is private"),
-                    )),
-                    _ => Err(Diag::new(
-                        "E_MODULE_CALL",
-                        span.clone(),
-                        format!("module `{name}` has no public `call` function"),
-                    )),
-                };
-            }
+        if symbol.is_none()
+            && !builtin(name)
+            && local_intrinsic(name).is_none()
+            && let Some(binding) = self.imports[self.index].get(name)
+        {
+            return match self.symbols[binding.target].get("call") {
+                Some(symbol) if !symbol.record && symbol.public => Ok(Some(symbol)),
+                Some(symbol) if !symbol.record => Err(Diag::new(
+                    "E_MODULE_PRIVATE",
+                    span.clone(),
+                    format!("function `{name}::call` is private"),
+                )),
+                _ => Err(Diag::new(
+                    "E_MODULE_CALL",
+                    span.clone(),
+                    format!("module `{name}` has no public `call` function"),
+                )),
+            };
         }
         if symbol.is_none() && self.index != 0 && !builtin(name) && local_intrinsic(name).is_none()
         {
