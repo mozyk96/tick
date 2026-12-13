@@ -18,6 +18,7 @@ pub struct Frame {
 }
 
 pub fn slot(frame: mut Frame[], bytes: i32): i32? {
+    if bytes < 0 || bytes % 8 != 0 { return none }
     let current = array_get(frame, 0) else { return none }
     let used = checked_add(current.used, bytes) else { return none }
     if used < 0 || used > 2147483632 { return none }
@@ -88,10 +89,11 @@ pub fn part_count(ty: ir::Ty): u16 {
 }
 
 pub fn value_slot(frame: mut Frame[], ty: ir::Ty): i32? {
-    let storage = ir::ty_storage_bytes(ty, 8) else {
+    if !ir::ty_is_region(ty) || ty.access != ir::access_local() {
         return slot(frame, i32(part_count(ty)) * 8)
     }
-    if storage > 2147483632 { return none }
+    let storage = ir::ty_storage_bytes(ty, 8) else { return none }
+    if storage == 0 || storage > 2147483632 { return none }
     return slot(frame, i32(storage))
 }
 

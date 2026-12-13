@@ -135,19 +135,37 @@ fn windows_environment(buf: ir::Buffer, place: i32, frame: mut x86_frame::Frame[
     return x86_code::patch_jump(code, absent, array_len(code)) && x86_code::lea(code, 0, 0, -1)
 }
 
-// The private enumeration buffer stores a HANDLE at offset zero and
-// WIN32_FIND_DATAW at offset eight. A successful search is always closed by
-// its Tick caller, including after a failed FindNextFileW.
+// Never pass a user-controlled bit pattern to FindNextFileW or FindClose.
+// Forwarded loans point at the same fixed storage and hidden owner slot.
+// Keep WIN32_FIND_DATAW at byte 8 for compatibility with the private SDK.
+fn search_offset(buf: ir::Buffer): i32? {
+    let length = buf.len
+    if length < 600 || length > 4096 { return none }
+    return some((i32(length) + 7) & -8)
+}
+
+pub fn close_search(buf: ir::Buffer, place: i32, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    let offset = search_offset(buf) else { return false }
+    if !x86_array::address(code, 2, place, buf.indirect) || !x86_code::load(code, 1, 2, offset) ||
+        !x86_code::alu(code, 133, 1, 1) { return false }
+    let absent = x86_code::jump(code, some(u8(4))) else { return false }
+    if !x86_code::imm(code, 0, 0) || !x86_code::store(code, 2, offset, 0) ||
+        !x86_runtime::call(code, relocs, "FindClose") || !x86_code::norm(code, 0, 32, false) ||
+        !x86_code::alu(code, 133, 0, 0) || !x86_code::set(code, 5, 0) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, absent, array_len(code)) && x86_code::imm(code, 0, 0) &&
+        x86_code::patch_jump(code, done, array_len(code)) &&
+        x86_code::imm(code, 1, 1) && x86_code::alu(code, 41, 0, 1)
+}
+
 fn windows_find(operation: usize, buf: ir::Buffer, place: i32,
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
-    if operation == 10 {
-        return x86_array::address(code, 1, place, buf.indirect) &&
-            x86_code::load(code, 1, 1, 0) && x86_runtime::call(code, relocs, "FindClose") &&
-            x86_code::norm(code, 0, 32, false) && x86_code::alu(code, 133, 0, 0) &&
-            x86_code::set(code, 5, 0) && x86_code::imm(code, 1, 1) && x86_code::alu(code, 41, 0, 1)
-    }
-    if !x86_array::address(code, 2, place, buf.indirect) { return false }
-    if operation == 9 && !x86_code::load(code, 1, 2, 0) { return false }
+    if operation == 10 { return close_search(buf, place, code, relocs) }
+    let offset = search_offset(buf) else { return false }
+    if !x86_array::address(code, 2, place, buf.indirect) || !x86_code::load(code, 0, 2, offset) ||
+        !x86_code::alu(code, 133, 0, 0) { return false }
+    let invalid = x86_code::jump(code, some(if operation == 8 { u8(5) } else { u8(4) })) else { return false }
+    if operation == 9 && !x86_code::mov(code, 1, 0) { return false }
     if !x86_code::lea(code, 2, 2, 8) { return false }
     if operation == 8 {
         if !x86_runtime::call(code, relocs, "FindFirstFileW") ||
@@ -158,15 +176,18 @@ fn windows_find(operation: usize, buf: ir::Buffer, place: i32,
     }
     let failed = x86_code::jump(code, some(u8(4))) else { return false }
     if operation == 8 && (!x86_array::address(code, 1, place, buf.indirect) ||
-        !x86_code::store(code, 1, 0, 0)) { return false }
+        !x86_code::store(code, 1, offset, 0)) { return false }
     if !x86_code::imm(code, 0, 1) { return false }
     let done = x86_code::jump(code, none) else { return false }
     // ERROR_FILE_NOT_FOUND on first search, ERROR_NO_MORE_FILES on next.
+    if !x86_code::patch_jump(code, invalid, array_len(code)) ||
+        !x86_code::imm(code, 0, 18446744073709551615) { return false }
+    let rejected = x86_code::jump(code, none) else { return false }
     return x86_code::patch_jump(code, failed, array_len(code)) &&
         x86_runtime::call(code, relocs, "GetLastError") && x86_code::norm(code, 0, 32, false) &&
         x86_code::imm(code, 1, if operation == 8 { 2 } else { 18 }) && x86_code::alu(code, 57, 0, 1) &&
         x86_code::set(code, 4, 0) && x86_code::imm(code, 1, 1) && x86_code::alu(code, 41, 0, 1) &&
-        x86_code::patch_jump(code, done, array_len(code))
+        x86_code::patch_jump(code, rejected, array_len(code)) && x86_code::patch_jump(code, done, array_len(code))
 }
 
 // RDI initially holds the checked path. openat takes AT_FDCWD, the path,

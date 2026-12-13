@@ -254,12 +254,10 @@ pub fn call_function(e: ir::IrExpr, dest: i32, forward: i32?, exprs: ir::IrExpr[
             if !array_push(argument_parts, CallPart(slot, class, arg, false)) { return false }
         }
     }
-    let padded = checked_add(cursor.stack_bytes, 15) else { return false }
-    let stack = if windows { 0 } else { padded & -16 }
-    if windows && !x86_frame::reserve_outgoing(frame, cursor.stack_bytes) { return false }
-    if !x86_frame::adjust_stack(code, stack, true) { return false }
+    // Evaluate all arguments before populating this shared outgoing area.
+    if !x86_frame::reserve_outgoing(frame, cursor.stack_bytes) { return false }
     if hidden && !pass_result_address(code, windows, raw_result, forward) { return false }
-    return invoke(e, dest, raw_result, native, hidden, words, stack, windows, cursor.sse,
+    return invoke(e, dest, raw_result, native, hidden, words, windows, cursor.sse,
         indirect, argument_parts, slots, code, relocs)
 }
 
@@ -300,7 +298,7 @@ fn call_result(e: ir::IrExpr, dest: i32, raw: i32, native: semantic::NativeLayou
 }
 
 fn invoke(e: ir::IrExpr, dest: i32, raw: i32, native: semantic::NativeLayout?, hidden: bool, words: u16,
-    stack: i32, windows: bool, sse: usize, indirect: i32?, argument_parts: CallPart[],
+    windows: bool, sse: usize, indirect: i32?, argument_parts: CallPart[],
     slots: u16[], code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let external = e.kind == ir::k_native_call()
     let variadic = external && e.op == 1
@@ -325,8 +323,7 @@ fn invoke(e: ir::IrExpr, dest: i32, raw: i32, native: semantic::NativeLayout?, h
         let field = x86_code::call(code) else { return false }
         if !array_push(relocs, elf_object::function_reloc(field, e.c)) { return false }
     }
-    return x86_frame::adjust_stack(code, stack, false) &&
-        call_result(e, dest, raw, native, hidden, words, windows, slots, code)
+    return call_result(e, dest, raw, native, hidden, words, windows, slots, code)
 }
 
 fn record(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: i32[],
@@ -396,6 +393,10 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
         kind == ir::k_buffer_byte() || kind == ir::k_buffer_set() {
         return array_operation(e, dest, exprs, args, locals, layouts, slots, frame, code, data, relocs)
     }
+    if kind == ir::k_search_drop() {
+        let place = array_get(locals, e.buf.local) else { return false }
+        return state.windows && x86_host::close_search(e.buf, place, code, relocs)
+    }
     if kind == ir::k_process_run() {
         let executable = x86_frame::value_slot(frame, ir::ty_text()) else { return false }
         let place = array_get(locals, e.buf.local) else { return false }
@@ -426,6 +427,8 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
             if word > 65535 { return false }
             offset = u16(word)
         } else if kind != ir::k_is_some() { offset = 1 }
+        let end = checked_add(offset, words) else { return false }
+        if end > x86_frame::part_count(inner.ty) { return false }
         let place = x86_frame::part(source, offset) else { return false }
         return x86_frame::copy(code, place, dest, words) &&
             x86_text::visit(e.ty, dest, heap, state.windows, false, 1, layouts, slots, code, relocs) &&

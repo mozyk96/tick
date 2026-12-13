@@ -117,6 +117,7 @@ fn lower_and_emit(check_only: bool, settings: Settings, modules: mut loader::Mod
     let mut ops: ir::IrOp[] = array_new()
     let mut blocks: ir::IrBlock[] = array_new()
     let mut functions: ir::IrFunction[] = array_new()
+    let source_count = array_len(modules)
     let lowered = lower_program::lower(if settings.small { 32 } else { 64 }, settings.windows, !settings.small && !settings.arm, modules, imports, tokens, nodes, layouts, slots,
         contracts, exprs, args, ops, blocks, functions)
     if semantic::has_error(lowered.error) {
@@ -146,13 +147,16 @@ fn lower_and_emit(check_only: bool, settings: Settings, modules: mut loader::Mod
         if rewrites(settings.passes) && array_len(bytes) == 0 &&
             (text_util::text_eq(error.code, "E303") || text_util::text_eq(error.code, "E305") ||
             text_util::text_eq(error.code, "E306") || text_util::text_eq(error.code, "E301")) {
-            if lowered.program.heap_text {
-                let _validator = array_pop(modules) else { return Compilation(1, false, 0) }
+            // Exclude the synthetic validator appended during lowering.
+            let mut original: loader::Module[] = array_new()
+            for i in 0..source_count {
+                let m = array_get(modules, i) else { return Compilation(1, false, 0) }
+                if !array_push(original, m) { return Compilation(1, false, 0) }
             }
             if settings.explain { print("  TSS: discarded IR rewrites after loss of a required proof") }
             let safe = Settings(settings.passes & (32 | 64 | 128 | 256 | 512), settings.explain,
                 settings.cpu, settings.windows, settings.small, settings.arm, settings.package_root, settings.library)
-            return lower_and_emit(false, safe, modules, imports, tokens, nodes, bytes)
+            return lower_and_emit(false, safe, original, imports, tokens, nodes, bytes)
         }
         return Compilation(report(error, modules), false, 0)
     }
@@ -187,7 +191,7 @@ fn target_object(program: ir::Program, settings: Settings, layouts: semantic::La
         if !tss::invalidate(exprs) {
             return x86_native::ObjectResult(some(diag::make(0, "E304", 0, 0, "cannot reset safety certificates")), false, 0)
         }
-        let verified = range::verify(functions, contracts, blocks, ops, exprs, args)
+        let verified = range::verify(functions, contracts, blocks, ops, exprs, args, layouts, program.heap_text, settings.windows && !settings.small && !settings.arm)
         if semantic::has_error(verified) { return x86_native::ObjectResult(verified, false, 0) }
     }
     if settings.explain && (settings.passes & 512) != 0 && !tss::explain(exprs) {

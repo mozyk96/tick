@@ -13,7 +13,9 @@ pub fn address(code: mut u8[], reg: u8[0..15], place: i32, indirect: bool): bool
 }
 
 pub fn storage_words(ty: ir::Ty): u16? {
-    let bytes = ir::ty_storage_bytes(ty, 8) else { return some(x86_frame::part_count(ty)) }
+    if !ir::ty_is_region(ty) || ty.access != ir::access_local() { return some(x86_frame::part_count(ty)) }
+    let bytes = ir::ty_storage_bytes(ty, 8) else { return none }
+    if bytes == 0 || bytes % 8 != 0 { return none }
     let count = bytes / 8
     if count > 65535 { return none }
     return some(u16(count))
@@ -145,6 +147,9 @@ pub fn push(buf: ir::Buffer, place: i32, source: i32, element: ir::Ty, dest: i32
     relocs: mut elf_object::Reloc[]): bool {
     if buf.len != 0 { return false }
     let stride = ir::ty_array_stride(element, 8)
+    // Doubling cap <= floor((2^63-1)/(2*stride)) preserves the signed
+    // addressable extent. First allocation is one positive element.
+    if stride == 0 || stride > 524280 { return false }
     let limit: u64 = 4611686018427387903
     let bound = checked_div(limit, stride) else { return false }
     let first = x86_frame::a0(windows)
@@ -181,6 +186,7 @@ pub fn push(buf: ir::Buffer, place: i32, source: i32, element: ir::Ty, dest: i32
 pub fn drop(buf: ir::Buffer, place: i32, element: ir::Ty, heap: bool, windows: bool,
     layouts: semantic::Layout[], slots: u16[], frame: mut x86_frame::Frame[], code: mut u8[],
     relocs: mut elf_object::Reloc[]): bool {
+    if buf.indirect { return false }
     if x86_text::managed(element, heap, layouts) {
         let cursor = x86_frame::slot(frame, 8) else { return false }
         let remaining = x86_frame::slot(frame, 8) else { return false }
@@ -203,5 +209,5 @@ pub fn drop(buf: ir::Buffer, place: i32, element: ir::Ty, heap: bool, windows: b
     if buf.len != 0 { return true }
     let first = x86_frame::a0(windows)
     return address(code, first, place, buf.indirect) && x86_code::load(code, first, first, 0) &&
-        x86_runtime::call(code, relocs, "free")
+        x86_runtime::call(code, relocs, "free") && x86_frame::clear(code, place, 3)
 }

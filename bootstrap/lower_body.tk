@@ -46,7 +46,8 @@ fn managed_value(ty: ir::Ty, layouts: semantic::Layout[]): bool {
     return layout.meta.slot_count != 0
 }
 
-fn owns(ty: ir::Ty, heap_text: bool, layouts: semantic::Layout[]): bool {
+pub fn owns(ty: ir::Ty, searches: bool, heap_text: bool, layouts: semantic::Layout[]): bool {
+    if searches && ir::search_owner(ty) { return true }
     if ty.kind == ir::ty_kind_array() && ty.access == ir::access_local() {
         if ty.len == 0 { return true }
         let element = ir::ty_inner(ty) else { return false }
@@ -60,7 +61,10 @@ fn drop_local(m: loader::Module, node: syntax_expr::Node, ty: ir::Ty,
     let mut kind = ir::k_drop_local()
     let mut buf = ir::Buffer(0, 0, false)
     let mut extra = ty
-    if ty.kind == ir::ty_kind_array() {
+    if ir::search_owner(ty) {
+        kind = ir::k_search_drop()
+        buf = ir::Buffer(local, ty.len, false)
+    } else if ty.kind == ir::ty_kind_array() {
         let element = ir::ty_inner(ty) else { return internal(m, node) }
         kind = ir::k_array_drop()
         buf = ir::Buffer(local, ty.len, false)
@@ -76,7 +80,7 @@ fn drop_local(m: loader::Module, node: syntax_expr::Node, ty: ir::Ty,
     return none
 }
 
-fn cleanup(m: loader::Module, node: syntax_expr::Node, heap_text: bool,
+fn cleanup(m: loader::Module, node: syntax_expr::Node, searches: bool, heap_text: bool,
     layouts: semantic::Layout[], bindings: lower_expr::Binding[], head: usize,
     stop: usize, exprs: mut ir::IrExpr[], ops: mut ir::IrOp[]): diag::Diag? {
     let mut cursor = head
@@ -84,20 +88,20 @@ fn cleanup(m: loader::Module, node: syntax_expr::Node, heap_text: bool,
         let index = checked_sub(cursor, 1) else { return internal(m, node) }
         let binding = array_get(bindings, index) else { return internal(m, node) }
         cursor = binding.previous
-        if !owns(binding.contract.ty, heap_text, layouts) { continue }
+        if !owns(binding.contract.ty, searches, heap_text, layouts) { continue }
         let error = drop_local(m, node, binding.contract.ty, binding.local, exprs, ops)
         if semantic::has_error(error) { return error }
     }
     return none
 }
 
-fn has_owned(heap_text: bool, layouts: semantic::Layout[],
+fn has_owned(searches: bool, heap_text: bool, layouts: semantic::Layout[],
     bindings: lower_expr::Binding[], head: usize): bool {
     let mut cursor = head
     while cursor != 0 {
         let index = checked_sub(cursor, 1) else { return false }
         let binding = array_get(bindings, index) else { return false }
-        if owns(binding.contract.ty, heap_text, layouts) { return true }
+        if owns(binding.contract.ty, searches, heap_text, layouts) { return true }
         cursor = binding.previous
     }
     return false
@@ -543,7 +547,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                 }
             }
             let owned_count = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
-            if ret.kind != ir::ty_kind_void() && has_owned(heap_text, layouts, bindings, head) {
+            if ret.kind != ir::ty_kind_void() && has_owned(base.windows && base.amd64, heap_text, layouts, bindings, head) {
                 let temporary = owned_count
                 if !array_push(contracts, ir::contract_from_ty(ret)) ||
                     !array_push(ops, ir::IrOp(ir::op_set(), temporary, term_expr)) {
@@ -554,7 +558,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                 if semantic::has_error(moved.error) { return failed(moved.error) }
                 term_expr = moved.value.id
             }
-            let dropped = cleanup(m, stmt, heap_text, layouts, bindings, head, 0, exprs, ops)
+            let dropped = cleanup(m, stmt, base.windows && base.amd64, heap_text, layouts, bindings, head, 0, exprs, ops)
             if semantic::has_error(dropped) { return failed(dropped) }
             if !finish(blocks, flow, array_len(ops), ir::term_return(), term_expr, 0, 0) { return failed(internal(m, stmt)) }
             flow = Flow(flow.block, flow.op_start, false)
@@ -657,7 +661,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
             let target = loop_target else {
                 return failed(some(semantic::report(m.id, stmt, "E212", "loop control used outside a loop")))
             }
-            let dropped = cleanup(m, stmt, heap_text, layouts, bindings, head, target.scope, exprs, ops)
+            let dropped = cleanup(m, stmt, base.windows && base.amd64, heap_text, layouts, bindings, head, target.scope, exprs, ops)
             if semantic::has_error(dropped) { return failed(dropped) }
             let next = if stmt.tag == 30 { target.exit } else { target.next }
             if !finish(blocks, flow, array_len(ops), ir::term_jump(), 0, next, 0) { return failed(internal(m, stmt)) }
@@ -667,7 +671,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
         return failed(some(semantic::report(m.id, stmt, "E_INTERNAL", "statement lowering is not yet implemented")))
     }
     if flow.live && drop_on_exit {
-        let dropped = cleanup(m, body, heap_text, layouts, bindings, head, scope, exprs, ops)
+        let dropped = cleanup(m, body, base.windows && base.amd64, heap_text, layouts, bindings, head, scope, exprs, ops)
         if semantic::has_error(dropped) { return failed(dropped) }
     }
     return BodyResult(flow, none)

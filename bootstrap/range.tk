@@ -1,6 +1,7 @@
 // Forward analysis of reachable block entries, followed by strict replay.
 use module(diag)
 use module(ir)
+use module(lower_body)
 use module(tss)
 use module(range_eval)
 use module(range_state)
@@ -32,8 +33,9 @@ fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
         if semantic::has_error(value.error) { return value }
         if op.kind == ir::op_eval() {
             let effect = array_get(exprs, op.expr) else { return internal }
-            if effect.kind == ir::k_array_drop() || effect.kind == ir::k_drop_local() {
-                let local = if effect.kind == ir::k_array_drop() { effect.buf.local } else { effect.a }
+            let region_drop = effect.kind == ir::k_array_drop() || effect.kind == ir::k_search_drop()
+            if region_drop || effect.kind == ir::k_drop_local() {
+                let local = if region_drop { effect.buf.local } else { effect.a }
                 if !array_set(working, local, range_state::uninit()) { return internal }
             }
             continue
@@ -44,6 +46,12 @@ fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
         let e = array_get(exprs, op.expr) else { return internal }
         if !tss::same_type(contract.ty, e.ty) || (ir::ty_is_region(contract.ty) && !tss::initializes(e, exprs)) {
             return range_eval::error(e.mod_id, e.start, e.end, "E302", "TSS: initializer does not match the destination storage")
+        }
+        if strict && contract.ty.kind == ir::ty_kind_array() && contract.ty.len == 0 {
+            let old = array_get(working, op.local) else { return internal }
+            if old.kind != 0 {
+                return range_eval::error(e.mod_id, e.start, e.end, "E302", "TSS: release the previous allocation before initializing this region")
+            }
         }
         let fitted = range_eval::fit(e, value.value, contract, strict)
         if semantic::has_error(fitted.error) { return fitted }
@@ -61,9 +69,9 @@ fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
     return fallback
 }
 
-// Return 0 for no change, 1 for a changed entry and 2 for an invalid arena.
+// 0 unchanged, 1 changed, 2 invalid arena, 3 incompatible ownership.
 fn merge(f: ir::IrFunction, target: usize, reachable: bool, widen: bool, contracts: ir::Contract[],
-    state: range_state::Value[], entries: mut range_state::Value[]): u8 {
+    state: range_state::Value[], entries: mut range_state::Value[], owned: bool[]): u8 {
     let start = checked_mul(target, f.local_count) else { return 2 }
     let mut changed = !reachable
     for i in 0..f.local_count {
@@ -72,6 +80,12 @@ fn merge(f: ir::IrFunction, target: usize, reachable: bool, widen: bool, contrac
         let mut next = value
         if reachable {
             let old = array_get(entries, slot) else { return 2 }
+            // Intersection alone would forget a release obligation present
+            // on just one predecessor, including a loop back edge.
+            if (old.kind == 0) != (value.kind == 0) {
+                let obligated = array_get(owned, i) else { return 2 }
+                if obligated { return 3 }
+            }
             next = range_state::join(old, value)
             if widen {
                 let index = checked_add(f.local_start, i) else { return 2 }
@@ -92,7 +106,7 @@ fn advance(index: usize, limit: usize): usize? {
 
 fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir::Contract[],
     blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[],
-    fuel: mut usize[], findings: mut tss::Finding[]): diag::Diag? {
+    fuel: mut usize[], findings: mut tss::Finding[], owned: bool[]): diag::Diag? {
     if f.block_count == 0 || f.param_count > f.local_count { return invalid(f) }
     let width = if f.local_count == 0 { 1 } else { f.local_count }
     let size = checked_mul(f.block_count, width) else { return budget(f) }
@@ -156,7 +170,10 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
             let previous = array_get(entries, relative) else { return invalid(f) }
             let destination = array_get(blocks, target) else { return invalid(f) }
             let changed = merge(f, relative, previous.reachable,
-                destination.widen && previous.updates >= 8, contracts, edge, states)
+                destination.widen && previous.updates >= 8, contracts, edge, states, owned)
+            if changed == 3 {
+                return some(diag::make(f.mod_id, "E302", f.start, f.end, "TSS: owned value must be live or released consistently on all incoming paths"))
+            }
             if changed == 0 { continue }
             if changed != 1 { return invalid(f) }
             // Only the threshold affects widening. Saturate there.
@@ -185,18 +202,47 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
         }
         let result = apply(f, block, true, ops, exprs, args, contracts, functions, work, fuel, findings)
         if semantic::has_error(result.error) { return result.error }
+        if block.term == ir::term_return() {
+            // Only a terminal move can carry an outstanding ownership
+            // obligation out of this activation. All other drops must have
+            // executed before the return, including on early exits.
+            let mut moved = f.local_count
+            if f.ret.kind != ir::ty_kind_void() {
+                let value = array_get(exprs, block.term_expr) else { return invalid(f) }
+                if !tss::same_type(value.ty, f.ret) || ir::ty_is_region(value.ty) { return invalid(f) }
+                if value.kind == ir::k_move_local() { moved = value.a }
+            }
+            for local in 0..f.local_count {
+                let obligated = array_get(owned, local) else { return invalid(f) }
+                if !obligated || local == moved { continue }
+                let value = array_get(work, local) else { return invalid(f) }
+                if value.kind != 0 {
+                    return some(diag::make(f.mod_id, "E302", f.start, f.end, "TSS: owned value reaches return without cleanup or transfer"))
+                }
+            }
+        }
     }
     return none
 }
 
 pub fn verify(functions: ir::IrFunction[], contracts: ir::Contract[], blocks: ir::IrBlock[],
-    ops: ir::IrOp[], exprs: mut ir::IrExpr[], args: usize[]): diag::Diag? {
+    ops: ir::IrOp[], exprs: mut ir::IrExpr[], args: usize[], layouts: semantic::Layout[],
+    heap: bool, searches: bool): diag::Diag? {
     let mut findings: tss::Finding[] = array_new()
     let mut fuel: usize[] = array_new()
     if !array_push(fuel, 8000000) { return range_eval::budget(0, 0, 0).error }
     for i in 0..array_len(functions) {
         let f = array_get(functions, i) else { return range_eval::budget(0, 0, 0).error }
-        let result = verify_function(f, functions, contracts, blocks, ops, exprs, args, fuel, findings)
+        let mut owned: bool[] = array_new()
+        for j in 0..f.local_count {
+            let slot = checked_add(f.local_start, j) else { return invalid(f) }
+            let contract = array_get(contracts, slot) else { return invalid(f) }
+            if ir::ty_is_region(contract.ty) && (j < f.param_count) != (contract.ty.access != ir::access_local()) {
+                return invalid(f)
+            }
+            if !array_push(owned, lower_body::owns(contract.ty, searches, heap, layouts)) { return budget(f) }
+        }
+        let result = verify_function(f, functions, contracts, blocks, ops, exprs, args, fuel, findings, owned)
         if semantic::has_error(result) { return result }
     }
     if !tss::attach(findings, exprs) { return range_eval::budget(0, 0, 0).error }

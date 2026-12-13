@@ -27,9 +27,15 @@ fn reference(code: mut u8[], relocs: mut elf_object::Reloc[], slot: i32,
     if !x86_code::load(code, 2, 0, -8) || !x86_code::alu(code, 133, 2, 2) { return false }
     let immortal = x86_code::jump(code, some(u8(4))) else { return false }
     let op: u8 = if retain { 1 } else { 41 }
-    if !x86_code::imm(code, 1, 1) || !x86_code::alu(code, op, 2, 1) || !x86_code::store(code, 0, -8, 2) {
-        return false
+    if !x86_code::imm(code, 1, 1) || !x86_code::alu(code, op, 2, 1) { return false }
+    if retain {
+        // Zero is reserved for static text. A wrapped count must never
+        // become immortal or authorize a subsequent premature release.
+        let fits = x86_code::jump(code, some(u8(3))) else { return false }
+        if !array_push(code, 15) || !array_push(code, 11) ||
+            !x86_code::patch_jump(code, fits, array_len(code)) { return false }
     }
+    if !x86_code::store(code, 0, -8, 2) { return false }
     if !retain {
         let more = x86_code::jump(code, some(u8(5))) else { return false }
         if !x86_code::lea(code, x86_frame::a0(windows), 0, -8) || !x86_runtime::call(code, relocs, "free") ||
@@ -66,6 +72,8 @@ pub fn visit(ty: ir::Ty, slot: i32, heap: bool, windows: bool, indirect: bool, a
         let index = checked_add(layout.meta.slot_start, i) else { return false }
         let offset = array_get(slots, index) else { return false }
         let word = checked_add(offset, shift) else { return false }
+        let length = checked_add(word, u16(1)) else { return false }
+        if length >= ir::ty_words(ty) { return false }
         if !field(code, relocs, slot, word, indirect, action, windows) { return false }
     }
     return true

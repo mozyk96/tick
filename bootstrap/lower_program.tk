@@ -209,7 +209,7 @@ pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, modules: mut loader::
         if semantic::has_error(error) { return failed(error) }
     }
     let start = entry else { return internal() }
-    let verified = range::verify(functions, contracts, blocks, ops, exprs, args)
+    let verified = range::verify(functions, contracts, blocks, ops, exprs, args, layouts, heap_text, windows && amd64)
     if semantic::has_error(verified) { return failed(verified) }
     return Result(ir::Program(start, heap_text, process_args, false), none)
 }

@@ -117,11 +117,19 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
                 return fail(e, "E302", "TSS: use a live initialized region of the required type and extent, with a writable loan for mutation")
             }
         }
-        if kind == ir::k_array_len() || kind == ir::k_array_drop() || kind == ir::k_text_from_utf8() ||
+        if kind == ir::k_array_len() || kind == ir::k_search_drop() || kind == ir::k_array_drop() || kind == ir::k_text_from_utf8() ||
             kind == ir::k_write_bytes() || kind == ir::k_borrow_bytes() ||
             kind == ir::k_array_pop() || kind == ir::k_array_capacity() { return Result(top, none) }
         if kind == ir::k_read_bytes() {
             return Result(range_state::optional(3, int_bounds(0, u64(e.buf.len))), none)
+        }
+    }
+    if strict && kind == ir::k_arg_at() {
+        let argc = array_get(state, e.b) else { return internal(e) }
+        let argv = array_get(state, e.c) else { return internal(e) }
+        let adjacent = checked_add(e.b, 1) else { return internal(e) }
+        if argc.kind != 1 || argv.kind != 1 || e.c != adjacent {
+            return fail(e, "E302", "TSS: argument vector and count must be initialized together")
         }
     }
     if kind == ir::k_call() || kind == ir::k_native_call() || kind == ir::k_record() || kind == ir::k_print() {
@@ -137,6 +145,9 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
             } else {
                 if callee.param_count != e.b { return internal(e) }
                 param_count = e.b
+            }
+            if strict && !tss::same_type(callee.ret, e.ty) {
+                return fail(e, "E215", "TSS: call result does not match the return storage")
             }
             param_start = callee.param_start
             result = range_state::from_contract(callee.ret_contract)

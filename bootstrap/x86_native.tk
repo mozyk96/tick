@@ -255,6 +255,26 @@ fn platform_prologue(code: mut u8[], windows: bool): usize? {
     return some(field)
 }
 
+// Replace the seven-byte SUB RSP, imm32 with a jump to a local thunk.
+// Touch every full page before entering the body, including outgoing slots.
+// R11 is volatile and never carries a SysV parameter. PUSH RBP has already
+// touched the top. A 16-byte aligned remainder plus CALL/PUSH is <= 4096.
+fn linux_probe(code: mut u8[], header: usize, size: i32): bool {
+    if size < 4096 { return false }
+    let op = checked_sub(header, 3) else { return false }
+    let field = checked_sub(header, 2) else { return false }
+    let body = checked_add(header, 4) else { return false }
+    if !object_bytes::patch(code, op, 233, 1) || !x86_code::patch_jump(code, field, array_len(code)) ||
+        !x86_code::imm(code, 11, u64(size) / 4096) { return false }
+    let page = array_len(code)
+    if !x86_frame::adjust_stack(code, 4096, true) || !x86_code::store(code, 4, 0, 11) ||
+        !x86_code::group(code, 255, 11, 1) { return false }
+    let more = x86_code::jump(code, some(u8(5))) else { return false }
+    if !x86_code::patch_jump(code, more, page) || !x86_frame::adjust_stack(code, size & 4095, true) { return false }
+    let resume = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, resume, body)
+}
+
 fn patch_probe(code: mut u8[], start: usize, size: i32, relocs: mut elf_object::Reloc[]): bool {
     let op = checked_add(start, 4) else { return false }
     let imm = checked_add(start, 5) else { return false }
@@ -279,6 +299,9 @@ fn function(id: usize, f: ir::IrFunction, heap: bool, passes: u16, windows: bool
     for i in 0..f.local_count {
         let index = checked_add(f.local_start, i) else { return none }
         let contract = array_get(contracts, index) else { return none }
+        if windows && ir::search_owner(contract.ty) {
+            let _search = x86_frame::slot(frame, 8) else { return none }
+        }
         let place = x86_frame::value_slot(frame, contract.ty) else { return none }
         if !array_push(locals, place) { return none }
     }
@@ -297,6 +320,12 @@ fn function(id: usize, f: ir::IrFunction, heap: bool, passes: u16, windows: bool
         let index = checked_add(f.local_start, i) else { return none }
         let contract = array_get(contracts, index) else { return none }
         let local = array_get(locals, i) else { return none }
+        if windows && ir::search_owner(contract.ty) {
+            let bytes = ir::ty_storage_bytes(contract.ty, 8) else { return none }
+            if bytes > 4096 { return none }
+            let search = checked_add(local, i32(bytes)) else { return none }
+            if !x86_frame::clear(code, search, 1) { return none }
+        }
         if !x86_text::visit(contract.ty, local, heap, windows, false, 0, layouts, slots, code, relocs) { return none }
     }
     for i in 0..f.block_count {
@@ -405,6 +434,7 @@ fn function(id: usize, f: ir::IrFunction, heap: bool, passes: u16, windows: bool
     let total = checked_add(count, used.fast_divisions) else { return none }
     let size = x86_frame::stack_size(used) else { return none }
     if !array_set(report, 7, total) || !x86_frame::patch_frame(code, header, size) { return none }
+    if !windows && size >= 4096 && !linux_probe(code, header, size) { return none }
     if windows && size >= 4096 && !patch_probe(code, start, size, relocs) { return none }
     for i in 0..array_len(epilogues) {
         let field = array_get(epilogues, i) else { return none }
@@ -514,6 +544,23 @@ pub struct ObjectResult {
     system_libraries: u8
 }
 
+// A local native export must not redirect a runtime relocation to an
+// unrelated signature. Opaque linked objects still require a trusted linker.
+fn collision(functions: ir::IrFunction[], relocs: elf_object::Reloc[]): diag::Diag? {
+    let invalid = diag::make(0, "E_INTERNAL", 0, 0, "invalid native symbol table")
+    for i in 0..array_len(functions) {
+        let f = array_get(functions, i) else { return some(invalid) }
+        if !f.exported { continue }
+        for j in 0..array_len(relocs) {
+            let r = array_get(relocs, j) else { return some(invalid) }
+            if r.kind >= 3 && text_util::text_eq(r.name, f.name) {
+                return some(diag::make(f.mod_id, "E_FFI", f.start, f.end, "export conflicts with a native import, choose a distinct export name"))
+            }
+        }
+    }
+    return none
+}
+
 pub fn object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cpu, layouts: semantic::Layout[], slots: u16[], contracts: ir::Contract[], blocks: ir::IrBlock[],
     ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[], functions: ir::IrFunction[],
     out: mut u8[], report: mut usize[]): ObjectResult {
@@ -533,6 +580,8 @@ pub fn object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cp
         if !array_push(symbols, elf_object::SymbolRange(start, size, if f.exported { f.name } else { "" })) || !array_push(unwind, frame) { return ObjectResult(some(internal), false, 0) }
     }
     if program.library {
+        let conflict = collision(functions, relocs)
+        if semantic::has_error(conflict) { return ObjectResult(conflict, false, 0) }
         let absent = elf_object::SymbolRange(array_len(code), 0, "")
         let written = if windows {
             coff_object::object(false, out, code, data, symbols, unwind, absent, coff_object::Unwind(0, 0), relocs)
@@ -546,6 +595,8 @@ pub fn object(program: ir::Program, windows: bool, passes: u16, cpu: x86_cpu::Cp
     let start = array_len(code)
     let main_unwind = entry(program, main, windows, code, relocs) else { return ObjectResult(some(internal), false, 0) }
     let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false, 0) }
+    let conflict = collision(functions, relocs)
+    if semantic::has_error(conflict) { return ObjectResult(conflict, false, 0) }
     let extent = elf_object::SymbolRange(start, size, "")
     let has_kernel_entry = !windows && !needs_crt(relocs)
     let mut kernel: elf_object::SymbolRange? = none

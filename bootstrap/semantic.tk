@@ -768,6 +768,18 @@ pub fn native_value(ty: ir::Ty, layouts: Layout[]): bool {
     return true
 }
 
+// These symbols can be called implicitly by the CRT or the allocator,
+// even when no source-level extern declaration is present.
+fn reserved_export(name: text): bool {
+    return text_util::text_eq(name, "malloc") || text_util::text_eq(name, "calloc") ||
+        text_util::text_eq(name, "realloc") || text_util::text_eq(name, "free") ||
+        text_util::text_eq(name, "memcpy") || text_util::text_eq(name, "memmove") ||
+        text_util::text_eq(name, "memset") || text_util::text_eq(name, "memchr") ||
+        text_util::text_eq(name, "strlen") || text_util::text_eq(name, "stdout") ||
+        text_util::text_eq(name, "__libc_start_main") || text_util::text_eq(name, "___chkstk_ms") ||
+        text_util::text_starts_with(name, "__imp_")
+}
+
 pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Lexeme[],
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: Declaration[], layouts: mut Layout[],
     fields: mut Field[], slots: mut u16[], signatures: mut Signature[], params: mut Parameter[], pointer_bits: u8): diag::Diag? {
@@ -781,6 +793,9 @@ pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Le
         return some(report(m.id, node, "E_FFI", "main and _start are reserved entry symbols"))
     }
     if exported {
+        if reserved_export(decl.name) {
+            return some(report(m.id, node, "E_FFI", "export would override a native runtime symbol, choose a distinct export name"))
+        }
         for i in 0..array_len(signatures) {
             let previous = array_get(signatures, i) else { return some(oom) }
             if (previous.declaration.node.op & 4) != 0 && text_util::text_eq(previous.declaration.name, decl.name) {

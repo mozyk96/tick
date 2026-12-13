@@ -11,6 +11,13 @@ remain scheduled for RC.
   lowering from the same syntax without IR rewrites. The focused Linux
   suite, a copy-refinement reproducer and eight independent solver checks
   with positive and negative controls passed.
+- Replay checks outstanding ownership at joins and returns. AMD64 now
+  probes large Linux frames including outgoing arguments, bounds text
+  slot traversal and separates Win64 search handles from writable bytes.
+  Staged growth, shrinkage and stale search controls passed. Both bootstrap
+  suites passed before a legacy-compatible retry adjustment. The Rust
+  checker, 239 frozen contracts, 167 controls and eight model tests passed
+  after that adjustment.
 
 The [optimization registry](docs/OPTIMIZATIONS.md) now includes
 `--bounds-opt`, `--copy-prop`, `--lto` and `--whole-program`. Existing

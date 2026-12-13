@@ -91,6 +91,7 @@ pub fn k_function_ref(): u8 = 47
 pub fn k_array_pop(): u8 = 48
 pub fn k_array_capacity(): u8 = 49
 pub fn k_checked_convert(): u8 = 50
+pub fn k_search_drop(): u8 = 51
 
 // Op kinds
 pub fn op_set(): u8 = 1
@@ -165,6 +166,10 @@ pub fn expression(ty: Ty, kind: u8, op: u8, mod_id: usize, start: usize, end: us
     return IrExpr(ty, kind, op, false, mod_id, start, end, a, b, c, 0, uval, 0.0,
         text_val, Buffer(0, 0, false), ty_void())
 }
+
+// Only fixed byte owners can back a Win64 directory search. The hidden
+// word follows the padded region and is never part of the visible extent.
+pub fn search_owner(t: Ty): bool = t.kind == ty_kind_bytes() && t.len >= 600
 
 pub fn ty_is_region(t: Ty): bool {
     return t.kind == ty_kind_bytes() || t.kind == ty_kind_byte_ref() || t.kind == ty_kind_array()

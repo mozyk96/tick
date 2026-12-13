@@ -72,6 +72,7 @@ pub fn permits(e: ir::IrExpr, owner: ir::Contract, exprs: ir::IrExpr[]): bool {
         return e.ty.len == ty.len && same_type(loan, item) &&
             (e.ty.access == ir::access_read() || e.ty.access == ir::access_write())
     }
+    if k == ir::k_search_drop() { return ir::search_owner(ty) && !e.buf.indirect }
     if k == ir::k_array_drop() {
         return ty.kind == ir::ty_kind_array() && !e.buf.indirect && same_type(e.extra_ty, item)
     }
