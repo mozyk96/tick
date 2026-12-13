@@ -27,6 +27,7 @@ pub struct ImportEdge {
     name: text
     to_mod: usize
     visible: bool
+    sdk_name: text
 }
 
 struct ImportDecl {
@@ -264,7 +265,7 @@ fn package_import(mod_id: usize, decl: ImportDecl, target: u8, lto: bool, packag
                     }
                     next = link.b
                 }
-                if !array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible)) { return some(invalid) }
+                if !array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible, "")) { return some(invalid) }
                 return none
             }
             return parsed
@@ -278,12 +279,12 @@ fn package_import(mod_id: usize, decl: ImportDecl, target: u8, lto: bool, packag
             let end = checked_add(start, payload.len) else { return some(invalid) }
             if end > tkl::size_limit() || !tkl::copy(bytes, payload.start, payload.len, library_data) ||
                 !array_push(link_inputs, tkl::LinkInput(start, payload.len)) ||
-                !array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible)) { return some(invalid) }
+                !array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible, "")) { return some(invalid) }
             return none
         }
         return error
     }
-    if !array_push(imports, ImportEdge(mod_id, decl.qualifier, existing, decl.visible)) { return some(missing) }
+    if !array_push(imports, ImportEdge(mod_id, decl.qualifier, existing, decl.visible, "")) { return some(missing) }
     return none
 }
 
@@ -408,6 +409,7 @@ fn load_module_recursive(
                 return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "TICK_STDLIB is required for an explicit SDK import"))
             }
         }
+        let sdk_name = if dep_sdk { iname } else { "" }
         let dep_id = find_module_by_path(modules, dep_path) else {
             if array_len(modules) >= module_limit() {
                 return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project exceeds 80 modules"))
@@ -422,7 +424,7 @@ fn load_module_recursive(
             let new_id = array_len(modules)
             let err = parse_into(new_id, iname, dep_path, dep_source, modules, tokens, nodes)
             let _has_err = err else {
-                if !array_push(imports, ImportEdge(mod_id, declaration.qualifier, new_id, declaration.visible)) {
+                if !array_push(imports, ImportEdge(mod_id, declaration.qualifier, new_id, declaration.visible, sdk_name)) {
                     return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
                 }
                 let next_depth = checked_add(depth, 1) else {
@@ -438,7 +440,7 @@ fn load_module_recursive(
         if stack_contains(stack, active_depth, dep_id) {
             return some(diag::make(mod_id, "E_MODULE_CYCLE", istart, iend, "module import cycle"))
         }
-        if !array_push(imports, ImportEdge(mod_id, declaration.qualifier, dep_id, declaration.visible)) {
+        if !array_push(imports, ImportEdge(mod_id, declaration.qualifier, dep_id, declaration.visible, sdk_name)) {
             return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
         }
     }

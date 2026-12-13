@@ -184,7 +184,7 @@ fn find_symbol(declarations: Declaration[], mod_id: usize, name: text): Declarat
     return none
 }
 
-fn has_symbol(symbol: Declaration?): bool {
+pub fn has_symbol(symbol: Declaration?): bool {
     let _symbol = symbol else { return false }
     return true
 }

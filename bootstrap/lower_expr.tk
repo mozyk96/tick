@@ -706,11 +706,40 @@ fn bind_arguments(ctx: ExprContext, node: syntax_expr::Node, first: usize, count
     return none
 }
 
-fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::Declaration,
+// Only the SDK file module can supply the stream initializer. Resolve the
+// declaration first so aliases work and user functions named open are untouched.
+pub fn stream_initializer(ctx: ExprContext, stmt: syntax_expr::Node, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
+    signatures: semantic::Signature[], params: semantic::Parameter[], layouts: semantic::Layout[],
+    fields: semantic::Field[]): semantic::Declaration? {
+    if stmt.a != 0 || (stmt.op & 3) != 3 || lexer::spelling(ctx.source.source,
+        loader::mod_token(ctx.source, tokens, stmt.label), "_") { return none }
+    let node = child(ctx.source, nodes, stmt.b) else { return none }
+    if node.tag != 6 || node.label == node.c || node.b != 1 { return none }
+    if !lexer::spelling(ctx.source.source, loader::mod_token(ctx.source, tokens, node.c), "open") { return none }
+    let name = loader::token_text(ctx.source, tokens, node.label) else { return none }
+    let resolved = semantic::resolve_call(ctx.source, node, name, tokens, imports, declarations)
+    if semantic::has_error(resolved.error) { return none }
+    let symbol = resolved.declaration else { return none }
+    let sig = array_get(signatures, symbol.id) else { return none }
+    let success = semantic::result_arm(sig.result.ty, false, layouts, fields) else { return none }
+    if success.ty.kind != ir::ty_kind_void() || sig.count != 3 { return none }
+    let second = checked_add(sig.start, usize(1)) else { return none }
+    let slot = array_get(params, second) else { return none }
+    let expected = ir::ty_array(ir::ty_usize(ctx.pointer_bits), 1, ir::access_write()) else { return none }
+    if !ir::ty_eq(slot.contract.ty, expected) || slot.default_node != 0 { return none }
+    for i in usize(0)..array_len(imports) {
+        let edge = array_get(imports, i) else { return none }
+        if edge.to_mod == symbol.mod_id && text_util::text_eq(edge.sdk_name, "file") { return some(symbol) }
+    }
+    return none
+}
+
+pub fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::Declaration,
     tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
     declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
     signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
-    exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    exprs: mut ir::IrExpr[], args: mut usize[], stream_slot: usize?): Result {
     let record = symbol.node.tag == 43
     let variadic = !record && (symbol.node.op & 8) != 0
     let mut first: usize = 0
@@ -766,6 +795,16 @@ fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semantic::D
             ty = param.contract.ty
             if exported && ty.kind == ir::ty_kind_record() { native_export = true }
             if arg_id == 0 {
+                if i == 1 && ir::ty_is_region(ty) {
+                    let local = stream_slot else {
+                        return error(ctx, node, "E224", semantic::named_message("missing argument for `", param.name, "`"))
+                    }
+                    let borrow = buffer_value(ctx, node, exprs, ty, ir::k_borrow_bytes(),
+                        ir::Buffer(local, 1, false), 0, 0, 0, false)
+                    if semantic::has_error(borrow.error) { return borrow }
+                    if !array_push(lowered, borrow.value.id) { return oom(ctx, node) }
+                    continue
+                }
                 if param.default_node == 0 {
                     return error(ctx, node, "E224", semantic::named_message("missing argument for `", param.name, "`"))
                 }
@@ -912,7 +951,7 @@ fn direct_call(ctx: ExprContext, node: syntax_expr::Node, name: text, expected: 
             layouts, fields, signatures, params, bindings, exprs, args)
     }
     return call_arguments(ctx, node, symbol, tokens, nodes, imports, declarations,
-        layouts, fields, signatures, params, bindings, exprs, args)
+        layouts, fields, signatures, params, bindings, exprs, args, none)
 }
 
 fn printable(ty: ir::Ty): bool {

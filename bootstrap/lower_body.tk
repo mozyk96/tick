@@ -390,7 +390,33 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                 }
                 annotation = some(optional)
             }
-            let value = if unwrap {
+            // The short open form uses an ordinary zero-filled, non-escaping
+            // local. Expose the binding only on the success edge of the Result.
+            let stream = lower_expr::stream_initializer(ctx, stmt, tokens, nodes, imports, declarations,
+                signatures, params, layouts, fields)
+            let owner = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
+            let mut stream_call = lower_expr::Result(lower_expr::Value(0, ir::ty_void()), none)
+            let mut creates_stream = false
+            if semantic::has_symbol(stream) {
+                let symbol = stream else { return failed(internal(m, stmt)) }
+                let node = loader::mod_node(m, nodes, stmt.b) else { return failed(internal(m, stmt)) }
+                let word = ir::ty_usize(ctx.pointer_bits)
+                let array = ir::ty_array(word, 1, ir::access_local()) else { return failed(internal(m, stmt)) }
+                let zero = lower_expr::emit(exprs, ir::expression(word, ir::k_int(), 0, m.id, stmt.start, stmt.end, 0, 0, 0, 0, ""))
+                if semantic::has_error(zero.error) { return failed(zero.error) }
+                let fill = lower_expr::emit(exprs, ir::expression(array, ir::k_array_fill(), 0, m.id,
+                    stmt.start, stmt.end, zero.value.id, 0, 0, 1, ""))
+                if semantic::has_error(fill.error) { return failed(fill.error) }
+                let raw = ir::contract_from_ty(array)
+                contract = ir::Contract(array, raw.range, true)
+                if !array_push(contracts, contract) || !array_push(ops, ir::IrOp(ir::op_set(), owner, fill.value.id)) {
+                    return failed(some(semantic::allocation(m.id, stmt)))
+                }
+                stream_call = lower_expr::call_arguments(ctx, node, symbol, tokens, nodes, imports, declarations,
+                    layouts, fields, signatures, params, bindings, exprs, args, some(owner))
+                creates_stream = true
+            }
+            let value = if creates_stream { stream_call } else if unwrap {
                 lower_expr::expression(ctx, stmt.b, annotation, tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
             } else {
                 lower_expr::initializer(ctx, stmt.b, annotation, tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
@@ -466,7 +492,17 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                 }
                 flow = Flow(yes, array_len(ops), true)
                 if payload.kind == ir::ty_kind_void() && typed && stmt.a == 0 &&
-                    lexer::spelling(m.source, loader::mod_token(m, tokens, stmt.label), "_") {
+                    (creates_stream || lexer::spelling(m.source, loader::mod_token(m, tokens, stmt.label), "_")) {
+                    if creates_stream {
+                        let name = loader::token_text(m, tokens, stmt.label) else { return failed(internal(m, stmt)) }
+                        if duplicate_in_scope(bindings, head, scope, name) {
+                            return failed(some(semantic::report(m.id, stmt, "E207", "duplicate stream binding")))
+                        }
+                        if !array_push(bindings, lower_expr::Binding(name, owner, head, true, contract)) {
+                            return failed(some(semantic::allocation(m.id, stmt)))
+                        }
+                        head = array_len(bindings)
+                    }
                     if managed(value.value.ty, heap_text, layouts) {
                         let dropped = drop_local(m, stmt, value.value.ty, temporary, exprs, ops)
                         if semantic::has_error(dropped) { return failed(dropped) }

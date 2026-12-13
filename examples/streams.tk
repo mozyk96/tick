@@ -1,0 +1,14 @@
+use lib(std(file))
+use lib(std(text))
+
+fn main(): i32 {
+    let path = arg_at(0) else { return 1 }
+    let data = file(path, max_bytes: 1048576) else error cause { return 10 + i32(cause.code) }
+    let mut stream = file.open(path) else error cause { return 20 + i32(cause.code) }
+    let result = file.seek(stream, 0, file.from_end())
+    let _ = file.close(stream) else error cause { return 30 + i32(cause.code) }
+    let length = result else error cause { return 40 + i32(cause.code) }
+    if length != text_len(data) { return 2 }
+    print(text.scalar_count(data))
+    return 0
+}
