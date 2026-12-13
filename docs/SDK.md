@@ -93,6 +93,7 @@ SDK directory.
 | `mem` | Checked layout calculation and byte-array resizing, filling, copying, moving and comparison |
 | `random` | Seeded xorshift128, bounded samples, unit floats, byte-array shuffling and OS-backed random bytes |
 | `json` | RFC 8259 parser, exact number text, typed access, quoting, compact and indented serialization |
+| `toml` | TOML 1.0 parsing, typed access, source-preserving serialization and canonical encoding |
 | `entropy` | `fill` on the Tick-written Linux and Windows x86-64 compiler |
 | `crypto` | SHA-256, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-SHA-256, AES-GCM, ChaCha20-Poly1305, OS randomness, byte comparison, hexadecimal and Base64 |
 | `net` | Blocking IPv4 TCP `listen`, `local_port`, `connect`, `accept`, `receive`, `send`, `close` |
@@ -145,6 +146,21 @@ from 1 through 16 for pretty output. `json.quote` appends a properly
 escaped JSON string to a growable byte array. The parser accepted all
 95 mandatory valid cases and rejected all 188 mandatory invalid cases
 from JSONTestSuite revision `1ef36fa`. [JSONTestSuite](https://github.com/nst/JSONTestSuite/tree/1ef36fa01286573e846ac449e8683f8833c5b26a/test_parsing)
+
+`toml.parse(text)` returns a document with a typed `root`. Use
+`toml.get(root, key)` for a table member, `toml.item(value, index)`
+for an array element, and `toml.kind`, `toml.scalar`, `toml.integer`
+and `toml.boolean` for value access. Scalars retain their exact text
+where needed for fractional seconds and floating-point precision.
+The parser reports duplicate definitions and byte locations for
+invalid input. Table and array nesting is bounded to 48 levels.
+
+`toml.stringify(document)` preserves the source, including comments.
+`toml.encode(root)` emits TOML from the typed tree. Its canonical
+output represents nested tables with inline syntax. The TOML 1.0
+corpus at revision `96fd088` passed 208 typed decode cases, 509
+rejections, and 208 encoder round trips. Python's `tomllib` also
+accepted every generated encoder case. [toml-test corpus](https://github.com/toml-lang/toml-test/tree/96fd088448ec0f4d9f061c730ed7854399c46faf/tests)
 
 `sys::read_text(path, max_bytes)` returns `none` on I/O errors, invalid
 UTF-8, or when the file exceeds the byte limit. `sys::write_text` creates

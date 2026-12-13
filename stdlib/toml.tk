@@ -1,0 +1,358 @@
+// TOML 1.0 document parsing and source-preserving serialization.
+use module(toml_value) as lex
+use module(json)
+use module(text) as strings
+
+pub struct Document {
+    source: text
+    root: json::Value
+}
+
+struct Node {
+    name: text
+    kind: u8
+    state: u8
+    depth: u8
+    first: usize
+    last: usize
+    sibling: usize
+    scalar: text
+    value: text
+}
+
+struct Path {
+    parent: usize
+    name: text
+    end: usize
+}
+
+fn table(): u8 = 1
+fn array(): u8 = 2
+fn atom(): u8 = 3
+
+fn implicit(): u8 = 0
+fn declared(): u8 = 1
+fn dotted(): u8 = 2
+fn sealed(): u8 = 3
+fn tables(): u8 = 4
+
+fn child(nodes: Node[], parent: usize, name: text): usize? {
+    let group = array_get(nodes, parent) else { return none }
+    let mut index = group.first
+    while index != 0 {
+        let node = array_get(nodes, index) else { return none }
+        if strings::equal(node.name, name) { return some(index) }
+        index = node.sibling
+    }
+    return none
+}
+
+fn row(name: text, kind: u8, state: u8, depth: u8, scalar: text, value: text): Node {
+    return Node(name, kind, state, depth, 0, 0, 0, scalar, value)
+}
+
+fn change_state(nodes: mut Node[], id: usize, state: u8): bool {
+    let node = array_get(nodes, id) else { return false }
+    return array_set(nodes, id, Node(node.name, node.kind, state, node.depth,
+        node.first, node.last, node.sibling, node.scalar, node.value))
+}
+
+fn add(nodes: mut Node[], parent: usize, name: text, kind: u8, state: u8,
+    scalar: text, value: text, at: usize): Result<usize, lex::Error> {
+    let group = array_get(nodes, parent) else { return error(lex::Error(4, at)) }
+    let depth = group.depth
+    if depth >= 48 { return error(lex::Error(3, at)) }
+    let id = array_len(nodes)
+    if !array_push(nodes, row(name, kind, state, depth + 1, scalar, value)) { return error(lex::Error(4, at)) }
+    let first = if group.first == 0 { id } else { group.first }
+    if group.last != 0 {
+        let previous = array_get(nodes, group.last) else { return error(lex::Error(4, at)) }
+        if !array_set(nodes, group.last, Node(previous.name, previous.kind, previous.state, previous.depth,
+            previous.first, previous.last, id, previous.scalar, previous.value)) { return error(lex::Error(4, at)) }
+    }
+    if !array_set(nodes, parent, Node(group.name, group.kind, group.state, group.depth,
+        first, id, group.sibling, group.scalar, group.value)) { return error(lex::Error(4, at)) }
+    return id
+}
+
+fn descend(nodes: mut Node[], parent: usize, name: text, header: bool, at: usize): Result<usize, lex::Error> {
+    let existing = child(nodes, parent, name) else {
+        return add(nodes, parent, name, table(), if header { implicit() } else { dotted() }, "", "", at)
+    }
+    let node = array_get(nodes, existing) else { return error(lex::Error(4, at)) }
+    if header && node.kind == array() && node.state == tables() && node.last != 0 { return node.last }
+    if node.kind != table() || node.state == sealed() || (!header && node.state == declared()) {
+        return error(lex::Error(2, at))
+    }
+    if !header && node.state == implicit() && !change_state(nodes, existing, dotted()) {
+        return error(lex::Error(4, at))
+    }
+    return existing
+}
+
+fn parse_path(source: text, start: usize, parent: usize, header: bool, nodes: mut Node[]): Result<Path, lex::Error> {
+    let mut cursor = lex::horizontal(source, start)
+    let mut current = parent
+    loop {
+        let key = lex::key(source, cursor) else error cause { return error(cause) }
+        let end = lex::horizontal(source, key.next)
+        if lex::byte(source, end) != 46 { return Path(current, key.value, end) }
+        let next = descend(nodes, current, key.value, header, cursor) else error cause { return error(cause) }
+        current = next
+        cursor = lex::horizontal(source, lex::next(end))
+    }
+}
+
+fn header_table(nodes: mut Node[], path: Path, repeated: bool): Result<usize, lex::Error> {
+    let existing = child(nodes, path.parent, path.name)
+    let found = existing else {
+        if repeated {
+            let collection = add(nodes, path.parent, path.name, array(), tables(), "", "", path.end)
+                else error cause { return error(cause) }
+            return add(nodes, collection, "", table(), declared(), "", "", path.end)
+        }
+        return add(nodes, path.parent, path.name, table(), declared(), "", "", path.end)
+    }
+    let node = array_get(nodes, found) else { return error(lex::Error(4, path.end)) }
+    if repeated {
+        if node.kind != array() || node.state != tables() { return error(lex::Error(2, path.end)) }
+        return add(nodes, found, "", table(), declared(), "", "", path.end)
+    }
+    if node.kind != table() || node.state != implicit() { return error(lex::Error(2, path.end)) }
+    if !change_state(nodes, found, declared()) { return error(lex::Error(4, path.end)) }
+    return found
+}
+
+fn assign(source: text, start: usize, parent: usize, nodes: mut Node[]): Result<usize, lex::Error> {
+    let path = parse_path(source, start, parent, false, nodes) else error cause { return error(cause) }
+    if lex::byte(source, path.end) != 61 { return error(lex::Error(1, path.end)) }
+    let used = child(nodes, path.parent, path.name)
+    let _prior = used else {
+        return parse_value(source, lex::horizontal(source, lex::next(path.end)), path.parent, path.name, nodes)
+    }
+    return error(lex::Error(2, start))
+}
+
+fn parse_value(source: text, start: usize, parent: usize, name: text, nodes: mut Node[]): Result<usize, lex::Error> {
+    let first = lex::byte(source, start)
+    if first == 91 {
+        let group = add(nodes, parent, name, array(), declared(), "", "", start) else error cause { return error(cause) }
+        return parse_array(source, lex::next(start), group, nodes)
+    }
+    if first == 123 {
+        let group = add(nodes, parent, name, table(), declared(), "", "", start) else error cause { return error(cause) }
+        let end = inline_table(source, lex::next(start), group, nodes) else error cause { return error(cause) }
+        if !change_state(nodes, group, sealed()) { return error(lex::Error(4, start)) }
+        return end
+    }
+    let scalar = lex::atom(source, start) else error cause { return error(cause) }
+    let _new = add(nodes, parent, name, atom(), declared(), scalar.kind, scalar.value, start)
+        else error cause { return error(cause) }
+    return scalar.next
+}
+
+fn parse_array(source: text, start: usize, parent: usize, nodes: mut Node[]): Result<usize, lex::Error> {
+    let mut cursor = lex::spaces(source, start) else error cause { return error(cause) }
+    loop {
+        if lex::byte(source, cursor) == 93 { return lex::next(cursor) }
+        let end = parse_value(source, cursor, parent, "", nodes) else error cause { return error(cause) }
+        let at = lex::spaces(source, end) else error cause { return error(cause) }
+        let delimiter = lex::byte(source, at)
+        if delimiter == 93 { return lex::next(at) }
+        if delimiter != 44 { return error(lex::Error(1, at)) }
+        let next = lex::spaces(source, lex::next(at)) else error cause { return error(cause) }
+        cursor = next
+    }
+}
+
+fn inline_table(source: text, start: usize, parent: usize, nodes: mut Node[]): Result<usize, lex::Error> {
+    let mut cursor = lex::horizontal(source, start)
+    if lex::byte(source, cursor) == 125 { return lex::next(cursor) }
+    loop {
+        let end = assign(source, cursor, parent, nodes) else error cause { return error(cause) }
+        let at = lex::horizontal(source, end)
+        let delimiter = lex::byte(source, at)
+        if delimiter == 125 { return lex::next(at) }
+        if delimiter != 44 { return error(lex::Error(1, at)) }
+        cursor = lex::horizontal(source, lex::next(at))
+    }
+}
+
+fn document(source: text, nodes: mut Node[]): Result<void, lex::Error> {
+    if !array_push(nodes, row("", table(), declared(), 0, "", "")) { return error(lex::Error(4, 0)) }
+    let mut current: usize = 0
+    let mut cursor: usize = 0
+    loop {
+        let start = lex::spaces(source, cursor) else error cause { return error(cause) }
+        if start == text_len(source) { return }
+        let mut end = start
+        if lex::byte(source, start) == 91 {
+            let after = lex::next(start)
+            let repeated = lex::byte(source, after) == 91
+            let key_start = if repeated { lex::next(after) } else { after }
+            let path = parse_path(source, key_start, 0, true, nodes) else error cause { return error(cause) }
+            if lex::byte(source, path.end) != 93 { return error(lex::Error(1, path.end)) }
+            end = lex::next(path.end)
+            if repeated {
+                if lex::byte(source, end) != 93 { return error(lex::Error(1, end)) }
+                end = lex::next(end)
+            }
+            let table = header_table(nodes, path, repeated) else error cause { return error(cause) }
+            current = table
+        } else {
+            let value_end = assign(source, start, current, nodes) else error cause { return error(cause) }
+            end = value_end
+        }
+        end = lex::horizontal(source, end)
+        if lex::byte(source, end) == 35 {
+            let comment = lex::comment(source, end) else error cause { return error(cause) }
+            end = comment
+        }
+        if end == text_len(source) { return }
+        let next = lex::newline(source, end) else { return error(lex::Error(1, end)) }
+        cursor = next
+    }
+}
+
+fn append(output: mut u8[], value: text): bool {
+    let _ = strings::append_bytes(output, value) else error cause { return false }
+    return true
+}
+
+fn quote(output: mut u8[], value: text): bool {
+    let _ = json.quote(value, output, escape_del: true) else error cause { return false }
+    return true
+}
+
+fn render(nodes: Node[], index: usize, output: mut u8[]): bool {
+    let node = array_get(nodes, index) else { return false }
+    if node.kind == atom() {
+        return append(output, "{{\"type\":") && quote(output, node.scalar) &&
+            append(output, ",\"value\":") && quote(output, node.value) && array_push(output, 125)
+    }
+    let group = node.kind == table()
+    if !array_push(output, if group { 123 } else { 91 }) { return false }
+    let mut item = node.first
+    while item != 0 {
+        let value = array_get(nodes, item) else { return false }
+        if item != node.first && !array_push(output, 44) { return false }
+        if group && (!quote(output, value.name) || !array_push(output, 58)) { return false }
+        if !render(nodes, item, output) { return false }
+        item = value.sibling
+    }
+    return array_push(output, if group { 125 } else { 93 })
+}
+
+pub fn parse(source: text): Result<Document, lex::Error> {
+    let mut nodes: Node[] = array_new()
+    let _ = document(source, nodes) else error cause { return error(cause) }
+    let mut output: u8[] = array_new()
+    if !render(nodes, 0, output) { return error(lex::Error(4, 0)) }
+    let encoded = text_from_utf8(output) else { return error(lex::Error(4, 0)) }
+    let parsed = json.parse(encoded) else error cause { return error(lex::Error(4, cause.offset)) }
+    return Document(source, parsed)
+}
+
+// Retain comments, source spelling, and layout of parsed documents.
+pub fn stringify(document: Document): text {
+    return document.source
+}
+
+pub fn get(value: json::Value, name: text): Result<json::Value?, lex::Error> {
+    let found = json.get(value, name) else error cause { return error(lex::Error(5, cause.offset)) }
+    return found
+}
+
+pub fn item(value: json::Value, index: usize): Result<json::Value?, lex::Error> {
+    let found = json.item(value, index) else error cause { return error(lex::Error(5, cause.offset)) }
+    return found
+}
+
+fn member(value: json::Value, name: text): Result<text, lex::Error> {
+    let found = get(value, name) else error cause { return error(cause) }
+    let item = found else { return error(lex::Error(5, value.start)) }
+    let result = json.string(item) else error cause { return error(lex::Error(5, cause.offset)) }
+    return result
+}
+
+pub fn kind(value: json::Value): text {
+    if value.kind == json.array_kind() { return "array" }
+    let kind = member(value, "type") else error cause { return "table" }
+    return kind
+}
+
+pub fn scalar(value: json::Value): Result<text, lex::Error> {
+    let _type = member(value, "type") else error cause { return error(cause) }
+    return member(value, "value")
+}
+
+pub fn integer(value: json::Value): Result<i64, lex::Error> {
+    if !strings::equal(kind(value), "integer") { return error(lex::Error(5, value.start)) }
+    let raw = scalar(value) else error cause { return error(cause) }
+    let result = strings::parse_i64(raw) else error cause { return error(lex::Error(5, value.start)) }
+    return result
+}
+
+pub fn boolean(value: json::Value): Result<bool, lex::Error> {
+    if !strings::equal(kind(value), "bool") { return error(lex::Error(5, value.start)) }
+    let raw = scalar(value) else error cause { return error(cause) }
+    return strings::equal(raw, "true")
+}
+
+// Serialize the same typed JSON representation exposed by Document.root.
+// Nested tables use inline syntax and retain the order of array elements.
+pub fn encode(root: json::Value): Result<text, lex::Error> {
+    if root.kind != json.object_kind() || !strings::equal(kind(root), "table") {
+        return error(lex::Error(5, root.start))
+    }
+    let mut output: u8[] = array_new()
+    let _ = emit_group(root, output, true, true, 0) else error cause { return error(cause) }
+    let result = text_from_utf8(output) else { return error(lex::Error(4, root.start)) }
+    return result
+}
+
+fn emit_group(value: json::Value, output: mut u8[], object: bool, top: bool, depth: u8): Result<void, lex::Error> {
+    let offset = value.start
+    if !top && !array_push(output, if object { 123 } else { 91 }) { return error(lex::Error(4, offset)) }
+    let mut cursor: usize = 0
+    loop {
+        let found = json.next(value, cursor) else error cause { return error(lex::Error(5, cause.offset)) }
+        let item = found else { break }
+        if !top && cursor != 0 && !append(output, ", ") { return error(lex::Error(4, offset)) }
+        if object && (!quote(output, item.name) || !append(output, " = ")) { return error(lex::Error(4, offset)) }
+        let _ = emit_value(item.value, output, depth) else error cause { return error(cause) }
+        if top && !array_push(output, 10) { return error(lex::Error(4, offset)) }
+        cursor = item.cursor
+    }
+    if !top && !array_push(output, if object { 125 } else { 93 }) { return error(lex::Error(4, offset)) }
+    return
+}
+
+fn emit_value(value: json::Value, output: mut u8[], depth: u8): Result<void, lex::Error> {
+    if depth >= 48 { return error(lex::Error(3, value.start)) }
+    let category = kind(value)
+    if strings::equal(category, "array") {
+        let _ = emit_group(value, output, false, false, depth + 1) else error cause { return error(cause) }
+        return
+    }
+    if strings::equal(category, "table") {
+        if value.kind != json.object_kind() { return error(lex::Error(5, value.start)) }
+        let _ = emit_group(value, output, true, false, depth + 1) else error cause { return error(cause) }
+        return
+    }
+    let raw = scalar(value) else error cause { return error(cause) }
+    if strings::equal(category, "string") {
+        if !quote(output, raw) { return error(lex::Error(4, value.start)) }
+        return
+    }
+    if strings::equal(category, "float") && lex::integral_spelling(raw) {
+        if !append(output, raw) || !append(output, ".0") { return error(lex::Error(4, value.start)) }
+        return
+    }
+    let parsed = lex::atom(raw, 0) else error cause { return error(lex::Error(5, value.start)) }
+    if parsed.next != text_len(raw) || !strings::equal(parsed.kind, category) {
+        return error(lex::Error(5, value.start))
+    }
+    if !append(output, parsed.value) { return error(lex::Error(4, value.start)) }
+    return
+}

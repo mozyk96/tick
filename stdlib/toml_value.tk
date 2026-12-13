@@ -1,0 +1,409 @@
+// TOML 1.0 scalar and key lexing. Offsets are UTF-8 byte positions.
+use module(hex)
+use module(text) as strings
+
+pub struct Error {
+    code: u8
+    offset: usize
+}
+
+pub struct Scalar {
+    value: text
+    kind: text
+    next: usize
+}
+
+struct Digits {
+    next: usize
+    count: usize
+    leading_zero: bool
+}
+
+pub fn byte(source: text, index: usize): u8 {
+    let value = text_byte(source, index) else { return 0 }
+    return value
+}
+
+pub fn next(index: usize): usize {
+    let result = checked_add(index, usize(1)) else { return index }
+    return result
+}
+
+pub fn horizontal(source: text, start: usize): usize {
+    let mut cursor = start
+    while byte(source, cursor) == 32 || byte(source, cursor) == 9 { cursor = next(cursor) }
+    return cursor
+}
+
+pub fn newline(source: text, at: usize): usize? {
+    if byte(source, at) == 10 { return some(next(at)) }
+    if byte(source, at) == 13 && byte(source, next(at)) == 10 { return some(next(next(at))) }
+    return none
+}
+
+pub fn comment(source: text, start: usize): Result<usize, Error> {
+    let mut cursor = next(start)
+    while cursor < text_len(source) {
+        let value = byte(source, cursor)
+        if value == 10 || value == 13 { break }
+        if (value < 32 && value != 9) || value == 127 { return error(Error(1, cursor)) }
+        cursor = next(cursor)
+    }
+    return cursor
+}
+
+pub fn spaces(source: text, start: usize): Result<usize, Error> {
+    let mut cursor = horizontal(source, start)
+    loop {
+        if byte(source, cursor) == 35 {
+            let after = comment(source, cursor) else error cause { return error(cause) }
+            cursor = after
+        }
+        let line = newline(source, cursor) else { return cursor }
+        cursor = horizontal(source, line)
+    }
+}
+
+fn quoted_open(source: text, start: usize, quote: u8): bool {
+    return byte(source, next(start)) == quote && byte(source, next(next(start))) == quote
+}
+
+pub fn key(source: text, start: usize): Result<Scalar, Error> {
+    let quote = byte(source, start)
+    if quote == 34 || quote == 39 { return quoted(source, start, false) }
+    let mut cursor = start
+    loop {
+        let value = byte(source, cursor)
+        if (value < 48 || value > 57) && (value < 65 || value > 90) &&
+            (value < 97 || value > 122) && value != 45 && value != 95 { break }
+        cursor = next(cursor)
+    }
+    if cursor == start { return error(Error(1, start)) }
+    let name = strings::slice_bytes(source, start, cursor) else { return error(Error(4, start)) }
+    return Scalar(name, "string", cursor)
+}
+
+fn skip_wrapped(source: text, start: usize): usize? {
+    let first = horizontal(source, start)
+    let line = newline(source, first) else { return none }
+    let mut cursor = horizontal(source, line)
+    loop {
+        let after = newline(source, cursor) else { return some(cursor) }
+        cursor = horizontal(source, after)
+    }
+}
+
+fn escape(source: text, start: usize, output: mut u8[]): Result<usize, Error> {
+    let code = byte(source, start)
+    let single: u8 = if code == 98 { 8 } else if code == 116 { 9 } else if code == 110 { 10 }
+        else if code == 102 { 12 } else if code == 114 { 13 } else if code == 34 { 34 }
+        else if code == 92 { 92 } else { 0 }
+    if single != 0 {
+        if !array_push(output, single) { return error(Error(4, start)) }
+        return next(start)
+    }
+    if code != 117 && code != 85 { return error(Error(1, start)) }
+    let count = if code == 117 { 4 } else { 8 }
+    let mut scalar: u32 = 0
+    let mut cursor = next(start)
+    for _ in 0..count {
+        let digit = hex::digit(byte(source, cursor)) else { return error(Error(1, cursor)) }
+        scalar = ((scalar & 0x0fffffff) << 4) | u32(digit)
+        cursor = next(cursor)
+    }
+    if scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff) { return error(Error(1, start)) }
+    let _ = strings::push_scalar(output, scalar) else error cause { return error(Error(4, start)) }
+    return cursor
+}
+
+fn closing(source: text, start: usize, quote: u8, multiple: bool, output: mut u8[]): Result<usize?, Error> {
+    if !multiple { return some(next(start)) }
+    if !quoted_open(source, start, quote) { return none }
+    let mut cursor = next(next(next(start)))
+    for _ in 0..2 {
+        if byte(source, cursor) != quote { break }
+        if !array_push(output, quote) { return error(Error(4, cursor)) }
+        cursor = next(cursor)
+    }
+    return some(cursor)
+}
+
+pub fn quoted(source: text, start: usize, allow_multiple: bool): Result<Scalar, Error> {
+    let quote = byte(source, start)
+    let multiple = allow_multiple && quoted_open(source, start, quote)
+    let mut cursor = next(start)
+    if multiple {
+        cursor = next(next(cursor))
+        let initial = newline(source, cursor)
+        if cursor < text_len(source) {
+            let line = initial else { return quoted_body(source, cursor, quote, true) }
+            cursor = line
+        }
+    }
+    return quoted_body(source, cursor, quote, multiple)
+}
+
+fn quoted_body(source: text, start: usize, quote: u8, multiple: bool): Result<Scalar, Error> {
+    let mut cursor = start
+    let mut output: u8[] = array_new()
+    while cursor < text_len(source) {
+        let value = byte(source, cursor)
+        if value == quote {
+            let end = closing(source, cursor, quote, multiple, output) else error cause { return error(cause) }
+            let last = end else {
+                if !array_push(output, quote) { return error(Error(4, cursor)) }
+                cursor = next(cursor)
+                continue
+            }
+            let decoded = text_from_utf8(output) else { return error(Error(4, cursor)) }
+            return Scalar(decoded, "string", last)
+        }
+        if value == 92 && quote == 34 {
+            if multiple {
+                let after = skip_wrapped(source, next(cursor))
+                let wrapped = after else {
+                    let step = escape(source, next(cursor), output) else error cause { return error(cause) }
+                    cursor = step
+                    continue
+                }
+                cursor = wrapped
+            } else {
+                let step = escape(source, next(cursor), output) else error cause { return error(cause) }
+                cursor = step
+            }
+            continue
+        }
+        if value == 10 || value == 13 {
+            if !multiple { return error(Error(1, cursor)) }
+            let line = newline(source, cursor) else { return error(Error(1, cursor)) }
+            if !array_push(output, 10) { return error(Error(4, cursor)) }
+            cursor = line
+            continue
+        }
+        if (value < 32 && value != 9) || value == 127 { return error(Error(1, cursor)) }
+        if !array_push(output, value) { return error(Error(4, cursor)) }
+        cursor = next(cursor)
+    }
+    return error(Error(1, cursor))
+}
+
+fn scan_digits(source: text, start: usize, end: usize, radix: u8): Digits {
+    let mut cursor = start
+    let mut count: usize = 0
+    let mut underscore = false
+    while cursor < end {
+        let value = byte(source, cursor)
+        if value == 95 && count != 0 && !underscore {
+            underscore = true
+        } else {
+            let digit = hex::digit(value) else { break }
+            if digit >= radix { break }
+            count = next(count)
+            underscore = false
+        }
+        cursor = next(cursor)
+    }
+    let terminal = if underscore { checked_sub(cursor, usize(1)) } else { some(cursor) }
+    let last = terminal else { return Digits(start, 0, false) }
+    return Digits(last, count, byte(source, start) == 48)
+}
+
+fn signed_start(source: text, start: usize): usize {
+    let sign = byte(source, start)
+    return if sign == 43 || sign == 45 { next(start) } else { start }
+}
+
+pub fn integral_spelling(source: text): bool {
+    let length = text_len(source)
+    let digits = scan_digits(source, signed_start(source, 0), length, 10)
+    return digits.count > 0 && digits.next == length && (!digits.leading_zero || digits.count == 1)
+}
+
+fn clean(source: text, start: usize, end: usize): Result<text, Error> {
+    let mut output: u8[] = array_new()
+    for i in start..end {
+        let value = byte(source, i)
+        if value != 95 && !array_push(output, value) { return error(Error(4, i)) }
+    }
+    let result = text_from_utf8(output) else { return error(Error(4, start)) }
+    return result
+}
+
+fn nondecimal(source: text, start: usize, end: usize, radix: u8): Result<Scalar, Error> {
+    let open = next(next(start))
+    let consumed = scan_digits(source, open, end, radix)
+    if consumed.count == 0 || consumed.next != end { return error(Error(1, consumed.next)) }
+    let mut value: i64 = 0
+    for i in open..end {
+        let item = byte(source, i)
+        if item == 95 { continue }
+        let digit = hex::digit(item) else { return error(Error(1, i)) }
+        let scaled = checked_mul(value, i64(radix)) else { return error(Error(3, i)) }
+        let sum = checked_add(scaled, i64(digit)) else { return error(Error(3, i)) }
+        value = sum
+    }
+    let formatted = strings::format_i64(value) else error cause { return error(Error(4, start)) }
+    return Scalar(formatted, "integer", end)
+}
+
+fn numeric(source: text, start: usize, end: usize): Result<Scalar, Error> {
+    let open = signed_start(source, start)
+    let first = byte(source, open)
+    let marker = byte(source, next(open))
+    if open == start && first == 48 {
+        let radix: u8 = if marker == 120 { 16 } else if marker == 111 { 8 } else if marker == 98 { 2 } else { 0 }
+        if radix != 0 { return nondecimal(source, start, end, radix) }
+    }
+    let initial = scan_digits(source, open, end, 10)
+    if initial.count == 0 || (initial.leading_zero && initial.count > 1) { return error(Error(1, open)) }
+    let mut cursor = initial.next
+    let mut floating = false
+    if cursor < end && byte(source, cursor) == 46 {
+        let fraction = scan_digits(source, next(cursor), end, 10)
+        if fraction.count == 0 { return error(Error(1, fraction.next)) }
+        cursor = fraction.next
+        floating = true
+    }
+    let exponent = byte(source, cursor)
+    if cursor < end && (exponent == 69 || exponent == 101) {
+        let power = scan_digits(source, signed_start(source, next(cursor)), end, 10)
+        if power.count == 0 { return error(Error(1, power.next)) }
+        cursor = power.next
+        floating = true
+    }
+    if cursor != end { return error(Error(1, cursor)) }
+    let raw = clean(source, start, end) else error cause { return error(cause) }
+    if floating { return Scalar(raw, "float", end) }
+    let integer = strings::parse_i64(raw) else error cause { return error(Error(3, start)) }
+    let formatted = strings::format_i64(integer) else error cause { return error(Error(4, start)) }
+    return Scalar(formatted, "integer", end)
+}
+
+fn atom_end(source: text, start: usize): usize {
+    let mut cursor = start
+    loop {
+        let value = byte(source, cursor)
+        if value <= 32 || value == 35 || value == 44 || value == 93 || value == 125 { return cursor }
+        cursor = next(cursor)
+    }
+}
+
+fn decimal(source: text, start: usize, width: usize): u16? {
+    let mut cursor = start
+    let mut result: u16 = 0
+    for _ in usize(0)..width {
+        let value = byte(source, cursor)
+        if value < 48 || value > 57 { return none }
+        let shifted = checked_mul(result, u16(10)) else { return none }
+        let sum = checked_add(shifted, u16(value) - 48) else { return none }
+        result = sum
+        cursor = next(cursor)
+    }
+    return some(result)
+}
+
+fn valid_date(source: text, start: usize): bool {
+    let dash = checked_add(start, usize(4)) else { return false }
+    let second = checked_add(start, usize(7)) else { return false }
+    if byte(source, dash) != 45 || byte(source, second) != 45 { return false }
+    let year = decimal(source, start, 4) else { return false }
+    let month = decimal(source, next(dash), 2) else { return false }
+    let day = decimal(source, next(second), 2) else { return false }
+    if month == 0 || month > 12 || day == 0 { return false }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let max: u16 = if month == 2 { if leap { 29 } else { 28 } }
+        else if month == 4 || month == 6 || month == 9 || month == 11 { 30 } else { 31 }
+    return day <= max
+}
+
+fn clock_range(source: text, start: usize, hours: u16): bool {
+    let hour = decimal(source, start, 2) else { return false }
+    let colon = checked_add(start, usize(2)) else { return false }
+    let minute = decimal(source, next(colon), 2) else { return false }
+    return byte(source, colon) == 58 && hour <= hours && minute <= 59
+}
+
+fn clock_end(source: text, start: usize, end: usize): usize? {
+    let separator = checked_add(start, usize(5)) else { return none }
+    let sec = next(separator)
+    let remainder = checked_add(start, usize(8)) else { return none }
+    if remainder > end || !clock_range(source, start, 23) || byte(source, separator) != 58 { return none }
+    let seconds = decimal(source, sec, 2) else { return none }
+    if seconds > 59 { return none }
+    if byte(source, remainder) != 46 { return some(remainder) }
+    let first = next(remainder)
+    let mut cursor = first
+    while cursor < end {
+        let value = byte(source, cursor)
+        if value < 48 || value > 57 { break }
+        cursor = next(cursor)
+    }
+    return if cursor > first { some(cursor) } else { none }
+}
+
+fn date_atom(source: text, start: usize, date_end: usize, end: usize): Result<Scalar, Error> {
+    if !valid_date(source, start) { return error(Error(1, start)) }
+    if date_end == end {
+        let raw = strings::slice_bytes(source, start, end) else { return error(Error(4, start)) }
+        return Scalar(raw, "date-local", end)
+    }
+    let separator = byte(source, date_end)
+    if separator != 32 && separator != 84 && separator != 116 { return error(Error(1, date_end)) }
+    let limit = clock_end(source, next(date_end), end) else { return error(Error(1, date_end)) }
+    let kind = if limit == end { "datetime-local" } else { "datetime" }
+    if limit != end {
+        let zone = byte(source, limit)
+        let offset = next(limit)
+        let length = checked_sub(end, offset) else { return error(Error(1, limit)) }
+        if (zone == 90 || zone == 122) && length == 0 {
+            let normalized = datetime_text(source, start, date_end, end, true) else error cause { return error(cause) }
+            return Scalar(normalized, kind, end)
+        }
+        if (zone != 43 && zone != 45) || length != 5 || !clock_range(source, offset, 23) {
+            return error(Error(1, limit))
+        }
+    }
+    let normalized = datetime_text(source, start, date_end, end, false) else error cause { return error(cause) }
+    return Scalar(normalized, kind, end)
+}
+
+fn datetime_text(source: text, start: usize, separator: usize, end: usize, zulu: bool): Result<text, Error> {
+    let mut output: u8[] = array_new()
+    for i in start..end {
+        let value: u8 = if i == separator { 84 } else if zulu && next(i) == end { 90 } else { byte(source, i) }
+        if !array_push(output, value) { return error(Error(4, i)) }
+    }
+    let result = text_from_utf8(output) else { return error(Error(4, start)) }
+    return result
+}
+
+pub fn atom(source: text, start: usize): Result<Scalar, Error> {
+    let first = byte(source, start)
+    if first == 34 || first == 39 { return quoted(source, start, true) }
+    let end = atom_end(source, start)
+    if end == start { return error(Error(1, start)) }
+    let dash = checked_add(start, usize(4)) else { return error(Error(1, start)) }
+    let date_end = checked_add(start, usize(10)) else { return error(Error(1, start)) }
+    if end >= date_end && byte(source, dash) == 45 {
+        let tail = if end == date_end && byte(source, date_end) == 32 { atom_end(source, next(date_end)) } else { end }
+        let colon = checked_add(date_end, usize(3)) else { return error(Error(1, start)) }
+        return date_atom(source, start, date_end, if end == date_end && byte(source, colon) != 58 { end } else { tail })
+    }
+    let colon = checked_add(start, usize(2)) else { return error(Error(1, start)) }
+    if end > colon && byte(source, colon) == 58 {
+        let limit = clock_end(source, start, end) else { return error(Error(1, start)) }
+        if limit != end { return error(Error(1, limit)) }
+        let raw = strings::slice_bytes(source, start, end) else { return error(Error(4, start)) }
+        return Scalar(raw, "time-local", end)
+    }
+    let length = checked_sub(end, start) else { return error(Error(1, start)) }
+    if length <= 5 {
+        let raw = strings::slice_bytes(source, start, end) else { return error(Error(4, start)) }
+        if strings::equal(raw, "true") || strings::equal(raw, "false") { return Scalar(raw, "bool", end) }
+        if strings::equal(raw, "nan") || strings::equal(raw, "inf") || strings::equal(raw, "+inf") ||
+            strings::equal(raw, "-inf") || strings::equal(raw, "+nan") || strings::equal(raw, "-nan") {
+            return Scalar(raw, "float", end)
+        }
+    }
+    return numeric(source, start, end)
+}

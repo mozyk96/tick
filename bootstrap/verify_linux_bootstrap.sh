@@ -65,6 +65,7 @@ TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_bytes_conformance.tk
 TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_collections_conformance.tk --release
 TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_compute_conformance.tk --release
 TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_json_conformance.tk --release
+TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_toml_conformance.tk --release
 TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_testing_conformance.tk --release
 TICK_STDLIB=stdlib "$work/stage2" run bootstrap/stdlib_crypto_conformance.tk --release
 TICK_STDLIB=stdlib timeout 15 "$work/stage2" run bootstrap/stdlib_services_conformance.tk --release

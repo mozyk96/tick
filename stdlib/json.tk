@@ -15,6 +15,12 @@ pub struct Error {
     offset: usize
 }
 
+pub struct Entry {
+    name: text
+    value: Value
+    cursor: usize
+}
+
 struct Escape {
     scalar: u32
     next: usize
@@ -253,6 +259,36 @@ pub fn item(value: Value, index: usize): Result<Value?, Error> {
     return none
 }
 
+// Pass zero to start or the cursor from the previous entry to continue.
+pub fn next(value: Value, cursor: usize = 0): Result<Entry?, Error> {
+    let object = value.kind == object_kind()
+    if (!object && value.kind != array_kind()) || !within(value) { return error(Error(4, value.start)) }
+    let source = value.source
+    let open = advance(value.start)
+    let first = if cursor == 0 { open } else { cursor }
+    if first < open || first >= value.end { return error(Error(4, first)) }
+    let at_item = skip(source, first)
+    let delimiter: u8 = if object { 125 } else { 93 }
+    if at(source, at_item) == delimiter { return none }
+    let mut name = ""
+    let mut start = at_item
+    if object {
+        let key_end = scan_string(source, at_item) else error cause { return error(cause) }
+        let colon = skip(source, key_end)
+        if at(source, colon) != 58 { return error(Error(1, colon)) }
+        let decoded = string(Value(source, at_item, key_end, string_kind())) else error cause { return error(cause) }
+        name = decoded
+        start = skip(source, advance(colon))
+    }
+    let end = scan(source, start, 0) else error cause { return error(cause) }
+    let separator = skip(source, end)
+    if separator >= value.end { return error(Error(1, separator)) }
+    let byte = at(source, separator)
+    if byte != delimiter && byte != 44 { return error(Error(1, separator)) }
+    let next = if byte == 44 { advance(separator) } else { separator }
+    return some(Entry(name, Value(source, start, end, kind_of(at(source, start))), next))
+}
+
 pub fn boolean(value: Value): Result<bool, Error> {
     if value.kind != boolean_kind() || !within(value) { return error(Error(4, value.start)) }
     return at(value.source, value.start) == 116
@@ -305,23 +341,23 @@ pub fn string(value: Value): Result<text, Error> {
 }
 
 // Append one encoded JSON string, preserving the destination on failure.
-pub fn quote(value: text, output: mut u8[]): Result<void, Error> {
+pub fn quote(value: text, output: mut u8[], escape_del: bool = false): Result<void, Error> {
     let initial = array_len(output)
-    if !append_quoted(value, output) {
+    if !append_quoted(value, output, escape_del) {
         let _restored = mem::truncate(output, initial)
         return error(Error(5, 0))
     }
     return
 }
 
-fn append_quoted(value: text, output: mut u8[]): bool {
+fn append_quoted(value: text, output: mut u8[], escape_del: bool): bool {
     if !array_push(output, 34) { return false }
     let digits = "0123456789abcdef"
     for i in usize(0)..text_len(value) {
         let byte = text_byte(value, i) else { return false }
         if byte == 34 || byte == 92 {
             if !array_push(output, 92) || !array_push(output, byte) { return false }
-        } else if byte < 32 {
+        } else if byte < 32 || (escape_del && byte == 127) {
             let high = text_byte(digits, usize(byte >> 4)) else { return false }
             let low = text_byte(digits, usize(byte & 15)) else { return false }
             if !array_push(output, 92) || !array_push(output, 117) || !array_push(output, 48) ||

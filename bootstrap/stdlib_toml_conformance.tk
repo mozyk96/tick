@@ -1,0 +1,57 @@
+use lib(std(file))
+use lib(std(json))
+use lib(std(toml))
+use lib(std(text))
+
+fn main(): i32 {
+    let path = arg_at(0) else { return fixture() }
+    let input = file(path) else error cause { return if cause.code == 5 { 1 } else { 2 } }
+    let mode = arg_at(1) else { return decode(input) }
+    if text.equal(mode, "encode") { return encode(input) }
+    return 2
+}
+
+fn decode(input: text): i32 {
+    let document = toml.parse(input) else error cause { return 1 }
+    let typed = json.stringify(document.root) else error cause { return 2 }
+    print(typed)
+    return 0
+}
+
+fn encode(input: text): i32 {
+    let root = json.parse(input) else error cause { return 1 }
+    let rendered = toml.encode(root) else error cause { return 1 }
+    print(rendered)
+    return 0
+}
+
+fn fixture(): i32 {
+    let input = "owner.name = 'Tick'\nvalue = 0x2a\nwhen = 2024-02-29 12:34:56z\n[[items]]\nflag = true\n[[items]]\nflag = false\n"
+    let document = toml.parse(input) else error cause { return 10 }
+    if !text.equal(toml.stringify(document), input) { return 11 }
+    let canonical = toml.encode(document.root) else error cause { return 30 }
+    let roundtrip = toml.parse(canonical) else error cause { return 31 }
+    let original = json.stringify(document.root) else error cause { return 32 }
+    let rewritten = json.stringify(roundtrip.root) else error cause { return 33 }
+    if !text.equal(original, rewritten) { return 34 }
+    let found = toml.get(document.root, "value") else error cause { return 12 }
+    let value = found else { return 13 }
+    let number = toml.integer(value) else error cause { return 14 }
+    if number != 42 { return 15 }
+    let items = toml.get(document.root, "items") else error cause { return 16 }
+    let group = items else { return 17 }
+    let second = toml.item(group, 1) else error cause { return 18 }
+    let item = second else { return 19 }
+    let member = toml.get(item, "flag") else error cause { return 20 }
+    let flag = member else { return 21 }
+    let enabled = toml.boolean(flag) else error cause { return 22 }
+    if enabled { return 23 }
+    let time_value = toml.get(document.root, "when") else error cause { return 24 }
+    let time = time_value else { return 25 }
+    let scalar = toml.scalar(time) else error cause { return 26 }
+    if !text.equal(toml.kind(time), "datetime") || !text.equal(scalar, "2024-02-29T12:34:56Z") { return 27 }
+    let _duplicate = toml.parse("a = 1\na = 2\n") else error cause {
+        return if cause.code == 2 { 0 } else { 28 }
+    }
+    return 29
+}
