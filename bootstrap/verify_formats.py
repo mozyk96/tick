@@ -6,21 +6,23 @@ from datetime import datetime, time
 from pathlib import Path
 import json
 import math
+import tomllib
 import subprocess
 
 def match(actual, expected):
     if type(actual) is not type(expected):
         return False
     if isinstance(expected, list):
-        return len(actual) == len(expected) and all(match(a,e) for a,e in zip(actual,expected))
+        return len(actual) == len(expected) and all(match(a, e) for a,e in zip(actual, expected))
     if isinstance(expected, dict):
-        if isinstance(expected.get('type'),str) and expected['type'] == actual.get('type') and isinstance(actual.get('value'),str):
+        if (isinstance(expected.get('type'), str) and expected['type'] == actual.get('type')
+                and isinstance(actual.get('value'), str)):
             a, e = actual['value'], expected['value']
             if expected['type'] == 'float':
                 a, e = float(a), float(e)
                 return (math.isnan(a) and math.isnan(e)) or a == e
-            if expected['type'] in ('datetime', 'datetime-local','time-local'):
-                parse = time.fromisoformat if expected['type']=='time-local' else datetime.fromisoformat
+            if expected['type'] in ('datetime', 'datetime-local', 'time-local'):
+                parse = time.fromisoformat if expected['type'] == 'time-local' else datetime.fromisoformat
                 return parse(a) == parse(e)
             return a == e
         return actual.keys() == expected.keys() and all(match(actual[k], expected[k]) for k in expected)
@@ -50,7 +52,7 @@ def check_json(probe, suite):
         else:
             counts['invalid'] += 1
     print('JSON', dict(counts), flush=True)
-    if not counts['valid round trips'] or not counts['invalid']:
+    if counts['valid round trips'] != 95 or counts['invalid'] != 188 or sum(counts.values()) != 318:
         raise RuntimeError('missing JSON corpus')
 
 
@@ -69,6 +71,7 @@ def check_toml(probe, corpus, output):
             encoded = run(probe, reference, 'encode')
             if encoded is None:
                 raise AssertionError(reference)
+            tomllib.loads(encoded.decode())
             output.write_bytes(encoded)
             repeated = run(probe, output)
             if repeated is None or not match(json.loads(repeated), expected):
@@ -79,7 +82,7 @@ def check_toml(probe, corpus, output):
         else:
             counts['invalid'] += 1
     print('TOML', dict(counts))
-    if not counts['valid round trips'] or not counts['invalid']:
+    if counts['valid round trips'] != 208 or counts['invalid'] != 509:
         raise RuntimeError('missing TOML corpus')
 
 

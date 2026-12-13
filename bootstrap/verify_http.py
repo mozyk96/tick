@@ -122,11 +122,58 @@ def verify_tick_server(probe, env):
                 server.kill()
 
 
+def verify_example(example, env, provider, base, stunnel=None, ca=None):
+    """Run the actual example on both ends, optionally terminating TLS at stunnel."""
+    with subprocess.Popen(example, stdout=subprocess.PIPE, env=env) as server:
+        tunnel = None
+        try:
+            ready, _, _ = select.select([server.stdout], [], [], 15)
+            if not ready:
+                raise RuntimeError('example did not announce its port')
+            port = int(server.stdout.readline())
+            command = [*example, f'http://127.0.0.1:{port}/']
+            if provider:
+                command.append(provider)
+            if stunnel:
+                with socket.socket() as reservation:
+                    reservation.bind(('127.0.0.1', 0))
+                    secure = reservation.getsockname()[1]
+                source = Path(__file__).resolve().parents[1] / 'examples' / 'https.conf'
+                config = source.read_text().replace(':8080', f':{port}').replace(':8443', f':{secure}')
+                (base / 'server.conf').write_text(config)
+                tunnel = subprocess.Popen([stunnel, 'server.conf'], cwd=base, stderr=subprocess.PIPE)
+                # A readiness TCP connect alone can consume a one-shot listener.
+                # Wait for the provider's own startup event.
+                import selectors
+                with selectors.DefaultSelector() as events:
+                    events.register(tunnel.stderr, selectors.EVENT_READ)
+                    log = b''
+                    while b'Configuration successful' not in log:
+                        if not events.select(10):
+                            raise RuntimeError(log)
+                        chunk = os.read(tunnel.stderr.fileno(), 4096)
+                        if not chunk:
+                            raise RuntimeError(log)
+                        log += chunk
+                command = [*example, f'https://localhost:{secure}/', provider or 'curl', ca]
+            data = subprocess.check_output(command, env=env, timeout=15)
+            if data.strip() != b'Tick' or server.wait(timeout=10):
+                raise AssertionError(data)
+        finally:
+            if server.poll() is None:
+                server.kill()
+            if tunnel:
+                tunnel.terminate()
+                tunnel.wait(timeout=10)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('probe', type=Path)
     parser.add_argument('--wine', type=Path)
     parser.add_argument('--curl', type=Path)
+    parser.add_argument('--example', type=Path)
+    parser.add_argument('--stunnel', type=Path)
     args = parser.parse_args()
     prefix = [str(args.wine.resolve())] if args.wine else []
     probe = [*prefix, str(args.probe.resolve())]
@@ -195,6 +242,13 @@ def main():
             finally:
                 plain.shutdown()
                 secure.shutdown()
+            if args.example:
+                example = [*prefix, str(args.example.resolve())]
+                verify_example(example, env, native_path(args.curl), base)
+                if args.stunnel:
+                    verify_example(example, env, native_path(args.curl), base,
+                                   args.stunnel.resolve(), native_path(ca))
+                    print('Tick HTTPS example passed through stunnel')
             assert not list(base.glob('tick-http-*')), 'leaked HTTP scratch directory'
 
     verify_tick_server(probe, env)

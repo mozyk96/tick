@@ -229,9 +229,9 @@ fn link(object: text, executable: text, libraries: text[], settings: Settings, c
     }
     if settings.windows && (packaged || (compiled.system_libraries & 1) != 0) && !array_push(args, "-lbcrypt") { return false }
     if settings.windows && (packaged || (compiled.system_libraries & 2) != 0) && !array_push(args, "-lws2_32") { return false }
-    if settings.windows && (compiled.system_libraries & 8) != 0 && !array_push(args, "-luser32") { return false }
-    if !settings.windows && (compiled.system_libraries & 4) != 0 && !array_push(args, "-lm") { return false }
-    if !settings.windows && (compiled.system_libraries & 16) != 0 && !array_push(args, "-pthread") { return false }
+    if settings.windows && (packaged || (compiled.system_libraries & 8) != 0) && !array_push(args, "-luser32") { return false }
+    if !settings.windows && (packaged || (compiled.system_libraries & 4) != 0) && !array_push(args, "-lm") { return false }
+    if !settings.windows && (packaged || (compiled.system_libraries & 16) != 0) && !array_push(args, "-pthread") { return false }
     if !array_push(args, "-o") || !array_push(args, executable) { return false }
     let fallback = linker_driver(settings, host_io::host_target())
     let driver = with_default(host_io::environment("TICK_LINKER"), fallback)

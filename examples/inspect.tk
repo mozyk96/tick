@@ -1,0 +1,33 @@
+use lib(std(hw))
+use lib(std(file))
+use lib(std(collections)) as table
+use lib(std(json))
+use lib(std(text))
+use lib(std(toml))
+
+fn main(): i32 {
+    let cpu = hw.cpu() else error cause { return 1 }
+    let memory = hw.memory() else error cause { return 2 }
+    let disk = hw.storage() else error cause { return 3 }
+    let mut devices: hw::Gpu[] = array_new()
+    let displays = hw.gpu_list(devices) else error cause { return 4 }
+    print(cpu.architecture)
+    print(memory.total)
+    print(disk.available)
+    print(displays)
+    let mut names: text[] = array_new()
+    let count = file.list(".", names) else error cause { return 5 }
+    print(count)
+    let document = toml.parse("name = 'Tick'") else error cause { return 6 }
+    let field = toml.get(document.root, "name") else error cause { return 7 }
+    let value = field else { return 8 }
+    let name = toml.scalar(value) else error cause { return 9 }
+    let mut labels: table::Entry[] = array_new()
+    let inserted = table.put(labels, "project", name) else error cause { return 10 }
+    let label = table.get(labels, "project") else { return 11 }
+    let mut encoded: u8[] = array_new()
+    let _ = json.quote(label, encoded) else error cause { return 12 }
+    let result = text_from_utf8(encoded) else { return 13 }
+    print(result)
+    return if inserted && text.equal(label, "Tick") { 0 } else { 14 }
+}

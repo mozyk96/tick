@@ -1,0 +1,50 @@
+use lib(std(net))
+use lib(std(net_tcp))
+use lib(std(net_http))
+use lib(std(text))
+use lib(std(io))
+
+// With no URL, serve one local request. Otherwise fetch the given URL.
+fn main(): i32 {
+    let url = arg_at(0) else { return serve() }
+    let provider = arg_at(1) else { return display(net.http.get(url)) }
+    let headers: text[] = array_new()
+    let client = net_http::Client(provider, 5, 65536, 0, arg_at(2))
+    return display(net.http.request(client, "GET", url, none, headers))
+}
+
+fn display(result: Result<net_http::Response, net_http::Error>): i32 {
+    let response = result else error cause { return 10 + i32(cause.code) }
+    if response.status != 200 { return 2 }
+    print(response.body)
+    return 0
+}
+
+fn serve(): i32 {
+    let listener = net.tcp.listen("127.0.0.1:0") else error cause { return 3 }
+    let status = accept_one(listener)
+    let _ = net.tcp.close(listener) else error cause { return 4 }
+    return status
+}
+
+fn accept_one(listener: net_tcp::Socket): i32 {
+    let local = net.tcp.local(listener) else error cause { return 5 }
+    let port = text.format_u64(u64(local.port)) else error cause { return 6 }
+    let line = text.concat(port, "\n") else { return 7 }
+    let _ = io.write(line) else error cause { return 8 }
+    let socket = net.tcp.accept(listener) else error cause { return 9 }
+    let status = reply(socket)
+    let _ = net.tcp.close(socket) else error cause { return 20 }
+    return status
+}
+
+fn reply(socket: net_tcp::Socket): i32 {
+    let _ = net.tcp.timeout(socket, 5000) else error cause { return 21 }
+    let _ = net.tcp.timeout(socket, 5000, receive: false) else error cause { return 22 }
+    let mut body: u8[] = array_new()
+    let request = net.http.server.read(socket, body, 65536) else error cause { return 23 }
+    let head = text.equal(request.method, "HEAD")
+    let code: u16 = if head || text.equal(request.method, "GET") { 200 } else { 405 }
+    let _ = net.http.server.respond(socket, code, "Tick", head_only: head) else error cause { return 24 }
+    return 0
+}
