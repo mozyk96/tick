@@ -1,6 +1,6 @@
 # Tick SDK
 
-Tick 1.0.0-beta.4 ships one Rust bootstrap compiler. Use a stable Rust
+Tick uses the Rust compiler to build the self-hosted driver. Use a stable Rust
 toolchain compatible with `Cargo.lock` and a system linker driver for the
 selected target. See [target support](TARGETS.md) for drivers, runtime
 requirements and validation status.
@@ -8,14 +8,16 @@ requirements and validation status.
 From the Tick repository:
 
 ```sh
-cargo build --locked --release
-cargo install --locked --path .
+cargo build --locked
+mkdir -p build
+target/debug/tick build bootstrap/compiler.tk --release -o build/tick
+export PATH="$PWD/build:$PATH"
+export TICK_STDLIB="$PWD/stdlib"
 tick --version
 tick doctor
 ```
 
-The first command also produces `target/release/tick`, which can be run
-directly. `tick doctor` compiles, links, and runs a small native program.
+Use the Tick-written driver for the SDK host operations. `tick doctor` compiles, links, and runs a small native program.
 
 ## Projects and single files
 
@@ -63,6 +65,8 @@ links the static archive after the generated Tick object. With
 
 ### Standard-library source modules
 
+See the [API reference](API.md) for signatures and runnable examples.
+
 Set `TICK_STDLIB` to the SDK's `stdlib` directory. Use an absolute
 path when building from multiple working directories.
 
@@ -85,10 +89,10 @@ SDK directory.
 | `math` | Checked integer helpers, floating-point roots, powers, trigonometry, logarithms, exponentials, rounding, interpolation and angle conversion |
 | `text` | UTF-8 validation, byte and scalar indexing, slicing, splitting, joining, trimming, replacing, text construction, decimal parsing and formatting |
 | `bytes` | `equal`, `find`, `append` |
-| `files` | `read_text`, `write_text`, `read_bytes`, `write_bytes` |
+| `files` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `read_array`, `write_array` |
 | `file` | Callable UTF-8 read, binary read, write, append, exists, size, copy, rename, remove, mkdir, rmdir, open, stream reads and writes, seek, flush, close |
 | `io` | Standard-stream text and byte operations, buffered line reading |
-| `sys` | `argument_count`, `argument`, `run`, `execute`, `process_id`, `environment`, `cwd`, `chdir`, `os`, `architecture`, `read_text`, `write_text` |
+| `sys` | `argument_count`, `argument`, `run`, `execute`, `spawn`, `wait`, `terminate`, `process_id`, `environment`, `cwd`, `chdir`, `os`, `architecture`, `read_text`, `write_text` |
 | `time` | Monotonic milliseconds, Unix seconds, durations, deadlines, sleep, UTC calendar conversion and UTC timestamp parsing and formatting |
 | `mem` | Checked layout calculation and byte-array resizing, filling, copying, moving and comparison |
 | `random` | Seeded xorshift128, bounded samples, unit floats, byte-array shuffling and OS-backed random bytes |
@@ -96,9 +100,11 @@ SDK directory.
 | `toml` | TOML 1.0 parsing, typed access, source-preserving serialization and canonical encoding |
 | `entropy` | `fill` on the Tick-written Linux and Windows x86-64 compiler |
 | `crypto` | SHA-256, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-SHA-256, AES-GCM, ChaCha20-Poly1305, OS randomness, byte comparison, hexadecimal and Base64 |
-| `net` | Blocking IPv4 TCP `listen`, `local_port`, `connect`, `accept`, `receive`, `send`, `close` |
-| `sync` | Counting semaphore creation, wait, signal, and close |
-| `testing` | `check`, `equal_i64`, `equal_text` |
+| `net` | IPv4, IPv6, DNS, TCP, UDP, HTTP/1.1 and HTTPS |
+| `hw` | CPU, memory, volume, display adapter, battery and temperature snapshots |
+| `collections` | Sorting, search, sorted sets and ordered text maps |
+| `sync` | Counting semaphores and scalar worker spawn and join |
+| `testing` | Assertions, expected failures and elapsed time measurements |
 
 `math::isqrt` rounds down. Optional numeric results report overflow or
 an invalid bound. Text search and slice positions are UTF-8 byte offsets.
@@ -225,6 +231,146 @@ services on Linux and Windows x86-64. TCP sends and receives report the
 number of bytes transferred. A receive of zero with a nonzero request
 means end of stream. Close each opened socket once. A TCP listener
 created with port zero can query the assigned port through `local_port`.
+
+### Processes and synchronization
+
+Use a separate zero-initialized `usize[1]` slot for each child or worker.
+Pass the program, argument array and slot to `sys.spawn`. Call `sys.wait`
+once, including after `sys.terminate`. The returned `Exit` contains an exit
+code or a Linux termination signal. Error 5 indicates invalid slot state.
+`sys.execute` is the blocking alternative. Neither operation needs a shell.
+
+`sync.spawn` takes an exported `extern fn(usize): u32` callback, a scalar
+argument and its own slot. `sync.join` consumes the live slot and returns
+the worker's exit value. Error 1 indicates a host failure and 2 indicates
+invalid state. Keep all arrays, text and managed values local to their
+creating activation. Never pass a pointer disguised as an integer.
+A semaphore handle may be used as a scalar argument. Signal or wait
+using the same live handle and close it once after all workers join.
+The [worker example](../bootstrap/stdlib_sync_conformance.tk) also tests
+duplicate spawn and repeated join.
+
+### Files and standard streams
+
+The [stream example](../examples/streams.tk) uses
+`let mut stream = file.open(path) else error cause { return 1 }`.
+The compiler reserves a zeroed `usize[1]` in the caller and passes it to
+the public `open` function. Keep the explicit slot form for writable
+modes, named options and slot reuse. `file.position` returns a byte
+offset. `file.write_text` writes UTF-8 to an open stream.
+`file.list(path, names)` appends UTF-8 entry names in filesystem order,
+excluding the two dot entries. The default maximum is 65,536 new names.
+Failure restores the input length.
+
+`file.read_exact` and `io.read_exact` fill a requested byte range or
+report failure. A premature EOF has code 7 and leaves the prefix read
+so far in place. `io.read_all` appends at most 16 MiB by default and
+restores the destination length on failure. A limit check can consume
+one extra byte. Finish buffered line reads before changing input APIs
+because the caller's line buffer may hold unread bytes.
+
+### Collections
+
+`collections.sort` is in-place ascending heapsort on `i64[]`.
+`lower_bound` and `binary_search` require sorted input. Call `dedup`
+after sorting to collapse runs and obtain the unique length. On a
+sorted unique array, `insert` and `remove` report whether it changed.
+For a text map, initialize an empty `collections::Entry[]`. `put`
+returns true on insertion and false on replacement. `get` returns
+optional text. `erase` reports whether a key was present. Preserve the
+key order by using these operations exclusively. Lookup uses binary
+search in UTF-8 byte order. Updates can shift a linear number of entries.
+Error 1 indicates invalid array state and 2 indicates allocation failure.
+
+### Network addresses and sockets
+
+Use `net.tcp.connect(address)` or `net.tcp.listen(address)` with
+`host:port` or `[IPv6]:port`. Resolve an ASCII name or numeric address
+through `net.dns.resolve` with version 0, 4 or 6. The resolver returns
+one address. `connect` retries the other family on connection failure.
+Use `net.tcp.local` to obtain the endpoint for a listener on port zero.
+Set receive and send timeouts separately with `net.tcp.timeout` in
+milliseconds. Zero disables the timeout. DNS and initial TCP connect
+use OS deadlines. Close accepted sockets separately from the listener.
+
+`net.udp.bind` creates a local endpoint. Use `receive_from` and
+`send_to` for individual datagrams. The last 32 bytes of their
+4096-byte buffer hold endpoint metadata. Oversized receives report
+an error. A zero-byte datagram is valid. Connected sockets also support
+`send` and `receive`. TCP and UDP errors use 1 for an invalid address,
+2 for resolution and 3 for native transport failure.
+
+### HTTP and HTTPS
+
+`net.http.get(url)` and `net.http.post(url, body)` return a status, raw
+headers and UTF-8 body. HTTP error statuses are still responses.
+`net.http.header(headers, name, occurrence)` looks up the zero-based
+occurrence in the final response or a server request. `json_body`
+parses a text response. For custom headers pass a `text[]` of complete
+field lines to `request`. The transport controls framing. Use
+`request_bytes` for a binary response, `put_from` for a streamed file
+upload, and `get_to` to stream to a new file on the destination
+filesystem. A batch of up to 64 URLs passed to `get_many` shares one
+connection cache and rolls back the output array on failure.
+
+The client invokes a current curl executable directly with HTTP/1.1.
+Use a trusted executable and temporary directory. The default is
+`curl` or `curl.exe`, 30 seconds per transfer, 16 MiB per response,
+no redirects and the provider's normal certificate store. Construct
+`net_http::Client` after importing `net_http` to override these values.
+The last field accepts an optional PEM CA path. Certificate and hostname
+verification stay enabled. An HTTPS start forbids HTTP redirects.
+Following redirects can forward custom fields or replay a body to
+another origin. Leave redirects disabled for sensitive requests.
+The maximum redirect count is 20. Header capture is limited to 256 KiB
+when read into Tick. Temporary disk usage also depends on the provider.
+
+Client error codes distinguish invalid arguments (1), request setup (2),
+transport failure (3 with `transport_status`), response or file failure
+(4), UTF-8 conversion (5) and cleanup failure (6). Server errors indicate
+syntax or state (1), bounds or allocation (2), or socket failure (3).
+
+`net.http.server.read` accepts one HTTP/1.1 request. For persistent
+connections use `read_next` with a dedicated 4096-byte buffer and a
+zeroed `usize[2]` cursor per connection. Reuse both to preserve read-ahead.
+The body appends to a separate byte array, with a default 16 MiB limit.
+The request line has an 8192-byte limit and the head a 32 KiB limit.
+The parser accepts fixed-length and chunked bodies, handles
+`100-continue`, and rejects conflicting framing. Close after any error.
+Pass `head_only: true` for HEAD. `respond` closes at the protocol level.
+`reply` accepts additional headers and a keep-alive flag. Enable it only
+when `reusable(request)` is true. For a streamed response start with
+`begin_chunks`, send nonempty ranges with `chunk` and finish once with
+`end_chunks`. The application always closes the socket.
+
+The [HTTP example](../examples/http.tk) serves one request on loopback
+when launched without arguments. Run it again with a URL to fetch a
+response. For HTTPS, run a maintained TLS listener such as stunnel in
+front of the local socket. In a copy of [https.conf](../examples/https.conf)
+set the connect port to the port printed by the server and supply
+the certificate chain and private key paths. Run `stunnel https.conf`.
+The client arguments are the URL, curl executable and optional CA path.
+The test harness generates a private test CA and checks both trusted
+and rejected connections. The connection between stunnel and Tick
+is plaintext and should remain on a trusted loopback interface.
+
+### Hardware snapshots
+
+`hw.cpu` separates advertised AVX and AVX2 from usable features by
+checking OSXSAVE and XCR0. Linux topology comes from procfs. Windows
+reports active logical processors across groups. These are host counts,
+which can exceed an application's CPU quota. `hw.memory` reports
+physical bytes, and `hw.storage(directory)` reports capacity, free
+bytes and space available to the caller. Linux reads procfs and statfs.
+Windows uses the native memory and volume APIs.
+
+`hw.gpu(index)` reads Linux DRM cards or Windows display adapters.
+`hw.gpu_list` appends discovered devices, scanning through index 63
+by default. Sparse indices are valid. `none` means unavailable for
+optional fields, including names, PCI IDs, VRAM, battery state and
+Linux package temperature. Missing required snapshots report a typed
+error. A missing adapter or sensor does not establish physical absence.
+See the [inspection example](../examples/inspect.tk).
 
 ### Linux x86-64 kernel I/O
 
@@ -370,7 +516,8 @@ executables and do not populate `build/`.
 
 ## Testing and formatting
 
-`tick test [project]` discovers regular `tests/*.tk` files in a project and
+`tick test [project] --filter name` selects filenames containing the given substring.
+Without a filter, `tick test [project]` discovers regular `tests/*.tk` files in a project and
 runs them in sorted filename order. Each is its own program with its own
 entry point. Exit zero means pass; a compile error or nonzero exit means fail.
 Tick reports the total and exits nonzero if any test failed. No test source
@@ -381,8 +528,10 @@ as a test program, including files imported by other tests.
 uses `project.tkc`. Use `tick fmt --check [file.tkc]` to require canonical
 formatting without printing it. Formatting serializes parsed values, so its
 output drops comments and replaces interpolation expressions with resolved
-text. It does not edit input files. Tick `.tk` source formatting and `.tks`
-schema formatting are unavailable. CLI entry files, test files, and TKC files
+text. It does not edit input files. For `.tk` files, `tick fmt path.tk` normalizes line endings to LF,
+expands leading tabs to four spaces, removes trailing spaces and tabs,
+and terminates the last line. It preserves tokens and comments.
+Use `--check` for a read-only comparison. Schema formatting remains unavailable. CLI entry files, test files, and TKC files
 must be UTF-8 and are limited to 1 MiB per file.
 
 For all commands and flags, see `tick --help`. See [the language

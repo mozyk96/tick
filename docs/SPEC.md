@@ -1,4 +1,4 @@
-# Tick language — implemented grammar (1.0.0-beta.5)
+# Tick language — implemented grammar (1.0.0-beta.6)
 
 Tick files are UTF-8 and use `.tk`. Keywords are case sensitive. Identifiers
 start with `_` or an alphabetic Unicode scalar and continue with `_` or
@@ -117,6 +117,15 @@ For example, `use module(player) as p` makes `p(42)` call
 `player`'s `call(42)`. Existing local callable bindings, local
 declarations and built-in calls retain precedence over an import with
 the same name.
+
+The Tick-written compiler recognizes one SDK stream initializer.
+In `let mut stream = file.open(path) else error cause { return 1 }`,
+the binding receives the zero-initialized `usize[1]` slot passed as the
+second argument to the SDK's public `open`. It is visible only on success.
+The slot follows the ordinary storage budget and exclusive loan rules.
+It cannot be copied or returned. The caller closes it explicitly.
+This form follows the resolved SDK module, including aliases. A local
+function named `open` keeps its declared signature.
 
 A module can re-export an import using `pub use module(child)` or
 `pub use lib(std(child))`. Given a direct import of `parent`,

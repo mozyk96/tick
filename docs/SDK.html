@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tick 1.0.0-beta.6 · SDK guide</title><style>
+*{box-sizing:border-box}body{margin:0;color:#192e38;background:#fafbf9;font:17px/1.6 system-ui,sans-serif}
+header{background:#123746;color:white}nav,main{max-width:72rem;margin:auto;padding:1.2rem 5%}
+nav{display:flex;gap:1.4rem;flex-wrap:wrap}nav strong{margin-right:auto}nav a{color:#cef9ed}
+a{color:#00695c;text-underline-offset:.2em}h1,h2,h3{line-height:1.22;letter-spacing:-.025em}
+h1{font-size:clamp(2rem,5vw,3.4rem)}h2{margin-top:2em;border-top:1px solid #afc6be;padding-top:1em}
+pre,code{font: .91em/1.6 ui-monospace,monospace}code{background:#e7f0ec;padding:.12em .24em}
+pre{background:#142e3a;color:#edfaf5;overflow:auto;padding:1.2rem;border-radius:.4rem}
+pre code{font-size:1em;background:none;padding:0}table{display:block;overflow:auto;border-collapse:collapse}
+td,th{border:1px solid #ccdcd7;vertical-align:top;text-align:left;padding:.6em}th{background:#e7f0ec}
+p,li{overflow-wrap:anywhere}main{padding-bottom:6em}h2:target{color:#007361}
+</style></head>
+<body><header><nav><strong>Tick 1.0.0-beta.6</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a></nav></header>
+<main><h1 id="tick-sdk">Tick SDK</h1>
+<p>Tick uses the Rust compiler to build the self-hosted driver. Use a stable Rust
+toolchain compatible with <code>Cargo.lock</code> and a system linker driver for the
+selected target. See <a href="TARGETS.md">target support</a> for drivers, runtime
+requirements and validation status.</p>
+<p>From the Tick repository:</p>
+<pre><code class="language-sh">cargo build --locked
+mkdir -p build
+target/debug/tick build bootstrap/compiler.tk --release -o build/tick
+export PATH=&quot;$PWD/build:$PATH&quot;
+export TICK_STDLIB=&quot;$PWD/stdlib&quot;
+tick --version
+tick doctor
+</code></pre>
+<p>Use the Tick-written driver for the SDK host operations. <code>tick doctor</code> compiles, links, and runs a small native program.</p>
+<h2 id="projects-and-single-files">Projects and single files</h2>
+<pre><code class="language-sh">tick new hello
+cd hello
+tick check
+tick run
+tick build --release
+tick test
+</code></pre>
+<p><code>tick new hello</code> creates a directory named <code>hello</code>. <code>tick init</code> scaffolds the
+current directory. Both create <code>project.tkc</code>, <code>src/main.tk</code>, <code>tests/</code>, and
+<code>build/</code>; they refuse to overwrite existing scaffold files. The generated
+program prints <code>Hello, Tick!</code>.</p>
+<p><code>tick build</code>, <code>tick run</code>, and <code>tick check</code> accept a project directory or a
+single <code>.tk</code> file. When no path is provided, Tick searches the current
+directory and its ancestors for <code>project.tkc</code>. An explicit <code>.tk</code> file is used
+as the entry point without reading a nearby manifest. Both forms support
+local module imports.</p>
+<pre><code class="language-sh">tick check ./examples/hello.tk
+tick run ./examples/hello.tk -- first &quot;second argument&quot;
+tick build ./examples/hello.tk -o ./hello
+</code></pre>
+<p><code>tick check</code> runs the frontend and static checks without linking. <code>tick run</code>
+starts a temporary native executable in the caller's working directory,
+inherits standard input/output/error, forwards arguments after <code>--</code>, and
+returns the program's exit status. On Unix, a signal termination is reported
+as <code>128 + signal</code>. Programs can read their arguments through
+<code>arg_count</code> and <code>arg_at</code> on the primary targets.</p>
+<h3 id="native-link-inputs">Native link inputs</h3>
+<p>Use repeatable <code>--link &lt;file&gt;</code> options with <code>build</code>, <code>run</code>, or <code>test</code>
+to pass object files or external libraries to the linker in order.
+Paths are relative to the invocation directory. Pick files matching the
+program's target ABI. For example, <code>tick build main.tk --link ./libmath.a</code>
+links the static archive after the generated Tick object. With
+<code>emit-object</code>, supply the same inputs to the linker directly.</p>
+<h3 id="standard-library-source-modules">Standard-library source modules</h3>
+<p>See the <a href="API.html">API reference</a> for signatures and runnable examples.</p>
+<p>Set <code>TICK_STDLIB</code> to the SDK's <code>stdlib</code> directory. Use an absolute
+path when building from multiple working directories.</p>
+<pre><code class="language-sh">TICK_STDLIB=&quot;$PWD/stdlib&quot; tick run bootstrap/math_conformance.tk
+</code></pre>
+<pre><code class="language-powershell">$env:TICK_STDLIB = (Resolve-Path .\stdlib).Path
+tick run bootstrap/math_conformance.tk
+</code></pre>
+<p>Import SDK modules with <code>use lib(std(math))</code> or <code>use lib(std(text)) as strings</code>.
+<code>use module(math)</code> also searches the configured SDK directory after looking
+for a sibling source file. SDK modules resolve their own imports from the
+SDK directory.</p>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Available functions</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>math</code></td>
+<td>Checked integer helpers, floating-point roots, powers, trigonometry, logarithms, exponentials, rounding, interpolation and angle conversion</td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td>UTF-8 validation, byte and scalar indexing, slicing, splitting, joining, trimming, replacing, text construction, decimal parsing and formatting</td>
+</tr>
+<tr>
+<td><code>bytes</code></td>
+<td><code>equal</code>, <code>find</code>, <code>append</code></td>
+</tr>
+<tr>
+<td><code>files</code></td>
+<td><code>read_text</code>, <code>write_text</code>, <code>read_bytes</code>, <code>write_bytes</code>, <code>read_array</code>, <code>write_array</code></td>
+</tr>
+<tr>
+<td><code>file</code></td>
+<td>Callable UTF-8 read, binary read, write, append, exists, size, copy, rename, remove, mkdir, rmdir, open, stream reads and writes, seek, flush, close</td>
+</tr>
+<tr>
+<td><code>io</code></td>
+<td>Standard-stream text and byte operations, buffered line reading</td>
+</tr>
+<tr>
+<td><code>sys</code></td>
+<td><code>argument_count</code>, <code>argument</code>, <code>run</code>, <code>execute</code>, <code>spawn</code>, <code>wait</code>, <code>terminate</code>, <code>process_id</code>, <code>environment</code>, <code>cwd</code>, <code>chdir</code>, <code>os</code>, <code>architecture</code>, <code>read_text</code>, <code>write_text</code></td>
+</tr>
+<tr>
+<td><code>time</code></td>
+<td>Monotonic milliseconds, Unix seconds, durations, deadlines, sleep, UTC calendar conversion and UTC timestamp parsing and formatting</td>
+</tr>
+<tr>
+<td><code>mem</code></td>
+<td>Checked layout calculation and byte-array resizing, filling, copying, moving and comparison</td>
+</tr>
+<tr>
+<td><code>random</code></td>
+<td>Seeded xorshift128, bounded samples, unit floats, byte-array shuffling and OS-backed random bytes</td>
+</tr>
+<tr>
+<td><code>json</code></td>
+<td>RFC 8259 parser, exact number text, typed access, quoting, compact and indented serialization</td>
+</tr>
+<tr>
+<td><code>toml</code></td>
+<td>TOML 1.0 parsing, typed access, source-preserving serialization and canonical encoding</td>
+</tr>
+<tr>
+<td><code>entropy</code></td>
+<td><code>fill</code> on the Tick-written Linux and Windows x86-64 compiler</td>
+</tr>
+<tr>
+<td><code>crypto</code></td>
+<td>SHA-256, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-SHA-256, AES-GCM, ChaCha20-Poly1305, OS randomness, byte comparison, hexadecimal and Base64</td>
+</tr>
+<tr>
+<td><code>net</code></td>
+<td>IPv4, IPv6, DNS, TCP, UDP, HTTP/1.1 and HTTPS</td>
+</tr>
+<tr>
+<td><code>hw</code></td>
+<td>CPU, memory, volume, display adapter, battery and temperature snapshots</td>
+</tr>
+<tr>
+<td><code>collections</code></td>
+<td>Sorting, search, sorted sets and ordered text maps</td>
+</tr>
+<tr>
+<td><code>sync</code></td>
+<td>Counting semaphores and scalar worker spawn and join</td>
+</tr>
+<tr>
+<td><code>testing</code></td>
+<td>Assertions, expected failures and elapsed time measurements</td>
+</tr>
+</tbody>
+</table>
+<p><code>math::isqrt</code> rounds down. Optional numeric results report overflow or
+an invalid bound. Text search and slice positions are UTF-8 byte offsets.
+<code>text::slice_bytes</code> requires the two endpoints to be UTF-8 boundaries.
+<code>text::scalar_at</code> returns the Unicode scalar at a byte offset and returns
+<code>none</code> at a continuation byte or outside the string. <code>text::scalar_count</code>
+counts Unicode scalars, so a grapheme can contribute several scalars.
+Scalar-indexed operations are named <code>scalar_offset</code> and <code>slice_scalars</code>.
+Decimal parsers report the failing byte offset and distinguish syntax
+from overflow. <code>split</code>, <code>append_bytes</code> and <code>push_scalar</code> restore the
+destination length on failure.</p>
+<p><code>math.sqrt</code> and the other C floating-point functions use the platform
+math library on x86-64. The Linux driver adds <code>-lm</code> for direct calls to
+these functions. When manually linking an emitted Linux object that
+calls them, pass <code>-lm</code>. Win64 uses the C runtime selected by its linker.
+The earlier <code>sqrt_f64</code> and <code>pow_f64</code> keep their optional results.</p>
+<p>Construct a duration with <code>time.millis</code> or <code>time.seconds</code>. Deadlines
+use the monotonic clock, and calendar operations use Unix seconds.
+<code>time.parse_utc</code> accepts <code>YYYY-MM-DDTHH:MM:SSZ</code> for years 0000 through
+9999, using the proleptic Gregorian calendar. <code>time.format_utc</code> emits
+that form. Timestamp conversion checks calendar dates and uses whole
+seconds with no leap-second representation.</p>
+<p><code>random.seed(high, low)</code> initializes reproducible state. A draw returns
+both the sample and the next state. <code>random.bounded</code> samples from
+<code>[0, bound)</code> using rejection sampling and returns <code>none</code> for an empty
+range. <code>random.secure_fill</code> and <code>random.secure_bytes</code> obtain their
+bytes from the OS instead of the deterministic generator.</p>
+<p><code>json.parse(text)</code> returns a validated source-backed value. Objects and
+arrays are queried with <code>json.get(value, key)</code> and
+<code>json.item(value, index)</code>. A missing member is <code>none</code>. Typed accessors
+are <code>boolean</code>, <code>string</code>, <code>number</code>, <code>integer</code> and <code>unsigned</code>. Number
+text preserves the exact decimal spelling. Integer accessors reject
+fractions, exponents and values outside their respective 64-bit ranges.
+Duplicate object names are preserved by serialization, and <code>get</code>
+selects the last occurrence. The parser bounds containers to 64 nested
+levels and rejects escaped unpaired surrogates. Errors carry a UTF-8
+byte offset.</p>
+<p><code>json.stringify(value)</code> emits compact text. Supply an indent width
+from 1 through 16 for pretty output. <code>json.quote</code> appends a properly
+escaped JSON string to a growable byte array. The parser accepted all
+95 mandatory valid cases and rejected all 188 mandatory invalid cases
+from JSONTestSuite revision <code>1ef36fa</code>. <a href="https://github.com/nst/JSONTestSuite/tree/1ef36fa01286573e846ac449e8683f8833c5b26a/test_parsing">JSONTestSuite</a></p>
+<p><code>toml.parse(text)</code> returns a document with a typed <code>root</code>. Use
+<code>toml.get(root, key)</code> for a table member, <code>toml.item(value, index)</code>
+for an array element, and <code>toml.kind</code>, <code>toml.scalar</code>, <code>toml.integer</code>
+and <code>toml.boolean</code> for value access. Scalars retain their exact text
+where needed for fractional seconds and floating-point precision.
+The parser reports duplicate definitions and byte locations for
+invalid input. Table and array nesting is bounded to 48 levels.</p>
+<p><code>toml.stringify(document)</code> preserves the source, including comments.
+<code>toml.encode(root)</code> emits TOML from the typed tree. Its canonical
+output represents nested tables with inline syntax. The TOML 1.0
+corpus at revision <code>96fd088</code> passed 208 typed decode cases, 509
+rejections, and 208 encoder round trips. Python's <code>tomllib</code> also
+accepted every generated encoder case. <a href="https://github.com/toml-lang/toml-test/tree/96fd088448ec0f4d9f061c730ed7854399c46faf/tests">toml-test corpus</a></p>
+<p><code>sys::read_text(path, max_bytes)</code> returns <code>none</code> on I/O errors, invalid
+UTF-8, or when the file exceeds the byte limit. <code>sys::write_text</code> creates
+or truncates a file and reports I/O failure with <code>false</code>. A write can
+fail after replacing part of the file. <code>sys::run</code> passes arguments
+directly to an executable and returns its exit status or <code>none</code> if it
+cannot execute it.</p>
+<p>On Linux and Win64, <code>file(path)</code> reads UTF-8 text. Pass <code>max_bytes</code> to
+bound the read. <code>file.bytes(path, destination)</code> appends bytes to a
+caller-owned growable array and returns the number appended. It restores
+the original length on failure. <code>file.exists(path)</code> returns a successful
+<code>false</code> for a missing path. <code>file.rename</code> moves within a filesystem to
+a new name. <code>file.copy</code> creates a new destination and may leave partial
+output on transfer failure.</p>
+<p>Allocate a stream slot with <code>let mut slot: usize[1] = array_fill(usize(0), 1)</code>
+and pass it to <code>file.open(path, slot)</code>. Use the slot only through the
+file API. Call <code>file.close(slot)</code> on every exit path. The slot is
+invalidated even when native close reports failure. A successful
+zero-byte read with a nonzero request denotes EOF. Streams use
+caller-owned transfer buffers. Use a separate function for the
+4096-byte transfer buffer when the caller owns the slot, to stay
+within the frame storage budget.</p>
+<p>File errors carry a <code>code</code> field. The values are 1 for a host or
+transfer error, 2 for the read limit, 3 for allocation failure, 4 for
+an invalid path encoding or extent, 5 for a UTF-8 conversion failure
+or allocation failure during conversion, and 6 for invalid stream
+state or options. Open streams require explicit cleanup because the
+language has no general resource destructor.</p>
+<p><code>io.read_line</code> uses a caller-owned <code>u8[2048]</code> buffer and a zero-initialized
+<code>usize[2]</code> cursor. Reuse both for the next line. It strips LF and an
+immediately preceding CR, returns <code>none</code> at EOF and consumes an
+oversize line before reporting error 2. Other error codes are 1 for a
+transfer or state failure, 3 for allocation failure and 4 for UTF-8
+conversion or allocation failure during conversion. The standard
+output and error APIs write directly, with no SDK output buffer.</p>
+<p><code>sys.execute</code> passes arguments directly and returns a typed failure
+when the child cannot be run. <code>sys.cwd</code> returns the current UTF-8
+working directory. <code>sys.chdir</code> changes it for the entire process.
+System errors carry code 1 for a host failure, 2 for an invalid path,
+3 for allocation or conversion failure and 4 for an unsupported
+architecture.</p>
+<p><code>crypto.hkdf_sha256</code> and <code>crypto.pbkdf2_sha256</code> append the requested
+number of bytes to a caller-owned array and restore its length on
+failure. <code>crypto.hex</code> and <code>crypto.base64</code> expose <code>encode</code> and <code>decode</code>.
+Base64 requires the RFC 4648 standard alphabet and canonical padding.</p>
+<p><code>crypto.aes_gcm.seal</code> and <code>crypto.aes_gcm.open</code> accept 16-, 24-, or
+32-byte keys, a 12-byte nonce, associated data and a 16-byte tag.
+The caller supplies a distinct nonce for each encryption under a
+given key. Open authenticates the ciphertext before modifying the
+input. The same nonce rule and authentication order apply to the
+existing ChaCha20-Poly1305 API.</p>
+<p>The Tick compiler supports the time, crypto, TCP, and semaphore host
+services on Linux and Windows x86-64. TCP sends and receives report the
+number of bytes transferred. A receive of zero with a nonzero request
+means end of stream. Close each opened socket once. A TCP listener
+created with port zero can query the assigned port through <code>local_port</code>.</p>
+<h3 id="processes-and-synchronization">Processes and synchronization</h3>
+<p>Use a separate zero-initialized <code>usize[1]</code> slot for each child or worker.
+Pass the program, argument array and slot to <code>sys.spawn</code>. Call <code>sys.wait</code>
+once, including after <code>sys.terminate</code>. The returned <code>Exit</code> contains an exit
+code or a Linux termination signal. Error 5 indicates invalid slot state.
+<code>sys.execute</code> is the blocking alternative. Neither operation needs a shell.</p>
+<p><code>sync.spawn</code> takes an exported <code>extern fn(usize): u32</code> callback, a scalar
+argument and its own slot. <code>sync.join</code> consumes the live slot and returns
+the worker's exit value. Error 1 indicates a host failure and 2 indicates
+invalid state. Keep all arrays, text and managed values local to their
+creating activation. Never pass a pointer disguised as an integer.
+A semaphore handle may be used as a scalar argument. Signal or wait
+using the same live handle and close it once after all workers join.
+The <a href="../bootstrap/stdlib_sync_conformance.tk">worker example</a> also tests
+duplicate spawn and repeated join.</p>
+<h3 id="files-and-standard-streams">Files and standard streams</h3>
+<p>The <a href="../examples/streams.tk">stream example</a> uses
+<code>let mut stream = file.open(path) else error cause { return 1 }</code>.
+The compiler reserves a zeroed <code>usize[1]</code> in the caller and passes it to
+the public <code>open</code> function. Keep the explicit slot form for writable
+modes, named options and slot reuse. <code>file.position</code> returns a byte
+offset. <code>file.write_text</code> writes UTF-8 to an open stream.
+<code>file.list(path, names)</code> appends UTF-8 entry names in filesystem order,
+excluding the two dot entries. The default maximum is 65,536 new names.
+Failure restores the input length.</p>
+<p><code>file.read_exact</code> and <code>io.read_exact</code> fill a requested byte range or
+report failure. A premature EOF has code 7 and leaves the prefix read
+so far in place. <code>io.read_all</code> appends at most 16 MiB by default and
+restores the destination length on failure. A limit check can consume
+one extra byte. Finish buffered line reads before changing input APIs
+because the caller's line buffer may hold unread bytes.</p>
+<h3 id="collections">Collections</h3>
+<p><code>collections.sort</code> is in-place ascending heapsort on <code>i64[]</code>.
+<code>lower_bound</code> and <code>binary_search</code> require sorted input. Call <code>dedup</code>
+after sorting to collapse runs and obtain the unique length. On a
+sorted unique array, <code>insert</code> and <code>remove</code> report whether it changed.
+For a text map, initialize an empty <code>collections::Entry[]</code>. <code>put</code>
+returns true on insertion and false on replacement. <code>get</code> returns
+optional text. <code>erase</code> reports whether a key was present. Preserve the
+key order by using these operations exclusively. Lookup uses binary
+search in UTF-8 byte order. Updates can shift a linear number of entries.
+Error 1 indicates invalid array state and 2 indicates allocation failure.</p>
+<h3 id="network-addresses-and-sockets">Network addresses and sockets</h3>
+<p>Use <code>net.tcp.connect(address)</code> or <code>net.tcp.listen(address)</code> with
+<code>host:port</code> or <code>[IPv6]:port</code>. Resolve an ASCII name or numeric address
+through <code>net.dns.resolve</code> with version 0, 4 or 6. The resolver returns
+one address. <code>connect</code> retries the other family on connection failure.
+Use <code>net.tcp.local</code> to obtain the endpoint for a listener on port zero.
+Set receive and send timeouts separately with <code>net.tcp.timeout</code> in
+milliseconds. Zero disables the timeout. DNS and initial TCP connect
+use OS deadlines. Close accepted sockets separately from the listener.</p>
+<p><code>net.udp.bind</code> creates a local endpoint. Use <code>receive_from</code> and
+<code>send_to</code> for individual datagrams. The last 32 bytes of their
+4096-byte buffer hold endpoint metadata. Oversized receives report
+an error. A zero-byte datagram is valid. Connected sockets also support
+<code>send</code> and <code>receive</code>. TCP and UDP errors use 1 for an invalid address,
+2 for resolution and 3 for native transport failure.</p>
+<h3 id="http-and-https">HTTP and HTTPS</h3>
+<p><code>net.http.get(url)</code> and <code>net.http.post(url, body)</code> return a status, raw
+headers and UTF-8 body. HTTP error statuses are still responses.
+<code>net.http.header(headers, name, occurrence)</code> looks up the zero-based
+occurrence in the final response or a server request. <code>json_body</code>
+parses a text response. For custom headers pass a <code>text[]</code> of complete
+field lines to <code>request</code>. The transport controls framing. Use
+<code>request_bytes</code> for a binary response, <code>put_from</code> for a streamed file
+upload, and <code>get_to</code> to stream to a new file on the destination
+filesystem. A batch of up to 64 URLs passed to <code>get_many</code> shares one
+connection cache and rolls back the output array on failure.</p>
+<p>The client invokes a current curl executable directly with HTTP/1.1.
+Use a trusted executable and temporary directory. The default is
+<code>curl</code> or <code>curl.exe</code>, 30 seconds per transfer, 16 MiB per response,
+no redirects and the provider's normal certificate store. Construct
+<code>net_http::Client</code> after importing <code>net_http</code> to override these values.
+The last field accepts an optional PEM CA path. Certificate and hostname
+verification stay enabled. An HTTPS start forbids HTTP redirects.
+Following redirects can forward custom fields or replay a body to
+another origin. Leave redirects disabled for sensitive requests.
+The maximum redirect count is 20. Header capture is limited to 256 KiB
+when read into Tick. Temporary disk usage also depends on the provider.</p>
+<p>Client error codes distinguish invalid arguments (1), request setup (2),
+transport failure (3 with <code>transport_status</code>), response or file failure
+(4), UTF-8 conversion (5) and cleanup failure (6). Server errors indicate
+syntax or state (1), bounds or allocation (2), or socket failure (3).</p>
+<p><code>net.http.server.read</code> accepts one HTTP/1.1 request. For persistent
+connections use <code>read_next</code> with a dedicated 4096-byte buffer and a
+zeroed <code>usize[2]</code> cursor per connection. Reuse both to preserve read-ahead.
+The body appends to a separate byte array, with a default 16 MiB limit.
+The request line has an 8192-byte limit and the head a 32 KiB limit.
+The parser accepts fixed-length and chunked bodies, handles
+<code>100-continue</code>, and rejects conflicting framing. Close after any error.
+Pass <code>head_only: true</code> for HEAD. <code>respond</code> closes at the protocol level.
+<code>reply</code> accepts additional headers and a keep-alive flag. Enable it only
+when <code>reusable(request)</code> is true. For a streamed response start with
+<code>begin_chunks</code>, send nonempty ranges with <code>chunk</code> and finish once with
+<code>end_chunks</code>. The application always closes the socket.</p>
+<p>The <a href="../examples/http.tk">HTTP example</a> serves one request on loopback
+when launched without arguments. Run it again with a URL to fetch a
+response. For HTTPS, run a maintained TLS listener such as stunnel in
+front of the local socket. In a copy of <a href="../examples/https.conf">https.conf</a>
+set the connect port to the port printed by the server and supply
+the certificate chain and private key paths. Run <code>stunnel https.conf</code>.
+The client arguments are the URL, curl executable and optional CA path.
+The test harness generates a private test CA and checks both trusted
+and rejected connections. The connection between stunnel and Tick
+is plaintext and should remain on a trusted loopback interface.</p>
+<h3 id="hardware-snapshots">Hardware snapshots</h3>
+<p><code>hw.cpu</code> separates advertised AVX and AVX2 from usable features by
+checking OSXSAVE and XCR0. Linux topology comes from procfs. Windows
+reports active logical processors across groups. These are host counts,
+which can exceed an application's CPU quota. <code>hw.memory</code> reports
+physical bytes, and <code>hw.storage(directory)</code> reports capacity, free
+bytes and space available to the caller. Linux reads procfs and statfs.
+Windows uses the native memory and volume APIs.</p>
+<p><code>hw.gpu(index)</code> reads Linux DRM cards or Windows display adapters.
+<code>hw.gpu_list</code> appends discovered devices, scanning through index 63
+by default. Sparse indices are valid. <code>none</code> means unavailable for
+optional fields, including names, PCI IDs, VRAM, battery state and
+Linux package temperature. Missing required snapshots report a typed
+error. A missing adapter or sensor does not establish physical absence.
+See the <a href="../examples/inspect.tk">inspection example</a>.</p>
+<h3 id="linux-x86-64-kernel-io">Linux x86-64 kernel I/O</h3>
+<p>On Linux x86-64, <code>file_open</code>, <code>file_read</code>, <code>file_write</code>, <code>file_close</code>,
+and <code>read_bytes</code> use direct system calls. For binary output in a
+standalone program, use <code>file_write</code> with descriptor 1 and handle short
+writes. If the emitted object has no external runtime references,
+<code>tick build</code> and <code>tick run</code> use a kernel entry point and link the
+executable without libc. The bootstrap verifier exercises this path
+with <code>bootstrap/linux_syscall_conformance.tk</code>.</p>
+<h3 id="local-modules">Local modules</h3>
+<p><code>use module(player)</code> loads <code>player.tk</code> from the same directory as the file
+containing the import. For example, <code>src/main.tk</code> can use:</p>
+<pre><code class="language-tick">use module(player)
+
+fn main() {
+    player::announce()
+}
+</code></pre>
+<p>With this in <code>src/player.tk</code>:</p>
+<pre><code class="language-tick">pub fn announce() {
+    print(&quot;Player ready&quot;)
+}
+</code></pre>
+<p>Only <code>pub fn</code> declarations can be called across a module boundary. Qualified
+calls require a direct import in the calling file. Imported modules may
+import their own siblings; the loader rejects cycles and bounds recursive
+loading.</p>
+<h2 id="manifest-and-build-flags">Manifest and build flags</h2>
+<pre><code class="language-tkc">project: {
+  name: &quot;hello&quot;
+  version: &quot;0.1.0&quot;
+  entry: &quot;src/main.tk&quot;
+}
+build: {
+  target: &quot;x86_64-unknown-linux-gnu&quot;
+  cpu: &quot;generic&quot;
+}
+optimizations: {
+  sccp: true
+  &quot;tail-call&quot;: true
+  &quot;explain-opt&quot;: true
+}
+profiles: {
+  debug: { optimization: 0 }
+  release: { optimization: 3 }
+}
+dependencies: {}
+</code></pre>
+<p><code>project.name</code> is required; <code>version</code> is optional metadata and <code>entry</code>
+defaults to <code>src/main.tk</code>. The entry must be a project-relative <code>.tk</code> path;
+it cannot contain <code>..</code> or resolve outside the project. The remaining top-level
+sections are optional. <code>tick add</code> records a library's source, version, and
+pin in the manifest and <code>tick.lock</code>, and installs the container in
+<code>.tick-deps</code>. Local <code>use module(...)</code> imports resolve independently.</p>
+<h3 id="native-library-packages">Native library packages</h3>
+<ol>
+<li>Compile library source with <code>tick emit-library-object src/lib.tk out.o --target &lt;triple&gt;</code>.
+The source uses <code>export fn</code> for its native entry points.</li>
+<li>Put the public declarations in a separate Tick interface using <code>pub extern fn</code>.
+Use <code>tick pack &lt;name&gt; &lt;version&gt; &lt;interface.tk&gt; &lt;output.tkl&gt; &lt;triple&gt; &lt;object&gt;</code>
+to make a container. Append a second target and object to ship Linux and
+Windows x86-64 in one file.</li>
+<li>From a consumer project, run <code>tick add &lt;path-to-library.tkl&gt;</code> and
+import it with <code>use lib(name)</code> or <code>use lib(name) as alias</code>.</li>
+</ol>
+<p>The self-hosted compiler also accepts a closed library unit as input.</p>
+<pre><code class="language-sh">tick pack arithmetic 1.2.3 api.tk arithmetic.tkl --lto implementation.tk
+tick add arithmetic.tkl
+tick build --lto --whole-program --explain-opt
+</code></pre>
+<p>This opt-in format <strong>includes the implementation source</strong>. It requires
+a single file without imports or an entry point. Use the same ordered
+export signatures in the interface and implementation, including parameter
+names and spacing from each name through its return type. Public record
+declarations must match exactly. Private helpers are permitted.</p>
+<p><code>TICKTKL2</code> stores both verified AMD64 native objects and a <code>TIR1</code> syntax
+arena with source spans. Each node carries two one-byte fields (tag and
+operation) and six little-endian 32-bit fields (span endpoints, three
+operands and label). The decoder checks the version, exact length, root
+and every node against a fresh parse before using indices. Limits include
+64 MiB per archive, 1 MiB per unit and 262,144 nodes. The combined program
+gets new symbol, type, layout and CFG indices and undergoes mandatory
+verification for the selected target.</p>
+<p>With <code>--lto</code>, each imported portable unit replaces the corresponding native
+object. Without it, the driver selects the native object. Existing
+<code>TICKTKL1</code> archives always use their native object. Invalid portable payloads
+are errors. Older compilers require the original native-only format.
+Package validation does not authenticate code or establish the behavior of
+third-party native binaries.</p>
+<p>GitHub sources use <code>tick add https://github.com/owner/repo@tag</code> or a full
+commit ID after <code>@</code>. The repository supplies <code>library.tkl</code> at its root.
+Omitting the pin resolves the remote HEAD. Tick records the resolved
+commit and uses the installed container for subsequent builds.</p>
+<p><code>tick build</code>, <code>tick run</code>, and <code>tick test</code> accept:</p>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--target &lt;triple&gt;</code></td>
+<td>Override the manifest target; see <a href="TARGETS.md">target matrix</a>. Use <code>build</code> and a suitable runner for cross-target programs.</td>
+</tr>
+<tr>
+<td><code>--cpu &lt;name&gt;</code></td>
+<td>Override compatibility ceiling or tuning profile. <code>generic</code> is the default; valid names depend on the <a href="TARGETS.md">target</a>.</td>
+</tr>
+<tr>
+<td><code>--backend native|cranelift</code></td>
+<td>Select the backend. <code>native</code> is the default; <code>cranelift</code> requires a compiler built with Cargo feature <code>cranelift-reference</code> and supports <code>generic</code>, <code>x86-64-v1</code>, or host-detected <code>native</code>.</td>
+</tr>
+<tr>
+<td><code>--release</code> or <code>--profile debug|release</code></td>
+<td>Select a named profile. <code>debug</code> is the default.</td>
+</tr>
+<tr>
+<td><code>--sccp</code>, <code>--const-fold</code>, <code>--math-opt</code>, <code>--dce</code>, <code>--prune-functions</code>, <code>--tail-call</code>, <code>--memory-opt</code>, <code>--fast-div</code>, <code>--simd</code></td>
+<td>Independently enable an <a href="OPTIMIZATIONS.md">implemented optimization</a>.</td>
+</tr>
+<tr>
+<td><code>--bounds-opt</code>, <code>--copy-prop</code>, <code>--lto</code>, <code>--whole-program</code></td>
+<td>Select individual self-hosted passes. Bounds elimination and LTO require AMD64.</td>
+</tr>
+<tr>
+<td><code>--explain-opt</code></td>
+<td>Report pass order, transformations and skips. The self-hosted compiler prints this report to stdout.</td>
+</tr>
+</tbody>
+</table>
+<p>The legacy <code>--opt 0|3</code> spelling and <code>profiles.*.optimization</code> remain accepted
+for beta.2 projects. They control only the four prior release passes, not the
+new technologies. No additional optimization levels are available.
+The technology flags may be combined. Options such as
+<code>--features</code>, <code>--jobs</code>, and unsupported CPU profiles are rejected.</p>
+<p><code>tick build</code> prints the path to its executable. By default each build gets its
+own directory under <code>build/</code> in the project root (or next to the standalone
+source file). To choose a stable path, use <code>-o &lt;file&gt;</code> or <code>--output &lt;file&gt;</code>.
+The destination's parent must exist, and Tick refuses to replace an existing
+file.</p>
+<p><code>tick clean [path]</code> removes default build artifacts it recognizes and keeps
+the <code>build/</code> directory. It leaves unrelated files, modified artifacts, and
+explicit <code>--output</code> paths alone. <code>tick run</code> and <code>tick test</code> use temporary
+executables and do not populate <code>build/</code>.</p>
+<h2 id="testing-and-formatting">Testing and formatting</h2>
+<p><code>tick test [project] --filter name</code> selects filenames containing the given substring.
+Without a filter, <code>tick test [project]</code> discovers regular <code>tests/*.tk</code> files in a project and
+runs them in sorted filename order. Each is its own program with its own
+entry point. Exit zero means pass; a compile error or nonzero exit means fail.
+Tick reports the total and exits nonzero if any test failed. No test source
+means zero tests ran. Every regular <code>.tk</code> directly under <code>tests/</code> is discovered
+as a test program, including files imported by other tests.</p>
+<p><code>tick fmt [file.tkc]</code> prints canonical TKC to standard output; with no path it
+uses <code>project.tkc</code>. Use <code>tick fmt --check [file.tkc]</code> to require canonical
+formatting without printing it. Formatting serializes parsed values, so its
+output drops comments and replaces interpolation expressions with resolved
+text. It does not edit input files. For <code>.tk</code> files, <code>tick fmt path.tk</code> normalizes line endings to LF,
+expands leading tabs to four spaces, removes trailing spaces and tabs,
+and terminates the last line. It preserves tokens and comments.
+Use <code>--check</code> for a read-only comparison. Schema formatting remains unavailable. CLI entry files, test files, and TKC files
+must be UTF-8 and are limited to 1 MiB per file.</p>
+<p>For all commands and flags, see <code>tick --help</code>. See <a href="SPEC.html">the language
+specification</a> and <a href="TKC.md">TKC format documentation</a> for implemented
+syntax and limitations.</p>
+<p><code>files::read_bytes</code> reads a whole file into a writable <code>u8[4096]</code> and
+returns its length. It leaves the destination unchanged on I/O failure
+or if the file exceeds 4096 bytes. <code>files::write_bytes</code> writes a prefix
+of a fixed buffer. It checks the count before opening the destination.
+The <code>sys</code> text functions also remain available through <code>files</code>.</p>
+<p><code>bytes::append</code> copies a half-open range from a separate growable byte
+array. Invalid ranges leave the destination unchanged. If allocation
+fails, the destination may contain a partial append. <code>bytes::find</code>
+returns the index of the first match.</p>
+<p><code>time::monotonic_millis()</code> returns a millisecond reading suitable for
+measuring elapsed intervals or <code>none</code> when the clock fails. The origin
+is platform-defined. <code>entropy::fill(buffer)</code> fills a writable <code>u8[256]</code>
+from the operating system and clears it on failure. Linux uses direct
+syscalls for both services. Windows object-only builds using entropy
+need <code>-lbcrypt</code> when linked manually. The Tick driver adds it automatically.</p>
+</main></body></html>

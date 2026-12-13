@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tick 1.0.0-beta.6 · Language</title><style>
+*{box-sizing:border-box}body{margin:0;color:#192e38;background:#fafbf9;font:17px/1.6 system-ui,sans-serif}
+header{background:#123746;color:white}nav,main{max-width:72rem;margin:auto;padding:1.2rem 5%}
+nav{display:flex;gap:1.4rem;flex-wrap:wrap}nav strong{margin-right:auto}nav a{color:#cef9ed}
+a{color:#00695c;text-underline-offset:.2em}h1,h2,h3{line-height:1.22;letter-spacing:-.025em}
+h1{font-size:clamp(2rem,5vw,3.4rem)}h2{margin-top:2em;border-top:1px solid #afc6be;padding-top:1em}
+pre,code{font: .91em/1.6 ui-monospace,monospace}code{background:#e7f0ec;padding:.12em .24em}
+pre{background:#142e3a;color:#edfaf5;overflow:auto;padding:1.2rem;border-radius:.4rem}
+pre code{font-size:1em;background:none;padding:0}table{display:block;overflow:auto;border-collapse:collapse}
+td,th{border:1px solid #ccdcd7;vertical-align:top;text-align:left;padding:.6em}th{background:#e7f0ec}
+p,li{overflow-wrap:anywhere}main{padding-bottom:6em}h2:target{color:#007361}
+</style></head>
+<body><header><nav><strong>Tick 1.0.0-beta.6</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a></nav></header>
+<main><h1 id="tick-language--implemented-grammar-100-beta6">Tick language — implemented grammar (1.0.0-beta.6)</h1>
+<p>Tick files are UTF-8 and use <code>.tk</code>. Keywords are case sensitive. Identifiers
+start with <code>_</code> or an alphabetic Unicode scalar and continue with <code>_</code> or
+alphanumeric scalars. LF, CRLF and CR line endings are accepted. Line
+comments start at <code>//</code>. <code>/* ... */</code> comments can nest. Newlines separate
+statements; a closing brace or end of file can also end the last statement.
+Semicolons are not separators.</p>
+<p>Parenthesized expressions and argument or parameter lists can span lines.
+An infix or prefix operator at the end of a line continues its expression
+on the next line. Outside a delimited list, a newline before an infix
+operator does not continue the previous expression. An <code>else</code> may follow
+its closing brace on a subsequent line.</p>
+<h2 id="declarations-and-control-flow">Declarations and control flow</h2>
+<p>The following notation omits optional whitespace and comment productions.
+<code>NL+</code> means one or more newlines.</p>
+<pre><code class="language-text">file       := (import | record | declaration | stmt) separated by NL+
+import     := [&quot;pub&quot;] &quot;use&quot; (&quot;module&quot; &quot;(&quot; name &quot;)&quot; |
+              &quot;lib&quot; &quot;(&quot; (name | &quot;std&quot; &quot;(&quot; name &quot;)&quot;) &quot;)&quot;) [&quot;as&quot; name]
+record     := [&quot;pub&quot;] &quot;struct&quot; name &quot;{&quot; (name &quot;:&quot; type) separated by NL+ &quot;}&quot;
+declaration:= [&quot;pub&quot;] [&quot;export&quot;] &quot;fn&quot; name &quot;(&quot; parameters? &quot;)&quot; [&quot;:&quot; type]
+              (block | &quot;=&quot; expr)
+            | [&quot;pub&quot;] &quot;extern&quot; &quot;fn&quot; name &quot;(&quot; parameters? &quot;)&quot; [&quot;:&quot; type]
+parameters := parameter (&quot;,&quot; parameter)* &quot;,&quot;?
+parameter  := [&quot;mut&quot;] name &quot;:&quot; [&quot;mut&quot;] type [&quot;=&quot; expr]
+type       := [name &quot;::&quot;] name [&quot;[&quot; integer? &quot;]&quot; | &quot;?&quot;]
+            | scalar &quot;[&quot; signed-integer &quot;..&quot; signed-integer &quot;]&quot;
+block      := &quot;{&quot; (stmt separated by NL+)? &quot;}&quot;
+stmt       := &quot;let&quot; [&quot;mut&quot;] name [&quot;:&quot; type] &quot;=&quot; expr [&quot;else&quot; block]
+            | &quot;const&quot; name [&quot;:&quot; type] &quot;=&quot; literal
+            | name (&quot;=&quot; | compound-assignment) expr
+            | &quot;return&quot; [expr]
+            | &quot;if&quot; expr block [&quot;else&quot; (block | if-stmt)]
+            | &quot;while&quot; expr block | &quot;loop&quot; block
+            | &quot;for&quot; name &quot;in&quot; expr (&quot;..&quot; | &quot;..=&quot;) expr block
+            | &quot;break&quot; | &quot;continue&quot; | expr
+expr       := literal | name | call | &quot;(&quot; expr &quot;)&quot; | expr &quot;.&quot; name
+            | prefix expr | expr infix expr
+            | &quot;if&quot; expr &quot;{&quot; expr &quot;}&quot; &quot;else&quot; (&quot;{&quot; expr &quot;}&quot; | if-expr)
+call       := ([name &quot;::&quot;] name | name (&quot;.&quot; name)+) &quot;(&quot;
+              (argument (&quot;,&quot; argument)* &quot;,&quot;?)? &quot;)&quot;
+argument   := [name &quot;:&quot;] expr
+</code></pre>
+<p>Bindings are lexical and initialized at declaration. Only <code>let mut</code>
+permits assignment. It is an error to redeclare a name in the same scope;
+an inner scope may shadow it. Parameters are immutable. A literal <code>const</code>
+is a lexical immutable binding, not a separate exported compile-time item.
+Functions are resolved independently of declaration order. An expression body
+returns its value; a block for a non-void result must return a value on
+every reachable exit. A <code>void</code> function may fall through, use bare
+<code>return</code>, or return a <code>void</code> expression evaluated for its effects.</p>
+<p>Declared functions accept named arguments. A positional prefix may be
+followed by named arguments in any order. Each parameter can be supplied
+once. An omitted parameter must have a default. Defaults are closed
+constant expressions built from literals, operators and conditional
+expressions. The compiler type-checks them and verifies their range
+contracts at the declaration, even when all calls supply the parameter.
+The Tick-written compiler supports these forms.</p>
+<p>On Linux and Windows x86-64, <code>extern fn</code> declares a function in the
+target C ABI and <code>export fn</code> defines one. The C symbol has the function's
+unqualified name. Parameters and results may be integers, <code>f32</code> or
+<code>f64</code>, C function pointers, or structures made from those types. The
+result can also be <code>void</code>. Structure declarations must match the field
+order and types of the naturally aligned C declaration. Exported parameters and external
+results cannot carry range contracts. Exported functions start with an
+empty Tick process argument vector. Native declarations must match the
+linked function's signature and behavior. The compiler cannot verify C
+code. A C variadic import uses <code>extern fn name(fixed: T, ...): R</code> with at
+least one fixed parameter. Additional positional arguments use the C
+default promotions for <code>f32</code>, <code>bool</code>, and integers narrower than 32 bits.
+A C function pointer has type <code>extern fn(T): R</code>. An exported function
+name can be used as a value of that type. Pointer calls take positional
+arguments and require matching C ABI types. A null pointer traps
+before the indirect call.</p>
+<p><code>break</code> and <code>continue</code> apply to the innermost loop. The integer range loop
+evaluates the lower then upper bound once, with a common integer type.
+It binds an immutable index and advances toward the upper bound, excluding
+it for <code>..</code> or including it for <code>..=</code>. A reversed range is empty.</p>
+<p>Executable statements outside functions form an implicit, parameterless
+<code>void</code> entry. An explicit <code>main</code> cannot coexist with top-level executable
+statements. It takes no parameters and returns <code>void</code> (status 0) or <code>i32</code>
+(passed to the host). Program arguments are forwarded by the SDK but are
+not accessible within Tick yet.</p>
+<h3 id="local-modules">Local modules</h3>
+<p><code>use module(player)</code> loads the non-symlink sibling file <code>player.tk</code>.
+Direct imports are in scope, and only functions marked <code>pub</code>
+may be called through an import (<code>player::score()</code> or <code>player.score()</code>). Functions within
+the same file can call one another without qualification. Dependencies
+cannot contain executable top-level statements or their own <code>main</code>.
+<code>use module(player) as p</code> binds that same file to the qualifier <code>p</code>
+in the importing file. Use <code>p::score()</code> or a public type such as
+<code>p::Player</code>. The alias replaces the default qualifier for that import.
+Multiple qualifiers can refer to the same module. Duplicate qualifiers
+and circular imports are diagnosed. <code>as</code> remains an identifier elsewhere.
+When <code>TICK_STDLIB</code> is set, an absent sibling can resolve to an SDK source
+module. SDK modules resolve their sibling imports within the SDK directory.
+See <a href="SDK.html#standard-library-source-modules">standard-library source modules</a>.
+<code>use lib(std(name))</code> explicitly loads an SDK source module.
+<code>use lib(name)</code> loads a public interface from the project's installed
+<code>.tkl</code> and selects the native object matching the compilation target.
+Both forms support import aliases.</p>
+<p>Calling an import by its qualifier invokes its public <code>call</code> function.
+For example, <code>use module(player) as p</code> makes <code>p(42)</code> call
+<code>player</code>'s <code>call(42)</code>. Existing local callable bindings, local
+declarations and built-in calls retain precedence over an import with
+the same name.</p>
+<p>The Tick-written compiler recognizes one SDK stream initializer.
+In <code>let mut stream = file.open(path) else error cause { return 1 }</code>,
+the binding receives the zero-initialized <code>usize[1]</code> slot passed as the
+second argument to the SDK's public <code>open</code>. It is visible only on success.
+The slot follows the ordinary storage budget and exclusive loan rules.
+It cannot be copied or returned. The caller closes it explicitly.
+This form follows the resolved SDK module, including aliases. A local
+function named <code>open</code> keeps its declared signature.</p>
+<p>A module can re-export an import using <code>pub use module(child)</code> or
+<code>pub use lib(std(child))</code>. Given a direct import of <code>parent</code>,
+<code>parent.child.score()</code> follows the public <code>child</code> qualifier and calls
+its public <code>score</code> function. Every intermediate qualifier must be
+re-exported by its parent. An <code>as</code> clause sets the exported qualifier.
+Dotted call syntax names module functions. Dots in value expressions
+still access record fields.</p>
+<h3 id="structures">Structures</h3>
+<pre><code class="language-tick">struct Token {
+    kind: u8
+    end: usize
+}
+
+fn stop(token: Token): usize {
+    return token.end
+}
+
+print(stop(Token(3, 7)))
+</code></pre>
+<p>Structure names and constructors are local to their file unless marked
+<code>pub struct</code>. A directly importing module names a public structure
+<code>module::Name</code>. A public function may also accept or return private
+structure values; callers can use an inferred value and read its fields.
+The constructor takes one argument per
+field in declaration order, evaluating left to right. Field access binds
+more tightly than infix operators. Structures are copied by value. Fields
+are read-only; a mutable binding may be assigned a whole replacement
+value. Structures may contain scalars other than <code>void</code>, supported scalar
+options, and other structures. Range-constrained fields, empty structures,
+and recursive by-value layouts are rejected. The limit is 128 machine-word
+slots per structure, counting nested fields and multiword scalars.</p>
+<h2 id="expressions-and-types">Expressions and types</h2>
+<p>Implemented scalar types: <code>bool</code>, <code>void</code>, <code>text</code>, <code>f32</code>, <code>f64</code>, <code>i8</code>, <code>i16</code>,
+<code>i32</code>, <code>i64</code>, <code>u8</code>, <code>u16</code>, <code>u32</code>, <code>u64</code>, <code>isize</code>, and <code>usize</code>. <code>void</code> is a
+function result, not a value that can be bound or passed. <code>isize</code> and
+<code>usize</code> are aliases for the signed and unsigned pointer-width integers:
+<code>i64</code>/<code>u64</code> on 64-bit targets and <code>i32</code>/<code>u32</code> on i686. The i686 code generators
+reject explicit <code>i64</code>, <code>u64</code>, <code>f64</code>, and their optional forms; use a 64-bit
+target or change the program to use narrower types explicitly.</p>
+<p>Integer literals can be decimal, <code>0x</code> hexadecimal, or <code>0b</code> binary. Separators
+are underscores between digits, not part of the value. Decimal floats use
+a decimal point and/or exponent. Integer and floating literals default to
+<code>i32</code> and <code>f64</code>, respectively. Integer literals may take an expected
+integer representation; float literals may take <code>f32</code>. A typed peer can
+provide context for literal operands. Values of different integer types
+or signedness do not implicitly convert; integer casts use a type name as
+a function, e.g. <code>u16(x)</code>, and require a proof that the value fits.
+Floating literals round to their representation; non-finite literals
+are diagnosed. Floating arithmetic and comparisons follow IEEE scalar
+semantics. On Linux and Windows x86-64, <code>f32(x)</code> and <code>f64(x)</code> explicitly
+convert integer and floating-point values. A checked integer conversion
+such as <code>checked_u16(x)</code> returns an optional value. For floats it accepts
+finite inputs from the destination minimum up to the exclusive power-of-two
+upper bound and truncates toward zero.</p>
+<p>Integer constraints such as <code>u8[0..100]</code> include both endpoints. They are
+contracts on bindings, parameters and return values, not separate machine
+representations. A constrained destination does not allow arithmetic to
+overflow its underlying representation.</p>
+<p><code>bool</code> literals are <code>true</code> and <code>false</code>. No implicit truthiness is provided.
+<code>text</code> is immutable UTF-8. Double-quoted literals support <code>\\</code>, <code>\&quot;</code>,
+<code>\n</code>, <code>\r</code>, <code>\t</code>, and <code>\0</code>; raw line breaks inside them are invalid.
+The escapes <code>@line@</code>, <code>@tab@</code>, and <code>@@</code> emit LF, horizontal tab, and
+a literal <code>@</code>, respectively. Other uses of <code>@</code> remain literal.
+Double braces <code>{{</code> and <code>}}</code> produce literal braces. A literal passed directly
+to <code>print</code> can contain <code>{name}</code> for a scalar local or parameter; this writes
+the pieces in order without building a new text value. Interpolation in
+other contexts or with arbitrary expressions is not implemented.
+<code>text_len(value: text): usize</code> returns the number of UTF-8 bytes, not
+Unicode scalar values. <code>text_byte(value: text, index: usize): u8?</code> returns
+the byte at the zero-based index, including any embedded NUL or UTF-8
+continuation byte. It returns <code>none</code> if the index is at or beyond the
+length, without reading memory. These names are resolved as intrinsic
+calls only when no local function of the same name exists. They do not
+create references, change text or expose raw pointers.
+<code>text_from_utf8(bytes): text?</code> accepts a fixed or growable byte array and
+copies its entire logical contents (including embedded NULs) into an
+independent text value. Invalid UTF-8 or allocation failure yields <code>none</code>.
+The result can outlive the byte array. Constructed text is reclaimed when
+its last owning value is dropped.
+A byte buffer is a fixed-size, zero-initialized frame region created by
+<code>zero_bytes(N)</code> for <code>1 &lt;= N &lt;= 4096</code>; it cannot be reassigned, copied,
+printed or returned. <code>buffer_len(value)</code> returns <code>N</code>. <code>buffer_byte</code> and
+<code>buffer_set</code> bounds-check the index and return an optional or <code>bool</code>
+respectively; <code>write_bytes</code> writes the whole buffer to standard output and
+<code>read_bytes</code> fills it from standard input, returning <code>usize?</code> with <code>none</code>
+on failure and zero at EOF. Read-only and exclusive buffer parameters are
+written <code>u8[N]</code> and <code>mut u8[N]</code>; the length must match exactly at the call
+site and the same buffer cannot be passed to two exclusive parameters.
+<code>file_open(path, create)</code> accepts a <code>u8[N]</code> whose last byte is NUL, opens
+the path read-only or creates/truncates it for writing, and returns
+<code>usize?</code>. <code>file_read(fd, buffer)</code> and <code>file_write(fd, buffer)</code> require a
+valid descriptor and return the transferred count as <code>usize?</code>. The four-
+argument forms <code>file_read(fd, buffer, offset, count)</code> and
+<code>file_write(fd, buffer, offset, count)</code> operate on a checked byte span
+within the buffer, not a position in the file. Offsets and counts are
+<code>usize</code>. Out-of-bounds spans return <code>none</code> without calling the file
+runtime. The offset may equal the buffer length for a zero-byte transfer.
+The two-argument forms use the whole buffer. Transfers can be short;
+zero from a nonempty read denotes EOF. <code>file_close(fd)</code> returns <code>bool</code>.
+Descriptors are plain integers at this
+boundary; there is no ownership type, seek, or process interface.
+<code>print(value)</code> writes one scalar value followed by a newline, printing
+decimal integers, <code>true</code>/<code>false</code>, UTF-8 bytes, or a formatted float.
+It returns <code>void</code>. A print attempt is not a recoverable I/O operation.</p>
+<h3 id="fixed-arrays">Fixed arrays</h3>
+<p><code>T[N]</code> is a non-escaping frame array of scalars or structures. Initialize it
+with <code>let a: T[N] = array_fill(value, N)</code>, or omit the annotation to infer it
+from the value and length. <code>N</code> is a positive integer literal and the frame
+budget for arrays and byte buffers is 4096 bytes per function. The
+initializer is evaluated once and copied to every element. Arrays cannot
+be reassigned, copied, used as structure fields, or returned. <code>u8[N]</code> also
+supports the existing byte-buffer operations and <code>zero_bytes</code>.</p>
+<p><code>array_get(a, index): T?</code> returns <code>none</code> for an out-of-bounds <code>usize</code>
+index. <code>array_set(a, index, value): bool</code> returns <code>false</code> without storing
+if the index is out of bounds. Mutating an array requires <code>let mut</code> on its
+binding, or an exclusive parameter <code>dst: mut T[N]</code>. The existing prefix
+<code>mut dst: T[N]</code> parameter spelling is also accepted. Element type and
+length must match a borrowed parameter exactly. An exclusive argument
+cannot overlap another array borrow in the same call.</p>
+<h3 id="growable-arrays">Growable arrays</h3>
+<p><code>T[]</code> is a frame-owned growable array. <code>let mut a: T[] = array_new()</code>
+creates an empty array; the type annotation is required. <code>array_len(a)</code>
+returns the current element count as <code>usize</code> (the fixed length for <code>T[N]</code>).
+<code>array_push(a, value): bool</code> appends on success and leaves the array unchanged
+if capacity arithmetic or allocation fails. <code>array_get</code> and <code>array_set</code>
+check the current length. On the primary targets, <code>array_capacity(a)</code> returns
+the allocated element count, and <code>array_pop(a)</code> takes the last element or
+returns <code>none</code> when empty. A growable <code>u8[]</code> is not a fixed byte buffer and
+cannot be passed to the fixed-buffer file primitives.</p>
+<p>The owner is the declaring binding. Growable arrays cannot be copied,
+returned, or used as structure fields. A function parameter <code>T[]</code> borrows
+the value for that call; <code>mut T[]</code> borrows it exclusively. The allocation
+is released in reverse declaration order when its scope exits normally
+or via <code>return</code>, <code>break</code>, or <code>continue</code>.</p>
+<h3 id="operators">Operators</h3>
+<p>Operator precedence, highest first (operators at the same level associate
+left unless noted):</p>
+<table>
+<thead>
+<tr>
+<th>Level</th>
+<th>Operators</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Power</td>
+<td><code>**</code> (right-associative, constant integer operands only)</td>
+</tr>
+<tr>
+<td>Prefix</td>
+<td><code>-</code>, <code>!</code>, <code>~</code></td>
+</tr>
+<tr>
+<td>Product</td>
+<td><code>*</code>, <code>/</code>, <code>%</code></td>
+</tr>
+<tr>
+<td>Sum</td>
+<td><code>+</code>, <code>-</code></td>
+</tr>
+<tr>
+<td>Shift</td>
+<td><code>&lt;&lt;</code>, <code>&gt;&gt;</code></td>
+</tr>
+<tr>
+<td>Order</td>
+<td><code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code></td>
+</tr>
+<tr>
+<td>Equality</td>
+<td><code>==</code>, <code>!=</code></td>
+</tr>
+<tr>
+<td>Bitwise AND</td>
+<td><code>&amp;</code></td>
+</tr>
+<tr>
+<td>Bitwise XOR</td>
+<td><code>^</code></td>
+</tr>
+<tr>
+<td>Bitwise OR</td>
+<td><code>|</code></td>
+</tr>
+<tr>
+<td>Logical AND</td>
+<td><code>&amp;&amp;</code></td>
+</tr>
+<tr>
+<td>Logical OR</td>
+<td><code>||</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>elif</code> and <code>else if</code> have the same semantics for statements and expressions.
+Target tests such as <code>if target.os == linux</code> and <code>if target.arch == x86_64</code>
+select their branch during compilation. Target tests support equality,
+inequality, and boolean combinations of target tests. Only the selected
+branch is type checked and emitted.</p>
+<p><code>&amp;&amp;</code>, <code>||</code>, and conditional expressions are lazy. Other operands are
+evaluated left to right. Call arguments are evaluated in parameter order.
+For a positional call, this is left to right. The two operands of a binary
+operation use one representation. Comparisons yield <code>bool</code>; bools admit
+equality and logic but not ordering; text has no comparison or arithmetic.
+Integer division truncates toward zero, and remainder has the dividend's
+sign when nonzero. Signed right shift fills with the sign bit; unsigned
+right shift fills with zero. Left shift multiplies by a power of two and
+must fit. Shift counts are nonnegative and strictly below the width.
+Assignments are statements, not expressions. Compound forms are <code>+=</code>, <code>-=</code>,
+<code>*=</code>, <code>/=</code>, <code>%=</code>, <code>**=</code>, <code>&amp;=</code>, <code>|=</code>, <code>^=</code>, <code>&lt;&lt;=</code>, and <code>&gt;&gt;=</code>; their ordinary
+operator restrictions still apply, so <code>**=</code> cannot use a mutable base.</p>
+<h3 id="optional-values">Optional values</h3>
+<p><code>T?</code> is implemented for unconstrained scalar and structure values. Its internal
+representation has a presence tag and payload; it is not a nullable reference.
+Use <code>none</code> where an expected optional type is known, or construct a present
+value with <code>some(value)</code>. <code>checked_add</code>, <code>checked_sub</code>, <code>checked_mul</code>,
+<code>checked_div</code>, and <code>checked_rem</code> take two operands of one integer type and
+return an option of that type. They return <code>none</code> for overflow or underflow.
+Division and remainder also return <code>none</code> for a zero divisor or a signed
+minimum operand paired with <code>-1</code>.</p>
+<pre><code class="language-tick">fn report(divisor: u8) {
+    let value: u8 = checked_div(100, divisor) else {
+        print(&quot;division was not possible&quot;)
+        return
+    }
+    print(value)
+}
+</code></pre>
+<p><code>let ... else</code> unwraps the initializer on success. A fallback must transfer
+control out of the binding site with <code>return</code>, <code>break</code>, or <code>continue</code>; it
+cannot see the new binding. Standalone optional expression statements are
+rejected.</p>
+<h3 id="typed-errors">Typed errors</h3>
+<p>A function returning <code>Result&lt;T, E&gt;</code> returns <code>T</code> for success and uses
+<code>return error(value)</code> with an <code>E</code> value for failure. It can also return
+an existing value of the same Result type.</p>
+<pre><code class="language-tick">fn positive(value: i32): Result&lt;i32, text&gt; {
+    if value &gt; 0 { return value }
+    return error(&quot;expected a positive value&quot;)
+}
+
+fn main(): i32 {
+    let number = positive(42) else error cause {
+        print(cause)
+        return 1
+    }
+    print(number)
+    return 0
+}
+</code></pre>
+<p>The error binding is visible in the fallback, which must return, break,
+or continue. The success binding is visible after the fallback.
+<code>Result&lt;void, E&gt;</code> accepts a bare <code>return</code> for success. Use <code>let _</code> to
+handle its error without introducing a success binding.</p>
+<h2 id="implementation-boundary">Implementation boundary</h2>
+<p>Both build profiles and both backends implement the same source-level
+semantics. The original backend is the default; CPU selection does not
+change the grammar, integer proofs, or floating-point comparisons. A NaN
+compares unordered (<code>!=</code> is true; <code>==</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, and <code>&gt;=</code> are false).</p>
+<p>There are no user-defined methods, enums, generic declarations, interfaces,
+complex numbers, <code>char</code>, <code>i128</code>/<code>u128</code>, <code>f16</code>/<code>f128</code>,
+reference creation, raw pointers, user-written <code>unsafe</code>, or async.
+The bootstrap does not parse these constructs as successful stand-ins.
+See <a href="SAFETY.md">SAFETY</a> for proof limits and
+<a href="../DEVELOPMENT_STATUS.md">development status</a> for the remaining work.
+See <a href="FUTURE_LANGUAGE.md">future language directions</a> for requirements that
+are not part of this implemented grammar.</p>
+</main></body></html>

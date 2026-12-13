@@ -1,4 +1,7 @@
-# Targets — beta.4
+# Targets — beta.6
+
+The beta.6 release suite covers Linux and Windows x86-64. Other
+target rows record earlier validation. Native Windows testing is due at RC.
 
 | Target | Object / linked format | Execution verified on | Default linker driver from Linux |
 |---|---|---|---|

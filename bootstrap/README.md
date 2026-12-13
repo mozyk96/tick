@@ -1,4 +1,33 @@
-# Reproduce the beta.4 bootstrap probes
+# Reproduce the beta.6 release checks
+
+Run from the repository root on x86-64 GNU/Linux. The integrated script
+uses Bash, the locked Rust toolchain, Python 3.11 or later, GNU binary
+utilities, a Linux C toolchain, a MinGW-compatible cross driver, Wine
+and a Windows-hosted linker. Use absolute paths for the cross driver
+and Wine wrapper. The HTTP tests use loopback, OpenSSL, stunnel and
+current curl executables for both platforms. Use a Windows curl build
+that supports explicit PEM CA files. No external HTTP service is needed.
+
+Supply a directory containing [JSONTestSuite at 1ef36fa](https://github.com/nst/JSONTestSuite/tree/1ef36fa01286573e846ac449e8683f8833c5b26a)
+as `JSONTestSuite/` and [toml-test at 96fd088](https://github.com/toml-lang/toml-test/tree/96fd088448ec0f4d9f061c730ed7854399c46faf)
+as `toml-test/`. Replace the sample tool paths below with local paths.
+
+```sh
+export WIN_CC=/usr/bin/x86_64-w64-mingw32-gcc
+export WINE=/usr/bin/wine
+export WIN_TICK_LINKER='C:\llvm-mingw\bin\gcc.exe'
+export WIN_CURL=/opt/windows/curl.exe
+export STUNNEL=/usr/bin/stunnel
+bootstrap/verify_release.sh /path/to/corpora
+python3 docs/render.py --check
+```
+
+The harness saves per-suite logs below `build/release.*`. To rerun only
+the SDK, use `bootstrap/verify_sdk.sh /path/to/tick /path/to/corpora`.
+The reference generator uses `markdown-it-py`. Regenerate after edits
+with `python3 docs/render.py`.
+
+## Individual bootstrap probes
 
 Use the integrated scripts to check byte-for-byte object reproduction and
 run representative programs after self-compilation:

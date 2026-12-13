@@ -1,7 +1,12 @@
-# Tick 1.0.0-beta.5
+# Tick 1.0.0-beta.6
 
 Tick is a native systems language with a self-hosted compiler and the TKC
 configuration format. The Rust compiler bootstraps the Tick compiler.
+
+The [SDK guide](docs/SDK.md), [standard-library reference](docs/API.md)
+and [offline HTML](docs/API.html) include runnable file, hardware and
+HTTP examples. See [release verification](DEVELOPMENT_STATUS.md) and
+[platform limits](KNOWN_ISSUES.md).
 
 ## Build and use
 
@@ -12,6 +17,7 @@ with the system glibc development files:
 cargo build --locked
 mkdir -p build
 target/debug/tick build bootstrap/compiler.tk --release -o build/tick
+export TICK_STDLIB="$PWD/stdlib"
 build/tick doctor
 build/tick new hello
 cd hello
