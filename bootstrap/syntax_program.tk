@@ -4,16 +4,17 @@ use module(syntax_stmt)
 use module(syntax_type)
 
 // Declaration nodes: 40 program (a=head, b=count); 41 import (label=name,
-// a=alias token or 0, op=module 0, SDK 1, packaged library 2);
+// a=alias token or 0, b=public flag, op=module 0, SDK 1, packaged library 2);
 // 42 function (label=name, a=parameter-list head, b=return type or 0,
 // c=body, op=public); 43 record (label=name, a=field-list head, b=count,
 // op flags: public=1, external=2, export=4, variadic=8); 44 field or parameter (label=name, a=type, b=default or 0). Function
 // a=0 denotes no parameters; nonempty lists terminate with a link to 0.
 // Errors 48..51: fn, module, colon, required expression-body result type.
 
-fn imported(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], start: usize): syntax_expr::Parsed {
-    let first = syntax_expr::token_at(tokens, start)
-    let keyword = syntax_expr::advance(start)
+fn imported(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, use_pos: usize): syntax_expr::Parsed {
+    let start = syntax_expr::token_at(tokens, first).start
+    let visible = if first == use_pos { usize(0) } else { usize(1) }
+    let keyword = syntax_expr::advance(use_pos)
     let module_word = syntax_expr::token_at(tokens, keyword)
     let library = module_word.token.kind == 2 && lexer::spelling(source, module_word, "lib")
     if module_word.token.kind != 131 && !library { return syntax_expr::diagnostic(49, module_word) }
@@ -42,10 +43,10 @@ fn imported(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[
         let alias = syntax_expr::advance(next)
         let binding = syntax_expr::token_at(tokens, alias)
         if binding.token.kind != 2 { return syntax_expr::diagnostic(32, binding) }
-        return syntax_expr::append(nodes, syntax_expr::Node(41, kind, first.start, binding.token.end, alias, 0, 0, label),
+        return syntax_expr::append(nodes, syntax_expr::Node(41, kind, start, binding.token.end, alias, visible, 0, label),
             syntax_expr::advance(alias), 0)
     }
-    return syntax_expr::append(nodes, syntax_expr::Node(41, kind, first.start, last.token.end, 0, 0, 0, label), next, 0)
+    return syntax_expr::append(nodes, syntax_expr::Node(41, kind, start, last.token.end, 0, visible, 0, label), next, 0)
 }
 
 fn named_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, parameter: bool): syntax_expr::Parsed {
@@ -180,7 +181,6 @@ fn function(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[
 
 fn item(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], pos: usize): syntax_expr::Parsed {
     let first = syntax_expr::token_at(tokens, pos)
-    if first.token.kind == 130 { return imported(source, tokens, nodes, pos) }
     let mut start = pos
     let mut visibility: u8 = 0
     if first.token.kind == 129 {
@@ -188,6 +188,7 @@ fn item(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], p
         visibility = 1
     }
     let keyword = syntax_expr::token_at(tokens, start)
+    if keyword.token.kind == 130 { return imported(source, tokens, nodes, pos, start) }
     if keyword.token.kind == 2 && lexer::spelling(source, keyword, "struct") &&
         syntax_expr::token_at(tokens, syntax_expr::advance(start)).token.kind == 2 {
         return record(tokens, nodes, start, first.start, visibility)

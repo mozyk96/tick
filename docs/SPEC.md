@@ -20,7 +20,8 @@ The following notation omits optional whitespace and comment productions.
 
 ```text
 file       := (import | record | declaration | stmt) separated by NL+
-import     := "use" "module" "(" name ")"
+import     := ["pub"] "use" ("module" "(" name ")" |
+              "lib" "(" (name | "std" "(" name ")") ")") ["as" name]
 record     := ["pub"] "struct" name "{" (name ":" type) separated by NL+ "}"
 declaration:= ["pub"] ["export"] "fn" name "(" parameters? ")" [":" type]
               (block | "=" expr)
@@ -41,7 +42,8 @@ stmt       := "let" ["mut"] name [":" type] "=" expr ["else" block]
 expr       := literal | name | call | "(" expr ")" | expr "." name
             | prefix expr | expr infix expr
             | "if" expr "{" expr "}" "else" ("{" expr "}" | if-expr)
-call       := [name "::"] name "(" (argument ("," argument)* ","?)? ")"
+call       := ([name "::"] name | name ("." name)+) "("
+              (argument ("," argument)* ","?)? ")"
 argument   := [name ":"] expr
 ```
 
@@ -93,8 +95,8 @@ not accessible within Tick yet.
 ### Local modules
 
 `use module(player)` loads the non-symlink sibling file `player.tk`.
-Only direct imports are in scope, and only functions marked `pub`
-may be called through an import (`player::score()`). Functions within
+Direct imports are in scope, and only functions marked `pub`
+may be called through an import (`player::score()` or `player.score()`). Functions within
 the same file can call one another without qualification. Dependencies
 cannot contain executable top-level statements or their own `main`.
 `use module(player) as p` binds that same file to the qualifier `p`
@@ -109,6 +111,20 @@ See [standard-library source modules](SDK.md#standard-library-source-modules).
 `use lib(name)` loads a public interface from the project's installed
 `.tkl` and selects the native object matching the compilation target.
 Both forms support import aliases.
+
+Calling an import by its qualifier invokes its public `call` function.
+For example, `use module(player) as p` makes `p(42)` call
+`player`'s `call(42)`. Existing local callable bindings, local
+declarations and built-in calls retain precedence over an import with
+the same name.
+
+A module can re-export an import using `pub use module(child)` or
+`pub use lib(std(child))`. Given a direct import of `parent`,
+`parent.child.score()` follows the public `child` qualifier and calls
+its public `score` function. Every intermediate qualifier must be
+re-exported by its parent. An `as` clause sets the exported qualifier.
+Dotted call syntax names module functions. Dots in value expressions
+still access record fields.
 
 ### Structures
 

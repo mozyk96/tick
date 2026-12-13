@@ -14,6 +14,8 @@ pub struct Program {
 pub struct Import {
     pub name: String,
     pub qualifier: String,
+    pub public: bool,
+    pub sdk: bool,
     pub span: Span,
 }
 
@@ -630,7 +632,9 @@ impl Parser {
         };
         self.newlines();
         while !self.at(&Kind::Eof) {
-            if self.at(&Kind::Use) {
+            if self.at(&Kind::Use)
+                || self.at(&Kind::Pub) && matches!(self.tokens[self.pos + 1].kind, Kind::Use)
+            {
                 program.imports.push(self.module_import()?);
             } else if self.at_record() {
                 program.records.push(self.record()?);
@@ -679,11 +683,38 @@ impl Parser {
     }
 
     fn module_import(&mut self) -> Result<Import, Diag> {
-        let start = self.bump().start;
-        self.expect(&Kind::Module, "'module' after 'use'")?;
-        self.expect(&Kind::LeftParen, "'(' after 'module'")?;
+        let start = self.current().span.start;
+        let public = self.eat(&Kind::Pub).is_some();
+        self.expect(&Kind::Use, "'use'")?;
+        let sdk = if self.eat(&Kind::Module).is_some() {
+            self.expect(&Kind::LeftParen, "'(' after 'module'")?;
+            false
+        } else {
+            let (kind, span) = self.ident()?;
+            if kind != "lib" {
+                return Err(Diag::new(
+                    SYNTAX,
+                    span,
+                    "expected 'module' or 'lib' after 'use'",
+                ));
+            }
+            self.expect(&Kind::LeftParen, "'(' after 'lib'")?;
+            let (name, span) = self.ident()?;
+            if name != "std" {
+                return Err(Diag::new(
+                    SYNTAX,
+                    span,
+                    "the Rust bootstrap requires a source module",
+                ));
+            }
+            self.expect(&Kind::LeftParen, "'(' after 'std'")?;
+            true
+        };
         let (name, _) = self.ident()?;
         let mut end = self.expect(&Kind::RightParen, "')' after module name")?.end;
+        if sdk {
+            end = self.expect(&Kind::RightParen, "')' after SDK import")?.end;
+        }
         let qualifier = if matches!(&self.current().kind, Kind::Ident(word) if word == "as") {
             self.bump();
             let (alias, span) = self.ident()?;
@@ -695,6 +726,8 @@ impl Parser {
         Ok(Import {
             name,
             qualifier,
+            public,
+            sdk,
             span: start..end,
         })
     }
@@ -1077,6 +1110,26 @@ impl Parser {
                 }
                 if self.eat(&Kind::LeftParen).is_some() {
                     return self.call(name, span.start, depth);
+                }
+                if self.at(&Kind::Dot) {
+                    let checkpoint = self.pos;
+                    let mut path = name.clone();
+                    let mut segments = 0;
+                    while self.eat(&Kind::Dot).is_some() {
+                        self.newlines();
+                        let (member, _) = self.ident()?;
+                        segments += 1;
+                        check_depth(depth + segments, &self.current().span)?;
+                        path.push('.');
+                        path.push_str(&member);
+                        if soft_newlines {
+                            self.newlines();
+                        }
+                    }
+                    if self.eat(&Kind::LeftParen).is_some() {
+                        return self.call(path, span.start, depth);
+                    }
+                    self.pos = checkpoint;
                 }
                 return ParsedExpr::new(ExprKind::Name(name), span, 0);
             }

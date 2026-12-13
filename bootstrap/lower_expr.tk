@@ -378,7 +378,8 @@ fn pointer_result(pointer: Binding?, layouts: semantic::Layout[], fields: semant
 fn direct_call_hint(ctx: ExprContext, node: syntax_expr::Node, name: text, tokens: lexer::Lexeme[],
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[], bindings: Binding[]): ir::Ty? {
-        let resolved = semantic::resolve(ctx.source, node, node.c, tokens, imports, declarations)
+        let resolved = semantic::resolve_call(ctx.source, node, name, tokens, imports, declarations)
+        if semantic::has_error(resolved.error) { return none }
         let symbol = resolved.declaration else {
             if node.label != node.c { return none }
             if text_util::text_eq(name, "some") || semantic::checked_operator(name) != 0 {
@@ -904,7 +905,7 @@ fn direct_call(ctx: ExprContext, node: syntax_expr::Node, name: text, expected: 
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
     params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
-    let resolved = semantic::resolve(ctx.source, node, node.c, tokens, imports, declarations)
+    let resolved = semantic::resolve_call(ctx.source, node, name, tokens, imports, declarations)
     if semantic::has_error(resolved.error) { return Result(Value(0, ir::ty_void()), resolved.error) }
     let symbol = resolved.declaration else {
         return builtin(ctx, node, name, expected, tokens, nodes, imports, declarations,

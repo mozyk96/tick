@@ -26,6 +26,7 @@ pub struct ImportEdge {
     from_mod: usize
     name: text
     to_mod: usize
+    visible: bool
 }
 
 struct ImportDecl {
@@ -34,6 +35,7 @@ struct ImportDecl {
     start: usize
     end: usize
     kind: u8
+    visible: bool
 }
 
 pub fn mod_token(m: Module, tokens: lexer::Lexeme[], idx: usize): lexer::Lexeme {
@@ -54,10 +56,14 @@ pub fn token_text(m: Module, tokens: lexer::Lexeme[], idx: usize): text? {
 }
 
 pub fn find_import(imports: ImportEdge[], from_mod: usize, name: text): usize? {
+    return find_namespace(imports, from_mod, name, false)
+}
+
+pub fn find_namespace(imports: ImportEdge[], from_mod: usize, name: text, public_only: bool): usize? {
     let n = array_len(imports)
     for i in 0..n {
         let edge = array_get(imports, i) else { return none }
-        if edge.from_mod == from_mod && text_util::text_eq(edge.name, name) {
+        if edge.from_mod == from_mod && (!public_only || edge.visible) && text_util::text_eq(edge.name, name) {
             return some(edge.to_mod)
         }
     }
@@ -258,7 +264,7 @@ fn package_import(mod_id: usize, decl: ImportDecl, target: u8, lto: bool, packag
                     }
                     next = link.b
                 }
-                if !array_push(imports, ImportEdge(mod_id, decl.qualifier, id)) { return some(invalid) }
+                if !array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible)) { return some(invalid) }
                 return none
             }
             return parsed
@@ -272,12 +278,12 @@ fn package_import(mod_id: usize, decl: ImportDecl, target: u8, lto: bool, packag
             let end = checked_add(start, payload.len) else { return some(invalid) }
             if end > tkl::size_limit() || !tkl::copy(bytes, payload.start, payload.len, library_data) ||
                 !array_push(link_inputs, tkl::LinkInput(start, payload.len)) ||
-                !array_push(imports, ImportEdge(mod_id, decl.qualifier, id)) { return some(invalid) }
+                !array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible)) { return some(invalid) }
             return none
         }
         return error
     }
-    if !array_push(imports, ImportEdge(mod_id, decl.qualifier, existing)) { return some(missing) }
+    if !array_push(imports, ImportEdge(mod_id, decl.qualifier, existing, decl.visible)) { return some(missing) }
     return none
 }
 
@@ -326,7 +332,7 @@ fn load_module_recursive(
                     return some(diag::make(mod_id, "E_MODULE_DUPLICATE", item.start, item.end, "duplicate module qualifier"))
                 }
             }
-            if !array_push(declarations, ImportDecl(iname, qualifier, item.start, item.end, item.op)) {
+            if !array_push(declarations, ImportDecl(iname, qualifier, item.start, item.end, item.op, item.b != 0)) {
                 return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
             }
         } else if !is_entry {
@@ -416,7 +422,7 @@ fn load_module_recursive(
             let new_id = array_len(modules)
             let err = parse_into(new_id, iname, dep_path, dep_source, modules, tokens, nodes)
             let _has_err = err else {
-                if !array_push(imports, ImportEdge(mod_id, declaration.qualifier, new_id)) {
+                if !array_push(imports, ImportEdge(mod_id, declaration.qualifier, new_id, declaration.visible)) {
                     return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
                 }
                 let next_depth = checked_add(depth, 1) else {
@@ -432,7 +438,7 @@ fn load_module_recursive(
         if stack_contains(stack, active_depth, dep_id) {
             return some(diag::make(mod_id, "E_MODULE_CYCLE", istart, iend, "module import cycle"))
         }
-        if !array_push(imports, ImportEdge(mod_id, declaration.qualifier, dep_id)) {
+        if !array_push(imports, ImportEdge(mod_id, declaration.qualifier, dep_id, declaration.visible)) {
             return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
         }
     }

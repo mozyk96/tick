@@ -170,6 +170,19 @@ fn prefix(tokens: lexer::Lexeme[], nodes: mut Node[], pos: usize, depth: u8, sof
         if token_at(tokens, next).token.kind == 40 {
             return call(tokens, nodes, pos, pos, advance(next), depth)
         }
+        let mut tail = next
+        let mut path_depth = depth
+        while token_at(tokens, tail).token.kind == 46 {
+            let member = skip_newlines(tokens, advance(tail))
+            let label = token_at(tokens, member)
+            if label.token.kind != 2 { return diagnostic(3, label) }
+            if path_depth >= 64 { return diagnostic(9, label) }
+            path_depth = path_depth + 1
+            tail = after(tokens, advance(member), soft)
+            if token_at(tokens, tail).token.kind == 40 {
+                return call(tokens, nodes, pos, member, advance(tail), depth)
+            }
+        }
         return append(nodes, Node(2, 0, token.start, token.token.end, 0, 0, 0, pos), next, 0)
     }
     if kind == 40 {

@@ -3,6 +3,6 @@ use lib(arithmetic) as second
 
 fn main(): i32 {
     let expected = if target.os == windows { 43 } else { 42 }
-    if first::package_answer() != expected || second::package_answer() != expected { return 1 }
+    if first::package_answer() != expected || second.package_answer() != expected { return 1 }
     return 0
 }

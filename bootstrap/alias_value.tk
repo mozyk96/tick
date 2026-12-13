@@ -2,6 +2,10 @@ pub struct Token {
     value: i32
 }
 
+pub fn call(value: i32): Token {
+    return Token(value)
+}
+
 pub fn token(): Token {
     return Token(42)
 }

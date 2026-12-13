@@ -232,6 +232,65 @@ pub fn resolve(m: loader::Module, node: syntax_expr::Node, member: usize, tokens
     return SymbolResult(some(symbol), none)
 }
 
+fn next_path_token(m: loader::Module, tokens: lexer::Lexeme[], index: usize): usize {
+    let mut cursor = syntax_expr::advance(index)
+    while loader::mod_token(m, tokens, cursor).token.kind == 10 {
+        cursor = syntax_expr::advance(cursor)
+    }
+    return cursor
+}
+
+pub fn resolve_call(m: loader::Module, node: syntax_expr::Node, name: text,
+    tokens: lexer::Lexeme[], imports: loader::ImportEdge[], declarations: Declaration[]): SymbolResult {
+    if node.label == node.c {
+        let local = find_symbol(declarations, m.id, name)
+        if has_symbol(local) { return SymbolResult(local, none) }
+        let target = loader::find_import(imports, m.id, name) else { return SymbolResult(none, none) }
+        if builtin(name) || intrinsic(name) || text_util::text_starts_with(name, "__tick_") {
+            return SymbolResult(none, none)
+        }
+        return namespace_call(m, node, target, "call", declarations)
+    }
+    let first = next_path_token(m, tokens, node.label)
+    if loader::mod_token(m, tokens, first).token.kind == 160 {
+        return resolve(m, node, node.c, tokens, imports, declarations)
+    }
+    let mut target = m.id
+    let mut cursor = node.label
+    while cursor < node.c {
+        let qualifier = loader::token_text(m, tokens, cursor) else {
+            return SymbolResult(none, some(allocation(m.id, node)))
+        }
+        let found = loader::find_namespace(imports, target, qualifier, cursor != node.label) else {
+            let message = named_message("module `", qualifier, "` is not visible in this namespace")
+            return SymbolResult(none, some(report(m.id, node, "E_MODULE_IMPORT", message)))
+        }
+        target = found
+        cursor = next_path_token(m, tokens, next_path_token(m, tokens, cursor))
+    }
+    let member = loader::token_text(m, tokens, node.c) else {
+        return SymbolResult(none, some(allocation(m.id, node)))
+    }
+    return namespace_call(m, node, target, member, declarations)
+}
+
+fn namespace_call(m: loader::Module, node: syntax_expr::Node, target: usize, member: text,
+    declarations: Declaration[]): SymbolResult {
+    let found = find_symbol(declarations, target, member)
+    let symbol = found else { return missing_namespace_call(m, node, member) }
+    if symbol.node.tag != 42 { return missing_namespace_call(m, node, member) }
+    if (symbol.node.op & 1) == 0 {
+        let message = named_message("function `", member, "` is private")
+        return SymbolResult(none, some(report(m.id, node, "E_MODULE_PRIVATE", message)))
+    }
+    return SymbolResult(some(symbol), none)
+}
+
+fn missing_namespace_call(m: loader::Module, node: syntax_expr::Node, member: text): SymbolResult {
+    let missing = named_message("module has no function `", member, "`")
+    return SymbolResult(none, some(report(m.id, node, "E_MODULE_CALL", missing)))
+}
+
 pub fn integer_token(m: loader::Module, tokens: lexer::Lexeme[], label: usize): ir::IntValue? {
     let initial = loader::mod_token(m, tokens, label)
     let negative = initial.token.kind == 45

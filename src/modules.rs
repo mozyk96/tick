@@ -165,7 +165,12 @@ struct Loader {
 struct Module {
     program: Program,
     alias: Option<String>,
-    imports: BTreeMap<String, usize>,
+    imports: BTreeMap<String, ImportBinding>,
+}
+
+struct ImportBinding {
+    target: usize,
+    public: bool,
 }
 
 impl Loader {
@@ -228,10 +233,14 @@ impl Loader {
         self.stack.push(index);
         for mut import in declarations {
             shift(&mut import.span, base);
-            let dependency = self.dependency(index, sdk, &import.name, import.span)?;
-            self.programs[index]
-                .imports
-                .insert(import.qualifier, dependency);
+            let target = self.dependency(index, sdk, import.sdk, &import.name, import.span)?;
+            self.programs[index].imports.insert(
+                import.qualifier,
+                ImportBinding {
+                    target,
+                    public: import.public,
+                },
+            );
         }
         self.stack.pop();
         Ok(())
@@ -241,6 +250,7 @@ impl Loader {
         &mut self,
         from: usize,
         sdk: bool,
+        explicit_sdk: bool,
         name: &str,
         span: Span,
     ) -> Result<usize, LoadError> {
@@ -261,25 +271,46 @@ impl Loader {
             &self.directory
         };
         let local = directory.join(&file);
-        let (path, sdk) = match &self.stdlib {
-            Some(root)
-                if !sdk
-                    && !self.paths.contains_key(&local)
-                    && matches!(fs::symlink_metadata(&local), Err(error) if error.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                let root = root.canonicalize().map_err(|error| {
-                    self.sources.error(Diag::new(
-                        "E_MODULE_IO",
-                        span.clone(),
-                        format!(
-                            "cannot open SDK module directory `{}`: {error}",
-                            root.display()
-                        ),
-                    ))
-                })?;
-                (root.join(file), true)
+        let (path, sdk) = if explicit_sdk {
+            let root = self.stdlib.as_ref().ok_or_else(|| {
+                self.sources.error(Diag::new(
+                    "E_MODULE_IO",
+                    span.clone(),
+                    "explicit SDK imports require TICK_STDLIB",
+                ))
+            })?;
+            let root = root.canonicalize().map_err(|error| {
+                self.sources.error(Diag::new(
+                    "E_MODULE_IO",
+                    span.clone(),
+                    format!(
+                        "cannot open SDK module directory `{}`: {error}",
+                        root.display()
+                    ),
+                ))
+            })?;
+            (root.join(file), true)
+        } else {
+            match &self.stdlib {
+                Some(root)
+                    if !sdk
+                        && !self.paths.contains_key(&local)
+                        && matches!(fs::symlink_metadata(&local), Err(error) if error.kind() == std::io::ErrorKind::NotFound) =>
+                {
+                    let root = root.canonicalize().map_err(|error| {
+                        self.sources.error(Diag::new(
+                            "E_MODULE_IO",
+                            span.clone(),
+                            format!(
+                                "cannot open SDK module directory `{}`: {error}",
+                                root.display()
+                            ),
+                        ))
+                    })?;
+                    (root.join(file), true)
+                }
+                _ => (local, sdk),
             }
-            _ => (local, sdk),
         };
         if let Some(&index) = self.paths.get(&path) {
             if !self.stack.contains(&index) {
@@ -368,13 +399,17 @@ impl Loader {
 
     fn flatten(self) -> Result<Loaded, LoadError> {
         let sources = self.sources;
-        let programs = self.programs;
+        let mut programs = self.programs;
         let symbols = programs
             .iter()
             .zip(&sources.files)
             .map(|(module, file)| module.symbols(file.base))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|diag| sources.error(diag))?;
+        let imports: Vec<_> = programs
+            .iter_mut()
+            .map(|module| std::mem::take(&mut module.imports))
+            .collect();
 
         let mut program = Program {
             imports: Vec::new(),
@@ -388,7 +423,7 @@ impl Loader {
             let resolver = Resolver {
                 index,
                 base: sources.files[index].base,
-                imports: &module.imports,
+                imports: &imports,
                 symbols: &symbols,
             };
             for record in &mut module.program.records {
@@ -488,7 +523,7 @@ impl Module {
 struct Resolver<'a> {
     index: usize,
     base: usize,
-    imports: &'a BTreeMap<String, usize>,
+    imports: &'a [BTreeMap<String, ImportBinding>],
     symbols: &'a [BTreeMap<String, Symbol>],
 }
 
@@ -631,15 +666,25 @@ impl Resolver<'_> {
     }
 
     fn resolve_call(&self, name: &str, span: &Span) -> Result<Option<&Symbol>, Diag> {
-        if let Some((module, function)) = name.split_once("::") {
-            let Some(&target) = self.imports.get(module) else {
-                return Err(Diag::new(
-                    "E_MODULE_IMPORT",
-                    span.clone(),
-                    format!("module `{module}` is not directly imported in this file"),
-                ));
-            };
-            let Some(symbol) = self.symbols[target].get(function) else {
+        if let Some((module, function)) = name.split_once("::").or_else(|| name.rsplit_once('.')) {
+            let mut target = self.index;
+            for (depth, component) in module.split('.').enumerate() {
+                let binding = self.imports[target]
+                    .get(component)
+                    .filter(|binding| depth == 0 || binding.public)
+                    .ok_or_else(|| {
+                        Diag::new(
+                            "E_MODULE_IMPORT",
+                            span.clone(),
+                            format!("module `{component}` is not visible in `{module}`"),
+                        )
+                    })?;
+                target = binding.target;
+            }
+            let Some(symbol) = self.symbols[target]
+                .get(function)
+                .filter(|symbol| !name.contains('.') || !symbol.record)
+            else {
                 return Err(Diag::new(
                     "E_MODULE_CALL",
                     span.clone(),
@@ -661,6 +706,23 @@ impl Resolver<'_> {
             return Ok(Some(symbol));
         }
         let symbol = self.symbols[self.index].get(name);
+        if symbol.is_none() && !builtin(name) && local_intrinsic(name).is_none() {
+            if let Some(binding) = self.imports[self.index].get(name) {
+                return match self.symbols[binding.target].get("call") {
+                    Some(symbol) if !symbol.record && symbol.public => Ok(Some(symbol)),
+                    Some(symbol) if !symbol.record => Err(Diag::new(
+                        "E_MODULE_PRIVATE",
+                        span.clone(),
+                        format!("function `{name}::call` is private"),
+                    )),
+                    _ => Err(Diag::new(
+                        "E_MODULE_CALL",
+                        span.clone(),
+                        format!("module `{name}` has no public `call` function"),
+                    )),
+                };
+            }
+        }
         if symbol.is_none() && self.index != 0 && !builtin(name) && local_intrinsic(name).is_none()
         {
             return Err(Diag::new(
@@ -710,6 +772,42 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn resolves_callable_aliases_and_checks_exported_namespace_edges() {
+        let project = Project::new();
+        project.write(
+            "outer",
+            concat!(
+                "pub use module(inner) as nested\n",
+                "use module(inner) as hidden\n",
+                "pub fn call(): i32 { return 2 }\n",
+            ),
+        );
+        project.write(
+            "inner",
+            "pub fn value(): i32 { return 3 }\nfn secret(): i32 { return 4 }\n",
+        );
+        let source =
+            |call| format!("use module(outer) as alias\nfn main(): i32 {{ return {call} }}\n");
+        assert!(
+            project
+                .load(&source("alias() + alias.nested.value()"))
+                .is_ok()
+        );
+        for (call, code) in [
+            ("alias.hidden.value()", "E_MODULE_IMPORT"),
+            ("alias.nested.secret()", "E_MODULE_PRIVATE"),
+            ("alias.nested.missing()", "E_MODULE_CALL"),
+        ] {
+            assert_eq!(project.load(&source(call)).unwrap_err().diag.code, code);
+        }
+        project.write("outer", "fn call(): i32 { return 2 }\n");
+        assert_eq!(
+            project.load(&source("alias()")).unwrap_err().diag.code,
+            "E_MODULE_PRIVATE"
+        );
     }
 
     #[test]
