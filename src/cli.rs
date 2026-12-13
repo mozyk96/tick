@@ -34,7 +34,7 @@ Usage: tick <command> [options]
   run [path] [-- <args>...]            Build and run a project or .tk file
   check [path]                        Check a project or .tk file
   test [project] [--filter name]      Build and run independent tests/*.tk
-  fmt [file.tkc] [--check]             Print canonical TKC, or check formatting
+  fmt [file.tk|file.tkc] [--check]    Format source or TKC, or check formatting
   clean [path]                        Remove Tick-generated build artifacts
   doctor                              Verify that native compilation works
 
@@ -673,18 +673,36 @@ fn format_config(arguments: &[OsString]) -> CliResult<i32> {
         Some(path) => path,
         None => Input::find(None)?.root.join(MANIFEST),
     };
-    if path.extension().is_none_or(|ext| ext != "tkc") {
-        return Err(
-            "error: tick fmt supports .tkc files only; .tk source and .tks schemas are unchanged"
-                .into(),
-        );
+    let tick = path.extension().is_some_and(|ext| ext == "tk");
+    if !tick && path.extension().is_none_or(|ext| ext != "tkc") {
+        return Err("error: tick fmt expects a .tk or .tkc file".into());
     }
     let source = read_text(&path)?;
-    let value = parse_config(&path, &source)?;
-    let formatted = tkc::serialize(&value);
+    let formatted = if tick {
+        let mut out = String::new();
+        for line in source
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .split_terminator('\n')
+        {
+            let line = line.trim_end_matches([' ', '\t']);
+            let body = line.trim_start_matches([' ', '\t']);
+            out.push_str(&line[..line.len() - body.len()].replace('\t', "    "));
+            out.push_str(body);
+            out.push('\n');
+        }
+        out
+    } else {
+        tkc::serialize(&parse_config(&path, &source)?)
+    };
     if check.is_some() {
         if source != formatted {
-            return Err(format!("{}: differs from canonical TKC", path.display()));
+            let kind = if tick {
+                "formatted Tick source"
+            } else {
+                "canonical TKC"
+            };
+            return Err(format!("{}: differs from {kind}", path.display()));
         }
     } else {
         io_at(

@@ -412,7 +412,7 @@ fn help() {
     print("  run [path] [-- <args>...]            Build and run a project or .tk file")
     print("  check [path]                        Check a project or .tk file")
     print("  test [project] [--filter name]      Build and run independent tests/*.tk")
-    print("  fmt [file.tkc] [--check]             Print canonical TKC, or check formatting")
+    print("  fmt [file.tk|file.tkc] [--check]    Format source or TKC, or check formatting")
     print("  clean [path]                        Remove Tick-generated build artifacts")
     print("  doctor                              Verify that native compilation works")
     print("  pack <name> <version> <interface> <out.tkl> --lto <source>")
@@ -766,9 +766,56 @@ fn format_config(count: usize): i32 {
     return format_path(requested, check)
 }
 
+// Strings cannot span physical lines. Only normalize whitespace at line
+// boundaries, preserving comments, token separation and continuation lines.
+fn format_source(source: text, output: mut u8[]): bool {
+    let length = text_len(source)
+    let mut start: usize = 0
+    while start < length {
+        let mut stop = start
+        let mut end = start
+        while stop < length {
+            let byte = text_byte(source, stop) else { return false }
+            if byte == 10 || byte == 13 { break }
+            let next = checked_add(stop, usize(1)) else { return false }
+            stop = next
+            if byte != 32 && byte != 9 { end = stop }
+        }
+        let mut indent = true
+        for i in start..end {
+            let byte = text_byte(source, i) else { return false }
+            if indent && byte == 9 {
+                if !text_util::bytes_push_text(output, "    ") { return false }
+            } else {
+                if byte != 32 { indent = false }
+                if !array_push(output, byte) { return false }
+            }
+        }
+        if !array_push(output, 10) { return false }
+        if stop == length { break }
+        let next = checked_add(stop, usize(1)) else { return false }
+        start = next
+        if tkc_parse::byte(source, stop) == 13 && tkc_parse::byte(source, next) == 10 {
+            let after = checked_add(next, usize(1)) else { return false }
+            start = after
+        }
+    }
+    return true
+}
+
 fn format_path(path: text, check: bool): i32 {
+    if text_util::text_ends_with(path, ".tk") {
+        let source = source_loader::read_path(path) else { return 1 }
+        let mut output: u8[] = array_new()
+        if !format_source(source, output) { return 1 }
+        if !check { return if host_io::write_fd_all(1, output) { 0 } else { 1 } }
+        let canonical = text_from_utf8(output) else { return 1 }
+        if text_util::text_eq(source, canonical) { return 0 }
+        print("{path}: differs from formatted Tick source")
+        return 1
+    }
     if !text_util::text_ends_with(path, ".tkc") {
-        print("error: tick fmt supports .tkc files only")
+        print("error: tick fmt expects a .tk or .tkc file")
         return 1
     }
     let source = source_loader::read_path(path) else { return 1 }
