@@ -14,7 +14,13 @@ pub fn boolean(flags: u8): Value = Value(2, flags, ir::interval_none())
 pub fn optional(flags: u8, limits: ir::Interval): Value = Value(3, flags, limits)
 pub fn other(): Value = Value(4, 0, ir::interval_none())
 
+// Region identity is the function-local slot. Kind 5 denotes a live,
+// initialized descriptor or frame region. Flags are its declared loan mode.
+// No heap address, capacity or element range is cached across an operation.
+pub fn region(ty: ir::Ty): Value = Value(5, ty.access, ir::interval_none())
+
 pub fn from_contract(c: ir::Contract): Value {
+    if ir::ty_is_region(c.ty) { return region(c.ty) }
     if c.range.has_range { return integer(c.range) }
     if c.ty.kind == ir::ty_kind_bool() { return boolean(3) }
     if c.ty.kind == ir::ty_kind_opt() {
@@ -39,6 +45,7 @@ pub fn same(a: Value, b: Value): bool {
 pub fn join(a: Value, b: Value): Value {
     if a.kind == 0 || b.kind == 0 { return uninit() }
     if a.kind != b.kind { return other() }
+    if a.kind == 5 && a.flags != b.flags { return uninit() }
     if a.kind == 2 { return boolean(a.flags | b.flags) }
     let mut limits = a.limits
     if !limits.has_range {

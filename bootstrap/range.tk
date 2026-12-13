@@ -28,22 +28,35 @@ fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
     for i in 0..block.op_count {
         let index = checked_add(block.op_start, i) else { return internal }
         let op = array_get(ops, index) else { return internal }
-        let value = range_eval::expression(op.expr, strict, exprs, args, contracts, functions, working, fuel, findings)
+        let value = range_eval::expression(op.expr, strict, exprs, args, contracts, functions, working, fuel, findings, f.local_start)
         if semantic::has_error(value.error) { return value }
-        if op.kind == ir::op_eval() { continue }
+        if op.kind == ir::op_eval() {
+            let effect = array_get(exprs, op.expr) else { return internal }
+            if effect.kind == ir::k_array_drop() || effect.kind == ir::k_drop_local() {
+                let local = if effect.kind == ir::k_array_drop() { effect.buf.local } else { effect.a }
+                if !array_set(working, local, range_state::uninit()) { return internal }
+            }
+            continue
+        }
         if op.kind != ir::op_set() || op.local >= f.local_count { return internal }
         let slot = checked_add(f.local_start, op.local) else { return internal }
         let contract = array_get(contracts, slot) else { return internal }
         let e = array_get(exprs, op.expr) else { return internal }
+        if ir::ty_is_region(contract.ty) {
+            if !ir::ty_eq(contract.ty, e.ty) || contract.ty.access != ir::access_local() ||
+                (e.kind != ir::k_array_fill() && e.kind != ir::k_array_new() && e.kind != ir::k_zero_bytes()) {
+                return internal
+            }
+        }
         let fitted = range_eval::fit(e, value.value, contract, strict)
         if semantic::has_error(fitted.error) { return fitted }
         if !array_set(working, op.local, fitted.value) { return internal }
     }
     if block.term == ir::term_branch() {
-        return range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel, findings)
+        return range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel, findings, f.local_start)
     }
     if block.term == ir::term_return() && f.ret.kind != ir::ty_kind_void() {
-        let result = range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel, findings)
+        let result = range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel, findings, f.local_start)
         if semantic::has_error(result.error) { return result }
         let e = array_get(exprs, block.term_expr) else { return internal }
         return range_eval::fit(e, result.value, f.ret_contract, strict)

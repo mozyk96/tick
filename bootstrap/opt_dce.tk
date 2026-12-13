@@ -155,11 +155,11 @@ fn predecessors(f: ir::IrFunction, blocks: ir::IrBlock[], reachable: bool[],
     return true
 }
 
-fn liveness(f: ir::IrFunction, blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[],
+fn liveness(budget: usize, f: ir::IrFunction, blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[],
     args: usize[], reachable: bool[], entries: mut bool[], live: mut bool[]): bool {
     let width = checked_add(f.local_count, 1) else { return false }
     let size = checked_mul(f.block_count, width) else { return false }
-    if size > 1000000 { return false }
+    if size > budget { return false }
     let cells = checked_mul(f.block_count, f.local_count) else { return false }
     let mut heads: usize[] = array_new()
     let mut edges: Predecessor[] = array_new()
@@ -177,7 +177,7 @@ fn liveness(f: ir::IrFunction, blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir
         if !array_push(queued, usable) || (usable && !array_push(stack, id)) { return false }
     }
     let mut count = array_len(stack)
-    let mut fuel: usize = 1000000
+    let mut fuel: usize = budget
     while count != 0 {
         let last = checked_sub(count, 1) else { return false }
         count = last
@@ -226,7 +226,7 @@ fn liveness(f: ir::IrFunction, blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir
     return true
 }
 
-pub fn function(f: ir::IrFunction, blocks: mut ir::IrBlock[], ops: mut ir::IrOp[],
+pub fn function(budget: usize, f: ir::IrFunction, blocks: mut ir::IrBlock[], ops: mut ir::IrOp[],
     exprs: ir::IrExpr[], args: usize[], report: mut usize[]): bool {
     let mut reachable: bool[] = array_new()
     for _i in 0..f.block_count {
@@ -236,7 +236,7 @@ pub fn function(f: ir::IrFunction, blocks: mut ir::IrBlock[], ops: mut ir::IrOp[
     let mut entries: bool[] = array_new()
     let mut live: bool[] = array_new()
     let mut kept: bool[] = array_new()
-    let converged = liveness(f, blocks, ops, exprs, args, reachable, entries, live)
+    let converged = liveness(budget, f, blocks, ops, exprs, args, reachable, entries, live)
     if !converged && !opt_fold::increment(report, 14) { return false }
     for i in 0..f.block_count {
         let index = checked_add(f.block_start, i) else { return false }

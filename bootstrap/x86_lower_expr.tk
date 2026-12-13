@@ -225,8 +225,14 @@ pub fn call_function(e: ir::IrExpr, dest: i32, forward: i32?, exprs: ir::IrExpr[
         let id = array_get(args, index) else { return false }
         let expr = array_get(exprs, id) else { return false }
         let class = x86_float::class(expr.ty)
-        let source = x86_frame::value_slot(frame, expr.ty) else { return false }
-        if !emit(id, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
+        // Scalar locals cannot be borrowed or assigned by a later argument.
+        // Read the existing frame slot when marshaling, after evaluating effects.
+        let reuse = (state.passes & 64) != 0 && expr.kind == ir::k_local() && scalar_type(expr.ty)
+        let location = if reuse { array_get(locals, expr.a) } else { x86_frame::value_slot(frame, expr.ty) }
+        let source = location else { return false }
+        if reuse {
+            if !x86_frame::count_reuse(frame) { return false }
+        } else if !emit(id, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
         if i == 0 && e.kind == ir::k_native_call() && e.op == 2 {
             indirect = some(source)
             continue

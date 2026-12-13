@@ -100,7 +100,7 @@ fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool,
                 nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
             if semantic::has_error(value.error) { return value.error }
             if !array_set(fuel, 0, 4096) { return some(invalid) }
-            let checked = range_eval::expression(value.value.id, true, exprs, args, contracts, functions, state, fuel, findings)
+            let checked = range_eval::expression(value.value.id, true, exprs, args, contracts, functions, state, fuel, findings, 0)
             if semantic::has_error(checked.error) { return checked.error }
             let expr = array_get(exprs, value.value.id) else { return some(invalid) }
             let fitted = range_eval::fit(expr, checked.value, param.contract, true)

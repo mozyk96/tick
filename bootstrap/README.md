@@ -99,3 +99,20 @@ paths, no seek/stat/rename, and no user-level descriptor ownership type.
 No raw-pointer escape hatch, direct syscall API or freestanding platform
 runtime has been added. File transfers use the system `open`, `read`,
 `write`, `close` interfaces on Linux and their CRT counterparts on Windows.
+
+## Focused compiler-phase checks
+
+Run these from the repository root with an existing self-hosted compiler.
+Set `WIN_CC` to a Win64 GNU-compatible compiler driver and `WINE` to a
+runner for additional Win64 callback and aggregate ABI tests.
+
+```sh
+bootstrap/verify_compiler_phase.sh /path/to/tick
+python3 -B experiments/safety-synthesis/real/replay_tick.py /path/to/tick
+(cd experiments/safety-synthesis/real && python3 -B -m unittest discover -s tests)
+```
+
+The last two commands use the preserved beta.4 research checkpoints
+and local Z3 installation described in the
+[research notes](../experiments/safety-synthesis/real/README.md).
+The compiler itself requires neither of them.

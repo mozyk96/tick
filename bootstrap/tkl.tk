@@ -2,6 +2,9 @@
 // TICKTKL1 fixes the format and the native ABI revision.
 use module(host_io)
 use module(unit_ir)
+use module(lexer)
+use module(syntax_expr)
+use module(syntax_program)
 use module(object_bytes)
 use module(text_util)
 
@@ -12,6 +15,7 @@ pub struct Header {
     version: text
     interface: text
     unit: text
+    root: usize
 }
 
 pub struct Object {
@@ -140,6 +144,31 @@ fn text_at(bytes: u8[], start: usize, length: usize): text? {
 }
 
 pub fn decode(bytes: u8[], objects: mut Object[]): Header? {
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    return decode_into(bytes, objects, tokens, nodes)
+}
+
+// No index from a package is dereferenced until every field has matched
+// the canonical parse. Comparing records avoids a second encoded byte arena.
+fn decode_node(bytes: u8[], pos: usize, expected: syntax_expr::Node): syntax_expr::Node? {
+    if pos > 67108864 { return none }
+    let tag = array_get(bytes, pos) else { return none }
+    let op = array_get(bytes, pos + 1) else { return none }
+    let start = number(bytes, pos + 2, 4) else { return none }
+    let end = number(bytes, pos + 6, 4) else { return none }
+    let a = number(bytes, pos + 10, 4) else { return none }
+    let b = number(bytes, pos + 14, 4) else { return none }
+    let c = number(bytes, pos + 18, 4) else { return none }
+    let label = number(bytes, pos + 22, 4) else { return none }
+    if tag != expected.tag || op != expected.op || start != expected.start || end != expected.end ||
+        a != expected.a || b != expected.b || c != expected.c || label != expected.label { return none }
+    return some(syntax_expr::Node(tag, op, start, end, a, b, c, label))
+}
+
+pub fn decode_into(bytes: u8[], objects: mut Object[], tokens: mut lexer::Lexeme[],
+    nodes: mut syntax_expr::Node[]): Header? {
+    if array_len(tokens) != 0 || array_len(nodes) != 0 { return none }
     if array_len(objects) != 0 || array_len(bytes) > size_limit() { return none }
     let portable = equals(bytes, 4, 4, 0x324c4b54)
     if !equals(bytes, 0, 4, 0x4b434954) || (!portable && !equals(bytes, 4, 4, 0x314c4b54)) { return none }
@@ -171,24 +200,33 @@ pub fn decode(bytes: u8[], objects: mut Object[]): Header? {
     }
     if !portable {
         if pos != array_len(bytes) { return none }
-        return some(Header(name, version, interface, ""))
+        return some(Header(name, version, interface, "", 0))
     }
     let length_at = checked_add(pos, 4) else { return none }
     let length = number(bytes, length_at, 4) else { return none }
     if length == 0 || length > 1048576 { return none }
     let start = checked_add(pos, 8) else { return none }
     let unit = text_at(bytes, start, length) else { return none }
-    let mut canonical: u8[] = array_new()
-    let remaining = checked_sub(array_len(bytes), pos) else { return none }
-    if !unit_ir::encode(unit, canonical) || remaining != array_len(canonical) { return none }
-    for i in 0..remaining {
-        let j = checked_add(pos, i) else { return none }
-        let a = array_get(bytes, j) else { return none }
-        let b = array_get(canonical, i) else { return none }
-        if a != b { return none }
+    if !equals(bytes, pos, 4, 0x31524954) { return none }
+    let root_at = checked_add(start, length) else { return none }
+    let root = number(bytes, root_at, 4) else { return none }
+    let count_at = checked_add(root_at, 4) else { return none }
+    let total = number(bytes, count_at, 4) else { return none }
+    if total > 262144 || root >= total { return none }
+    let begin = checked_add(count_at, 4) else { return none }
+    let end = checked_add(begin, total * 26) else { return none }
+    if end != array_len(bytes) || !lexer::collect(unit, tokens) { return none }
+    let mut canonical: syntax_expr::Node[] = array_new()
+    let tree = syntax_program::parse(unit, tokens, canonical)
+    if tree.error != 0 || tree.node != root || array_len(canonical) != total { return none }
+    for i in 0..total {
+        let expected = array_get(canonical, i) else { return none }
+        let location = checked_add(begin, i * 26) else { return none }
+        let node = decode_node(bytes, location, expected) else { return none }
+        if !array_push(nodes, node) { return none }
     }
     if !unit_ir::matches(unit, interface) { return none }
-    return some(Header(name, version, interface, unit))
+    return some(Header(name, version, interface, unit, root))
 }
 
 pub fn encode_header(header: Header, count: usize, out: mut u8[]): bool {

@@ -1,4 +1,5 @@
 """Replay the frozen fixed contracts against the native Tick checker from repo root."""
+import itertools
 import json
 import pathlib
 import shutil
@@ -28,6 +29,18 @@ for geom, result in [
 ]:
     lines.append(f"    print(tss::guard(tss::Facts(1, 1, 1, 1, 1), {geom}, false))")
     expected.append(result)
+# Independently enumerate every completion of four partial ownership facts
+# for both ordinary read and write, keeping alignment and geometry fixed.
+for direction in (False, True):
+    for facts in itertools.product(range(3), repeat=4):
+        domain = [(True, False) if x == 0 else (x == 1,) for x in facts]
+        safe = {live and provenance and permission and (direction or initialized)
+                for live, provenance, permission, initialized in itertools.product(*domain)}
+        expected.append({frozenset({True}): "1", frozenset({False}): "2"}.get(frozenset(safe), "3"))
+        params = ", ".join(map(str, facts))
+        lines.append(f"    print(tss::guard(tss::Facts({params}, 1), 8, 4, 4, 4, {str(direction).lower()}))")
+lines.append("    print(tss::guard(tss::Facts(1, 1, 1, 1, 0), 8, 4, 4, 4, false))")
+expected.append("3")
 with tempfile.TemporaryDirectory(dir="build") as name:
     root = pathlib.Path(name)
     for module in ("ir.tk", "tss.tk"):
@@ -36,4 +49,4 @@ with tempfile.TemporaryDirectory(dir="build") as name:
     subprocess.run([sys.argv[1], "build", root / "main.tk", "-o", root / "probe"], check=True)
     actual = subprocess.check_output([root / "probe"], text=True).splitlines()
     assert actual == expected, [(i, a, b) for i, (a, b) in enumerate(zip(actual, expected)) if a != b]
-    print(f"{len(cases)} frozen contracts and 4 boundaries matched")
+    print(f"{len(cases)} frozen contracts and {len(expected)-len(cases)} controls matched")

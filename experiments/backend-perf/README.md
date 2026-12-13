@@ -63,3 +63,51 @@ For a compiler-only memory check, a separate nine-trial run sampled
 was 2,980 KiB for beta.2 versus 3,136 KiB for beta.3; on the module workload
 it was 3,000 versus 3,152 KiB. Polling can miss memory peaks immediately
 before exit.
+
+## Beta.6 compiler phase
+
+[The driver](beta6.py) compares two already-built Tick compilers on
+Linux AMD64. Run it from the repository root with the beta.5 and current
+compiler paths. Both compile the same current sources. This sample used
+a Ryzen 5 5600H, the verified beta.5 compiler from `2eb04b1` and the
+self-hosted compiler with the beta.6 changes.
+
+Both used `--cpu generic --release --tail-call --memory-opt --fast-div`.
+The new compiler also enabled `--copy-prop --bounds-opt --lto --whole-program`.
+Each workload had one warmup per compiler, then five samples per compiler
+(three for self-compilation), alternating order. Every executable returned
+zero and stdout matched across variants. For the compiler row, run time
+measures the resulting compiler checking the two-module example.
+
+| Case | Build | Compile ms | Run ms | Peak KiB | Object bytes | Frame MOV | JBE |
+|---|---|---:|---:|---:|---:|---:|---:|
+| loop | beta.5 | 140.57 | 30.20 | 43,056 | 1,296 | 20 | 0 |
+| loop | beta.6 | 139.98 | 30.12 | 43,036 | 1,264 | 12 | 0 |
+| modules | beta.5 | 160.62 | 42.36 | 43,144 | 2,000 | 103 | 0 |
+| modules | beta.6 | 159.98 | 37.04 | 43,096 | 1,888 | 77 | 0 |
+| aggregate | beta.5 | 149.14 | 62.94 | 43,064 | 2,888 | 201 | 2 |
+| aggregate | beta.6 | 145.00 | 58.97 | 43,160 | 2,552 | 157 | 0 |
+| owned text | beta.5 | 135.21 | 1.49 | 43,080 | 8,296 | 530 | 5 |
+| owned text | beta.6 | 138.14 | 1.34 | 43,076 | 7,440 | 439 | 3 |
+| compiler | beta.5 | 5596.83 | 94.03 | 97,300 | 10,020,168 | 919,539 | 714 |
+| compiler | beta.6 | 5739.34 | 92.12 | 96,716 | 9,127,216 | 794,409 | 703 |
+
+Times and peak build RSS are medians. Compilation includes startup,
+GNU time, a wrapper copying the input object and host linking. Peak RSS
+includes those tools. Object sizes precede linking. The last object per
+variant was disassembled with GNU objdump. Frame MOV counts lines with
+`mov` and `[rbp`, and JBE counts unsigned below-or-equal branches.
+These are static counts, not executed instruction counts.
+
+On [the aggregate workload](aggregate.tk), both ELF and COFF lost the
+two checked branches for fixed index 1. The main function frame went
+from 336 to 288 bytes on Linux and from 368 to 320 bytes on Win64.
+The forwarding call reuses the incoming scalar slot. Both native Linux
+and Wine runs printed `37772032` before and after. Win64 retained its
+32-byte shadow space and unwind sections.
+
+The compiler object shrank by 8.9% while the build took 2.5% longer.
+The module and aggregate medians fell by 12.6% and 6.3% respectively.
+The scalar loop was nearly unchanged. The small RSS differences and
+short text timings provide little evidence of a general improvement.
+The comparison combines several changes and cannot isolate one pass.

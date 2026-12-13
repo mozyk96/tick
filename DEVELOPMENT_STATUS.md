@@ -1,6 +1,18 @@
-# Tick beta.6 compiler work in progress
+# Tick 1.0.0-beta.6 compiler and safety phase
 
-Beta.6 remains open pending its standard-library phase.
+The compiler and safety phase is implemented and verified on Linux x86-64
+and Windows x86-64 under Wine. **Beta.6 remains open** pending its
+standard-library phase. The released version string stays at beta.5.
+The Rust compiler remains the recovery path. Secondary-target issues
+remain scheduled for RC.
+
+The [optimization registry](docs/OPTIMIZATIONS.md) now includes
+`--bounds-opt`, `--copy-prop`, `--lto` and `--whole-program`. Existing
+profiles retain their original meaning. See [the proof boundary](docs/SAFETY.md)
+and [package compatibility](docs/SDK.md#native-library-packages) before
+enabling these passes. Portable packages include implementation source.
+
+## Local checkpoints
 
 1. Beta.5 generic loop baseline on this host printed 52993 (893 bytes reported by size under text, one 30 ms run). Isolated both TSS solver queries. A satisfiable second control failed before the fix and passed afterwards along with all five real-model tests. Historical certificates remain unchanged.
 
@@ -13,6 +25,33 @@ Beta.6 remains open pending its standard-library phase.
 5. Opt-in TICKTKL2 packages carry both AMD64 objects plus source-backed, versioned syntax IR. Closed units require ordered matching export signatures. The loader validates every encoded node against reparsing and reconstructs typed IR in the combined arenas. A mixed TICKTKL1/TICKTKL2 probe reported three inlines, retained an unused export and evaluated an effectful argument once. A corrupt node and mismatched interface were rejected. AMD64 Windows LTO and managed-memory probes ran under Wine.
 
 6. Whole-program mode propagates unanimous literal arguments into private entry blocks and shares root-based pruning. Mixed archive builds with and without WPO retained the unused export. Linux and Wine Win64 callback, variadic and aggregate ABI probes passed with all thirteen technologies, and Win64 retained unwind data.
+
+7. Final integration matched each live region to its typed slot and loan mode, invalidated destroyed locals, bounded copy analysis, reused scalar call slots, and decoded validated syntax nodes into the shared module arenas. The final optimization fixture includes uncertain joins and indirect reads. Three fixed accesses qualified for elimination.
+
+## Verification and measurements
+
+- [Focused checks](bootstrap/README.md#focused-compiler-phase-checks)
+  passed for all thirteen switches separately and together, manifest
+  selection, allocation failure, managed cleanup, conflicting loans,
+  arithmetic overflow, mandatory budget rejection and mixed packages.
+  Both primary targets ran FFI, callback and C aggregate probes. The
+  Win64 native and merged package paths returned the expected result.
+- The Tick guard matched all 239 frozen cases and 167 controls. The five
+  source-derived model tests and three pilot tests passed. Only direct,
+  fixed local regions can lose a bounds check. Dynamic storage and
+  indirect loans retain runtime protection.
+- The legacy compiler checked the Tick source. Starting with the preserved
+  beta.5 compiler, Linux Stage 2 and Stage 3 emitted matching objects.
+  Win64 cross-emission and both Wine-hosted rebuilds also matched.
+  SHA-256 for Linux was
+  `61fa024845d24bba829712d053fda63ca61d89d6eb7ba5ffbfae9808121e83ea`
+  and for Win64 was
+  `ba49fc17e32f9e89f273b5f6669d4528a9c56d94bb72318e12e89e1487b27143`.
+- In [alternating Linux benchmarks](experiments/backend-perf/README.md#beta6-compiler-phase)
+  the generated compiler object shrank 8.9% and its build took 2.5%
+  longer. Aggregate and module runtimes were lower in this sample.
+  The loop was essentially unchanged. No general speed or memory claim
+  follows from these fixtures.
 
 # Development status — 1.0.0-beta.5
 

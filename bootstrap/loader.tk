@@ -227,7 +227,9 @@ fn package_import(mod_id: usize, decl: ImportDecl, target: u8, lto: bool, packag
         let mut bytes: u8[] = array_new()
         if !tkl::read_path(dep.path, bytes) { return some(invalid) }
         let mut objects: tkl::Object[] = array_new()
-        let header = tkl::decode(bytes, objects) else { return some(invalid) }
+        let mut unit_tokens: lexer::Lexeme[] = array_new()
+        let mut unit_nodes: syntax_expr::Node[] = array_new()
+        let header = tkl::decode_into(bytes, objects, unit_tokens, unit_nodes) else { return some(invalid) }
         if !text_util::text_eq(header.name, dep.name) || !text_util::text_eq(header.version, dep.version) {
             return some(invalid)
         }
@@ -238,7 +240,8 @@ fn package_import(mod_id: usize, decl: ImportDecl, target: u8, lto: bool, packag
         if id >= module_limit() { return some(diag::make(mod_id, "E_MODULE_LIMIT", decl.start, decl.end, "project exceeds 80 modules")) }
         if lto && text_len(header.unit) != 0 {
             if !within_source_limit(header.unit, modules) { return some(source_limit_error(mod_id, decl)) }
-            let parsed = parse_into(id, dep.name, dep.path, header.unit, modules, tokens, nodes)
+            let parsed = attach(id, dep.name, dep.path, header.unit, header.root,
+                unit_tokens, unit_nodes, modules, tokens, nodes)
             let _failed = parsed else {
                 let m = array_get(modules, id) else { return some(invalid) }
                 // Only the validated exported definitions are visible through
@@ -469,6 +472,12 @@ pub fn parse_into(
         let _ = array_push(modules, m_tmp)
         return some(syntax_diag(mod_id, parsed))
     }
+    return attach(mod_id, name, path, source, parsed.node, local_tokens, local_nodes, modules, tokens, nodes)
+}
+
+fn attach(mod_id: usize, name: text, path: text, source: text, root: usize,
+    local_tokens: lexer::Lexeme[], local_nodes: syntax_expr::Node[], modules: mut Module[],
+    tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[]): diag::Diag? {
     let tok_start = array_len(tokens)
     let tok_count = array_len(local_tokens)
     for i in 0..tok_count {
@@ -485,7 +494,7 @@ pub fn parse_into(
             return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "node allocation failed"))
         }
     }
-    let m = Module(mod_id, name, path, source, tok_start, tok_count, node_start, node_count, parsed.node)
+    let m = Module(mod_id, name, path, source, tok_start, tok_count, node_start, node_count, root)
     if !array_push(modules, m) {
         return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "module allocation failed"))
     }

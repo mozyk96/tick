@@ -14,12 +14,41 @@ fn copies(x: i32): i32 {
     return c
 }
 
+fn borrowed(data: u8[4], i: usize): bool {
+    let x = array_get(data, i) else { return false }
+    return x == 17
+}
+
+fn uncertain(flag: bool): bool {
+    let mut i: usize = 3
+    if flag { i = 4 }
+    let mut a: u8[4] = array_fill(17, 4)
+    if array_set(a, i, 17) == flag { return false }
+    if borrowed(a, i) == flag { return false }
+    if i < 4 {
+        let x = array_get(a, i) else { return false }
+        if x != 17 { return false }
+    }
+    return true
+}
+
+fn loop_join(limit: usize[0..7]): bool {
+    let mut a: i32[4] = array_fill(0, 4)
+    let mut i: usize[0..7] = 0
+    while i < limit {
+        if array_set(a, i, 1) != (i < 4) { return false }
+        i = i + 1
+    }
+    return true
+}
+
 fn main(): i32 {
     let mut a: u8[] = array_new()
     if !array_push(a, 9) { return 1 }
     let n = array_pop(a) else { return 2 }
     if array_set(a, 0, 3) || n != 9 { return 3 }
     if read(3) != 19 || copies(23) != 23 { return 4 }
+    if !uncertain(true) || !uncertain(false) || !loop_join(7) { return 5 }
     print("ok")
     return 0
 }

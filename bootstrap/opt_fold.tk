@@ -141,8 +141,17 @@ pub fn rewrite(id: usize, options: Options, facts: Constant[], exprs: mut ir::Ir
             let index = checked_add(original.a, i) else { return none }
             let old = array_get(args, index) else { return none }
             let new = rewrite(old, options, facts, exprs, args, report) else { return none }
-            changed = changed || new != old
-            if !array_push(pending, new) { return none }
+            // Most argument lists are unchanged. Allocate the first backing
+            // store only when a replacement actually requires a new list.
+            if !changed && new != old {
+                for j in 0..i {
+                    let prefix = checked_add(original.a, j) else { return none }
+                    let arg = array_get(args, prefix) else { return none }
+                    if !array_push(pending, arg) { return none }
+                }
+                changed = true
+            }
+            if changed && !array_push(pending, new) { return none }
         }
         if !changed { return some(id) }
         let first = array_len(args)

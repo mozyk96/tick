@@ -548,10 +548,7 @@ fn command(name: text, count: usize): i32 {
     let dependencies = if located.manifest { located.root } else { package_root(located.root) }
     let settings = Settings(passes | located.settings.passes, explain || located.settings.explain,
         cpu, windows, small, arm, dependencies, false)
-    if (small || arm) && (settings.passes & 2560) != 0 {
-        print("error: bounds-opt and lto require AMD64")
-        return 1
-    }
+    if !optimize::compatible(settings.passes, !small && !arm) { return 1 }
     if check {
         let status = compile_only(source, "", true, settings)
         if status == 0 { print("checked {source}") }
@@ -753,7 +750,7 @@ fn pack_units(name: text, version: text, path: text, output: text, input: text):
     let source = source_loader::read_path(input) else { return false }
     if !loader::validate_interface(interface) || !unit_ir::matches(source, interface) { return false }
     let mut encoded: u8[] = array_new()
-    if !tkl::encode_header(tkl::Header(name, version, interface, source), 2, encoded) { return false }
+    if !tkl::encode_header(tkl::Header(name, version, interface, source, 0), 2, encoded) { return false }
     for code in 1..3 {
         let mut artifacts: text[] = array_new()
         let mut bytes: u8[] = array_new()

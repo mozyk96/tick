@@ -1,0 +1,21 @@
+struct Sample {
+    first: u64
+    second: u64
+    third: u64
+}
+
+fn make(i: u64): Sample = Sample(i, i ^ 6543, i & 127)
+fn forward(i: u64): Sample = make(i)
+
+fn main(): i32 {
+    let mut samples: Sample[4] = array_fill(make(0), 4)
+    let mut sum: u64 = 0
+    for i in 0..2500000 {
+        let sample = forward(u64(i))
+        if !array_set(samples, 1, sample) { return 1 }
+        let value = array_get(samples, 1) else { return 2 }
+        sum = ((sum & 4294967295) + (value.second & 65535)) ^ value.third
+    }
+    print(sum)
+    return 0
+}

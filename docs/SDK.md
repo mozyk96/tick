@@ -192,6 +192,36 @@ pin in the manifest and `tick.lock`, and installs the container in
 3. From a consumer project, run `tick add <path-to-library.tkl>` and
    import it with `use lib(name)` or `use lib(name) as alias`.
 
+The self-hosted compiler also accepts a closed library unit as input.
+
+```sh
+tick pack arithmetic 1.2.3 api.tk arithmetic.tkl --lto implementation.tk
+tick add arithmetic.tkl
+tick build --lto --whole-program --explain-opt
+```
+
+This opt-in format **includes the implementation source**. It requires
+a single file without imports or an entry point. Use the same ordered
+export signatures in the interface and implementation, including parameter
+names and spacing from each name through its return type. Public record
+declarations must match exactly. Private helpers are permitted.
+
+`TICKTKL2` stores both verified AMD64 native objects and a `TIR1` syntax
+arena with source spans. Each node carries two one-byte fields (tag and
+operation) and six little-endian 32-bit fields (span endpoints, three
+operands and label). The decoder checks the version, exact length, root
+and every node against a fresh parse before using indices. Limits include
+64 MiB per archive, 1 MiB per unit and 262,144 nodes. The combined program
+gets new symbol, type, layout and CFG indices and undergoes mandatory
+verification for the selected target.
+
+With `--lto`, each imported portable unit replaces the corresponding native
+object. Without it, the driver selects the native object. Existing
+`TICKTKL1` archives always use their native object. Invalid portable payloads
+are errors. Older compilers require the original native-only format.
+Package validation does not authenticate code or establish the behavior of
+third-party native binaries.
+
 GitHub sources use `tick add https://github.com/owner/repo@tag` or a full
 commit ID after `@`. The repository supplies `library.tkl` at its root.
 Omitting the pin resolves the remote HEAD. Tick records the resolved
@@ -206,13 +236,14 @@ commit and uses the installed container for subsequent builds.
 | `--backend native\|cranelift` | Select the backend. `native` is the default; `cranelift` requires a compiler built with Cargo feature `cranelift-reference` and supports `generic`, `x86-64-v1`, or host-detected `native`. |
 | `--release` or `--profile debug\|release` | Select a named profile. `debug` is the default. |
 | `--sccp`, `--const-fold`, `--math-opt`, `--dce`, `--prune-functions`, `--tail-call`, `--memory-opt`, `--fast-div`, `--simd` | Independently enable an [implemented optimization](OPTIMIZATIONS.md). |
-| `--explain-opt` | Report enabled technologies and transformation counts or skip reasons on stderr. |
+| `--bounds-opt`, `--copy-prop`, `--lto`, `--whole-program` | Select individual self-hosted passes. Bounds elimination and LTO require AMD64. |
+| `--explain-opt` | Report pass order, transformations and skips. The self-hosted compiler prints this report to stdout. |
 
 The legacy `--opt 0|3` spelling and `profiles.*.optimization` remain accepted
 for beta.2 projects. They control only the four prior release passes, not the
 new technologies. No additional optimization levels are available.
 The technology flags may be combined. Options such as
-`--lto`, `--features`, `--jobs`, and unsupported CPU profiles are rejected.
+`--features`, `--jobs`, and unsupported CPU profiles are rejected.
 
 `tick build` prints the path to its executable. By default each build gets its
 own directory under `build/` in the project root (or next to the standalone

@@ -80,7 +80,7 @@ pub fn pack(name: text, version: text, interface_path: text, destination: text,
     if !loader::validate_interface(interface) { return false }
     let mut encoded: u8[] = array_new()
     let count = array_len(targets)
-    if !tkl::encode_header(tkl::Header(name, version, interface, ""), count, encoded) { return false }
+    if !tkl::encode_header(tkl::Header(name, version, interface, "", 0), count, encoded) { return false }
     let mut seen: u8 = 0
     for i in 0..count {
         let platform = array_get(targets, i) else { return false }

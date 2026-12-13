@@ -275,7 +275,7 @@ fn function(id: usize, f: ir::IrFunction, heap: bool, passes: u16, windows: bool
     let mut branches: Branch[] = array_new()
     let mut epilogues: usize[] = array_new()
     let shadow: i32 = if windows { 32 } else { 0 }
-    if !array_push(frame, x86_frame::Frame(0, 0, heap, passes, cpu, 0, 0, windows, shadow)) { return none }
+    if !array_push(frame, x86_frame::Frame(0, 0, heap, passes, cpu, 0, 0, 0, windows, shadow)) { return none }
     for i in 0..f.local_count {
         let index = checked_add(f.local_start, i) else { return none }
         let contract = array_get(contracts, index) else { return none }
@@ -395,6 +395,9 @@ fn function(id: usize, f: ir::IrFunction, heap: bool, passes: u16, windows: bool
         if !x86_code::patch_jump(code, fix.field, label) { return none }
     }
     let used = array_get(frame, 0) else { return none }
+    let memory = array_get(report, 6) else { return none }
+    let total_memory = checked_add(memory, used.reused) else { return none }
+    if !array_set(report, 6, total_memory) { return none }
     let bounds = array_get(report, 9) else { return none }
     let removed = checked_add(bounds, used.bounds) else { return none }
     if !array_set(report, 9, removed) { return none }

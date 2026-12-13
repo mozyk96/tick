@@ -82,12 +82,12 @@ fn merge(states: mut opt_fold::Constant[], state: opt_fold::Constant[], id: usiz
     return if changed { 1 } else { 0 }
 }
 
-fn analyze(f: ir::IrFunction, blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[],
+fn analyze(budget: usize, f: ir::IrFunction, blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[],
     entries: mut Entry[], states: mut opt_fold::Constant[], state: mut opt_fold::Constant[]): bool {
     if f.block_count == 0 { return false }
     let width = checked_add(f.local_count, 1) else { return false }
     let size = checked_mul(f.block_count, width) else { return false }
-    if size > 1000000 { return false }
+    if size > budget { return false }
     let cells = checked_mul(f.block_count, f.local_count) else { return false }
     for _i in 0..cells {
         if !array_push(states, opt_fold::unknown()) { return false }
@@ -101,7 +101,7 @@ fn analyze(f: ir::IrFunction, blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir:
     }
     let mut stack: usize[] = array_new()
     let mut fuel: usize[] = array_new()
-    if !array_push(stack, 0) || !array_push(fuel, 1000000) { return false }
+    if !array_push(stack, 0) || !array_push(fuel, budget) { return false }
     let mut count: usize = 1
     while count != 0 {
         let top = checked_sub(count, 1) else { return false }
@@ -145,12 +145,12 @@ fn analyze(f: ir::IrFunction, blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir:
     return true
 }
 
-pub fn function(f: ir::IrFunction, blocks: mut ir::IrBlock[], ops: mut ir::IrOp[],
+pub fn function(budget: usize, f: ir::IrFunction, blocks: mut ir::IrBlock[], ops: mut ir::IrOp[],
     exprs: mut ir::IrExpr[], args: mut usize[], report: mut usize[]): bool {
     let mut entries: Entry[] = array_new()
     let mut states: opt_fold::Constant[] = array_new()
     let mut state: opt_fold::Constant[] = array_new()
-    if !analyze(f, blocks, ops, exprs, entries, states, state) { return opt_fold::increment(report, 13) }
+    if !analyze(budget, f, blocks, ops, exprs, entries, states, state) { return opt_fold::increment(report, 13) }
     for i in 0..f.block_count {
         let entry = array_get(entries, i) else { return false }
         if !entry.reachable { continue }

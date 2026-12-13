@@ -51,10 +51,10 @@ fn candidate(call: ir::IrExpr, f: ir::IrFunction, blocks: ir::IrBlock[],
     return some(ir::expression(call.ty, body.kind, body.op, call.mod_id, call.start, call.end, a, right, 0, 0, ""))
 }
 
-pub fn run(functions: ir::IrFunction[], blocks: ir::IrBlock[], exprs: mut ir::IrExpr[],
+pub fn run(rounds: usize, functions: ir::IrFunction[], blocks: ir::IrBlock[], exprs: mut ir::IrExpr[],
     args: usize[], report: mut usize[]): bool {
     // No expression growth. Revisit short wrappers twice after the first scan.
-    for _round in 0..3 {
+    for _round in 0..rounds {
         let mut changed = false
         for i in 0..array_len(exprs) {
             let call = array_get(exprs, i) else { return false }
