@@ -18,6 +18,9 @@ remain scheduled for RC.
   suites passed before a legacy-compatible retry adjustment. The Rust
   checker, 239 frozen contracts, 167 controls and eight model tests passed
   after that adjustment.
+- The native memory harness passed 46 rejection checks, 54 allocation
+  runs with forced relocation and allocation failure, and two seeded
+  traces in four compiler configurations on Linux and Win64 under Wine.
 
 The [optimization registry](docs/OPTIMIZATIONS.md) now includes
 `--bounds-opt`, `--copy-prop`, `--lto` and `--whole-program`. Existing
