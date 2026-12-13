@@ -82,3 +82,32 @@ pub fn isqrt(value: u64): u64 {
     }
     return low
 }
+
+// Signed powers use a reciprocal for negative exponents. A zero base with
+// a negative exponent has no result. Other operations use IEEE rounding.
+pub fn pow_f64(base: f64, exponent: i32): f64? {
+    if exponent < 0 && base == 0.0 { return none }
+    let wide = i64(exponent)
+    let mut remaining = if wide < 0 { -wide } else { wide }
+    let mut value: f64 = 1.0
+    let mut factor = if exponent < 0 { 1.0 / base } else { base }
+    while remaining != 0 {
+        if (remaining & 1) != 0 { value = value * factor }
+        remaining = remaining >> 1
+        if remaining != 0 { factor = factor * factor }
+    }
+    return some(value)
+}
+
+pub fn hypot_f64(left: f64, right: f64): f64? {
+    let a = abs_f64(left)
+    let b = abs_f64(right)
+    if a != a || b != b { return none }
+    let large = if a > b { a } else { b }
+    let small = if a > b { b } else { a }
+    // Infinity is preserved without forming infinity / infinity.
+    if large == 0.0 || large > 1.7976931348623157e308 { return some(large) }
+    let ratio = small / large
+    let scale = sqrt_f64(1.0 + ratio * ratio) else { return none }
+    return some(large * scale)
+}

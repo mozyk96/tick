@@ -353,6 +353,7 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
     let words = x86_frame::part_count(e.ty)
     if kind == ir::k_clock() {
         if e.op == 1 { return x86_host::process_id(dest, state.windows, code, relocs) }
+        if e.op == 2 { return x86_host::unix_seconds(dest, state.windows, frame, code, relocs) }
         return x86_host::monotonic_millis(dest, state.windows, frame, code, relocs)
     }
     if kind == ir::k_function_ref() {

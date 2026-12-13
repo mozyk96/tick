@@ -6,3 +6,8 @@ pub fn monotonic_millis(): u64? {
 pub fn sleep_millis(duration: u32): bool {
     return __tick_sleep_millis(usize(duration))
 }
+
+// Wall-clock seconds since 1970-01-01 UTC. This clock can move backward.
+pub fn unix_seconds(): i64? {
+    return __tick_unix_seconds()
+}

@@ -1,0 +1,58 @@
+use lib(std(collections)) as coll
+
+fn expect(values: i64[], items: i64[]): bool {
+    if array_len(values) != array_len(items) { return false }
+    for i in 0..array_len(items) {
+        let actual = array_get(values, i) else { return false }
+        let wanted = array_get(items, i) else { return false }
+        if actual != wanted { return false }
+    }
+    return true
+}
+
+fn sequence(): i32 {
+    let mut values: i64[] = array_new()
+    if !array_push(values, 5) || !array_push(values, 1) || !array_push(values, 4) ||
+        !array_push(values, 2) || !array_push(values, 3) { return 20 }
+    if !coll::sort(values) { return 21 }
+    let mut wanted: i64[] = array_new()
+    if !array_push(wanted, 1) || !array_push(wanted, 2) || !array_push(wanted, 3) ||
+        !array_push(wanted, 4) || !array_push(wanted, 5) { return 22 }
+    if !expect(values, wanted) { return 23 }
+    if coll::lower_bound(values, 3) != 2 || coll::lower_bound(values, 6) != 5 { return 24 }
+    let found = coll::binary_search(values, 4) else { return 25 }
+    if found != 3 { return 26 }
+    let absent = coll::binary_search(values, 9) else {
+        let _not_five = coll::binary_search(values, 5) else { return 27 }
+        return 0
+    }
+    let _unexpected = absent
+    return 28
+}
+
+fn repeated(): i32 {
+    let mut values: i64[] = array_new()
+    if !array_push(values, 3) || !array_push(values, 1) || !array_push(values, 3) ||
+        !array_push(values, 2) || !array_push(values, 3) { return 30 }
+    if !coll::sort(values) { return 31 }
+    if coll::lower_bound(values, 3) != 2 { return 32 }
+    let found = coll::binary_search(values, 3) else { return 33 }
+    if found != 2 { return 34 }
+    let mut wanted: i64[] = array_new()
+    if !array_push(wanted, 1) || !array_push(wanted, 2) || !array_push(wanted, 3) ||
+        !array_push(wanted, 3) || !array_push(wanted, 3) { return 35 }
+    return if expect(values, wanted) { 0 } else { 36 }
+}
+
+fn main(): i32 {
+    let mut empty: i64[] = array_new()
+    if coll::lower_bound(empty, 1) != 0 { return 1 }
+    let missing = coll::binary_search(empty, 1) else {
+        if !coll::sort(empty) || array_len(empty) != 0 { return 2 }
+        let result = sequence()
+        if result != 0 { return result }
+        return repeated()
+    }
+    let _unexpected = missing
+    return 3
+}

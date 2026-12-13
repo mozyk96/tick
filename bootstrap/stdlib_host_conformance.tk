@@ -11,6 +11,10 @@ fn main(): i32 {
     if !entropy::fill(bytes) { return 2 }
     let after = time::monotonic_millis() else { return 3 }
     if after < before { return 4 }
+    if target.arch == x86_64 {
+        let wall = time::unix_seconds() else { return 10 }
+        if wall < 1600000000 { return 11 }
+    }
     for i in usize(0)..usize(256) {
         let byte = buffer_byte(bytes, i) else { return 5 }
         if byte != 0 { return 0 }

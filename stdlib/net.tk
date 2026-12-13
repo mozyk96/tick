@@ -10,6 +10,41 @@ pub struct Socket {
     handle: usize
 }
 
+pub struct SocketAddress {
+    ip: IPv4
+    port: u16
+}
+
+// Parse four decimal octets. Leading zeros are rejected except for zero itself.
+pub fn parse_ipv4(value: text): IPv4? {
+    let length = text_len(value)
+    if length < 7 || length > 15 { return none }
+    let mut octets: u8[4] = array_fill(0, 4)
+    let mut part: usize = 0
+    let mut number: u16 = 0
+    let mut digits: u8 = 0
+    for i in 0..length {
+        let byte = text_byte(value, i) else { return none }
+        if byte == 46 {
+            if digits == 0 || part >= 3 || number > 255 { return none }
+            if !array_set(octets, part, u8(number)) { return none }
+            part = part + 1
+            number = 0
+            digits = 0
+        } else {
+            if byte < 48 || byte > 57 || digits >= 3 || number > 25 ||
+                (digits != 0 && number == 0) { return none }
+            number = number * 10 + u16(byte - 48)
+            digits = digits + 1
+        }
+    }
+    if part != 3 || digits == 0 || number > 255 { return none }
+    let a = array_get(octets, 0) else { return none }
+    let b = array_get(octets, 1) else { return none }
+    let c = array_get(octets, 2) else { return none }
+    return some(IPv4(a, b, c, u8(number)))
+}
+
 fn address(ip: IPv4, port: u16, bytes: mut u8[16]): bool {
     return buffer_set(bytes, 0, 2) && buffer_set(bytes, 2, u8(port >> 8)) &&
         buffer_set(bytes, 3, u8(port & 255)) && buffer_set(bytes, 4, ip.a) &&
@@ -30,7 +65,7 @@ pub fn listen(ip: IPv4, port: u16): Socket? {
     return some(Socket(fd))
 }
 
-pub fn local_port(socket: Socket): u16? {
+pub fn local_address(socket: Socket): SocketAddress? {
     let mut bytes = zero_bytes(16)
     let _success = __tick_tcp_address(socket.handle, bytes) else { return none }
     let family = buffer_byte(bytes, 0) else { return none }
@@ -38,8 +73,18 @@ pub fn local_port(socket: Socket): u16? {
     if family != 2 || family_high != 0 { return none }
     let high = buffer_byte(bytes, 2) else { return none }
     let low = buffer_byte(bytes, 3) else { return none }
-    return some((u16(high) << 8) | u16(low))
+    let a = buffer_byte(bytes, 4) else { return none }
+    let b = buffer_byte(bytes, 5) else { return none }
+    let c = buffer_byte(bytes, 6) else { return none }
+    let d = buffer_byte(bytes, 7) else { return none }
+    return some(SocketAddress(IPv4(a, b, c, d), (u16(high) << 8) | u16(low)))
 }
+
+pub fn local_port(socket: Socket): u16? {
+    let endpoint = local_address(socket) else { return none }
+    return some(endpoint.port)
+}
+
 pub fn accept(listener: Socket): Socket? {
     let fd = __tick_tcp_accept(listener.handle) else { return none }
     return some(Socket(fd))
@@ -52,6 +97,22 @@ pub fn receive(socket: Socket, bytes: mut u8[4096], offset: usize, count: usize)
 
 pub fn send(socket: Socket, bytes: u8[4096], offset: usize, count: usize): usize? {
     return __tick_tcp_send(socket.handle, bytes, offset, count)
+}
+
+// Send the requested range, retrying short sends. Failure may follow a partial send.
+pub fn send_all(socket: Socket, bytes: u8[4096], offset: usize, count: usize): bool {
+    if offset > 4096 || count > 4096 - offset { return false }
+    let mut position = offset
+    let mut remaining = count
+    while remaining != 0 {
+        let sent = send(socket, bytes, position, remaining) else { return false }
+        if sent == 0 || sent > remaining { return false }
+        let next = checked_add(position, sent) else { return false }
+        position = next
+        let pending = checked_sub(remaining, sent) else { return false }
+        remaining = pending
+    }
+    return true
 }
 
 pub fn close(socket: Socket): bool {

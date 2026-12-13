@@ -1,8 +1,11 @@
 use module(sys)
 use module(files)
+use module(bytes)
 use module(text) as strings
 
 fn main(): i32 {
+    let environment = check_environment()
+    if environment != 0 { return environment }
     if target.arch == x86_64 {
         let pid = sys::process_id() else { return 24 }
         if pid == 0 { return 25 }
@@ -17,8 +20,27 @@ fn main(): i32 {
     let status = sys::run(program, arguments) else { return 7 }
     if status != 0 { return 8 }
     if !rejects_short_limit(path) { return 9 }
-    return check_binary(path)
+    let binary = check_binary(path)
+    if binary != 0 { return binary }
+    return check_arrays(path)
 }
+
+fn check_environment(): i32 {
+    let absent = sys::environment("TICK_STDLIB_ABSENT_TEST_KEY") else {
+        let path = sys::environment("PATH") else { return 26 }
+        if text_len(path) == 0 { return 27 }
+        let empty = sys::environment("") else {
+            let invalid = sys::environment("A=B") else { return 0 }
+            let _unexpected = invalid
+            return 28
+        }
+        let _unexpected = empty
+        return 29
+    }
+    let _unexpected = absent
+    return 30
+}
+
 
 
 fn rejects_short_limit(path: text): bool {
@@ -57,4 +79,33 @@ fn write_large_file(path: text): bool {
     }
     let value = text_from_utf8(oversized) else { return false }
     return files::write_text(path, value)
+}
+
+fn check_arrays(path: text): i32 {
+    let mut written: u8[] = array_new()
+    for i in usize(0)..usize(300) {
+        if !array_push(written, u8(i & 255)) { return 31 }
+    }
+    if !files::write_array(path, written) { return 32 }
+    let mut read: u8[] = array_new()
+    if !files::read_array(path, 300, read) { return 33 }
+    if !bytes::equal(written, read) { return 34 }
+
+    let mut appended: u8[] = array_new()
+    if !array_push(appended, 1) || !array_push(appended, 2) { return 35 }
+    if !files::read_array(path, 300, appended) { return 36 }
+    let first = array_get(appended, 0) else { return 37 }
+    let third = array_get(appended, 2) else { return 38 }
+    if array_len(appended) != 302 || first != 1 || third != 0 { return 39 }
+
+    let original = array_len(appended)
+    if !files::read_array(path, 299, appended) {
+        if array_len(appended) != original { return 40 }
+        let mut empty: u8[] = array_new()
+        if !files::write_array(path, empty) { return 41 }
+        let mut result: u8[] = array_new()
+        if !files::read_array(path, 10, result) { return 42 }
+        return if array_len(result) == 0 { 0 } else { 43 }
+    }
+    return 44
 }

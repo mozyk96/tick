@@ -14,7 +14,24 @@ pub fn equal_i64(actual: i64, expected: i64, label: text): bool {
 }
 
 pub fn equal_text(actual: text, expected: text, label: text): bool {
-    if text_len(actual) == text_len(expected) && text::starts_with(actual, expected) { return true }
+    if text::equal(actual, expected) { return true }
     print("FAIL: {label}. Expected {expected}, got {actual}")
+    return false
+}
+
+pub fn equal_u64(actual: u64, expected: u64, label: text): bool {
+    if actual == expected { return true }
+    print("FAIL: {label}. Expected {expected}, got {actual}")
+    return false
+}
+
+// Absolute tolerance. Exact matches include equal infinities.
+pub fn near_f64(actual: f64, expected: f64, tolerance: f64, label: text): bool {
+    if tolerance >= 0.0 && tolerance <= 1.7976931348623157e308 {
+        if actual == expected { return true }
+        let difference = actual - expected
+        if difference >= -tolerance && difference <= tolerance { return true }
+    }
+    print("FAIL: {label}. Expected {expected} within {tolerance}, got {actual}")
     return false
 }

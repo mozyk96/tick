@@ -1,0 +1,11 @@
+use lib(std(testing)) as check
+
+fn main(): i32 {
+    if !check::check(true, "true condition") { return 1 }
+    if !check::equal_i64(-7, -7, "i64") { return 2 }
+    if !check::equal_u64(18446744073709551615, 18446744073709551615, "u64") { return 3 }
+    if !check::equal_text("Grüße", "Grüße", "text") { return 4 }
+    if !check::near_f64(1.05, 1.0, 0.1, "near") { return 5 }
+    if !check::near_f64(1.0, 1.0, 0.0, "exact") { return 6 }
+    return 0
+}

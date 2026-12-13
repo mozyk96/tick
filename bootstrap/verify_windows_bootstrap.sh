@@ -89,6 +89,11 @@ TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib
 TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib_bytes_conformance.tk "$work/stdlib-bytes.o"
 "$linker" "$work/stdlib-bytes.o" -o "$work/stdlib-bytes.exe"
 "$runner" "$work/stdlib-bytes.exe"
+for fixture in collections testing; do
+    TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object "bootstrap/stdlib_${fixture}_conformance.tk" "$work/stdlib-$fixture.o"
+    "$linker" "$work/stdlib-$fixture.o" -o "$work/stdlib-$fixture.exe"
+    "$runner" "$work/stdlib-$fixture.exe"
+done
 TICK_STDLIB=stdlib "$runner" "$work/win-stage2.exe" emit-object bootstrap/stdlib_crypto_conformance.tk "$work/stdlib-crypto.o"
 "$linker" "$work/stdlib-crypto.o" -lbcrypt -o "$work/stdlib-crypto.exe"
 "$runner" "$work/stdlib-crypto.exe"

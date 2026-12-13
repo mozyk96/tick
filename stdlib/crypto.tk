@@ -1,5 +1,6 @@
 // SHA-256 and OS-backed random bytes.
 use module(entropy)
+use module(bytes)
 
 pub struct Sha256 {
     a: u32
@@ -162,4 +163,282 @@ pub fn write_sha256(digest: Sha256, destination: mut u8[32]): bool {
         write_word(destination, 8, digest.c) && write_word(destination, 12, digest.d) &&
         write_word(destination, 16, digest.e) && write_word(destination, 20, digest.f) &&
         write_word(destination, 24, digest.g) && write_word(destination, 28, digest.h)
+}
+
+// RFC 4231 HMAC-SHA-256. Serialize the result with write_sha256.
+pub fn hmac_sha256(key: u8[], message: u8[]): Sha256? {
+    let mut digest = zero_bytes(32)
+    let key_length = array_len(key)
+    if key_length > 64 {
+        let hashed = sha256(key) else { return none }
+        if !write_sha256(hashed, digest) { return none }
+    }
+    let mut inner: u8[] = array_new()
+    let mut outer: u8[] = array_new()
+    for i in usize(0)..usize(64) {
+        let mut byte: u8 = 0
+        if key_length > 64 {
+            if i < 32 {
+                let value = buffer_byte(digest, i) else { return none }
+                byte = value
+            }
+        } else if i < key_length {
+            let value = array_get(key, i) else { return none }
+            byte = value
+        }
+        if !array_push(inner, byte ^ 0x36) || !array_push(outer, byte ^ 0x5c) { return none }
+    }
+    if !bytes::append(inner, message, 0, array_len(message)) { return none }
+    let hashed = sha256(inner) else { return none }
+    if !write_sha256(hashed, digest) { return none }
+    for i in usize(0)..usize(32) {
+        let item = buffer_byte(digest, i) else { return none }
+        if !array_push(outer, item) { return none }
+    }
+    return sha256(outer)
+}
+
+// RFC 8439 section 2.3. Words and serialized bytes are little-endian.
+fn quarter_round(state: mut u32[16], i: usize, j: usize, k: usize, l: usize): bool {
+    let a0 = array_get(state, i) else { return false }
+    let b0 = array_get(state, j) else { return false }
+    let c0 = array_get(state, k) else { return false }
+    let d0 = array_get(state, l) else { return false }
+    let a1 = word(u64(a0) + u64(b0))
+    let d1 = rotate(d0 ^ a1, 16)
+    let c1 = word(u64(c0) + u64(d1))
+    let b1 = rotate(b0 ^ c1, 20)
+    let a2 = word(u64(a1) + u64(b1))
+    let d2 = rotate(d1 ^ a2, 24)
+    let c2 = word(u64(c1) + u64(d2))
+    let b2 = rotate(b1 ^ c2, 25)
+    return array_set(state, i, a2) && array_set(state, j, b2) &&
+        array_set(state, k, c2) && array_set(state, l, d2)
+}
+
+fn chacha_state(key: u8[32], nonce: u8[12], state: mut u32[16]): bool {
+    if !array_set(state, 0, 0x61707865) || !array_set(state, 1, 0x3320646e) ||
+        !array_set(state, 2, 0x79622d32) || !array_set(state, 3, 0x6b206574) { return false }
+    for i in usize(0)..usize(32) {
+        let byte = buffer_byte(key, i) else { return false }
+        let slot = i / 4 + 4
+        let previous = array_get(state, slot) else { return false }
+        if !array_set(state, slot, previous | (u32(byte) << u32((i % 4) * 8))) { return false }
+    }
+    for i in usize(0)..usize(12) {
+        let byte = buffer_byte(nonce, i) else { return false }
+        let slot = i / 4 + 13
+        let previous = array_get(state, slot) else { return false }
+        if !array_set(state, slot, previous | (u32(byte) << u32((i % 4) * 8))) { return false }
+    }
+    return true
+}
+
+fn chacha_block(state: u32[16], counter: u32, block: mut u32[16]): bool {
+    for i in usize(0)..usize(16) {
+        let value = array_get(state, i) else { return false }
+        if !array_set(block, i, value) { return false }
+    }
+    if !array_set(block, 12, counter) { return false }
+    for _round in 0..10 {
+        if !quarter_round(block, 0, 4, 8, 12) || !quarter_round(block, 1, 5, 9, 13) ||
+            !quarter_round(block, 2, 6, 10, 14) || !quarter_round(block, 3, 7, 11, 15) ||
+            !quarter_round(block, 0, 5, 10, 15) || !quarter_round(block, 1, 6, 11, 12) ||
+            !quarter_round(block, 2, 7, 8, 13) || !quarter_round(block, 3, 4, 9, 14) { return false }
+    }
+    for i in usize(0)..usize(16) {
+        let initial = array_get(state, i) else { return false }
+        let value = array_get(block, i) else { return false }
+        let start = if i == 12 { counter } else { initial }
+        if !array_set(block, i, word(u64(value) + u64(start))) { return false }
+    }
+    return true
+}
+
+fn chacha_xor(state: u32[16], data: mut u8[]): bool {
+    let length = array_len(data)
+    let mut offset: usize = 0
+    let mut block: u32[16] = array_fill(0, 16)
+    while offset < length {
+        let counter = checked_u32(offset / 64 + 1) else { return false }
+        if !chacha_block(state, counter, block) { return false }
+        let remaining = checked_sub(length, offset) else { return false }
+        let count = if remaining < 64 { remaining } else { usize(64) }
+        for i in 0..count {
+            let index = checked_add(offset, i) else { return false }
+            let byte = array_get(data, index) else { return false }
+            let stream = array_get(block, i / 4) else { return false }
+            if !array_set(data, index, byte ^ u8((stream >> u32((i % 4) * 8)) & 255)) { return false }
+        }
+        let next = checked_add(offset, count) else { return false }
+        offset = next
+    }
+    return true
+}
+
+struct Words {
+    a: u32
+    b: u32
+    c: u32
+    d: u32
+}
+
+struct Limbs {
+    a: u64
+    b: u64
+    c: u64
+    d: u64
+    e: u64
+}
+
+// Represent a 128-bit word as five radix-2^26 limbs. Each AEAD MAC block
+// has a full 16 bytes after zero padding, so its appended bit is always 128.
+fn limbs(block: Words): Limbs {
+    let ab = u64(block.a) | (u64(block.b) << 32)
+    let bc = u64(block.b) | (u64(block.c) << 32)
+    let cd = u64(block.c) | (u64(block.d) << 32)
+    return Limbs(ab & 0x3ffffff, (ab >> 26) & 0x3ffffff, (bc >> 20) & 0x3ffffff,
+        (cd >> 14) & 0x3ffffff, u64(block.d >> 8))
+}
+
+fn poly_block(hash: Limbs, key: Limbs, block: Words): Limbs {
+    let m = limbs(block)
+    let a = (hash.a & 0x3ffffff) + (m.a & 0x3ffffff)
+    // The previous reduction can leave one carry in the second limb.
+    let b = (hash.b & 0x7ffffff) + (m.b & 0x3ffffff)
+    let c = (hash.c & 0x3ffffff) + (m.c & 0x3ffffff)
+    let d = (hash.d & 0x3ffffff) + (m.d & 0x3ffffff)
+    let e = (hash.e & 0x3ffffff) + (m.e & 0xffffff) + 0x1000000
+    let r0 = key.a & 0x3ffffff
+    let r1 = key.b & 0x3ffffff
+    let r2 = key.c & 0x3ffffff
+    let r3 = key.d & 0x3ffffff
+    let r4 = key.e & 0x3ffffff
+    // Terms that cross bit 130 are multiplied by 5 modulo 2^130 - 5.
+    let s1 = 5 * r1
+    let s2 = 5 * r2
+    let s3 = 5 * r3
+    let s4 = 5 * r4
+    let p0 = a*r0 + b*s4 + c*s3 + d*s2 + e*s1
+    let p1 = a*r1 + b*r0 + c*s4 + d*s3 + e*s2 + (p0 >> 26)
+    let p2 = a*r2 + b*r1 + c*r0 + d*s4 + e*s3 + (p1 >> 26)
+    let p3 = a*r3 + b*r2 + c*r1 + d*r0 + e*s4 + (p2 >> 26)
+    let p4 = a*r4 + b*r3 + c*r2 + d*r1 + e*r0 + (p3 >> 26)
+    let first = (p0 & 0x3ffffff) + 5 * (p4 >> 26)
+    return Limbs(first & 0x3ffffff, (p1 & 0x3ffffff) + (first >> 26),
+        p2 & 0x3ffffff, p3 & 0x3ffffff, p4 & 0x3ffffff)
+}
+
+fn poly_data(hash: Limbs, key: Limbs, data: u8[]): Limbs? {
+    let length = array_len(data)
+    let mut offset: usize = 0
+    let mut result = hash
+    let mut block: u32[4] = array_fill(0, 4)
+    while offset < length {
+        let remaining = checked_sub(length, offset) else { return none }
+        let count = if remaining < 16 { remaining } else { usize(16) }
+        for j in usize(0)..usize(4) {
+            if !array_set(block, j, 0) { return none }
+        }
+        for i in 0..count {
+            let index = checked_add(offset, i) else { return none }
+            let byte = array_get(data, index) else { return none }
+            let part = array_get(block, i / 4) else { return none }
+            if !array_set(block, i / 4, part | (u32(byte) << u32((i % 4) * 8))) { return none }
+        }
+        let a = array_get(block, 0) else { return none }
+        let b = array_get(block, 1) else { return none }
+        let c = array_get(block, 2) else { return none }
+        let d = array_get(block, 3) else { return none }
+        result = poly_block(result, key, Words(a, b, c, d))
+        let next = checked_add(offset, count) else { return none }
+        offset = next
+    }
+    return some(result)
+}
+
+fn poly_reduce(hash: Limbs): Limbs {
+    let b = hash.b & 0x7ffffff
+    let c = (hash.c & 0x3ffffff) + (b >> 26)
+    let d = (hash.d & 0x3ffffff) + (c >> 26)
+    let e = (hash.e & 0x3ffffff) + (d >> 26)
+    let a = (hash.a & 0x3ffffff) + 5 * (e >> 26)
+    let b1 = (b & 0x3ffffff) + (a >> 26)
+    let c0 = c & 0x3ffffff
+    let d0 = d & 0x3ffffff
+    let e0 = e & 0x3ffffff
+    // Compute hash + 5 and select it iff it carries out of bit 130.
+    let g0 = (a & 0x3ffffff) + 5
+    let g1 = b1 + (g0 >> 26)
+    let g2 = c0 + (g1 >> 26)
+    let g3 = d0 + (g2 >> 26)
+    let g4 = e0 + (g3 >> 26)
+    let select = (g4 >> 26) * 0x3ffffff
+    let keep = select ^ 0x3ffffff
+    return Limbs((a & keep) | (g0 & select), (b1 & keep) | (g1 & select),
+        (c0 & keep) | (g2 & select), (d0 & keep) | (g3 & select),
+        (e0 & keep) | (g4 & select))
+}
+
+fn poly_tag(state: u32[16], aad: u8[], ciphertext: u8[]): Words? {
+    let mut block: u32[16] = array_fill(0, 16)
+    if !chacha_block(state, 0, block) { return none }
+    let r0 = array_get(block, 0) else { return none }
+    let r1 = array_get(block, 1) else { return none }
+    let r2 = array_get(block, 2) else { return none }
+    let r3 = array_get(block, 3) else { return none }
+    let key = limbs(Words(r0 & 0x0fffffff, r1 & 0x0ffffffc, r2 & 0x0ffffffc, r3 & 0x0ffffffc))
+    let header = poly_data(Limbs(0, 0, 0, 0, 0), key, aad) else { return none }
+    let body = poly_data(header, key, ciphertext) else { return none }
+    let aad_size = u64(array_len(aad))
+    let body_size = u64(array_len(ciphertext))
+    let hash = poly_reduce(poly_block(body, key,
+        Words(word(aad_size), u32(aad_size >> 32), word(body_size), u32(body_size >> 32))))
+
+    let s0 = array_get(block, 4) else { return none }
+    let s1 = array_get(block, 5) else { return none }
+    let s2 = array_get(block, 6) else { return none }
+    let s3 = array_get(block, 7) else { return none }
+    let a = u64(word(hash.a) | word((hash.b & 63) << 26)) + u64(s0)
+    let b = u64((word(hash.b) >> 6) | word((hash.c & 4095) << 20)) + u64(s1) + (a >> 32)
+    let c = u64((word(hash.c) >> 12) | word((hash.d & 262143) << 14)) + u64(s2) + (b >> 32)
+    let d = u64((word(hash.d) >> 18) | word((hash.e & 16777215) << 8)) + u64(s3) + (c >> 32)
+    return some(Words(word(a), word(b), word(c), word(d)))
+}
+
+fn tag_byte(words: Words, position: usize): u8 {
+    let part = if position < 4 { words.a } else {
+        if position < 8 { words.b } else { if position < 12 { words.c } else { words.d } }
+    }
+    return u8((part >> u32((position % 4) * 8)) & 255)
+}
+
+// Encrypt in place. The caller must use a unique nonce for every seal with
+// the same key. The authentication tag is written as 16 little-endian bytes.
+pub fn chacha20_poly1305_seal(key: u8[32], nonce: u8[12], aad: u8[],
+    data: mut u8[], tag: mut u8[16]): bool {
+    if u64(array_len(data)) > 274877906880 { return false }
+    let mut state: u32[16] = array_fill(0, 16)
+    if !chacha_state(key, nonce, state) || !chacha_xor(state, data) { return false }
+    let expected = poly_tag(state, aad, data) else { return false }
+    for i in usize(0)..usize(16) {
+        if !buffer_set(tag, i, tag_byte(expected, i)) { return false }
+    }
+    return true
+}
+
+// Authenticate before decrypting in place. An invalid tag leaves data intact.
+pub fn chacha20_poly1305_open(key: u8[32], nonce: u8[12], aad: u8[],
+    data: mut u8[], tag: u8[16]): bool {
+    if u64(array_len(data)) > 274877906880 { return false }
+    let mut state: u32[16] = array_fill(0, 16)
+    if !chacha_state(key, nonce, state) { return false }
+    let expected = poly_tag(state, aad, data) else { return false }
+    let mut differences: u8 = 0
+    for i in usize(0)..usize(16) {
+        let actual = buffer_byte(tag, i) else { return false }
+        differences = differences | (actual ^ tag_byte(expected, i))
+    }
+    if differences != 0 { return false }
+    return chacha_xor(state, data)
 }

@@ -27,6 +27,33 @@ fn main(): i32 {
     if two != 233 || nul != 0 || three != 19990 || four != 128512 { return 18 }
     if has_scalar(strings::scalar_at(source, 1)) { return 19 }
     if has_scalar(strings::scalar_at(source, 9)) { return 20 }
-    let _invalid = strings::slice_bytes(source, 1, 1) else { return 0 }
+    let _invalid = strings::slice_bytes(source, 1, 1) else { return extra() }
     return 21
+}
+
+fn extra(): i32 {
+    let padded = strings::trim(" \t\r\nHello \t World \n ") else { return 22 }
+    if !strings::equal(padded, "Hello \t World") { return 23 }
+    let blank = strings::trim(" \t\r\n") else { return 24 }
+    if text_len(blank) != 0 { return 25 }
+    let empty = strings::trim("") else { return 26 }
+    if text_len(empty) != 0 { return 27 }
+    let replaced = strings::replace("a-b-c", "-", "+") else { return 28 }
+    if !strings::equal(replaced, "a+b+c") { return 29 }
+    let collapsed = strings::replace("aaaa", "aa", "b") else { return 30 }
+    if !strings::equal(collapsed, "bb") { return 31 }
+    let unchanged = strings::replace("abc", "x", "y") else { return 32 }
+    if !strings::equal(unchanged, "abc") { return 33 }
+    let empty_needle = strings::replace("abc", "", "z") else { return 34 }
+    if !strings::equal(empty_needle, "abc") { return 35 }
+    let scalar = strings::next_scalar("😀x", 0) else { return 36 }
+    if scalar.value != 128512 || scalar.next != 4 { return 37 }
+    let last = strings::next_scalar("😀x", 4) else { return 38 }
+    if last.value != 120 || last.next != 5 { return 39 }
+    let invalid = strings::next_scalar("x", 1) else {
+        if !strings::is_whitespace(0x3000) || strings::is_whitespace(65) { return 40 }
+        return 0
+    }
+    let _unexpected = invalid
+    return 41
 }

@@ -279,6 +279,25 @@ pub fn monotonic_millis(dest: i32, windows: bool, frame: mut x86_frame::Frame[],
         x86_code::patch_jump(code, done, array_len(code))
 }
 
+pub fn unix_seconds(dest: i32, windows: bool, frame: mut x86_frame::Frame[],
+    code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
+    if windows {
+        return x86_code::imm(code, 1, 0) && x86_runtime::call(code, relocs, "_time64") &&
+            handle_result(code, true, dest)
+    }
+    let timespec = x86_frame::slot(frame, 16) else { return false }
+    if !x86_code::imm(code, 7, 0) || !x86_code::lea(code, 6, 5, timespec) ||
+        !x86_code::syscall(code, 228) || !x86_code::alu(code, 133, 0, 0) { return false }
+    let unavailable = x86_code::jump(code, some(u8(5))) else { return false }
+    let payload = x86_frame::part(dest, 1) else { return false }
+    if !x86_code::load(code, 0, 5, timespec) || !x86_code::store(code, 5, payload, 0) ||
+        !x86_code::imm(code, 0, 1) || !x86_code::store(code, 5, dest, 0) { return false }
+    let done = x86_code::jump(code, none) else { return false }
+    let failure = array_len(code)
+    return x86_code::patch_jump(code, unavailable, failure) &&
+        x86_frame::clear(code, dest, 2) && x86_code::patch_jump(code, done, array_len(code))
+}
+
 pub fn process_id(dest: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let emitted = if windows { x86_runtime::call(code, relocs, "GetCurrentProcessId") && x86_code::norm(code, 0, 32, false) }
         else { x86_code::syscall(code, 39) }

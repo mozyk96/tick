@@ -6,10 +6,9 @@ use lib(std(time))
 fn send_packet(to: net::Socket): bool {
     let mut bytes = zero_bytes(4096)
     if !buffer_set(bytes, 0, 65) || !buffer_set(bytes, 1, 0) || !buffer_set(bytes, 2, 66) { return false }
-    let sent = net::send(to, bytes, 0, 3) else { return false }
-    if sent != 3 { return false }
-    let invalid = net::send(to, bytes, 4095, 2) else { return true }
-    return false
+    if !net::send_all(to, bytes, 0, 3) { return false }
+    if net::send_all(to, bytes, 4095, 2) { return false }
+    return true
 }
 
 fn receive_packet(from: net::Socket): bool {
@@ -27,7 +26,19 @@ fn receive_packet(from: net::Socket): bool {
     return a == 65 && b == 0 && c == 66
 }
 
+fn rejects_ipv4(value: text): bool {
+    let _address = net::parse_ipv4(value) else { return true }
+    return false
+}
+
 fn main(): i32 {
+    let parsed = net::parse_ipv4("127.0.0.1") else { return 12 }
+    if parsed.a != 127 || parsed.b != 0 || parsed.c != 0 || parsed.d != 1 { return 13 }
+    let maximum = net::parse_ipv4("255.255.255.255") else { return 14 }
+    if maximum.a != 255 || maximum.d != 255 { return 15 }
+    if !rejects_ipv4("01.2.3.4") || !rejects_ipv4("256.1.1.1") ||
+        !rejects_ipv4("1.2.3") || !rejects_ipv4("1.2.3.4.5") ||
+        !rejects_ipv4("a.b.c.d") { return 16 }
     let initial = time::monotonic_millis() else { return 1 }
     if !testing::check(time::sleep_millis(5), "sleep") { return 2 }
     let current = time::monotonic_millis() else { return 3 }
@@ -37,6 +48,8 @@ fn main(): i32 {
     let ip = net::IPv4(127, 0, 0, 1)
     let server = net::listen(ip, 0) else { return 7 }
     let port = net::local_port(server) else { return 11 }
+    let bound = net::local_address(server) else { return 17 }
+    if bound.port != port || bound.ip.a != 127 || bound.ip.d != 1 { return 18 }
     let client = net::connect(ip, port) else { return 8 }
     let connection = net::accept(server) else { return 9 }
     let sent = send_packet(client)

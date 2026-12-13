@@ -1096,7 +1096,8 @@ fn host_scalar_operation(name: text): u8 {
 
 pub fn intrinsic_kind(name: text): u8 {
     if text_util::text_eq(name, "__tick_clock") || text_util::text_eq(name, "__tick_sdk_clock") ||
-        text_util::text_eq(name, "__tick_process_id") { return ir::k_clock() }
+        text_util::text_eq(name, "__tick_process_id") ||
+        text_util::text_eq(name, "__tick_unix_seconds") { return ir::k_clock() }
     if text_util::text_eq(name, "__tick_sqrt_f64") { return ir::k_unary() }
     if text_util::text_eq(name, "__tick_host_win64") || text_util::text_eq(name, "__tick_regular_open_supported") {
         return intrinsic_host_win64()
@@ -1201,7 +1202,14 @@ fn lower_intrinsic(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: 
             if !ctx.amd64 { return error(ctx, node, "E_TARGET", "process IDs require Linux or Windows x86-64") }
             return emit_node(ctx, node, exprs, ir::ty_int(false, 32), kind, 1, 0, 0, 0, 0)
         }
-        let ty = ir::ty_optional(ir::ty_usize(64)) else { return oom(ctx, node) }
+        let wall = text_util::text_eq(name, "__tick_unix_seconds")
+        let selected = if wall { ir::ty_optional(ir::ty_int(true, 64)) }
+            else { ir::ty_optional(ir::ty_usize(64)) }
+        let ty = selected else { return oom(ctx, node) }
+        if wall {
+            if !ctx.amd64 { return error(ctx, node, "E_TARGET", "the SDK wall clock requires Linux or Windows x86-64") }
+            return emit_node(ctx, node, exprs, ty, kind, 2, 0, 0, 0, 0)
+        }
         if ctx.amd64 { return emit_node(ctx, node, exprs, ty, kind, 0, 0, 0, 0, 0) }
         if text_util::text_eq(name, "__tick_clock") { return emit_node(ctx, node, exprs, ty, ir::k_none(), 0, 0, 0, 0, 0) }
         return error(ctx, node, "E_TARGET", "the SDK monotonic clock requires Linux or Windows x86-64")

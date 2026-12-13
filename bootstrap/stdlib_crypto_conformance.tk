@@ -1,4 +1,35 @@
 use lib(std(crypto)) as crypto
+use lib(std(bytes)) as bytes
+
+fn nibble(ascii: u8): u8 {
+    if ascii >= 97 && ascii <= 102 { return ascii - 87 }
+    if ascii >= 65 && ascii <= 70 { return ascii - 55 }
+    if ascii >= 48 && ascii <= 57 { return ascii - 48 }
+    return 0
+}
+
+fn from_hex(value: text, output: mut u8[]): bool {
+    let length = text_len(value)
+    if length % 2 != 0 { return false }
+    let count = length / 2
+    for i in 0..count {
+        let high_pos = i * 2
+        let low_pos = high_pos + 1
+        let high = text_byte(value, high_pos) else { return false }
+        let low = text_byte(value, low_pos) else { return false }
+        let pair = (u32(nibble(high)) << 4 | u32(nibble(low))) & 255
+        if !array_push(output, u8(pair)) { return false }
+    }
+    return true
+}
+
+fn push_text(value: text, output: mut u8[]): bool {
+    for i in 0..text_len(value) {
+        let byte = text_byte(value, i) else { return false }
+        if !array_push(output, byte) { return false }
+    }
+    return true
+}
 
 fn main(): i32 {
     let mut bytes: u8[] = array_new()
@@ -19,5 +50,66 @@ fn main(): i32 {
     let long = crypto::sha256(bytes) else { return 11 }
     if long.a != 0x2e707551 || long.b != 0x53b1240c || long.c != 0x935b4ab0 || long.d != 0x3860fb12 ||
         long.e != 0x28701f53 || long.f != 0x1104d054 || long.g != 0xead897f4 || long.h != 0x2120261c { return 12 }
+
+    // RFC 4231 HMAC-SHA-256 test cases 1 and 2.
+    let mut key1: u8[] = array_new()
+    for _i in 0..usize(20) {
+        if !array_push(key1, 11) { return 13 }
+    }
+    let mut message1: u8[] = array_new()
+    if !push_text("Hi There", message1) { return 14 }
+    let mac1 = crypto::hmac_sha256(key1, message1) else { return 15 }
+    if mac1.a != 0xb0344c61 || mac1.b != 0xd8db3853 || mac1.c != 0x5ca8afce ||
+        mac1.d != 0xaf0bf12b || mac1.e != 0x881dc200 || mac1.f != 0xc9833da7 ||
+        mac1.g != 0x26e9376c || mac1.h != 0x2e32cff7 { return 16 }
+
+    let mut key2: u8[] = array_new()
+    if !array_push(key2, 74) || !array_push(key2, 101) || !array_push(key2, 102) ||
+        !array_push(key2, 101) { return 17 }
+    let mut message2: u8[] = array_new()
+    if !push_text("what do ya want for nothing?", message2) { return 18 }
+    let mac2 = crypto::hmac_sha256(key2, message2) else { return 19 }
+    if mac2.a != 0x5bdcc146 || mac2.b != 0xbf60754e || mac2.c != 0x6a042426 ||
+        mac2.d != 0x089575c7 || mac2.e != 0x5a003f08 || mac2.f != 0x9d273983 ||
+        mac2.g != 0x9dec58b9 || mac2.h != 0x64ec3843 { return 20 }
+
+    // RFC 8439 section 2.8.2 ChaCha20-Poly1305 AEAD test vector.
+    let mut key_bytes: u8[] = array_new()
+    let mut nonce_bytes: u8[] = array_new()
+    let mut aad: u8[] = array_new()
+    if !from_hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f", key_bytes) ||
+        !from_hex("070000004041424344454647", nonce_bytes) ||
+        !from_hex("50515253c0c1c2c3c4c5c6c7", aad) { return 21 }
+    let mut key = zero_bytes(32)
+    let mut nonce = zero_bytes(12)
+    for i in 0..usize(32) {
+        let byte = array_get(key_bytes, i) else { return 22 }
+        if !buffer_set(key, i, byte) { return 23 }
+    }
+    for i in 0..usize(12) {
+        let byte = array_get(nonce_bytes, i) else { return 24 }
+        if !buffer_set(nonce, i, byte) { return 25 }
+    }
+    let plaintext = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+    let mut data: u8[] = array_new()
+    if !push_text(plaintext, data) { return 26 }
+    let mut tag = zero_bytes(16)
+    if !crypto::chacha20_poly1305_seal(key, nonce, aad, data, tag) { return 27 }
+    let mut expected: u8[] = array_new()
+    if !from_hex("d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116", expected) { return 28 }
+    if !bytes::equal(data, expected) { return 29 }
+    let mut expected_tag: u8[] = array_new()
+    if !from_hex("1ae10b594f09e26a7e902ecbd0600691", expected_tag) { return 30 }
+    for i in 0..usize(16) {
+        let actual = buffer_byte(tag, i) else { return 31 }
+        let wanted = array_get(expected_tag, i) else { return 32 }
+        if actual != wanted { return 33 }
+    }
+    if !crypto::chacha20_poly1305_open(key, nonce, aad, data, tag) { return 34 }
+    let mut plain: u8[] = array_new()
+    if !push_text(plaintext, plain) { return 35 }
+    if !bytes::equal(data, plain) { return 36 }
+    if !buffer_set(tag, 0, 0) { return 37 }
+    if crypto::chacha20_poly1305_open(key, nonce, aad, data, tag) { return 38 }
     return 0
 }

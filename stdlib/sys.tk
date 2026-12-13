@@ -12,6 +12,7 @@ pub fn argument(index: usize): text? {
 pub fn process_id(): u32? {
     return if target.arch == x86_64 { some(__tick_process_id()) } else { none }
 }
+
 pub fn run(program: text, arguments: text[]): i32? {
     return process_run(program, arguments)
 }
@@ -22,4 +23,80 @@ pub fn read_text(path: text, max_bytes: usize): text? {
 
 pub fn write_text(path: text, value: text): bool {
     return files::write_text(path, value)
+}
+
+fn environment_value(bytes: u8[], key: text): text? {
+    let length = text_len(key)
+    let mut start: usize = 0
+    for end in 0..array_len(bytes) {
+        let byte = array_get(bytes, end) else { return none }
+        if byte != 0 { continue }
+        let equal = checked_add(start, length) else { return none }
+        if equal < end && key_matches(bytes, key, start, equal) {
+            let first = equal + 1
+            let count = checked_sub(end, first) else { return none }
+            if count >= 4096 { return none }
+            let mut value: u8[] = array_new()
+            for i in first..end {
+                let item = array_get(bytes, i) else { return none }
+                if !array_push(value, item) { return none }
+            }
+            return text_from_utf8(value)
+        }
+        let next = checked_add(end, 1) else { return none }
+        start = next
+    }
+    return none
+}
+
+fn key_matches(bytes: u8[], key: text, start: usize, equal: usize): bool {
+    let separator = array_get(bytes, equal) else { return false }
+    if separator != 61 { return false }
+    for i in 0..text_len(key) {
+        let index = checked_add(start, i) else { return false }
+        let actual = array_get(bytes, index) else { return false }
+        let expected = text_byte(key, i) else { return false }
+        if actual != expected { return false }
+    }
+    return true
+}
+
+fn windows_value(name: mut u8[4096]): text? {
+    let count = __tick_win_env(name) else { return none }
+    if count >= 4096 { return none }
+    let mut value: u8[] = array_new()
+    for i in 0..count {
+        let byte = buffer_byte(name, i) else { return none }
+        if !array_push(value, byte) { return none }
+    }
+    return text_from_utf8(value)
+}
+
+fn windows_environment(key: text): text? {
+    let mut name = zero_bytes(4096)
+    for i in 0..text_len(key) {
+        let byte = text_byte(key, i) else { return none }
+        if !buffer_set(name, i, byte) { return none }
+    }
+    return windows_value(name)
+}
+
+// Read a UTF-8 environment value of at most 4095 bytes. Linux reads the
+// inherited environment from procfs, with a 1 MiB bound on the snapshot.
+pub fn environment(key: text): text? {
+    let length = text_len(key)
+    if length == 0 || length >= 4096 { return none }
+    for i in 0..length {
+        let byte = text_byte(key, i) else { return none }
+        if byte == 0 || byte == 61 { return none }
+    }
+    if target.os == windows && target.arch == x86_64 {
+        return windows_environment(key)
+    } else if target.os == linux {
+        let mut bytes: u8[] = array_new()
+        if !files::read_array("/proc/self/environ", 1048576, bytes) { return none }
+        return environment_value(bytes, key)
+    } else {
+        return none
+    }
 }

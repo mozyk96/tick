@@ -32,5 +32,24 @@ fn main(): i32 {
         let root = m::sqrt_f64(6.25) else { return 16 }
         if root != 2.5 || m::abs_f64(-4.5) != 4.5 { return 17 }
     }
-    return 0
+    return extra()
+}
+
+fn extra(): i32 {
+    let square = m::pow_f64(2.0, 10) else { return 20 }
+    if square != 1024.0 { return 21 }
+    let reciprocal = m::pow_f64(2.0, -2) else { return 22 }
+    if reciprocal != 0.25 { return 23 }
+    let identity = m::pow_f64(0.0, 0) else { return 24 }
+    if identity != 1.0 { return 25 }
+    let zero = m::pow_f64(0.0, -1) else {
+        let hypot = m::hypot_f64(3.0, 4.0) else { return 26 }
+        if hypot != 5.0 { return 27 }
+        let origin = m::hypot_f64(0.0, 0.0) else { return 28 }
+        if origin != 0.0 { return 29 }
+        let negative = m::hypot_f64(-5.0, 12.0) else { return 30 }
+        return if negative == 13.0 { 0 } else { 31 }
+    }
+    let _unexpected = zero
+    return 32
 }
