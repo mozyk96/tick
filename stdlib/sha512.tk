@@ -1,0 +1,158 @@
+// FIPS 180-4 SHA-512. Round constants are the first 64 fractional bits
+// of the cube roots of the first 80 primes.
+use module(hex)
+
+pub struct Digest {
+    a: u64
+    b: u64
+    c: u64
+    d: u64
+    e: u64
+    f: u64
+    g: u64
+    h: u64
+}
+
+fn constant_group(group: usize): text {
+    if group == 0 { return "428a2f98d728ae227137449123ef65cdb5c0fbcfec4d3b2fe9b5dba58189dbbc3956c25bf348b53859f111f1b605d019923f82a4af194f9bab1c5ed5da6d8118" }
+    if group == 1 { return "d807aa98a303024212835b0145706fbe243185be4ee4b28c550c7dc3d5ffb4e272be5d74f27b896f80deb1fe3b1696b19bdc06a725c71235c19bf174cf692694" }
+    if group == 2 { return "e49b69c19ef14ad2efbe4786384f25e30fc19dc68b8cd5b5240ca1cc77ac9c652de92c6f592b02754a7484aa6ea6e4835cb0a9dcbd41fbd476f988da831153b5" }
+    if group == 3 { return "983e5152ee66dfaba831c66d2db43210b00327c898fb213fbf597fc7beef0ee4c6e00bf33da88fc2d5a79147930aa72506ca6351e003826f142929670a0e6e70" }
+    if group == 4 { return "27b70a8546d22ffc2e1b21385c26c9264d2c6dfc5ac42aed53380d139d95b3df650a73548baf63de766a0abb3c77b2a881c2c92e47edaee692722c851482353b" }
+    if group == 5 { return "a2bfe8a14cf10364a81a664bbc423001c24b8b70d0f89791c76c51a30654be30d192e819d6ef5218d69906245565a910f40e35855771202a106aa07032bbd1b8" }
+    if group == 6 { return "19a4c116b8d2d0c81e376c085141ab532748774cdf8eeb9934b0bcb5e19b48a8391c0cb3c5c95a634ed8aa4ae3418acb5b9cca4f7763e373682e6ff3d6b2b8a3" }
+    if group == 7 { return "748f82ee5defb2fc78a5636f43172f6084c87814a1f0ab728cc702081a6439ec90befffa23631e28a4506cebde82bde9bef9a3f7b2c67915c67178f2e372532b" }
+    if group == 8 { return "ca273eceea26619cd186b8c721c0c207eada7dd6cde0eb1ef57d4f7fee6ed17806f067aa72176fba0a637dc5a2c898a6113f9804bef90dae1b710b35131c471b" }
+    return "28db77f523047d8432caab7b40c724933c9ebe0a15c9bebc431d67c49c100d4c4cc5d4becb3e42b6597f299cfc657e2a5fcb6fab3ad6faec6c44198c4a475817"
+}
+
+fn constants(numbers: mut u64[80]): bool {
+    for i in usize(0)..usize(80) {
+        let group = constant_group(i / 8)
+        let start = (i % 8) * 16
+        let mut value: u64 = 0
+        for j in usize(0)..usize(16) {
+            let index = checked_add(start, j) else { return false }
+            let ascii = text_byte(group, index) else { return false }
+            let nibble = hex::digit(ascii) else { return false }
+            value = ((value & 0x0fffffffffffffff) << 4) | u64(nibble)
+        }
+        if !array_set(numbers, i, value) { return false }
+    }
+    return true
+}
+
+fn sum(a: u64, b: u64): u64 {
+    let low = (a & 0xffffffff) + (b & 0xffffffff)
+    let high = (a >> 32) + (b >> 32) + (low >> 32)
+    return ((high & 0xffffffff) << 32) | (low & 0xffffffff)
+}
+
+fn rotate(value: u64, shift: u64[1..63]): u64 {
+    let left = 64 - shift
+    let mask = 0xffffffffffffffff >> left
+    let high = checked_mul(value & mask, u64(1) << left) else { return 0 }
+    return (value >> shift) | high
+}
+
+fn compress(state: Digest, schedule: mut u64[80], numbers: u64[80]): Digest? {
+    let mut a = state.a
+    let mut b = state.b
+    let mut c = state.c
+    let mut d = state.d
+    let mut e = state.e
+    let mut f = state.f
+    let mut g = state.g
+    let mut h = state.h
+    for i in usize(0)..usize(80) {
+        if i >= 16 {
+            let p = array_get(schedule, i - 15) else { return none }
+            let q = array_get(schedule, i - 2) else { return none }
+            let earlier = array_get(schedule, i - 16) else { return none }
+            let middle = array_get(schedule, i - 7) else { return none }
+            let small0 = rotate(p, 1) ^ rotate(p, 8) ^ (p >> 7)
+            let small1 = rotate(q, 19) ^ rotate(q, 61) ^ (q >> 6)
+            if !array_set(schedule, i, sum(sum(earlier, small0), sum(middle, small1))) { return none }
+        }
+        let constant = array_get(numbers, i) else { return none }
+        let current = array_get(schedule, i) else { return none }
+        let large1 = rotate(e, 14) ^ rotate(e, 18) ^ rotate(e, 41)
+        let choose = (e & f) ^ (~e & g)
+        let first = sum(sum(h, large1), sum(choose, sum(constant, current)))
+        let large0 = rotate(a, 28) ^ rotate(a, 34) ^ rotate(a, 39)
+        let majority = (a & b) ^ (a & c) ^ (b & c)
+        h = g
+        g = f
+        f = e
+        e = sum(d, first)
+        d = c
+        c = b
+        b = a
+        a = sum(first, sum(large0, majority))
+    }
+    return some(Digest(sum(state.a, a), sum(state.b, b), sum(state.c, c), sum(state.d, d),
+        sum(state.e, e), sum(state.f, f), sum(state.g, g), sum(state.h, h)))
+}
+
+fn message_word(input: u8[], length: usize, padded: usize, start: usize): u64? {
+    let tail = checked_sub(padded, usize(16)) else { return none }
+    let last = checked_sub(padded, usize(1)) else { return none }
+    let mut value: u64 = 0
+    for i in usize(0)..usize(8) {
+        let at = checked_add(start, i) else { return none }
+        let mut byte: u8 = 0
+        if at < length {
+            let actual = array_get(input, at) else { return none }
+            byte = actual
+        } else if at == length {
+            byte = 128
+        } else if at >= tail {
+            let distance = checked_sub(last, at) else { return none }
+            let bits = if distance < 8 { (u64(length) & 0x1fffffffffffffff) << 3 } else { u64(length) >> 61 }
+            byte = u8((bits >> (u64(distance % 8) * 8)) & 255)
+        }
+        value = ((value & 0x00ffffffffffffff) << 8) | u64(byte)
+    }
+    return some(value)
+}
+
+pub fn digest(input: u8[]): Digest? {
+    let length = array_len(input)
+    let expanded = checked_add(length, usize(144)) else { return none }
+    let padded = expanded & ~usize(127)
+    let mut numbers: u64[80] = array_fill(0, 80)
+    if !constants(numbers) { return none }
+    let mut schedule: u64[80] = array_fill(0, 80)
+    let mut state = Digest(0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+        0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179)
+    let mut offset: usize = 0
+    while offset < padded {
+        for i in usize(0)..usize(16) {
+            let distance = checked_mul(i, usize(8)) else { return none }
+            let start = checked_add(offset, distance) else { return none }
+            let part = message_word(input, length, padded, start) else { return none }
+            if !array_set(schedule, i, part) { return none }
+        }
+        let next = compress(state, schedule, numbers) else { return none }
+        state = next
+        let next_offset = checked_add(offset, usize(128)) else { return none }
+        offset = next_offset
+    }
+    return some(state)
+}
+
+fn write_word(output: mut u8[64], start: usize, value: u64): bool {
+    for i in usize(0)..usize(8) {
+        if i > 7 { return false }
+        let at = checked_add(start, i) else { return false }
+        if !buffer_set(output, at, u8((value >> (u64(7 - i) * 8)) & 255)) { return false }
+    }
+    return true
+}
+
+pub fn write(value: Digest, output: mut u8[64]): bool {
+    return write_word(output, 0, value.a) && write_word(output, 8, value.b) &&
+        write_word(output, 16, value.c) && write_word(output, 24, value.d) &&
+        write_word(output, 32, value.e) && write_word(output, 40, value.f) &&
+        write_word(output, 48, value.g) && write_word(output, 56, value.h)
+}

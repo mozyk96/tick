@@ -1,0 +1,100 @@
+// RFC 4648 standard alphabet with canonical padding and no whitespace.
+use module(mem)
+
+pub struct Error {
+    code: u8
+    offset: usize
+}
+
+fn digit(byte: u8): u8? {
+    if byte >= 65 && byte <= 90 { return some(byte - 65) }
+    if byte >= 97 && byte <= 122 { return some(byte - 71) }
+    if byte >= 48 && byte <= 57 { return some(byte + 4) }
+    if byte == 43 { return some(u8(62)) }
+    if byte == 47 { return some(u8(63)) }
+    return none
+}
+
+fn output_digit(bytes: mut u8[], value: u8): bool {
+    let character = text_byte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", usize(value)) else { return false }
+    return array_push(bytes, character)
+}
+
+pub fn encode(bytes: u8[]): Result<text, Error> {
+    let mut output: u8[] = array_new()
+    let length = array_len(bytes)
+    let mut cursor: usize = 0
+    while cursor < length {
+        let a = array_get(bytes, cursor) else { return error(Error(1, cursor)) }
+        let second = checked_add(cursor, usize(1)) else { return error(Error(1, cursor)) }
+        let third = checked_add(cursor, usize(2)) else { return error(Error(1, cursor)) }
+        let mut b: u8 = 0
+        let mut c: u8 = 0
+        if second < length {
+            let byte = array_get(bytes, second) else { return error(Error(1, second)) }
+            b = byte
+        }
+        if third < length {
+            let byte = array_get(bytes, third) else { return error(Error(1, third)) }
+            c = byte
+        }
+        if !output_digit(output, a >> 2) || !output_digit(output, ((a & 3) << 4) | (b >> 4)) {
+            return error(Error(2, cursor))
+        }
+        let third_written = if second < length { output_digit(output, ((b & 15) << 2) | (c >> 6)) }
+            else { array_push(output, 61) }
+        let fourth_written = if third < length { output_digit(output, c & 63) }
+            else { array_push(output, 61) }
+        if !third_written || !fourth_written { return error(Error(2, cursor)) }
+        if third >= length { break }
+        let next = checked_add(third, usize(1)) else { return error(Error(1, cursor)) }
+        cursor = next
+    }
+    let value = text_from_utf8(output) else { return error(Error(2, 0)) }
+    return value
+}
+
+pub fn decode(value: text, destination: mut u8[]): Result<usize, Error> {
+    let initial = array_len(destination)
+    let _ = append_decoded(value, destination) else error cause {
+        let _restored = mem::truncate(destination, initial)
+        return error(cause)
+    }
+    let count = checked_sub(array_len(destination), initial) else { return error(Error(2, 0)) }
+    return count
+}
+
+fn append_decoded(value: text, destination: mut u8[]): Result<void, Error> {
+    let length = text_len(value)
+    if length % 4 != 0 { return error(Error(1, length)) }
+    for i in usize(0)..(length / 4) {
+        let at = checked_mul(i, usize(4)) else { return error(Error(1, length)) }
+        let _ = decode_group(value, at, length, destination) else error cause { return error(cause) }
+    }
+    return
+}
+
+fn decode_group(value: text, at: usize, length: usize, destination: mut u8[]): Result<void, Error> {
+    let second = checked_add(at, usize(1)) else { return error(Error(1, at)) }
+    let third = checked_add(at, usize(2)) else { return error(Error(1, at)) }
+    let fourth = checked_add(at, usize(3)) else { return error(Error(1, at)) }
+    let a = text_byte(value, at) else { return error(Error(1, at)) }
+    let b = text_byte(value, second) else { return error(Error(1, second)) }
+    let c = text_byte(value, third) else { return error(Error(1, third)) }
+    let d = text_byte(value, fourth) else { return error(Error(1, fourth)) }
+    let first = digit(a) else { return error(Error(1, at)) }
+    let middle = digit(b) else { return error(Error(1, second)) }
+    let end = checked_add(at, usize(4)) else { return error(Error(1, at)) }
+    if c == 61 {
+        if d != 61 || end != length || (middle & 15) != 0 { return error(Error(1, third)) }
+    }
+    if !array_push(destination, ((first & 63) << 2) | (middle >> 4)) { return error(Error(2, at)) }
+    if c == 61 { return }
+    let tail = digit(c) else { return error(Error(1, third)) }
+    if d == 61 && (end != length || (tail & 3) != 0) { return error(Error(1, fourth)) }
+    if !array_push(destination, ((middle & 15) << 4) | (tail >> 2)) { return error(Error(2, at)) }
+    if d == 61 { return }
+    let final = digit(d) else { return error(Error(1, fourth)) }
+    if !array_push(destination, ((tail & 3) << 6) | final) { return error(Error(2, at)) }
+    return
+}

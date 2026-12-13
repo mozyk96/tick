@@ -93,7 +93,7 @@ SDK directory.
 | `mem` | Checked layout calculation and byte-array resizing, filling, copying, moving and comparison |
 | `random` | Seeded xorshift128, bounded samples, unit floats, byte-array shuffling and OS-backed random bytes |
 | `entropy` | `fill` on the Tick-written Linux and Windows x86-64 compiler |
-| `crypto` | `sha256`, `write_sha256`, `random_bytes` |
+| `crypto` | SHA-256, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-SHA-256, AES-GCM, ChaCha20-Poly1305, OS randomness, byte comparison, hexadecimal and Base64 |
 | `net` | Blocking IPv4 TCP `listen`, `local_port`, `connect`, `accept`, `receive`, `send`, `close` |
 | `sync` | Counting semaphore creation, wait, signal, and close |
 | `testing` | `check`, `equal_i64`, `equal_text` |
@@ -173,6 +173,18 @@ working directory. `sys.chdir` changes it for the entire process.
 System errors carry code 1 for a host failure, 2 for an invalid path,
 3 for allocation or conversion failure and 4 for an unsupported
 architecture.
+
+`crypto.hkdf_sha256` and `crypto.pbkdf2_sha256` append the requested
+number of bytes to a caller-owned array and restore its length on
+failure. `crypto.hex` and `crypto.base64` expose `encode` and `decode`.
+Base64 requires the RFC 4648 standard alphabet and canonical padding.
+
+`crypto.aes_gcm.seal` and `crypto.aes_gcm.open` accept 16-, 24-, or
+32-byte keys, a 12-byte nonce, associated data and a 16-byte tag.
+The caller supplies a distinct nonce for each encryption under a
+given key. Open authenticates the ciphertext before modifying the
+input. The same nonce rule and authentication order apply to the
+existing ChaCha20-Poly1305 API.
 
 The Tick compiler supports the time, crypto, TCP, and semaphore host
 services on Linux and Windows x86-64. TCP sends and receives report the

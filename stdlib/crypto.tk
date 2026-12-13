@@ -1,6 +1,15 @@
 // SHA-256 and OS-backed random bytes.
 use module(entropy)
 use module(bytes)
+use module(mem)
+use module(sha512) as wide_hash
+pub use module(base64)
+pub use module(hex)
+pub use module(aes_gcm)
+
+pub struct Error {
+    code: u8
+}
 
 pub struct Sha256 {
     a: u32
@@ -17,6 +26,16 @@ pub fn random_bytes(destination: mut u8[256]): bool {
     return entropy::fill(destination)
 }
 
+pub fn sha512(input: u8[]): Result<wide_hash::Digest, Error> {
+    let digest = wide_hash::digest(input) else { return error(Error(2)) }
+    return digest
+}
+
+pub fn write_sha512(digest: wide_hash::Digest, destination: mut u8[64]): Result<void, Error> {
+    if !wide_hash::write(digest, destination) { return error(Error(2)) }
+    return
+}
+
 fn word(value: u64): u32 = u32(value & 4294967295)
 
 fn rotate(value: u32, shift: u32[1..31]): u32 {
@@ -24,9 +43,8 @@ fn rotate(value: u32, shift: u32[1..31]): u32 {
 }
 
 fn hex_nibble(ascii: u8): u32 {
-    if ascii >= 97 && ascii <= 102 { return u32(ascii - 97) + 10 }
-    if ascii >= 48 && ascii <= 57 { return u32(ascii - 48) }
-    return 0
+    let value = hex::digit(ascii) else { return 0 }
+    return u32(value)
 }
 
 // Eight SHA-256 round constants per group, in big-endian hexadecimal.
@@ -122,16 +140,25 @@ fn compress(state: Sha256, schedule: mut u32[64], numbers: u32[64]): Sha256? {
         word(u64(state.g) + u64(g)), word(u64(state.h) + u64(h))))
 }
 
+fn iv256(): Sha256 {
+    return Sha256(0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19)
+}
+
 pub fn sha256(input: u8[]): Sha256? {
-    let length = array_len(input)
-    let bits = checked_mul(u64(length), 8) else { return none }
-    let with_padding = checked_add(length, 72) else { return none }
-    let padded = with_padding & ~usize(63)
     let mut numbers: u32[64] = array_fill(0, 64)
     if !constants(numbers) { return none }
+    return sha256_from(input, iv256(), 0, numbers)
+}
+
+fn sha256_from(input: u8[], initial: Sha256, prefix: usize, numbers: u32[64]): Sha256? {
+    let length = array_len(input)
+    let total = checked_add(length, prefix) else { return none }
+    let bits = checked_mul(u64(total), 8) else { return none }
+    let with_padding = checked_add(length, 72) else { return none }
+    let padded = with_padding & ~usize(63)
     let mut schedule: u32[64] = array_fill(0, 64)
-    let mut state = Sha256(0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19)
+    let mut state = initial
     let mut offset: usize = 0
     while offset < padded {
         for i in 0..usize(16) {
@@ -165,37 +192,190 @@ pub fn write_sha256(digest: Sha256, destination: mut u8[32]): bool {
         write_word(destination, 24, digest.g) && write_word(destination, 28, digest.h)
 }
 
-// RFC 4231 HMAC-SHA-256. Serialize the result with write_sha256.
-pub fn hmac_sha256(key: u8[], message: u8[]): Sha256? {
-    let mut digest = zero_bytes(32)
-    let key_length = array_len(key)
-    if key_length > 64 {
-        let hashed = sha256(key) else { return none }
-        if !write_sha256(hashed, digest) { return none }
-    }
-    let mut inner: u8[] = array_new()
-    let mut outer: u8[] = array_new()
-    for i in usize(0)..usize(64) {
-        let mut byte: u8 = 0
-        if key_length > 64 {
-            if i < 32 {
-                let value = buffer_byte(digest, i) else { return none }
-                byte = value
+struct Hmac256 {
+    inner: Sha256
+    outer: Sha256
+}
+
+fn digest_word(value: Sha256, index: usize): u32 {
+    if index == 0 { return value.a }
+    if index == 1 { return value.b }
+    if index == 2 { return value.c }
+    if index == 3 { return value.d }
+    if index == 4 { return value.e }
+    if index == 5 { return value.f }
+    if index == 6 { return value.g }
+    return value.h
+}
+
+fn digest_byte(value: Sha256, index: usize): u8 {
+    let shift = (3 - index % 4) * 8
+    return u8((digest_word(value, index / 4) >> u32(shift)) & 255)
+}
+
+fn pad_key(key: u8[], length: usize, digest: Sha256?, mask: u8, numbers: u32[64]): Sha256? {
+    let mut schedule: u32[64] = array_fill(0, 64)
+    for i in usize(0)..usize(16) {
+        let mut chunk: u32 = 0
+        let start = checked_mul(i, usize(4)) else { return none }
+        for j in usize(0)..usize(4) {
+            let index = checked_add(start, j) else { return none }
+            let mut byte: u8 = 0
+            if length > 64 {
+                if index < 32 {
+                    let reduced = digest else { return none }
+                    byte = digest_byte(reduced, index)
+                }
+            } else if index < length {
+                let item = array_get(key, index) else { return none }
+                byte = item
             }
-        } else if i < key_length {
-            let value = array_get(key, i) else { return none }
-            byte = value
+            chunk = word(u64(chunk) << 8) | u32(byte ^ mask)
         }
-        if !array_push(inner, byte ^ 0x36) || !array_push(outer, byte ^ 0x5c) { return none }
+        if !array_set(schedule, i, chunk) { return none }
     }
-    if !bytes::append(inner, message, 0, array_len(message)) { return none }
-    let hashed = sha256(inner) else { return none }
-    if !write_sha256(hashed, digest) { return none }
-    for i in usize(0)..usize(32) {
-        let item = buffer_byte(digest, i) else { return none }
-        if !array_push(outer, item) { return none }
+    return compress(iv256(), schedule, numbers)
+}
+
+fn prepare_hmac(key: u8[], numbers: u32[64]): Hmac256? {
+    let length = array_len(key)
+    let digest = if length > 64 { sha256_from(key, iv256(), 0, numbers) } else { none }
+    let inner = pad_key(key, length, digest, 0x36, numbers) else { return none }
+    let outer = pad_key(key, length, digest, 0x5c, numbers) else { return none }
+    return some(Hmac256(inner, outer))
+}
+
+// Hash a 32-byte digest after one already-compressed HMAC pad block.
+fn hash_digest(initial: Sha256, value: Sha256, numbers: u32[64]): Sha256? {
+    let mut schedule: u32[64] = array_fill(0, 64)
+    for i in usize(0)..usize(8) {
+        if !array_set(schedule, i, digest_word(value, i)) { return none }
     }
-    return sha256(outer)
+    if !array_set(schedule, 8, 0x80000000) || !array_set(schedule, 15, 768) { return none }
+    return compress(initial, schedule, numbers)
+}
+
+fn hmac_prepared(key: Hmac256, message: u8[], numbers: u32[64]): Sha256? {
+    let digest = sha256_from(message, key.inner, 64, numbers) else { return none }
+    return hash_digest(key.outer, digest, numbers)
+}
+
+pub fn hmac_sha256(key: u8[], message: u8[]): Sha256? {
+    let mut numbers: u32[64] = array_fill(0, 64)
+    if !constants(numbers) { return none }
+    let prepared = prepare_hmac(key, numbers) else { return none }
+    return hmac_prepared(prepared, message, numbers)
+}
+
+fn append_digest(destination: mut u8[], digest: Sha256, count: usize): bool {
+    for i in usize(0)..count {
+        if !array_push(destination, digest_byte(digest, i)) { return false }
+    }
+    return true
+}
+
+// RFC 5869 HKDF-SHA-256. A zero-length salt uses the RFC's default.
+pub fn hkdf_sha256(input: u8[], salt: u8[], info: u8[], destination: mut u8[], count: usize): Result<void, Error> {
+    if count > 8160 { return error(Error(1)) }
+    let initial = array_len(destination)
+    if !hkdf(input, salt, info, destination, count) {
+        let _restored = mem::truncate(destination, initial)
+        return error(Error(2))
+    }
+    return
+}
+
+fn hkdf(input: u8[], salt: u8[], info: u8[], destination: mut u8[], count: usize): bool {
+    let mut numbers: u32[64] = array_fill(0, 64)
+    if !constants(numbers) { return false }
+    let salt_key = prepare_hmac(salt, numbers) else { return false }
+    let extracted = hmac_prepared(salt_key, input, numbers) else { return false }
+    let mut key_bytes: u8[] = array_new()
+    if !append_digest(key_bytes, extracted, 32) { return false }
+    let key = prepare_hmac(key_bytes, numbers) else { return false }
+    let mut message: u8[] = array_new()
+    let mut block: usize = 1
+    let mut left = count
+    let mut last = extracted
+    while left > 0 {
+        if block > 255 || !mem::truncate(message, 0) { return false }
+        if (block > 1 && !append_digest(message, last, 32)) ||
+            !bytes::append(message, info, 0, array_len(info)) || !array_push(message, u8(block)) { return false }
+        let digest = hmac_prepared(key, message, numbers) else { return false }
+        last = digest
+        let take = if left < 32 { left } else { usize(32) }
+        if !append_digest(destination, last, take) { return false }
+        let pending = checked_sub(left, take) else { return false }
+        left = pending
+        block = block + 1
+    }
+    return true
+}
+
+pub fn pbkdf2_sha256(password: u8[], salt: u8[], iterations: u32,
+    destination: mut u8[], count: usize): Result<void, Error> {
+    if iterations == 0 || u64(count) > 137438953440 { return error(Error(1)) }
+    let initial = array_len(destination)
+    if !pbkdf2(password, salt, iterations, destination, count) {
+        let _restored = mem::truncate(destination, initial)
+        return error(Error(2))
+    }
+    return
+}
+
+fn digest_xor(a: Sha256, b: Sha256): Sha256 {
+    return Sha256(a.a ^ b.a, a.b ^ b.b, a.c ^ b.c, a.d ^ b.d, a.e ^ b.e, a.f ^ b.f, a.g ^ b.g, a.h ^ b.h)
+}
+
+fn pbkdf2(password: u8[], salt: u8[], iterations: u32, destination: mut u8[], count: usize): bool {
+    let mut numbers: u32[64] = array_fill(0, 64)
+    if !constants(numbers) { return false }
+    let key = prepare_hmac(password, numbers) else { return false }
+    let mut message: u8[] = array_new()
+    let start = array_len(salt)
+    let end = checked_add(start, usize(4)) else { return false }
+    if !bytes::append(message, salt, 0, start) || !mem::resize(message, end) { return false }
+    let mut block: u32 = 1
+    let mut left = count
+    while left > 0 {
+        for i in usize(0)..usize(4) {
+            let index = checked_add(start, i) else { return false }
+            if i > 3 { return false }
+            let shift = (3 - i) * 8
+            if !array_set(message, index, u8((block >> u32(shift)) & 255)) { return false }
+        }
+        let first = hmac_prepared(key, message, numbers) else { return false }
+        let mut last = first
+        let mut result = first
+        for _ in u32(1)..iterations {
+            let inner = hash_digest(key.inner, last, numbers) else { return false }
+            let digest = hash_digest(key.outer, inner, numbers) else { return false }
+            result = digest_xor(result, digest)
+            last = digest
+        }
+        let take = if left < 32 { left } else { usize(32) }
+        if !append_digest(destination, result, take) { return false }
+        let pending = checked_sub(left, take) else { return false }
+        left = pending
+        if left > 0 {
+            let next = checked_add(block, u32(1)) else { return false }
+            block = next
+        }
+    }
+    return true
+}
+
+// Equal-length comparisons visit every byte. Length is public.
+pub fn constant_time_equal(left: u8[], right: u8[]): bool {
+    let length = array_len(left)
+    if length != array_len(right) { return false }
+    let mut differences: u8 = 0
+    for i in usize(0)..length {
+        let a = array_get(left, i) else { return false }
+        let b = array_get(right, i) else { return false }
+        differences = differences | (a ^ b)
+    }
+    return differences == 0
 }
 
 // RFC 8439 section 2.3. Words and serialized bytes are little-endian.

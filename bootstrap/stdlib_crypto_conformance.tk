@@ -1,25 +1,10 @@
 use lib(std(crypto)) as crypto
 use lib(std(bytes)) as bytes
-
-fn nibble(ascii: u8): u8 {
-    if ascii >= 97 && ascii <= 102 { return ascii - 87 }
-    if ascii >= 65 && ascii <= 70 { return ascii - 55 }
-    if ascii >= 48 && ascii <= 57 { return ascii - 48 }
-    return 0
-}
+use lib(std(mem))
+use lib(std(text))
 
 fn from_hex(value: text, output: mut u8[]): bool {
-    let length = text_len(value)
-    if length % 2 != 0 { return false }
-    let count = length / 2
-    for i in 0..count {
-        let high_pos = i * 2
-        let low_pos = high_pos + 1
-        let high = text_byte(value, high_pos) else { return false }
-        let low = text_byte(value, low_pos) else { return false }
-        let pair = (u32(nibble(high)) << 4 | u32(nibble(low))) & 255
-        if !array_push(output, u8(pair)) { return false }
-    }
+    let _count = crypto.hex.decode(value, output) else error cause { return false }
     return true
 }
 
@@ -111,5 +96,141 @@ fn main(): i32 {
     if !bytes::equal(data, plain) { return 36 }
     if !buffer_set(tag, 0, 0) { return 37 }
     if crypto::chacha20_poly1305_open(key, nonce, aad, data, tag) { return 38 }
+    if !bytes::equal(data, plain) { return 39 }
+    let kdf = check_derivation()
+    if kdf != 0 { return kdf }
+    let encodings = check_encodings()
+    if encodings != 0 { return encodings }
+    let hash = check_sha512()
+    if hash != 0 { return hash }
+    return check_aes()
+}
+
+fn check_derivation(): i32 {
+    let mut input: u8[] = array_new()
+    let mut salt: u8[] = array_new()
+    let mut info: u8[] = array_new()
+    if !mem.resize(input, 22, 11) || !from_hex("000102030405060708090a0b0c", salt) ||
+        !from_hex("f0f1f2f3f4f5f6f7f8f9", info) { return 40 }
+    let mut output: u8[] = array_new()
+    let _ = crypto.hkdf_sha256(input, salt, info, output, 42) else error cause { return 41 }
+    let mut expected: u8[] = array_new()
+    if !from_hex("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865", expected) ||
+        !crypto.constant_time_equal(output, expected) { return 42 }
+    if !mem.truncate(input, 0) || !mem.truncate(salt, 0) || !mem.truncate(output, 0) ||
+        !mem.truncate(expected, 0) || !push_text("passwd", input) || !push_text("salt", salt) { return 43 }
+    let _ = crypto.pbkdf2_sha256(input, salt, 1, output, 64) else error cause { return 44 }
+    if !from_hex("55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783", expected) ||
+        !crypto.constant_time_equal(output, expected) { return 45 }
+    if !mem.truncate(input, 0) || !mem.truncate(output, 0) || !mem.truncate(expected, 0) ||
+        !push_text("password", input) { return 46 }
+    let _ = crypto.pbkdf2_sha256(input, salt, 2, output, 32) else error cause { return 47 }
+    if !from_hex("ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43", expected) ||
+        !crypto.constant_time_equal(output, expected) { return 48 }
+    let _ = crypto.pbkdf2_sha256(input, salt, 0, output, 32) else error cause {
+        return if cause.code == 1 && array_len(output) == 32 { 0 } else { 49 }
+    }
+    return 50
+}
+
+fn check_encodings(): i32 {
+    let mut output: u8[] = array_new()
+    let length = crypto.base64.decode("Zm9vYmE=", output) else error cause { return 51 }
+    let encoded = crypto.base64.encode(output) else error cause { return 52 }
+    let as_hex = crypto.hex.encode(output) else error cause { return 53 }
+    if length != 5 || !text.equal(encoded, "Zm9vYmE=") || !text.equal(as_hex, "666f6f6261") { return 54 }
+    let _ = crypto.base64.decode("AB==", output) else error cause {
+        if cause.code != 1 || array_len(output) != 5 { return 55 }
+        let _ = crypto.hex.decode("degg", output) else error hex_error {
+            return if hex_error.offset == 2 && array_len(output) == 5 { 0 } else { 56 }
+        }
+        return 57
+    }
+    return 58
+}
+
+fn check_sha512(): i32 {
+    let mut data: u8[] = array_new()
+    let empty = crypto.sha512(data) else error cause { return 60 }
+    if empty.a != 0xcf83e1357eefb8bd || empty.h != 0xa538327af927da3e { return 61 }
+    if !push_text("abc", data) { return 62 }
+    let digest = crypto.sha512(data) else error cause { return 63 }
+    if digest.a != 0xddaf35a193617aba || digest.b != 0xcc417349ae204131 || digest.c != 0x12e6fa4e89a97ea2 ||
+        digest.d != 0x0a9eeee64b55d39a || digest.e != 0x2192992a274fc1a8 || digest.f != 0x36ba3c23a3feebbd ||
+        digest.g != 0x454d4423643ce80e || digest.h != 0x2a9ac94fa54ca49f { return 64 }
+    let mut output = zero_bytes(64)
+    let _ = crypto.write_sha512(digest, output) else error cause { return 65 }
+    let first = buffer_byte(output, 0) else { return 66 }
+    let last = buffer_byte(output, 63) else { return 67 }
+    if first != 0xdd || last != 0x9f { return 68 }
+    if !mem.truncate(data, 0) || !mem.resize(data, 112, 120) { return 69 }
+    let padded = crypto.sha512(data) else error cause { return 70 }
+    return if padded.a == 0xa3722b515ef40c91 && padded.h == 0x030bb55531fe0d5b { 0 } else { 71 }
+}
+
+fn check_aes(): i32 {
+    let aes128 = aes_vector(16, "0388dace60b6a392f328c2b971b2fe78", "ab6e47d42cec13bdf53a67b21257bddf")
+    if aes128 != 0 { return aes128 }
+    let aes192 = aes_vector(24, "98e7247c07f0fe411c267e4384b0f600", "2ff58d80033927ab8ef4d4587514f0fb")
+    if aes192 != 0 { return aes192 }
+    let aes256 = aes_vector(32, "cea7403d4d606b6e074ec5d3baf39d18", "d0d1c8a799996bf0265b98b5d48ab919")
+    if aes256 != 0 { return aes256 }
+    return aes_aad()
+}
+
+fn aes_aad(): i32 {
+    let mut key: u8[] = array_new()
+    let mut data: u8[] = array_new()
+    let mut aad: u8[] = array_new()
+    let mut expected: u8[] = array_new()
+    let mut expected_tag: u8[] = array_new()
+    let mut iv: u8[] = array_new()
+    if !from_hex("feffe9928665731c6d6a8f9467308308", key) || !from_hex("cafebabefacedbaddecaf888", iv) ||
+        !from_hex("feedfacedeadbeeffeedfacedeadbeefabaddad2", aad) ||
+        !from_hex("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", data) ||
+        !from_hex("42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091", expected) ||
+        !from_hex("5bc94fbc3221a5db94fae95ae7121a47", expected_tag) { return 90 }
+    let mut nonce = zero_bytes(12)
+    for i in usize(0)..usize(12) {
+        let byte = array_get(iv, i) else { return 91 }
+        if !buffer_set(nonce, i, byte) { return 92 }
+    }
+    let mut tag = zero_bytes(16)
+    let _ = crypto.aes_gcm.seal(key, nonce, aad, data, tag) else error cause { return 93 }
+    if !crypto.constant_time_equal(data, expected) { return 94 }
+    for i in usize(0)..usize(16) {
+        let actual = buffer_byte(tag, i) else { return 95 }
+        let wanted = array_get(expected_tag, i) else { return 96 }
+        if actual != wanted { return 97 }
+    }
     return 0
+}
+
+fn aes_vector(key_length: usize, cipher: text, tag_hex: text): i32 {
+    let mut key: u8[] = array_new()
+    let mut data: u8[] = array_new()
+    let aad: u8[] = array_new()
+    let nonce = zero_bytes(12)
+    let mut tag = zero_bytes(16)
+    let mut expected: u8[] = array_new()
+    let mut expected_tag: u8[] = array_new()
+    if !mem.resize(key, key_length) || !mem.resize(data, 16) ||
+        !from_hex(cipher, expected) || !from_hex(tag_hex, expected_tag) { return 75 }
+    let _ = crypto.aes_gcm.seal(key, nonce, aad, data, tag) else error cause { return 76 }
+    if !crypto.constant_time_equal(data, expected) { return 77 }
+    for i in usize(0)..usize(16) {
+        let actual = buffer_byte(tag, i) else { return 78 }
+        let wanted = array_get(expected_tag, i) else { return 79 }
+        if actual != wanted { return 80 }
+    }
+    let original = buffer_byte(tag, 0) else { return 81 }
+    if !buffer_set(tag, 0, original ^ 1) { return 82 }
+    let _ = crypto.aes_gcm.open(key, nonce, aad, data, tag) else error cause {
+        if cause.code != 3 || !crypto.constant_time_equal(data, expected) { return 83 }
+        if !buffer_set(tag, 0, original) { return 84 }
+        let _ = crypto.aes_gcm.open(key, nonce, aad, data, tag) else error real_cause { return 85 }
+        if !mem.fill(expected, 0, 16, 0) || !crypto.constant_time_equal(data, expected) { return 86 }
+        return 0
+    }
+    return 87
 }

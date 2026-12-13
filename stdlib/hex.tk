@@ -1,0 +1,54 @@
+use module(mem)
+
+pub struct Error {
+    code: u8
+    offset: usize
+}
+
+pub fn digit(byte: u8): u8? {
+    if byte >= 48 && byte <= 57 { return some(byte - 48) }
+    if byte >= 65 && byte <= 70 { return some(byte - 55) }
+    if byte >= 97 && byte <= 102 { return some(byte - 87) }
+    return none
+}
+
+fn alphabet(value: u8): u8? {
+    return text_byte("0123456789abcdef", usize(value))
+}
+
+pub fn encode(bytes: u8[]): Result<text, Error> {
+    let mut output: u8[] = array_new()
+    for i in usize(0)..array_len(bytes) {
+        let byte = array_get(bytes, i) else { return error(Error(1, i)) }
+        let high = alphabet(byte >> 4) else { return error(Error(1, i)) }
+        let low = alphabet(byte & 15) else { return error(Error(1, i)) }
+        if !array_push(output, high) || !array_push(output, low) { return error(Error(2, i)) }
+    }
+    let value = text_from_utf8(output) else { return error(Error(2, 0)) }
+    return value
+}
+
+pub fn decode(value: text, destination: mut u8[]): Result<usize, Error> {
+    let initial = array_len(destination)
+    let count = append_decoded(value, destination) else error cause {
+        let _restored = mem::truncate(destination, initial)
+        return error(cause)
+    }
+    return count
+}
+
+fn append_decoded(value: text, destination: mut u8[]): Result<usize, Error> {
+    let length = text_len(value)
+    if length % 2 != 0 { return error(Error(1, length)) }
+    let count = length / 2
+    for i in usize(0)..count {
+        let at = checked_mul(i, usize(2)) else { return error(Error(1, length)) }
+        let next = checked_add(at, usize(1)) else { return error(Error(1, length)) }
+        let a = text_byte(value, at) else { return error(Error(1, at)) }
+        let b = text_byte(value, next) else { return error(Error(1, next)) }
+        let upper = digit(a) else { return error(Error(1, at)) }
+        let lower = digit(b) else { return error(Error(1, next)) }
+        if !array_push(destination, ((upper & 15) << 4) | lower) { return error(Error(2, at)) }
+    }
+    return count
+}

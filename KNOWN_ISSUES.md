@@ -65,3 +65,15 @@ target passed to `tick build` is rejected by the target selector in
 
 See [target support](docs/TARGETS.md) for target names, CPU requirements,
 and the execution environments used for verification.
+
+## Native sharing and resource ownership
+
+The semaphore API requires the caller to keep the handle alive until
+all waits have completed. Tick does not yet expose safe native thread
+creation or mutable sharing across threads. Array loans and the
+existing frame-owned resource slots do not establish data-race
+freedom across native callbacks.
+
+Filesystem streams use explicit close and a non-escaping frame slot.
+Keep the slot opaque to application code and close it on every exit
+path. The language does not automatically close it at scope exit.

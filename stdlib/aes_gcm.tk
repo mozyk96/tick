@@ -1,0 +1,278 @@
+// FIPS 197 AES and SP 800-38D GCM with 96-bit nonces and 128-bit tags.
+pub struct Error {
+    code: u8
+}
+
+struct Block {
+    a: u32
+    b: u32
+    c: u32
+    d: u32
+}
+
+struct Field {
+    high: u64
+    low: u64
+}
+
+fn xtime(value: u8): u8 {
+    return ((value & 127) << 1) ^ ((value >> 7) * 0x1b)
+}
+
+fn gf_byte(a: u8, b: u8): u8 {
+    let mut x = a
+    let mut y = b
+    let mut product: u8 = 0
+    for _ in 0..8 {
+        product = product ^ (x & ((y & 1) * 255))
+        x = xtime(x)
+        y = y >> 1
+    }
+    return product
+}
+
+fn rot(value: u8, shift: u8[1..4]): u8 {
+    let left = checked_mul(value & (u8(255) >> shift), u8(1) << shift) else { return 0 }
+    return left | (value >> (8 - shift))
+}
+
+// Field inversion followed by the AES affine transform. No lookup uses a
+// secret index.
+fn sub(value: u8): u8 {
+    let x2 = gf_byte(value, value)
+    let x4 = gf_byte(x2, x2)
+    let x8 = gf_byte(x4, x4)
+    let x16 = gf_byte(x8, x8)
+    let x32 = gf_byte(x16, x16)
+    let x64 = gf_byte(x32, x32)
+    let x128 = gf_byte(x64, x64)
+    let inverse = gf_byte(gf_byte(gf_byte(x2, x4), gf_byte(x8, x16)), gf_byte(gf_byte(x32, x64), x128))
+    return inverse ^ rot(inverse, 1) ^ rot(inverse, 2) ^ rot(inverse, 3) ^ rot(inverse, 4) ^ 0x63
+}
+
+fn get_byte(word: u32, row: u32[0..3]): u8 {
+    return u8((word >> ((3 - row) * 8)) & 255)
+}
+
+fn column(a: u8, b: u8, c: u8, d: u8): u32 {
+    return (u32(a) << 24) | (u32(b) << 16) | (u32(c) << 8) | u32(d)
+}
+
+fn sub_column(a: u32, b: u32, c: u32, d: u32): u32 {
+    return column(sub(get_byte(a, 0)), sub(get_byte(b, 1)), sub(get_byte(c, 2)), sub(get_byte(d, 3)))
+}
+
+fn mix(word: u32): u32 {
+    let a = get_byte(word, 0)
+    let b = get_byte(word, 1)
+    let c = get_byte(word, 2)
+    let d = get_byte(word, 3)
+    let all = a ^ b ^ c ^ d
+    return column(a ^ all ^ xtime(a ^ b), b ^ all ^ xtime(b ^ c),
+        c ^ all ^ xtime(c ^ d), d ^ all ^ xtime(d ^ a))
+}
+
+fn read_key(key: u8[], at: usize): u32? {
+    let mut word: u32 = 0
+    for i in usize(0)..usize(4) {
+        let position = checked_add(at, i) else { return none }
+        let byte = array_get(key, position) else { return none }
+        word = ((word & 0xffffff) << 8) | u32(byte)
+    }
+    return some(word)
+}
+
+fn expand(key: u8[], keys: mut u32[60]): usize? {
+    let length = array_len(key)
+    if length != 16 && length != 24 && length != 32 { return none }
+    let words = length / 4
+    if words < 4 || words > 8 { return none }
+    let rounds = words + 6
+    let count = (rounds + 1) * 4
+    for i in usize(0)..words {
+        let position = checked_mul(i, usize(4)) else { return none }
+        let word = read_key(key, position) else { return none }
+        if !array_set(keys, i, word) { return none }
+    }
+    let mut rc: u8 = 1
+    for i in words..count {
+        let predecessor = checked_sub(i, usize(1)) else { return none }
+        let prior = array_get(keys, predecessor) else { return none }
+        let distance = checked_sub(i, words) else { return none }
+        let old = array_get(keys, distance) else { return none }
+        let mut value = prior
+        let lane = i % words
+        if lane == 0 {
+            let rotated = ((prior & 0xffffff) << 8) | (prior >> 24)
+            value = sub_column(rotated, rotated, rotated, rotated) ^ (u32(rc) << 24)
+            rc = xtime(rc)
+        } else if words == 8 && lane == 4 {
+            value = sub_column(prior, prior, prior, prior)
+        }
+        if !array_set(keys, i, old ^ value) { return none }
+    }
+    return some(rounds)
+}
+
+fn round_key(value: Block, keys: u32[60], round: usize): Block? {
+    if round > 14 { return none }
+    let base = round * 4
+    let a = array_get(keys, base) else { return none }
+    let b = array_get(keys, base + 1) else { return none }
+    let c = array_get(keys, base + 2) else { return none }
+    let d = array_get(keys, base + 3) else { return none }
+    return some(Block(a ^ value.a, b ^ value.b, c ^ value.c, d ^ value.d))
+}
+
+fn encrypt(value: Block, keys: u32[60], rounds: usize): Block? {
+    let first = round_key(value, keys, 0) else { return none }
+    let mut state = first
+    for i in usize(1)..=rounds {
+        let a = sub_column(state.a, state.b, state.c, state.d)
+        let b = sub_column(state.b, state.c, state.d, state.a)
+        let c = sub_column(state.c, state.d, state.a, state.b)
+        let d = sub_column(state.d, state.a, state.b, state.c)
+        let item = if i == rounds { Block(a, b, c, d) } else { Block(mix(a), mix(b), mix(c), mix(d)) }
+        let next = round_key(item, keys, i) else { return none }
+        state = next
+    }
+    return some(state)
+}
+
+fn field(value: Block): Field {
+    return Field((u64(value.a) << 32) | u64(value.b), (u64(value.c) << 32) | u64(value.d))
+}
+
+fn add(a: Field, b: Field): Field = Field(a.high ^ b.high, a.low ^ b.low)
+
+fn gf_block(a: Field, b: Field): Field {
+    let mut x = a
+    let mut y = b
+    let mut high: u64 = 0
+    let mut low: u64 = 0
+    for _ in 0..128 {
+        let mask = (x.high >> 63) * 0xffffffffffffffff
+        high = high ^ (y.high & mask)
+        low = low ^ (y.low & mask)
+        let reduce = (y.low & 1) * 0xe100000000000000
+        y = Field((y.high >> 1) ^ reduce, (y.low >> 1) | ((y.high & 1) << 63))
+        x = Field(((x.high & 0x7fffffffffffffff) << 1) | (x.low >> 63),
+            (x.low & 0x7fffffffffffffff) << 1)
+    }
+    return Field(high, low)
+}
+
+fn ghash(data: u8[], hash: Field, initial: Field): Field? {
+    let length = array_len(data)
+    let mut state = initial
+    let mut at: usize = 0
+    while at < length {
+        let available = checked_sub(length, at) else { return none }
+        let count = if available < 16 { available } else { usize(16) }
+        let mut high: u64 = 0
+        let mut low: u64 = 0
+        for i in usize(0)..usize(16) {
+            let mut byte: u8 = 0
+            if i < count {
+                let index = checked_add(at, i) else { return none }
+                let item = array_get(data, index) else { return none }
+                byte = item
+            }
+            if i < 8 { high = ((high & 0x00ffffffffffffff) << 8) | u64(byte) }
+            else { low = ((low & 0x00ffffffffffffff) << 8) | u64(byte) }
+        }
+        state = gf_block(add(state, Field(high, low)), hash)
+        let next = checked_add(at, count) else { return none }
+        at = next
+    }
+    return some(state)
+}
+
+fn nonce_word(nonce: u8[12], at: usize): u32? {
+    let mut value: u32 = 0
+    for i in usize(0)..usize(4) {
+        let index = checked_add(at, i) else { return none }
+        let byte = buffer_byte(nonce, index) else { return none }
+        value = ((value & 0xffffff) << 8) | u32(byte)
+    }
+    return some(value)
+}
+
+fn counter_block(nonce: u8[12]): Block? {
+    let a = nonce_word(nonce, 0) else { return none }
+    let b = nonce_word(nonce, 4) else { return none }
+    let c = nonce_word(nonce, 8) else { return none }
+    return some(Block(a, b, c, 1))
+}
+
+fn block_byte(value: Field, index: usize): u8 {
+    let part = if index < 8 { value.high } else { value.low }
+    return u8((part >> (u64(7 - index % 8) * 8)) & 255)
+}
+
+fn xcrypt(data: mut u8[], start: Block, keys: u32[60], rounds: usize): bool {
+    let length = array_len(data)
+    let mut offset: usize = 0
+    let mut counter: u32 = 1
+    while offset < length {
+        let next_counter = checked_add(counter, u32(1)) else { return false }
+        counter = next_counter
+        let block = encrypt(Block(start.a, start.b, start.c, counter), keys, rounds) else { return false }
+        let stream = field(block)
+        let available = checked_sub(length, offset) else { return false }
+        let count = if available < 16 { available } else { usize(16) }
+        for i in usize(0)..count {
+            let index = checked_add(offset, i) else { return false }
+            let byte = array_get(data, index) else { return false }
+            if !array_set(data, index, byte ^ block_byte(stream, i)) { return false }
+        }
+        let next = checked_add(offset, count) else { return false }
+        offset = next
+    }
+    return true
+}
+
+fn authenticator(aad: u8[], ciphertext: u8[], start: Block, keys: u32[60], rounds: usize): Field? {
+    let hash_key = encrypt(Block(0, 0, 0, 0), keys, rounds) else { return none }
+    let mask = encrypt(start, keys, rounds) else { return none }
+    let hash = field(hash_key)
+    let a = ghash(aad, hash, Field(0, 0)) else { return none }
+    let c = ghash(ciphertext, hash, a) else { return none }
+    let a_bits = checked_mul(u64(array_len(aad)), u64(8)) else { return none }
+    let c_bits = checked_mul(u64(array_len(ciphertext)), u64(8)) else { return none }
+    return some(add(gf_block(add(c, Field(a_bits, c_bits)), hash), field(mask)))
+}
+
+fn supported(aad: usize, data: usize): bool {
+    return u64(aad) <= 2305843009213693951 && u64(data) <= 68719476704
+}
+
+// The caller owns nonce uniqueness for a given key.
+pub fn seal(key: u8[], nonce: u8[12], aad: u8[], data: mut u8[], tag: mut u8[16]): Result<void, Error> {
+    if !supported(array_len(aad), array_len(data)) { return error(Error(1)) }
+    let mut keys: u32[60] = array_fill(0, 60)
+    let rounds = expand(key, keys) else { return error(Error(1)) }
+    let start = counter_block(nonce) else { return error(Error(1)) }
+    if !xcrypt(data, start, keys, rounds) { return error(Error(2)) }
+    let value = authenticator(aad, data, start, keys, rounds) else { return error(Error(2)) }
+    for i in usize(0)..usize(16) {
+        if !buffer_set(tag, i, block_byte(value, i)) { return error(Error(2)) }
+    }
+    return
+}
+
+pub fn open(key: u8[], nonce: u8[12], aad: u8[], data: mut u8[], tag: u8[16]): Result<void, Error> {
+    if !supported(array_len(aad), array_len(data)) { return error(Error(1)) }
+    let mut keys: u32[60] = array_fill(0, 60)
+    let rounds = expand(key, keys) else { return error(Error(1)) }
+    let start = counter_block(nonce) else { return error(Error(1)) }
+    let expected = authenticator(aad, data, start, keys, rounds) else { return error(Error(2)) }
+    let mut different: u8 = 0
+    for i in usize(0)..usize(16) {
+        let actual = buffer_byte(tag, i) else { return error(Error(2)) }
+        different = different | (actual ^ block_byte(expected, i))
+    }
+    if different != 0 { return error(Error(3)) }
+    if !xcrypt(data, start, keys, rounds) { return error(Error(2)) }
+    return
+}
