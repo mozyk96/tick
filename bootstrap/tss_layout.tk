@@ -1,0 +1,280 @@
+// Representation checks independent of reachability. Type equality by
+// itself cannot justify using a word as a text pointer or an ABI address.
+use module(diag)
+use module(ir)
+use module(semantic)
+use module(tss)
+
+fn field(layout: semantic::Layout, i: usize, fields: semantic::Field[]): semantic::Field? {
+    if i >= layout.field_count { return none }
+    let at = checked_add(layout.field_start, i) else { return none }
+    return array_get(fields, at)
+}
+
+fn slot(meta: ir::RecordMeta, i: usize, slots: u16[]): u16? {
+    if i >= meta.slot_count { return none }
+    let at = checked_add(meta.slot_start, i) else { return none }
+    return array_get(slots, at)
+}
+
+fn product(ty: ir::Ty, layouts: semantic::Layout[]): semantic::Layout? {
+    if ty.kind != ir::ty_kind_record() { return none }
+    let layout = array_get(layouts, ty.id) else { return none }
+    if (layout.state != 2 && layout.state != 3) || layout.meta.words != ty.words { return none }
+    return some(layout)
+}
+
+// Compare the flattened traversal against the concatenation of each
+// member's traversal. In particular a missing or duplicate slot is invalid.
+fn partition(layout: semantic::Layout, layouts: semantic::Layout[], fields: semantic::Field[], slots: u16[]): bool {
+    let meta = layout.meta
+    let mut cursor: u16 = 0
+    let mut seen: usize = 0
+    for i in 0..layout.field_count {
+        let member = field(layout, i, fields) else { return false }
+        if member.offset != cursor || ir::ty_is_region(member.ty) { return false }
+        let end = checked_add(cursor, ir::ty_words(member.ty)) else { return false }
+        let mut ty = member.ty
+        let mut base = cursor
+        if ty.kind == ir::ty_kind_opt() {
+            let inner = ir::ty_inner(ty) else { return false }
+            let payload = checked_add(base, u16(1)) else { return false }
+            base = payload
+            ty = inner
+        }
+        let extent = checked_add(base, ir::ty_words(ty)) else { return false }
+        if extent != end || end > meta.words { return false }
+        cursor = end
+        if ty.kind == ir::ty_kind_text() {
+            let actual = slot(meta, seen, slots) else { return false }
+            let next = checked_add(seen, 1) else { return false }
+            if actual != base { return false }
+            seen = next
+        } else if ty.kind == ir::ty_kind_record() {
+            let child = product(ty, layouts) else { return false }
+            for j in 0..child.meta.slot_count {
+                let relative = slot(child.meta, j, slots) else { return false }
+                let expected = checked_add(base, relative) else { return false }
+                let actual = slot(meta, seen, slots) else { return false }
+                let next = checked_add(seen, 1) else { return false }
+                if actual != expected { return false }
+                seen = next
+            }
+        }
+    }
+    return cursor == meta.words && seen == meta.slot_count
+}
+
+// Native leaves have one Tick word each, with possible padding only
+// between or after the naturally aligned byte spans.
+fn native(layout: semantic::Layout, slots: u16[]): bool {
+    let abi = layout.native
+    if abi.size == 0 { return true }
+    let alignment = abi.alignment
+    if abi.count != layout.meta.words || layout.meta.slot_count != 0 ||
+        alignment == 0 || alignment > 8 || abi.size % alignment != 0 { return false }
+    let mut cursor: u16 = 0
+    for i in 0..abi.count {
+        let part = semantic::native_field(abi, i, slots) else { return false }
+        let width = part.flags & 15
+        if width == 0 { return false }
+        if width != 1 && width != 2 && width != 4 && width != 8 { return false }
+        let end = checked_add(part.offset, width) else { return false }
+        if part.word != i || part.offset < cursor || part.offset % width != 0 ||
+            abi.alignment % width != 0 || end > abi.size { return false }
+        cursor = end
+    }
+    return true
+}
+
+fn integer(ty: ir::Ty): bool {
+    return ty.kind == ir::ty_kind_int() && !ty.signed && (ty.bits == 32 || ty.bits == 64)
+}
+
+fn operand(exprs: ir::IrExpr[], id: usize): ir::IrExpr? {
+    return array_get(exprs, id)
+}
+
+fn index(exprs: ir::IrExpr[], id: usize): bool {
+    let e = operand(exprs, id) else { return false }
+    return integer(e.ty)
+}
+
+fn optional(ty: ir::Ty, inner: ir::Ty): bool {
+    if ty.kind != ir::ty_kind_opt() { return false }
+    let payload = ir::ty_inner(ty) else { return false }
+    return ir::ty_eq(payload, inner)
+}
+
+// A stored or returned element must be a value, never a borrowed region and
+// never the placeholder void type.
+fn value(ty: ir::Ty): bool {
+    return ty.kind != ir::ty_kind_void() && !ir::ty_is_region(ty)
+}
+
+fn optional_value(ty: ir::Ty): bool {
+    if ty.kind != ir::ty_kind_opt() { return false }
+    let payload = ir::ty_inner(ty) else { return false }
+    return value(payload)
+}
+
+fn element(ty: ir::Ty): ir::Ty? {
+    if ty.kind == ir::ty_kind_array() { return ir::ty_inner(ty) }
+    if ty.kind == ir::ty_kind_bytes() { return some(ir::ty_u8()) }
+    return none
+}
+
+fn local_region(ty: ir::Ty): bool {
+    return (ty.kind == ir::ty_kind_array() || ty.kind == ir::ty_kind_bytes()) &&
+        ty.access == ir::access_local() && ty.len != 0
+}
+
+// Operands of low-level memory operations are typed even when a runtime
+// guard or replay certificate separately protects their values.
+fn representation(e: ir::IrExpr, exprs: ir::IrExpr[]): bool {
+    let kind = e.kind
+    if kind == ir::k_array_get() {
+        return optional_value(e.ty) && index(exprs, e.a)
+    }
+    if kind == ir::k_array_set() {
+        let item = operand(exprs, e.b) else { return false }
+        return e.ty.kind == ir::ty_kind_bool() && index(exprs, e.a) && value(item.ty)
+    }
+    if kind == ir::k_buffer_byte() {
+        return optional(e.ty, ir::ty_u8()) && index(exprs, e.a)
+    }
+    if kind == ir::k_buffer_set() {
+        let item = operand(exprs, e.b) else { return false }
+        return e.ty.kind == ir::ty_kind_bool() && index(exprs, e.a) && ir::ty_eq(item.ty, ir::ty_u8())
+    }
+    if kind == ir::k_text_byte() {
+        let text = operand(exprs, e.a) else { return false }
+        return optional(e.ty, ir::ty_u8()) && text.ty.kind == ir::ty_kind_text() && index(exprs, e.b)
+    }
+    if kind == ir::k_text_len() {
+        let text = operand(exprs, e.a) else { return false }
+        return integer(e.ty) && text.ty.kind == ir::ty_kind_text()
+    }
+    if kind == ir::k_file_transfer() {
+        if e.ty.kind != ir::ty_kind_opt() { return false }
+        let result = ir::ty_inner(e.ty) else { return false }
+        return integer(result) && integer_operand(exprs, e.a) && index(exprs, e.b) && index(exprs, e.c)
+    }
+    if kind == ir::k_arg_at() {
+        let next = checked_add(e.b, 1) else { return false }
+        return e.c == next && optional(e.ty, ir::ty_text()) && index(exprs, e.a)
+    }
+    if kind == ir::k_process_run() {
+        let text = operand(exprs, e.a) else { return false }
+        return optional(e.ty, ir::ty_i32()) && text.ty.kind == ir::ty_kind_text()
+    }
+    if kind == ir::k_text_from_utf8() {
+        return optional(e.ty, ir::ty_text())
+    }
+    if kind == ir::k_array_new() {
+        return e.ty.kind == ir::ty_kind_array() && e.ty.len == 0 && e.ty.access == ir::access_local()
+    }
+    if kind == ir::k_zero_bytes() {
+        return e.ty.kind == ir::ty_kind_bytes() && e.ty.len != 0 && e.ty.access == ir::access_local()
+    }
+    if kind == ir::k_array_fill() {
+        if !local_region(e.ty) || (e.uval != 0 && e.uval != u64(e.ty.len)) { return false }
+        let item = element(e.ty) else { return false }
+        let value = operand(exprs, e.a) else { return false }
+        return tss::same_type(value.ty, item)
+    }
+    if kind == ir::k_array_len() || kind == ir::k_array_capacity() {
+        return integer(e.ty)
+    }
+    if kind == ir::k_array_push() {
+        let item = operand(exprs, e.a) else { return false }
+        return e.ty.kind == ir::ty_kind_bool() && value(item.ty)
+    }
+    if kind == ir::k_array_pop() {
+        return optional_value(e.ty)
+    }
+    return true
+}
+
+fn integer_operand(exprs: ir::IrExpr[], id: usize): bool {
+    let e = operand(exprs, id) else { return false }
+    return integer(e.ty)
+}
+
+fn argument(e: ir::IrExpr, i: usize, args: usize[], exprs: ir::IrExpr[]): ir::IrExpr? {
+    if i >= e.b { return none }
+    let at = checked_add(e.a, i) else { return none }
+    let id = array_get(args, at) else { return none }
+    return array_get(exprs, id)
+}
+
+fn matches(e: ir::IrExpr, layouts: semantic::Layout[], fields: semantic::Field[], args: usize[],
+    exprs: ir::IrExpr[], contracts: ir::Contract[], functions: ir::IrFunction[]): bool {
+    if e.kind == ir::k_record() {
+        let layout = product(e.ty, layouts) else { return false }
+        if e.b != layout.field_count { return false }
+        for i in 0..e.b {
+            let expected = field(layout, i, fields) else { return false }
+            let value = argument(e, i, args, exprs) else { return false }
+            if !tss::same_type(value.ty, expected.ty) { return false }
+        }
+        return true
+    }
+    if e.kind == ir::k_field() {
+        let base = array_get(exprs, e.a) else { return false }
+        let layout = product(base.ty, layouts) else { return false }
+        for i in 0..layout.field_count {
+            let member = field(layout, i, fields) else { return false }
+            if usize(member.offset) == e.b && tss::same_type(member.ty, e.ty) { return true }
+        }
+        return false
+    }
+    if e.kind == ir::k_function_ref() {
+        let f = array_get(functions, e.c) else { return false }
+        let signature = semantic::function_layout(e.ty, layouts) else { return false }
+        let count = checked_add(f.param_count, 1) else { return false }
+        let result = field(signature, 0, fields) else { return false }
+        if !f.exported || count != signature.field_count || !tss::same_type(f.ret, result.ty) { return false }
+        for i in 0..f.param_count {
+            let at = checked_add(f.param_start, i) else { return false }
+            let param = array_get(contracts, at) else { return false }
+            let member = field(signature, i + 1, fields) else { return false }
+            if !tss::same_type(member.ty, param.ty) { return false }
+        }
+        return true
+    }
+    if e.kind == ir::k_native_call() && e.op == 2 {
+        let pointer = argument(e, 0, args, exprs) else { return false }
+        let signature = semantic::function_layout(pointer.ty, layouts) else { return false }
+        let result = field(signature, 0, fields) else { return false }
+        if e.b != signature.field_count || !tss::same_type(e.ty, result.ty) { return false }
+        for i in 1..e.b {
+            let param = field(signature, i, fields) else { return false }
+            let arg = argument(e, i, args, exprs) else { return false }
+            if !tss::same_type(arg.ty, param.ty) { return false }
+        }
+    }
+    return true
+}
+
+pub fn verify(layouts: semantic::Layout[], fields: semantic::Field[], slots: u16[], args: usize[],
+    exprs: ir::IrExpr[], contracts: ir::Contract[], functions: ir::IrFunction[]): diag::Diag? {
+    for i in 0..array_len(layouts) {
+        let invalid = diag::make(0, "E302", 0, 0, "TSS: invalid record layout, managed slots or native alignment")
+        let layout = array_get(layouts, i) else { return some(invalid) }
+        if layout.meta.id != i { return some(invalid) }
+        if layout.state == 4 { continue }
+        if !partition(layout, layouts, fields, slots) || !native(layout, slots) { return some(invalid) }
+    }
+    for i in 0..array_len(exprs) {
+        let e = array_get(exprs, i) else { return some(diag::make(0, "E302", 0, 0, "TSS: missing expression")) }
+        if !representation(e, exprs) {
+            return some(diag::make(e.mod_id, "E302", e.start, e.end, "TSS: invalid address, index or memory-operation representation"))
+        }
+        if (e.kind == ir::k_record() || e.kind == ir::k_field() || e.kind == ir::k_function_ref() ||
+            e.kind == ir::k_native_call()) && !matches(e, layouts, fields, args, exprs, contracts, functions) {
+            return some(diag::make(e.mod_id, "E302", e.start, e.end, "TSS: value does not match the field or callback representation"))
+        }
+    }
+    return none
+}

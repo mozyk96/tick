@@ -20,6 +20,7 @@ fn check(path: text, source: text, expected: text): bool {
         return matches(error, expected, modules)
     }
     let mut layouts: semantic::Layout[] = array_new()
+    let mut fields: semantic::Field[] = array_new()
     let mut slots: u16[] = array_new()
     let mut contracts: ir::Contract[] = array_new()
     let mut exprs: ir::IrExpr[] = array_new()
@@ -27,7 +28,7 @@ fn check(path: text, source: text, expected: text): bool {
     let mut ops: ir::IrOp[] = array_new()
     let mut blocks: ir::IrBlock[] = array_new()
     let mut functions: ir::IrFunction[] = array_new()
-    let result = lower_program::lower(64, false, true, modules, imports, tokens, nodes, layouts, slots,
+    let result = lower_program::lower(64, false, true, modules, imports, tokens, nodes, layouts, fields, slots,
         contracts, exprs, args, ops, blocks, functions)
     let error = result.error else {
         return text_len(expected) == 0 && result.program.entry < array_len(functions)

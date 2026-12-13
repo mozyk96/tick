@@ -3,6 +3,7 @@ use module(diag)
 use module(ir)
 use module(lower_body)
 use module(tss)
+use module(tss_layout)
 use module(range_eval)
 use module(range_state)
 use module(semantic)
@@ -24,12 +25,14 @@ fn budget(f: ir::IrFunction): diag::Diag? {
 fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
     exprs: ir::IrExpr[], args: usize[], contracts: ir::Contract[], functions: ir::IrFunction[],
     working: mut range_state::Value[], fuel: mut usize[], findings: mut tss::Finding[]): range_eval::Result {
+    let scope = range_eval::Scope(f.local_start, f.argv, f.exported)
     let fallback = range_eval::Result(range_state::other(), none)
     let internal = range_eval::Result(range_state::uninit(), invalid(f))
     for i in 0..block.op_count {
         let index = checked_add(block.op_start, i) else { return internal }
         let op = array_get(ops, index) else { return internal }
-        let value = range_eval::expression(op.expr, strict, exprs, args, contracts, functions, working, fuel, findings, f.local_start)
+        let role = if op.kind == ir::op_eval() { ir::k_drop_local() } else { u8(0) }
+        let value = range_eval::expression(op.expr, strict, exprs, args, contracts, functions, working, fuel, findings, scope, role)
         if semantic::has_error(value.error) { return value }
         if op.kind == ir::op_eval() {
             let effect = array_get(exprs, op.expr) else { return internal }
@@ -44,6 +47,11 @@ fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
         let slot = checked_add(f.local_start, op.local) else { return internal }
         let contract = array_get(contracts, slot) else { return internal }
         let e = array_get(exprs, op.expr) else { return internal }
+        let vector = f.argv
+        if vector != 0 && (op.local == vector || op.local == vector - 1) &&
+            (!f.exported || e.kind != ir::k_int() || e.uval != 0) {
+            return range_eval::error(e.mod_id, e.start, e.end, "E302", "TSS: cannot reassign process argument storage")
+        }
         if !tss::same_type(contract.ty, e.ty) || (ir::ty_is_region(contract.ty) && !tss::initializes(e, exprs)) {
             return range_eval::error(e.mod_id, e.start, e.end, "E302", "TSS: initializer does not match the destination storage")
         }
@@ -58,10 +66,12 @@ fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
         if !array_set(working, op.local, fitted.value) { return internal }
     }
     if block.term == ir::term_branch() {
-        return range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel, findings, f.local_start)
+        let test = array_get(exprs, block.term_expr) else { return internal }
+        if test.ty.kind != ir::ty_kind_bool() { return internal }
+        return range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel, findings, scope, 0)
     }
     if block.term == ir::term_return() && f.ret.kind != ir::ty_kind_void() {
-        let result = range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel, findings, f.local_start)
+        let result = range_eval::expression(block.term_expr, strict, exprs, args, contracts, functions, working, fuel, findings, scope, ir::k_move_local())
         if semantic::has_error(result.error) { return result }
         let e = array_get(exprs, block.term_expr) else { return internal }
         return range_eval::fit(e, result.value, f.ret_contract, strict)
@@ -108,6 +118,18 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
     blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: ir::IrExpr[], args: usize[],
     fuel: mut usize[], findings: mut tss::Finding[], owned: bool[]): diag::Diag? {
     if f.block_count == 0 || f.param_count > f.local_count { return invalid(f) }
+    if f.param_start != f.local_start { return invalid(f) }
+    if f.argv != 0 {
+        let argc = checked_sub(f.argv, 1) else { return invalid(f) }
+        let count = checked_add(f.argv, 1) else { return invalid(f) }
+        if count > f.local_count || f.param_count != (if f.exported { argc } else { count }) { return invalid(f) }
+        let at = checked_add(f.local_start, argc) else { return invalid(f) }
+        let next = checked_add(at, 1) else { return invalid(f) }
+        let n = array_get(contracts, at) else { return invalid(f) }
+        let p = array_get(contracts, next) else { return invalid(f) }
+        if !tss::same_type(n.ty, p.ty) || n.ty.kind != ir::ty_kind_int() || n.ty.signed ||
+            (n.ty.bits != 64 && n.ty.bits != 32) { return invalid(f) }
+    }
     let width = if f.local_count == 0 { 1 } else { f.local_count }
     let size = checked_mul(f.block_count, width) else { return budget(f) }
     if size > 250000 { return budget(f) }
@@ -226,8 +248,10 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
 }
 
 pub fn verify(functions: ir::IrFunction[], contracts: ir::Contract[], blocks: ir::IrBlock[],
-    ops: ir::IrOp[], exprs: mut ir::IrExpr[], args: usize[], layouts: semantic::Layout[],
+    ops: ir::IrOp[], exprs: mut ir::IrExpr[], args: usize[], layouts: semantic::Layout[], fields: semantic::Field[], slots: u16[],
     heap: bool, searches: bool): diag::Diag? {
+    let representation = tss_layout::verify(layouts, fields, slots, args, exprs, contracts, functions)
+    if semantic::has_error(representation) { return representation }
     let mut findings: tss::Finding[] = array_new()
     let mut fuel: usize[] = array_new()
     if !array_push(fuel, 8000000) { return range_eval::budget(0, 0, 0).error }

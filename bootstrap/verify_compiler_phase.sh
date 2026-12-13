@@ -25,6 +25,8 @@ for fixture in memory collections result; do
     (ulimit -v 16384; "$d/$fixture" owned)
 done
 "$c" run bootstrap/frontend_conformance.tk $opts
+"$c" build bootstrap/tss_conformance.tk $opts -o "$d/tss"
+"$d/tss"
 cat > "$d/fail.c" <<'C'
 #include <stddef.h>
 void *realloc(void *p, size_t n) { (void)p; (void)n; return NULL; }

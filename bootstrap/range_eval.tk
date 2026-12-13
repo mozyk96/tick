@@ -78,12 +78,36 @@ fn checked(op: u8, lhs: range_state::Value, rhs: range_state::Value, ty: ir::Ty)
     return range_state::optional(3, payload)
 }
 
+// The root position is part of the proof. In particular, a nested
+// expression cannot consume a local or smuggle a loan into a value.
+pub struct Scope {
+    start: usize
+    argv: usize
+    exported: bool
+}
+
 pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
     contracts: ir::Contract[], functions: ir::IrFunction[],
-    state: range_state::Value[], fuel: mut usize[], findings: mut tss::Finding[], local_start: usize): Result {
+    state: range_state::Value[], fuel: mut usize[], findings: mut tss::Finding[], scope: Scope, position: u8): Result {
     let e = array_get(exprs, id) else { return error(0, 0, 0, "E_INTERNAL", "invalid range expression index") }
     if !spend(fuel, 1) { return budget(e.mod_id, e.start, e.end) }
     let kind = e.kind
+    if strict {
+        if kind == ir::k_move_local() && position != ir::k_move_local() {
+            return fail(e, "E302", "TSS: only a terminal return may move a value")
+        }
+        if (kind == ir::k_drop_local() || kind == ir::k_array_drop() || kind == ir::k_search_drop()) &&
+            (position != ir::k_drop_local() || e.ty.kind != ir::ty_kind_void()) {
+            return fail(e, "E302", "TSS: cleanup must be a standalone operation")
+        }
+        if kind == ir::k_borrow_bytes() && position != ir::k_borrow_bytes() {
+            return fail(e, "E302", "TSS: a loan cannot escape the call")
+        }
+        if scope.argv != 0 && (kind == ir::k_local() || kind == ir::k_move_local() || kind == ir::k_drop_local()) &&
+            e.a == scope.argv && position != ir::k_arg_at() {
+            return fail(e, "E302", "TSS: the argument vector cannot be used as an integer")
+        }
+    }
     let top = range_state::from_type(e.ty)
     if kind == ir::k_int() {
         return fit(e, range_state::integer(range_int::point(range_int::literal(e))), ir::contract_from_ty(e.ty), strict)
@@ -97,7 +121,7 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
     if kind == ir::k_local() || kind == ir::k_move_local() || kind == ir::k_drop_local() {
         let local = array_get(state, e.a) else { return internal(e) }
         if strict {
-            let index = checked_add(local_start, e.a) else { return internal(e) }
+            let index = checked_add(scope.start, e.a) else { return internal(e) }
             let owner = array_get(contracts, index) else { return internal(e) }
             let value_ty = if kind == ir::k_drop_local() { e.extra_ty } else { e.ty }
             if ir::ty_is_region(owner.ty) || !tss::same_type(value_ty, owner.ty) {
@@ -111,7 +135,7 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
     if ir_walk::buffer(kind) {
         let buffer = array_get(state, e.buf.local) else { return internal(e) }
         if strict {
-            let slot = checked_add(local_start, e.buf.local) else { return internal(e) }
+            let slot = checked_add(scope.start, e.buf.local) else { return internal(e) }
             let owner = array_get(contracts, slot) else { return internal(e) }
             if buffer.kind != 5 || buffer.flags != owner.ty.access || !tss::permits(e, owner, exprs) {
                 return fail(e, "E302", "TSS: use a live initialized region of the required type and extent, with a writable loan for mutation")
@@ -128,7 +152,7 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         let argc = array_get(state, e.b) else { return internal(e) }
         let argv = array_get(state, e.c) else { return internal(e) }
         let adjacent = checked_add(e.b, 1) else { return internal(e) }
-        if argc.kind != 1 || argv.kind != 1 || e.c != adjacent {
+        if argc.kind != 1 || argv.kind != 1 || e.c != adjacent || e.c != scope.argv {
             return fail(e, "E302", "TSS: argument vector and count must be initialized together")
         }
     }
@@ -136,6 +160,7 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         let mut param_start: usize = 0
         let mut param_count: usize = 0
         let mut result = top
+        let mut vector: usize = 0
         let fixed_native = kind == ir::k_native_call() && (e.op == 1 || e.op == 3)
         if kind == ir::k_call() || fixed_native {
             let callee = array_get(functions, e.c) else { return internal(e) }
@@ -145,6 +170,12 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
             } else {
                 if callee.param_count != e.b { return internal(e) }
                 param_count = e.b
+                if strict && !callee.exported && callee.argv != 0 {
+                    vector = callee.argv
+                    if scope.argv == 0 || !tss::forwarded(e, vector, scope.argv, scope.exported, args, exprs) {
+                        return fail(e, "E302", "TSS: argument vector and count must be forwarded together")
+                    }
+                }
             }
             if strict && !tss::same_type(callee.ret, e.ty) {
                 return fail(e, "E215", "TSS: call result does not match the return storage")
@@ -155,7 +186,9 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         for i in 0..e.b {
             let index = checked_add(e.a, i) else { return internal(e) }
             let arg = array_get(args, index) else { return internal(e) }
-            let value = expression(arg, strict, exprs, args, contracts, functions, state, fuel, findings, local_start)
+            let role = if vector != 0 && i == vector { ir::k_arg_at() }
+                else if kind == ir::k_call() { ir::k_borrow_bytes() } else { u8(0) }
+            let value = expression(arg, strict, exprs, args, contracts, functions, state, fuel, findings, scope, role)
             if semantic::has_error(value.error) { return value }
             if i < param_count {
                 let param = checked_add(param_start, i) else { return internal(e) }
@@ -179,10 +212,10 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         }
         return Result(result, none)
     }
-    let lhs = expression(e.a, strict, exprs, args, contracts, functions, state, fuel, findings, local_start)
+    let lhs = expression(e.a, strict, exprs, args, contracts, functions, state, fuel, findings, scope, 0)
     if semantic::has_error(lhs.error) { return lhs }
     if strict && tss::access(kind) {
-        let slot = checked_add(local_start, e.buf.local) else { return internal(e) }
+        let slot = checked_add(scope.start, e.buf.local) else { return internal(e) }
         let owner = array_get(contracts, slot) else { return internal(e) }
         let verdict = tss::classify(e, owner.ty, lhs.value.limits, exprs)
         if !array_push(findings, tss::Finding(id, verdict)) { return budget(e.mod_id, e.start, e.end) }
@@ -249,7 +282,7 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
                 if possible == 0 { continue }
                 if possible != 1 { return internal(e) }
                 let target = if kind != ir::k_select() || is_true { e.b } else { e.c }
-                let result = expression(target, strict, exprs, args, contracts, functions, guarded, fuel, findings, local_start)
+                let result = expression(target, strict, exprs, args, contracts, functions, guarded, fuel, findings, scope, 0)
                 if semantic::has_error(result.error) { return result }
                 value = result.value
             }
@@ -274,10 +307,10 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
         kind != ir::k_buffer_set() && kind != ir::k_text_byte() && kind != ir::k_file_transfer() {
         return internal(e)
     }
-    let rhs = expression(e.b, strict, exprs, args, contracts, functions, state, fuel, findings, local_start)
+    let rhs = expression(e.b, strict, exprs, args, contracts, functions, state, fuel, findings, scope, 0)
     if semantic::has_error(rhs.error) { return rhs }
     if kind == ir::k_file_transfer() {
-        let count = expression(e.c, strict, exprs, args, contracts, functions, state, fuel, findings, local_start)
+        let count = expression(e.c, strict, exprs, args, contracts, functions, state, fuel, findings, scope, 0)
         if semantic::has_error(count.error) { return count }
         let limit = ir::IntValue(false, u64(e.buf.len))
         let hi = if count.value.kind == 1 { range_int::min(limit, count.value.limits.hi) } else { limit }

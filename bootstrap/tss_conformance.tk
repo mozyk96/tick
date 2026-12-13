@@ -1,0 +1,129 @@
+// Feed the verifier well-typed source, then corrupt one fact at a time.
+// Mutated arenas are checked only. No object is emitted from them.
+use module(ir)
+use module(ir_walk)
+use module(lexer)
+use module(loader)
+use module(lower_program)
+use module(range)
+use module(semantic)
+use module(syntax_expr)
+use module(text_util)
+
+fn rejects(test: usize): bool {
+    let source = "struct Item {{\n n: usize\n value: text\n}}\nstruct Tiny {{\n a: i8\n b: u16\n}}\nexport fn one(i: usize): usize = i\nexport fn two(i: usize, j: usize): usize = i\nfn echo(i: usize, j: usize): text? = arg_at(i)\nfn read(a: mut u8[4], i: usize) {{\n let x = array_get(a, i) else {{ return }}\n if !array_set(a, i, x) {{ return }}\n let n = file_read(0, a, i, i) else {{ return }}\n print(n)\n}}\nfn main() {{\n let s = echo(0, 0) else {{ return }}\n let v = Item(7, s)\n let fixed: text[2] = array_fill(\"x\", 2)\n let cell = array_get(fixed, 0) else {{ return }}\n let tiny = Tiny(-5, 65530)\n let f = one\n print(v.value)\n print(cell)\n print(tiny.a)\n print(f(1))\n}}"
+    let mut modules: loader::Module[] = array_new()
+    let mut imports: loader::ImportEdge[] = array_new()
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    let loaded = loader::load_project("probe.tk", source, modules, imports, tokens, nodes)
+    if semantic::has_error(loaded) { return false }
+    let mut layouts: semantic::Layout[] = array_new()
+    let mut fields: semantic::Field[] = array_new()
+    let mut slots: u16[] = array_new()
+    let mut contracts: ir::Contract[] = array_new()
+    let mut exprs: ir::IrExpr[] = array_new()
+    let mut args: usize[] = array_new()
+    let mut ops: ir::IrOp[] = array_new()
+    let mut blocks: ir::IrBlock[] = array_new()
+    let mut functions: ir::IrFunction[] = array_new()
+    let lowered = lower_program::lower(64, false, true, modules, imports, tokens, nodes, layouts, fields, slots,
+        contracts, exprs, args, ops, blocks, functions)
+    if semantic::has_error(lowered.error) { return false }
+    let item = array_get(layouts, 0) else { return false }
+    let mut text_value: usize = 0
+    let mut int_value: usize = 0
+    let mut have_text = false
+    let mut have_int = false
+    for i in 0..array_len(exprs) {
+        let e = array_get(exprs, i) else { return false }
+        if !have_text && e.ty.kind == ir::ty_kind_text() {
+            text_value = i
+            have_text = true
+        }
+        if !have_int && e.ty.kind == ir::ty_kind_int() {
+            int_value = i
+            have_int = true
+        }
+    }
+    if test == 11 {
+        let mut done = false
+        for i in 0..array_len(layouts) {
+            let layout = array_get(layouts, i) else { return false }
+            if layout.native.size == 0 || layout.native.count == 0 { continue }
+            for j in 0..layout.native.count {
+                let stride = checked_mul(usize(j), 3) else { return false }
+                let at = checked_add(layout.native.start, stride) else { return false }
+                let flags_at = checked_add(at, 2) else { return false }
+                let flags = array_get(slots, flags_at) else { return false }
+                if (flags & 15) > 1 {
+                    if !array_set(slots, at, 1) { return false }
+                    done = true
+                    break
+                }
+            }
+            if done { break }
+        }
+        if !done { return false }
+    } else if test == 0 {
+        if !array_set(slots, item.meta.slot_start, 0) { return false }
+    } else {
+        let mut changed = false
+        for i in 0..array_len(exprs) {
+            let e = array_get(exprs, i) else { return false }
+            if test == 1 && e.kind == ir::k_field() {
+                changed = array_set(exprs, i, ir_walk::children(e, e.a, 0, e.c))
+            }
+            if test == 2 && e.kind == ir::k_arg_at() {
+                changed = array_set(exprs, i, ir_walk::children(e, e.a, 0, 1))
+            }
+            if test == 3 && e.kind == ir::k_function_ref() {
+                changed = array_set(exprs, i, ir_walk::children(e, e.a, e.b, 1))
+            }
+            if test == 4 && e.kind == ir::k_record() {
+                let j = checked_add(e.a, 1) else { return false }
+                let a = array_get(args, e.a) else { return false }
+                let b = array_get(args, j) else { return false }
+                changed = array_set(args, e.a, b) && array_set(args, j, a)
+            }
+            if test == 5 && e.kind == ir::k_call() && e.b == 4 {
+                let j = checked_add(e.a, 3) else { return false }
+                let a = array_get(args, e.a) else { return false }
+                changed = array_set(args, j, a)
+            }
+            if test == 6 && e.kind == ir::k_native_call() && e.op == 2 {
+                changed = array_set(exprs, i, ir_walk::children(e, e.a, 1, e.c))
+            }
+            if test == 7 && have_text && (e.kind == ir::k_array_get() || e.kind == ir::k_buffer_byte()) {
+                changed = array_set(exprs, i, ir_walk::children(e, text_value, e.b, e.c))
+            }
+            if test == 8 && e.kind == ir::k_arg_at() {
+                changed = array_set(exprs, i, ir_walk::children(e, e.a, e.b, e.b))
+            }
+            if test == 9 && have_text && e.kind == ir::k_file_transfer() {
+                changed = array_set(exprs, i, ir_walk::children(e, e.a, text_value, e.c))
+            }
+            if test == 10 && have_int && e.kind == ir::k_array_fill() {
+                changed = array_set(exprs, i, ir_walk::children(e, int_value, e.b, e.c))
+            }
+            if test == 12 && have_text && e.kind == ir::k_buffer_set() {
+                changed = array_set(exprs, i, ir_walk::children(e, e.a, text_value, e.c))
+            }
+            if changed { break }
+        }
+        if !changed { return false }
+    }
+    let error = range::verify(functions, contracts, blocks, ops, exprs, args, layouts, fields, slots, true, false) else { return false }
+    return text_util::text_eq(error.code, "E302")
+}
+
+fn main(): i32 {
+    let mut failures: i32 = 0
+    for i in usize(0)..usize(13) {
+        if !rejects(i) {
+            print("mutation {i} failed")
+            failures = 1
+        }
+    }
+    return failures
+}

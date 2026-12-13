@@ -100,7 +100,7 @@ fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool,
                 nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
             if semantic::has_error(value.error) { return value.error }
             if !array_set(fuel, 0, 4096) { return some(invalid) }
-            let checked = range_eval::expression(value.value.id, true, exprs, args, contracts, functions, state, fuel, findings, 0)
+            let checked = range_eval::expression(value.value.id, true, exprs, args, contracts, functions, state, fuel, findings, range_eval::Scope(0, 0, false), 0)
             if semantic::has_error(checked.error) { return checked.error }
             let expr = array_get(exprs, value.value.id) else { return some(invalid) }
             let fitted = range_eval::fit(expr, checked.value, param.contract, true)
@@ -146,7 +146,7 @@ fn token_active(token: lexer::Lexeme, spans: Span[]): bool {
 // output arenas on error.
 pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, modules: mut loader::Module[],
     imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[],
-    layouts: mut semantic::Layout[], slots: mut u16[], contracts: mut ir::Contract[],
+    layouts: mut semantic::Layout[], fields: mut semantic::Field[], slots: mut u16[], contracts: mut ir::Contract[],
     exprs: mut ir::IrExpr[], args: mut usize[], ops: mut ir::IrOp[], blocks: mut ir::IrBlock[],
     functions: mut ir::IrFunction[]): Result {
     let mut flags: u8 = 0
@@ -165,7 +165,6 @@ pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, modules: mut loader::
     let process_args = (flags & 2) != 0
 
     let mut declarations: semantic::Declaration[] = array_new()
-    let mut fields: semantic::Field[] = array_new()
     let mut signatures: semantic::Signature[] = array_new()
     let mut params: semantic::Parameter[] = array_new()
     let declared = semantic::declarations(modules, imports, tokens, nodes, pointer_bits,
@@ -209,7 +208,7 @@ pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, modules: mut loader::
         if semantic::has_error(error) { return failed(error) }
     }
     let start = entry else { return internal() }
-    let verified = range::verify(functions, contracts, blocks, ops, exprs, args, layouts, heap_text, windows && amd64)
+    let verified = range::verify(functions, contracts, blocks, ops, exprs, args, layouts, fields, slots, heap_text, windows && amd64)
     if semantic::has_error(verified) { return failed(verified) }
     return Result(ir::Program(start, heap_text, process_args, false), none)
 }

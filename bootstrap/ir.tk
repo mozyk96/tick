@@ -209,6 +209,8 @@ pub struct IrFunction {
     // Shared block arena index when has_missing_return is true.
     missing_return: usize
     exported: bool
+    // Hidden vector local. Zero means this function has no process arguments.
+    argv: usize
 }
 
 pub struct RecordMeta {

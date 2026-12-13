@@ -71,8 +71,14 @@ indices, growable storage and indirect borrows keep runtime checks. No
 heap address or dynamic length survives mutation, reallocation or an opaque
 call as a proof fact. Unreached sites never authorize elimination. A missing
 required region or an exhausted mandatory analysis budget rejects the
-program. This analysis covers ordinary Tick accesses within the existing
-ownership model. It makes no claim about arbitrary C code or raw pointers.
+program. Before replay, the checker also validates the representation of every
+low-level operation: array and byte indices, text byte indices and lengths,
+file offsets and counts, argument vectors, initializer extents and
+native-field alignment. A malformed index, count, initializer or aggregate
+layout is rejected with `E302` even when a separate runtime guard or replay
+certificate would otherwise cover the access. This analysis covers ordinary
+Tick accesses within the existing ownership model. It makes no claim about
+arbitrary C code or raw pointers.
 
 The archived beta.4 SMT script accidentally retained the first query's
 contradiction in the second query. The corrected generator isolates both

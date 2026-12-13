@@ -28,12 +28,17 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--samples", type=int, default=5)
+    parser.add_argument("--same-flags", action="store_true",
+                        help="compare two beta.6 compilers with identical optimizations")
     args = parser.parse_args()
     base = Path(__file__).resolve().parent
     compiler = base.parents[1] / "bootstrap"
     common = "--release --memory-opt --tail-call --fast-div --cpu generic".split()
     extra = "--bounds-opt --copy-prop --lto --whole-program".split()
     variants = [("beta.5", args.before.resolve(), common), ("beta.6", args.after.resolve(), common + extra)]
+    if args.same_flags:
+        variants = [("before", args.before.resolve(), common + extra),
+                    ("after", args.after.resolve(), common + extra)]
     print("| Case | Build | Compile ms | Run ms | Peak KiB | Object bytes | Frame MOV | JBE |")
     print("|---|---|---:|---:|---:|---:|---:|---:|")
     with tempfile.TemporaryDirectory() as tmp:

@@ -21,6 +21,9 @@ remain scheduled for RC.
 - The native memory harness passed 46 rejection checks, 54 allocation
   runs with forced relocation and allocation failure, and two seeded
   traces in four compiler configurations on Linux and Win64 under Wine.
+- TSS representation conformance rejected all thirteen corrupted low-level
+  facts as `E302`, including an index, an argument vector, an initializer
+  value and a misaligned native field.
 
 The [optimization registry](docs/OPTIMIZATIONS.md) now includes
 `--bounds-opt`, `--copy-prop`, `--lto` and `--whole-program`. Existing
@@ -43,6 +46,8 @@ enabling these passes. Portable packages include implementation source.
 6. Whole-program mode propagates unanimous literal arguments into private entry blocks and shares root-based pruning. Mixed archive builds with and without WPO retained the unused export. Linux and Wine Win64 callback, variadic and aggregate ABI probes passed with all thirteen technologies, and Win64 retained unwind data.
 
 7. Final integration matched each live region to its typed slot and loan mode, invalidated destroyed locals, bounded copy analysis, reused scalar call slots, and decoded validated syntax nodes into the shared module arenas. The final optimization fixture includes uncertain joins and indirect reads. Three fixed accesses qualified for elimination.
+
+8. TSS v1 now validates the representation of low-level address operands before replay. Array and byte indices, text byte indices and lengths, file descriptors, offsets and counts, argument vectors and local initializer extents must have the required integer, optional or fixed-region form. Native field alignment and text slots remain part of the same layout check. `bootstrap/tss_conformance.tk` corrupts thirteen single facts and expects `E302` each time; `verify_compiler_phase.sh` builds and runs it.
 
 ## Verification and measurements
 

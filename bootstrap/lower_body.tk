@@ -182,6 +182,7 @@ fn native_function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8
         if !array_push(contracts, hidden) || !array_push(contracts, hidden) { return oom }
     }
     let count = checked_sub(array_len(contracts), locals) else { return oom }
+    let vector = checked_sub(count, if process_args { usize(1) } else { count }) else { return oom }
     let variadic: u8 = if (decl.node.op & 8) != 0 { 1 } else { 0 }
     let call = lower_expr::emit(exprs, ir::expression(sig.result.ty, ir::k_native_call(), variadic,
         m.id, decl.node.start, decl.node.end, arguments, sig.count, decl.id, u64(sig.count), decl.name))
@@ -193,7 +194,7 @@ fn native_function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8
     if !array_push(blocks, ir::IrBlock(op_start, if void { 1 } else { 0 }, ir::term_return(),
         if void { 0 } else { call.value.id }, 0, 0, false)) { return oom }
     if !array_push(functions, ir::IrFunction(decl.name, m.id, decl.node.start, decl.node.end,
-        locals, count, locals, count, block, 1, sig.result.ty, sig.result, false, block, false)) { return oom }
+        locals, count, locals, count, block, 1, sig.result.ty, sig.result, false, block, false, vector)) { return oom }
     return none
 }
 
@@ -273,7 +274,7 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, w
         let extended = checked_add(sig.count, 2) else { return internal(m, decl.node) }
         fn_params = extended
     }
-    let fun = ir::IrFunction(decl.name, m.id, decl.node.start, decl.node.end, local_start, fn_params, local_start, count, block_start, block_count, sig.result.ty, sig.result, missing, missing_block, exported)
+    let fun = ir::IrFunction(decl.name, m.id, decl.node.start, decl.node.end, local_start, fn_params, local_start, count, block_start, block_count, sig.result.ty, sig.result, missing, missing_block, exported, if process_args { argv } else { 0 })
     if !array_push(functions, fun) { return some(semantic::allocation(m.id, body)) }
     return none
 }

@@ -110,6 +110,7 @@ fn rewrites(passes: u16): bool = (passes & (31 | 1024 | 2048 | 4096)) != 0
 fn lower_and_emit(check_only: bool, settings: Settings, modules: mut loader::Module[],
     imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[], bytes: mut u8[]): Compilation {
     let mut layouts: semantic::Layout[] = array_new()
+    let mut fields: semantic::Field[] = array_new()
     let mut slots: u16[] = array_new()
     let mut contracts: ir::Contract[] = array_new()
     let mut exprs: ir::IrExpr[] = array_new()
@@ -118,7 +119,7 @@ fn lower_and_emit(check_only: bool, settings: Settings, modules: mut loader::Mod
     let mut blocks: ir::IrBlock[] = array_new()
     let mut functions: ir::IrFunction[] = array_new()
     let source_count = array_len(modules)
-    let lowered = lower_program::lower(if settings.small { 32 } else { 64 }, settings.windows, !settings.small && !settings.arm, modules, imports, tokens, nodes, layouts, slots,
+    let lowered = lower_program::lower(if settings.small { 32 } else { 64 }, settings.windows, !settings.small && !settings.arm, modules, imports, tokens, nodes, layouts, fields, slots,
         contracts, exprs, args, ops, blocks, functions)
     if semantic::has_error(lowered.error) {
         let error = lowered.error else { return Compilation(1, false, 0) }
@@ -137,7 +138,7 @@ fn lower_and_emit(check_only: bool, settings: Settings, modules: mut loader::Mod
         return Compilation(1, false, 0)
     }
     let program = ir::Program(lowered.program.entry, lowered.program.heap_text, lowered.program.process_args, settings.library)
-    let emitted = emit_object(program, settings, layouts, slots, contracts, blocks,
+    let emitted = emit_object(program, settings, layouts, fields, slots, contracts, blocks,
         ops, exprs, args, functions, report_counts, bytes)
     if semantic::has_error(emitted.error) {
         let error = emitted.error else { return Compilation(1, false, 0) }
@@ -169,7 +170,7 @@ fn package_root(root: text): text {
     return found
 }
 
-fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layout[], slots: u16[],
+fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layout[], fields: semantic::Field[], slots: u16[],
     contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: mut ir::IrExpr[],
     args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): x86_native::ObjectResult {
     let mut selected: ir::IrFunction[] = array_new()
@@ -177,12 +178,12 @@ fn emit_object(program: ir::Program, settings: Settings, layouts: semantic::Layo
         let pruned = optimize::prune((settings.passes & 4096) != 0, program, functions, blocks, ops, exprs, args, selected, report_counts) else {
             return x86_native::ObjectResult(some(diag::make(0, "E_INTERNAL", 0, 0, "failed to remap called functions")), false, 0)
         }
-        return target_object(pruned, settings, layouts, slots, contracts, blocks, ops, exprs, args, selected, report_counts, bytes)
+        return target_object(pruned, settings, layouts, fields, slots, contracts, blocks, ops, exprs, args, selected, report_counts, bytes)
     }
-    return target_object(program, settings, layouts, slots, contracts, blocks, ops, exprs, args, functions, report_counts, bytes)
+    return target_object(program, settings, layouts, fields, slots, contracts, blocks, ops, exprs, args, functions, report_counts, bytes)
 }
 
-fn target_object(program: ir::Program, settings: Settings, layouts: semantic::Layout[], slots: u16[],
+fn target_object(program: ir::Program, settings: Settings, layouts: semantic::Layout[], fields: semantic::Field[], slots: u16[],
     contracts: ir::Contract[], blocks: ir::IrBlock[], ops: ir::IrOp[], exprs: mut ir::IrExpr[],
     args: usize[], functions: ir::IrFunction[], report_counts: mut usize[], bytes: mut u8[]): x86_native::ObjectResult {
     // Rebuild facts after value/CFG rewrites and function ID remapping.
@@ -191,7 +192,7 @@ fn target_object(program: ir::Program, settings: Settings, layouts: semantic::La
         if !tss::invalidate(exprs) {
             return x86_native::ObjectResult(some(diag::make(0, "E304", 0, 0, "cannot reset safety certificates")), false, 0)
         }
-        let verified = range::verify(functions, contracts, blocks, ops, exprs, args, layouts, program.heap_text, settings.windows && !settings.small && !settings.arm)
+        let verified = range::verify(functions, contracts, blocks, ops, exprs, args, layouts, fields, slots, program.heap_text, settings.windows && !settings.small && !settings.arm)
         if semantic::has_error(verified) { return x86_native::ObjectResult(verified, false, 0) }
     }
     if settings.explain && (settings.passes & 512) != 0 && !tss::explain(exprs) {

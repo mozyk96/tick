@@ -209,3 +209,19 @@ pub fn explain(exprs: ir::IrExpr[]): bool {
     }
     return true
 }
+
+// The vector points into CRT or kernel storage, never a source integer.
+// Constant propagation may replace either zero in a C entry adapter.
+pub fn forwarded(e: ir::IrExpr, vector: usize, source: usize, exported: bool,
+    args: usize[], exprs: ir::IrExpr[]): bool {
+    for delta in usize(0)..usize(2) {
+        let position = checked_sub(vector, delta) else { return false }
+        let local = checked_sub(source, delta) else { return false }
+        let index = checked_add(e.a, position) else { return false }
+        let id = array_get(args, index) else { return false }
+        let value = array_get(exprs, id) else { return false }
+        if exported && value.kind == ir::k_int() && value.uval == 0 { continue }
+        if value.kind != ir::k_local() || value.a != local { return false }
+    }
+    return true
+}

@@ -40,3 +40,29 @@ check("self replacement", And(owners > 0, staged == owners + 1), staged - 1 >= 1
       And(owners > 0, staged == owners))
 check("managed fill", And(owners >= 1, n >= 1, copies == n - 1),
       owners + copies - n == owners - 1, And(owners >= 1, n >= 1, copies == n))
+
+# A product is a partition of its word slots. Each text field consumes
+# both pointer and length. The optional tag precedes the whole partition.
+word, words, tag, prior, width = Ints("word words tag prior width")
+partition = And(words > 0, words <= 65535, prior >= 0, word >= prior,
+                width >= 0, word + width <= words, tag >= 0, tag <= 1)
+check("aggregate projection", And(partition, index >= 0, index + 2 <= width),
+      And(tag + word + index >= tag + prior, tag + word + index + 2 <= tag + words),
+      And(partition, index >= 0, index < width))
+# Equal total widths do not imply compatible argument and result layouts.
+ptr_src, ptr_dst = Ints("ptr_src ptr_dst")
+slots = And(ptr_src >= 0, ptr_src + 2 <= words, ptr_dst >= 0, ptr_dst + 2 <= words)
+check("text slot identity", And(slots, ptr_src == ptr_dst, index == ptr_dst),
+      index == ptr_src, And(slots, index == ptr_dst))
+# A zero service argument count never requires a non-null argv. Otherwise
+# the pair is inherited from the same activation and indexes full pointers.
+argc, allocated = Ints("argc allocated")
+vector = And(argc >= 0, argc <= 2**31 - 1, allocated >= 0, index >= 0, index < argc)
+check("forwarded argv", And(vector, allocated >= 8 * argc),
+      And(8 * (index + 1) <= allocated, 8 * (index + 1) <= limit), vector)
+# The native stack grows down. Outgoing arguments occupy the low end
+# of the rounded frame, disjoint from permanent locals and scratch space.
+high, outgoing, frame = Ints("high outgoing frame")
+stack = And(high >= 0, outgoing >= 0, frame >= 0, frame % 16 == 0, frame <= 2**31-1)
+check("outgoing separation", And(stack, frame >= high + outgoing),
+      -frame + outgoing <= -high, And(stack, frame >= high, frame >= outgoing))
