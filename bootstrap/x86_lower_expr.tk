@@ -102,6 +102,15 @@ fn scalar(e: ir::IrExpr, held: usize, exprs: ir::IrExpr[], locals: i32[],
         return scalar_operands(original, rhs, held, exprs, locals, frame, code) &&
             x86_code::and_not(code) && x86_integer::normalize(code, e.ty)
     }
+    if class == 0 && rhs.kind == ir::k_int() {
+        let group = x86_integer::immediate_group(e.op, rhs.uval)
+        let digit = group else {
+            return scalar_operands(lhs, rhs, held, exprs, locals, frame, code) &&
+                integer_operation(e, lhs, exprs, frame, code) && x86_integer::normalize(code, e.ty)
+        }
+        return scalar(lhs, held, exprs, locals, frame, code) &&
+            x86_integer::immediate(code, digit, rhs.uval, e.op, lhs.ty) && x86_integer::normalize(code, e.ty)
+    }
     if !scalar_operands(lhs, rhs, held, exprs, locals, frame, code) { return false }
     if class != 0 { return x86_float::binary(code, e.op, class == 2, (state.cpu.features & 2) != 0) }
     return integer_operation(e, lhs, exprs, frame, code) && x86_integer::normalize(code, e.ty)

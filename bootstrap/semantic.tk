@@ -176,12 +176,33 @@ fn reserved_record(name: text): bool {
         text_util::text_eq(name, "f64")
 }
 
-fn find_symbol(declarations: Declaration[], mod_id: usize, name: text): Declaration? {
-    for i in 0..array_len(declarations) {
+// collect_declarations groups records before functions, then by module.
+// Search only the relevant run, including while the table is being built.
+fn find_in(declarations: Declaration[], tag: u8, mod_id: usize, name: text): Declaration? {
+    let mut low: usize = 0
+    let mut high = array_len(declarations)
+    while low < high {
+        let span = checked_sub(high, low) else { return none }
+        let middle = checked_add(low, span / 2) else { return none }
+        let item = array_get(declarations, middle) else { return none }
+        if item.node.tag > tag || (item.node.tag == tag && item.mod_id < mod_id) {
+            let next = checked_add(middle, 1) else { return none }
+            low = next
+        } else { high = middle }
+    }
+    for i in low..array_len(declarations) {
         let decl = array_get(declarations, i) else { return none }
-        if decl.mod_id == mod_id && text_util::text_eq(decl.name, name) { return some(decl) }
+        if decl.node.tag != tag || decl.mod_id != mod_id { break }
+        if text_util::text_eq(decl.name, name) { return some(decl) }
     }
     return none
+}
+
+pub fn find_symbol(declarations: Declaration[], mod_id: usize, name: text): Declaration? {
+    let function = find_in(declarations, 42, mod_id, name) else {
+        return find_in(declarations, 43, mod_id, name)
+    }
+    return some(function)
 }
 
 pub fn has_symbol(symbol: Declaration?): bool {

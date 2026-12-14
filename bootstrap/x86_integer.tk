@@ -50,6 +50,27 @@ pub fn binary(code: mut u8[], op: u8, ty: ir::Ty): bool {
         let digit: u8[0..7] = if ty.signed { 7 } else { 5 }
         return x86_code::group(code, 211, 0, digit)
     }
+    return x86_code::alu(code, 57, 0, 1) && comparison(code, op, ty)
+}
+
+// Group 1 sign-extends imm8. Only select it for exact 64-bit matches.
+pub fn immediate_group(op: u8, value: u64): u8? {
+    if value > 127 && value < 18446744073709551488 { return none }
+    if op == ir::bin_add() { return some(u8(0)) }
+    if op == ir::bin_bit_or() { return some(u8(1)) }
+    if op == ir::bin_bit_and() { return some(u8(4)) }
+    if op == ir::bin_sub() { return some(u8(5)) }
+    if op == ir::bin_bit_xor() { return some(u8(6)) }
+    if op >= ir::bin_eq() && op <= ir::bin_ge() { return some(u8(7)) }
+    return none
+}
+
+pub fn immediate(code: mut u8[], digit: u8, value: u64, op: u8, ty: ir::Ty): bool {
+    if digit > 7 || !x86_code::group(code, 131, 0, digit) || !array_push(code, u8(value & 255)) { return false }
+    return digit != 7 || comparison(code, op, ty)
+}
+
+fn comparison(code: mut u8[], op: u8, ty: ir::Ty): bool {
     let mut condition: u8[0..15] = 4
     if op == ir::bin_ne() { condition = 5 }
     else if op == ir::bin_lt() { condition = if ty.signed { 12 } else { 2 } }
@@ -57,7 +78,7 @@ pub fn binary(code: mut u8[], op: u8, ty: ir::Ty): bool {
     else if op == ir::bin_gt() { condition = if ty.signed { 15 } else { 7 } }
     else if op == ir::bin_ge() { condition = if ty.signed { 13 } else { 3 } }
     else if op != ir::bin_eq() { return false }
-    return x86_code::alu(code, 57, 0, 1) && x86_code::set(code, condition, 0)
+    return x86_code::set(code, condition, 0)
 }
 
 pub fn unary(code: mut u8[], op: u8, ty: ir::Ty): bool {
