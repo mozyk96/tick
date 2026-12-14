@@ -46,11 +46,7 @@ fn store_element(code: mut u8[], reg: u8[0..15], source: i32, ty: ir::Ty): bool 
     if ir::ty_array_stride(ty, 8) == 1 {
         return x86_code::load(code, 0, 5, source) && x86_code::store_byte(code, reg, 0, 0)
     }
-    for i in 0..ir::ty_words(ty) {
-        let part = x86_frame::part(source, i) else { return false }
-        if !x86_code::load(code, 0, 5, part) || !x86_code::store(code, reg, i32(i) * 8, 0) { return false }
-    }
-    return true
+    return x86_frame::copy_words(code, 5, source, reg, 0, ir::ty_words(ty))
 }
 
 pub fn get(proven: bool, buf: ir::Buffer, place: i32, index: i32, element: ir::Ty, dest: i32,
@@ -59,22 +55,22 @@ pub fn get(proven: bool, buf: ir::Buffer, place: i32, index: i32, element: ir::T
     let words = ir::ty_words(element)
     let total = checked_add(words, u16(1)) else { return false }
     let payload = x86_frame::part(dest, 1) else { return false }
-    if (!proven && !x86_frame::clear(code, dest, total)) || !x86_code::load(code, 0, 5, index) { return false }
+    if !x86_code::load(code, 0, 5, index) { return false }
     let outside = element_address(proven, buf, place, element, code) else { return false }
-    return load_element(element, payload, code) && x86_code::imm(code, 0, 1) && x86_code::store(code, 5, dest, 0) &&
-        x86_text::visit(element, payload, heap, windows, false, 1, layouts, slots, code, relocs) &&
-        (proven || x86_code::patch_jump(code, outside, array_len(code)))
+    if !load_element(element, payload, code) || !x86_code::imm(code, 0, 1) || !x86_code::store(code, 5, dest, 0) ||
+        !x86_text::visit(element, payload, heap, windows, false, 1, layouts, slots, code, relocs) { return false }
+    if proven { return true }
+    // The present path initialized every word, including the ownership tag.
+    let done = x86_code::jump(code, none) else { return false }
+    return x86_code::patch_jump(code, outside, array_len(code)) && x86_frame::clear(code, dest, total) &&
+        x86_code::patch_jump(code, done, array_len(code))
 }
 
 fn load_element(element: ir::Ty, payload: i32, code: mut u8[]): bool {
     if ir::ty_array_stride(element, 8) == 1 {
         return x86_code::load_byte(code, 0, 1, 0) && x86_code::store(code, 5, payload, 0)
     }
-    for i in 0..ir::ty_words(element) {
-        let word = x86_frame::part(payload, i) else { return false }
-        if !x86_code::load(code, 0, 1, i32(i) * 8) || !x86_code::store(code, 5, word, 0) { return false }
-    }
-    return true
+    return x86_frame::copy_words(code, 1, 0, 5, payload, ir::ty_words(element))
 }
 
 pub fn pop(buf: ir::Buffer, place: i32, element: ir::Ty, dest: i32, code: mut u8[]): bool {

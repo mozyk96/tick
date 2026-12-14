@@ -97,14 +97,24 @@ pub fn value_slot(frame: mut Frame[], ty: ir::Ty): i32? {
     return slot(frame, i32(storage))
 }
 
-pub fn copy(code: mut u8[], source: i32, dest: i32, count: u16): bool {
-    if source == dest { return true }
-    for i in 0..count {
+// Call only for independent staged values, outside live ABI register
+// placement. Transfer full pairs and finish an odd tail without overread.
+pub fn copy_words(code: mut u8[], from: u8[0..15], source: i32, to: u8[0..15], dest: i32, count: u16): bool {
+    let mut i: u16 = 0
+    while i < count {
         let a = part(source, i) else { return false }
         let b = part(dest, i) else { return false }
-        if !x86_code::load(code, 0, 5, a) || !x86_code::store(code, 5, b, 0) { return false }
+        if i >= 65534 || i + 1 == count {
+            return x86_code::load(code, 0, from, a) && x86_code::store(code, to, b, 0)
+        }
+        if !x86_code::copy_pair(code, from, a, to, b) { return false }
+        i = i + 2
     }
     return true
+}
+
+pub fn copy(code: mut u8[], source: i32, dest: i32, count: u16): bool {
+    return source == dest || copy_words(code, 5, source, 5, dest, count)
 }
 
 pub fn clear(code: mut u8[], dest: i32, count: u16): bool {

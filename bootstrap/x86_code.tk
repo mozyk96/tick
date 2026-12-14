@@ -180,6 +180,12 @@ fn scalar_opcode(code: mut u8[], opcode: u8, reg: u8[0..15], rm: u8[0..15], doub
         array_push(code, 15) && array_push(code, opcode)
 }
 
+// SSE2 MOVDQU through volatile XMM0. Neither endpoint needs alignment.
+pub fn copy_pair(code: mut u8[], from: u8[0..15], source: i32, to: u8[0..15], dest: i32): bool {
+    return scalar_opcode(code, 111, 0, from, false) && address(code, 0, from, source) &&
+        scalar_opcode(code, 127, 0, to, false) && address(code, 0, to, dest)
+}
+
 pub fn xmm_load(code: mut u8[], xmm: u8[0..15], base: u8[0..15], disp: i32, double: bool): bool {
     return scalar_opcode(code, 16, xmm, base, double) && address(code, xmm, base, disp)
 }
