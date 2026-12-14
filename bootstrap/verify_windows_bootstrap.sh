@@ -173,4 +173,18 @@ mkdir "$work/file-run"
         test -f build/tick-build-0/.tick-build
     fi
 )
+# Check Windows-to-Linux emission independently of the target linker.
+"$runner" "$work/win-stage2.exe" emit-object examples/hello.tk "$work/reverse.o" --target x86_64-unknown-linux-gnu
+"$work/linux-stage1" emit-object examples/hello.tk "$work/native.o"
+cmp "$work/native.o" "$work/reverse.o"
+if [ -n "${WIN_LINUX_LINKER:-}" ]; then
+    TICK_LINUX64_LINKER="$WIN_LINUX_LINKER" "$runner" "$work/win-stage2.exe" build examples/hello.tk --target x86_64-unknown-linux-gnu -o "$work/reverse"
+    chmod +x "$work/reverse"
+    "$work/reverse" > "$work/reverse.out"
+    printf 'Hello, Tick!\n42\n' | cmp - "$work/reverse.out"
+fi
+if [ -n "${TICK_RELEASE_OUT:-}" ]; then
+    cp "$work/win-stage3.o" "$TICK_RELEASE_OUT/tick-win64.o"
+    cp "$work/win-stage2.exe" "$TICK_RELEASE_OUT/tick.exe"
+fi
 sha256sum "$work"/win-stage[123].o

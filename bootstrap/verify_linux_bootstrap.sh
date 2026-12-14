@@ -140,4 +140,8 @@ cmp "$work/stage3-release" "$work/stage4-release"
     "$work/stage2" check src/main.tk
 )
 
+if [ -n "${TICK_RELEASE_OUT:-}" ]; then
+    cp "$work/stage3.o" "$TICK_RELEASE_OUT/tick-linux.o"
+    cp "$work/stage3" "$TICK_RELEASE_OUT/tick-linux"
+fi
 sha256sum "$work/stage2.o" "$work/stage3.o"

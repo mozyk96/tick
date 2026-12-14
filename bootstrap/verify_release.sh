@@ -8,6 +8,7 @@ corpora=$(realpath "$1")
 mkdir -p build
 out=$(mktemp -d "$PWD/build/release.XXXXXX")
 echo "Verification output in $out"
+export TICK_RELEASE_OUT="$out"
 cargo fmt --check
 cargo check --locked --all-targets
 cargo clippy --locked --all-targets -- -D warnings
@@ -37,6 +38,7 @@ safety() {
     (cd experiments/safety-synthesis/real && python3 -B -m unittest discover -s tests) &&
     (cd experiments/safety-synthesis && python3 -B -m unittest test_model)
 }
+run_suite rc1 bootstrap/verify_rc1.sh "$c"
 run_suite linux bootstrap/verify_linux_bootstrap.sh "$c"
 run_suite windows env CC="$WIN_CC" bootstrap/verify_windows_bootstrap.sh "$c"
 run_suite compiler bootstrap/verify_compiler_phase.sh "$c"
