@@ -28,6 +28,11 @@ pub struct Lexeme {
     token: Token
 }
 
+// A specialized identifier lives in the name pool after the original source.
+pub fn identifier(start: usize, end: usize): Lexeme {
+    return Lexeme(start, Token(2, end))
+}
+
 pub fn next_lexeme(source: text, start: usize): Lexeme {
     let mut pos = start
     loop {

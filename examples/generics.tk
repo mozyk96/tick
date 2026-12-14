@@ -1,0 +1,29 @@
+use lib(std(sequence)) as list
+use lib(std(text))
+
+struct Pair<K, V> {
+    key: K
+    value: V
+}
+
+fn identity<T>(value: T): T {
+    return value
+}
+
+fn make<K, V>(key: K, value: V): Pair<K, V> {
+    return Pair<K, V>(identity<K>(key), value)
+}
+
+fn main(): i32 {
+    let key = text.concat("Ti", "ck") else { return 1 }
+    let item: Pair<text, i32> = make<text, i32>(key, 42)
+    let mut pairs: Pair<text, i32>[] = array_new()
+    if !array_push(pairs, item) { return 2 }
+    let pair = array_get(pairs, 0) else { return 3 }
+    if !text.equal(pair.key, "Tick") || identity<i32>(pair.value) != 42 { return 4 }
+    let mut values: u16[] = array_new()
+    if !array_push(values, 7) || !array_push(values, 3) { return 5 }
+    if !list.reverse<u16>(values) { return 6 }
+    let first = list.first<u16>(values) else { return 7 }
+    return if first == 3 { 0 } else { 8 }
+}

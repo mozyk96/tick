@@ -979,6 +979,7 @@ fn call(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens: le
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
     params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    if (node.op & 16) != 0 { return error(ctx, node, "E_GENERIC", "no generic declaration for this call") }
     let name = loader::token_text(ctx.source, tokens, node.label) else { return oom(ctx, node) }
     if node.c == node.label {
         let candidate = lookup(bindings, ctx.binding, name)

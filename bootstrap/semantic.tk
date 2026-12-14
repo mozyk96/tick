@@ -273,7 +273,7 @@ pub fn resolve_call(m: loader::Module, node: syntax_expr::Node, name: text,
         return namespace_call(m, node, target, "call", declarations)
     }
     let first = next_path_token(m, tokens, node.label)
-    if loader::mod_token(m, tokens, first).token.kind == 160 {
+    if node.c >= m.tok_count || loader::mod_token(m, tokens, first).token.kind == 160 {
         return resolve(m, node, node.c, tokens, imports, declarations)
     }
     let mut target = m.id
@@ -499,8 +499,8 @@ pub fn resolve_type(m: loader::Module, node: syntax_expr::Node, tokens: lexer::L
     }
     if (node.op & 32) != 0 {
         let generic = loader::mod_node(m, nodes, node.c) else { return bad_type(allocation(m.id, node)) }
-        if generic.c != generic.label || !lexer::spelling(m.source, loader::mod_token(m, tokens, node.label), "Result") {
-            return bad_type(report(m.id, node, "E_RESULT", "expected Result<T, E>"))
+        if generic.b == 0 || generic.c != generic.label || !lexer::spelling(m.source, loader::mod_token(m, tokens, node.label), "Result") {
+            return bad_type(report(m.id, node, "E_GENERIC", "unknown generic type or missing Result argument"))
         }
         let success = loader::mod_node(m, nodes, generic.a) else { return bad_type(allocation(m.id, node)) }
         let failure = loader::mod_node(m, nodes, generic.b) else { return bad_type(allocation(m.id, node)) }
@@ -611,7 +611,7 @@ fn collect_declarations(modules: loader::Module[], tokens: lexer::Lexeme[], node
                 let link = loader::mod_node(m, nodes, next) else { return some(allocation(i, program)) }
                 next = link.b
                 let node = loader::mod_node(m, nodes, link.a) else { return some(allocation(i, program)) }
-                if node.tag != tag { continue }
+                if node.tag != tag || (node.op & 16) != 0 { continue }
                 let name = loader::token_text(m, tokens, node.label) else { return some(allocation(i, node)) }
                 let used = has_symbol(find_symbol(declarations, i, name))
                 if tag == 43 {
@@ -752,7 +752,7 @@ fn layout_dependency(m: loader::Module, node: syntax_expr::Node, depth: usize,
     if (node.op & 32) != 0 {
         let generic = loader::mod_node(m, nodes, node.c) else { return some(allocation(m.id, node)) }
         let success = loader::mod_node(m, nodes, generic.a) else { return some(allocation(m.id, node)) }
-        let failure = loader::mod_node(m, nodes, generic.b) else { return some(allocation(m.id, node)) }
+        let failure = loader::mod_node(m, nodes, generic.b) else { return some(report(m.id, node, "E_GENERIC", "missing type argument")) }
         let err = layout_dependency(m, success, nested, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
         if has_error(err) { return err }
         return layout_dependency(m, failure, nested, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)

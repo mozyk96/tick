@@ -1,6 +1,7 @@
 // Linux x86-64 bootstrap entry point.
 use module(artifacts)
 use module(diag)
+use module(generics)
 use module(host_io)
 use module(ir)
 use module(range)
@@ -96,6 +97,11 @@ fn compile_unit(input: text, source: text, check_only: bool, settings: Settings,
         return Compilation(1, false, 0)
     }
 
+    let expanded = generics::expand(modules, imports, tokens, nodes)
+    if semantic::has_error(expanded) {
+        let error = expanded else { return Compilation(1, false, 0) }
+        return Compilation(report(error, modules), false, 0)
+    }
     let result = lower_and_emit(check_only, settings, modules, imports, tokens, nodes, bytes)
     if result.status != 0 { return result }
     if text_len(scratch) != 0 && array_len(link_inputs) != 0 && !packages::extract(scratch, library_data, link_inputs, artifacts) {

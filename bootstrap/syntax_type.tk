@@ -119,12 +119,14 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
             false, false, depth + 1)
         if success.parsed.error != 0 { return success }
         let comma = syntax_expr::skip_newlines(tokens, success.parsed.next)
-        if success.tail != 0 || syntax_expr::token_at(tokens, comma).token.kind != 44 {
-            return type_error(22, syntax_expr::token_at(tokens, comma))
+        let mut failure = success
+        let mut second: usize = 0
+        if success.tail == 0 && syntax_expr::token_at(tokens, comma).token.kind == 44 {
+            failure = parse_inner(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(comma)),
+                false, false, depth + 1)
+            if failure.parsed.error != 0 { return failure }
+            second = failure.parsed.node
         }
-        let failure = parse_inner(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(comma)),
-            false, false, depth + 1)
-        if failure.parsed.error != 0 { return failure }
         pos = syntax_expr::skip_newlines(tokens, failure.parsed.next)
         let close = syntax_expr::token_at(tokens, pos)
         if failure.tail == 3 { return type_error(21, close) }
@@ -139,7 +141,7 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
             end = split
         } else { pos = syntax_expr::advance(pos) }
         let generic = syntax_expr::append(nodes, syntax_expr::Node(13, 0, start, end,
-            success.parsed.node, failure.parsed.node, member, name), pos, 0)
+            success.parsed.node, second, member, name), pos, 0)
         if generic.error != 0 { return TypeParse(generic, 0) }
         member = generic.node
     }

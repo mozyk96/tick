@@ -1,0 +1,42 @@
+// Operations on growable arrays. Element copies follow Tick ownership rules.
+pub fn first<T>(values: T[]): T? {
+    return array_get(values, 0)
+}
+
+pub fn last<T>(values: T[]): T? {
+    let end = checked_sub(array_len(values), usize(1)) else { return none }
+    return array_get(values, end)
+}
+
+pub fn reverse<T>(values: mut T[]): bool {
+    let length = array_len(values)
+    for i in usize(0)..(length / 2) {
+        let end = checked_sub(length, i) else { return false }
+        if end == 0 { return false }
+        let j = end - 1
+        let a = array_get(values, i) else { return false }
+        let b = array_get(values, j) else { return false }
+        if !array_set(values, i, b) || !array_set(values, j, a) { return false }
+    }
+    return true
+}
+
+pub fn truncate<T>(values: mut T[], length: usize): bool {
+    if length > array_len(values) { return false }
+    while array_len(values) > length {
+        let _tail = array_pop(values) else { return false }
+    }
+    return true
+}
+
+pub fn extend<T>(values: mut T[], source: T[]): bool {
+    let original = array_len(values)
+    for i in usize(0)..array_len(source) {
+        let value = array_get(source, i) else { return false }
+        if !array_push(values, value) {
+            let _restored = truncate<T>(values, original)
+            return false
+        }
+    }
+    return true
+}

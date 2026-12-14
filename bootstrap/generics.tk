@@ -1,0 +1,308 @@
+// Monomorphize parsed declarations before layout. All concrete bodies go
+// through ordinary type checking, range verification and optimization.
+use module(diag)
+use module(lexer)
+use module(loader)
+use module(semantic)
+use module(syntax_expr)
+use module(text_util)
+
+struct Template {
+    owner: usize
+    name: text
+    first: usize
+    last: usize
+    left: text
+    right: text
+}
+
+struct Instance {
+    definition: Template
+    left: text
+    right: text
+    name: text
+}
+
+struct Name {
+    owner: usize
+    value: text
+    index: usize
+}
+
+fn fail(m: loader::Module, node: syntax_expr::Node, message: text): diag::Diag? {
+    return some(semantic::report(m.id, node, "E_GENERIC", message))
+}
+
+fn scalar(name: text): bool {
+    let integer = semantic::integer_type(name, 64) else {
+        return text_util::text_eq(name, "text") || text_util::text_eq(name, "bool") ||
+            text_util::text_eq(name, "f32") || text_util::text_eq(name, "f64")
+    }
+    return true
+}
+
+fn argument(m: loader::Module, tokens: lexer::Lexeme[], member: usize, second: bool): text? {
+    let start = checked_add(member, usize(2)) else { return none }
+    if !second { return loader::token_text(m, tokens, start) }
+    let comma = syntax_expr::advance(start)
+    if loader::mod_token(m, tokens, comma).token.kind != 44 { return some("") }
+    return loader::token_text(m, tokens, syntax_expr::advance(comma))
+}
+
+fn collect(m: loader::Module, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[],
+    definitions: mut Template[]): diag::Diag? {
+    let invalid = some(diag::make(m.id, "E_GENERIC", 0, 0, "invalid generic declaration"))
+    let program = loader::mod_node(m, nodes, m.prog_node) else { return invalid }
+    let mut next = program.a
+    let mut first: usize = 1
+    while next != 0 {
+        let link = loader::mod_node(m, nodes, next) else { return invalid }
+        let node = loader::mod_node(m, nodes, link.a) else { return invalid }
+        if (node.tag == 42 || node.tag == 43) && (node.op & 16) != 0 {
+            let name = loader::token_text(m, tokens, node.label) else { return invalid }
+            let left = argument(m, tokens, node.label, false) else { return invalid }
+            let right = argument(m, tokens, node.label, true) else { return invalid }
+            if text_util::text_eq(name, "main") || text_util::text_eq(name, "Result") || scalar(name) ||
+                scalar(left) || scalar(right) || text_util::text_eq(left, right) ||
+                text_util::text_eq(left, "void") || text_util::text_eq(right, "void") {
+                return fail(m, node, "reserved name or duplicate type parameter")
+            }
+            for j in 0..array_len(definitions) {
+                let prior = array_get(definitions, j) else { return invalid }
+                if prior.owner == m.id && text_util::text_eq(prior.name, name) {
+                    return fail(m, node, "duplicate generic declaration")
+                }
+            }
+            if array_len(definitions) >= 512 || !array_push(definitions, Template(m.id, name, first, link.a, left, right)) {
+                return fail(m, node, "generic declaration limit exceeded")
+            }
+        }
+        let after = checked_add(next, usize(1)) else { return invalid }
+        first = after
+        next = link.b
+    }
+    return none
+}
+
+// Intern only compiler-created identifiers. Original token and byte offsets
+// remain valid for diagnostics, including errors in a specialized body.
+fn intern(m: loader::Module, value: text, tokens: mut lexer::Lexeme[], names: mut Name[]): usize? {
+    for i in 0..array_len(names) {
+        let prior = array_get(names, i) else { return none }
+        if prior.owner == m.id && text_util::text_eq(prior.value, value) { return some(prior.index) }
+    }
+    let index = checked_sub(array_len(tokens), m.tok_start) else { return none }
+    if array_len(names) >= 4096 || text_len(value) > 4096 ||
+        !array_push(names, Name(m.id, value, index)) || !array_push(tokens, lexer::identifier(0, 0)) { return none }
+    return some(index)
+}
+
+fn finish(m: loader::Module, modules: mut loader::Module[], names: Name[], tokens: mut lexer::Lexeme[]): bool {
+    let mut bytes: u8[] = array_new()
+    for i in 0..array_len(names) {
+        let name = array_get(names, i) else { return false }
+        if name.owner != m.id { continue }
+        if array_len(bytes) == 0 && (!text_util::bytes_push_text(bytes, m.source) || !array_push(bytes, 10)) { return false }
+        let start = array_len(bytes)
+        let at = checked_add(m.tok_start, name.index) else { return false }
+        if !text_util::bytes_push_text(bytes, name.value) ||
+            !array_set(tokens, at, lexer::identifier(start, array_len(bytes))) { return false }
+    }
+    if array_len(bytes) == 0 { return true }
+    let source = text_from_utf8(bytes) else { return false }
+    return array_set(modules, m.id, loader::Module(m.id, m.name, m.path, source,
+        m.tok_start, m.tok_count, m.node_start, m.node_count, m.prog_node))
+}
+
+fn substitute(name: text, current: Instance?): text {
+    let job = current else { return name }
+    if text_util::text_eq(name, job.definition.left) { return job.left }
+    if text_util::text_eq(name, job.definition.right) { return job.right }
+    return name
+}
+
+fn request(owner: usize, name: text, left: text, right: text,
+    definitions: Template[], jobs: mut Instance[]): text? {
+    for i in 0..array_len(jobs) {
+        let job = array_get(jobs, i) else { return none }
+        if job.definition.owner == owner && text_util::text_eq(job.definition.name, name) &&
+            text_util::text_eq(job.left, left) && text_util::text_eq(job.right, right) { return some(job.name) }
+    }
+    for i in 0..array_len(definitions) {
+        let def = array_get(definitions, i) else { return none }
+        if def.owner != owner || !text_util::text_eq(def.name, name) { continue }
+        if (text_len(def.right) == 0) != (text_len(right) == 0) || array_len(jobs) >= 512 { return none }
+        let prefix = text_util::text_cat3(name, "<", left) else { return none }
+        let suffix = text_util::text_cat3(if text_len(right) == 0 { "" } else { "," }, right, ">") else { return none }
+        let key = text_util::text_cat(prefix, suffix) else { return none }
+        if !array_push(jobs, Instance(def, left, right, key)) { return none }
+        return some(key)
+    }
+    return none
+}
+
+fn type_arg(m: loader::Module, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], id: usize): text? {
+    if id == 0 { return some("") }
+    let ty = loader::mod_node(m, nodes, id) else { return none }
+    if ty.tag != 12 || ty.op != 0 || ty.label != ty.c { return none }
+    return loader::token_text(m, tokens, ty.label)
+}
+
+// Rebase only node references, never lengths, operators or token indices.
+// Each top-level declaration occupies a contiguous postorder arena interval.
+fn shifted(index: usize, delta: usize): usize {
+    if index == 0 { return 0 }
+    let result = checked_add(index, delta) else { return 0 }
+    return result
+}
+
+fn rebase(n: syntax_expr::Node, delta: usize): syntax_expr::Node {
+    let t = n.tag
+    let a = (t >= 6 && t <= 14 && t != 12) || (t >= 20 && t <= 29) || t == 32 || (t >= 42 && t <= 44)
+    let b = (t >= 9 && t <= 14 && t != 12) || t == 21 || t == 22 || t == 24 || t == 25 || t == 26 || t == 42 || t == 44
+    let c = t == 10 || (t == 12 && (n.op & 32) != 0) || t == 21 || t == 22 || t == 24 || t == 26 || t == 42
+    return syntax_expr::Node(t, n.op, n.start, n.end, if a { shifted(n.a, delta) } else { n.a },
+        if b { shifted(n.b, delta) } else { n.b }, if c { shifted(n.c, delta) } else { n.c }, n.label)
+}
+
+fn rewrite(m: loader::Module, at: usize, current: Instance?, imports: loader::ImportEdge[],
+    tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[], definitions: Template[],
+    jobs: mut Instance[], names: mut Name[]): diag::Diag? {
+    let n = array_get(nodes, at) else { return some(diag::make(m.id, "E_GENERIC", 0, 0, "missing syntax")) }
+    let invalid = fail(m, n, "expected one or two simple type arguments")
+    let mut member = n.c
+    let mut left = ""
+    let mut right = ""
+    let mut op = n.op
+    if n.tag == 6 && (n.op & 16) != 0 {
+        let a = argument(m, tokens, member, false) else { return invalid }
+        let b = argument(m, tokens, member, true) else { return invalid }
+        left = a
+        right = b
+        op = op & 239
+    } else if n.tag == 12 && (n.op & 32) != 0 {
+        let type = loader::mod_node(m, nodes, n.c) else { return invalid }
+        member = type.c
+        if member == n.label && lexer::spelling(m.source, loader::mod_token(m, tokens, member), "Result") {
+            if type.b == 0 { return fail(m, n, "Result expects two type arguments") }
+            return none
+        }
+        let a = type_arg(m, tokens, nodes, type.a) else { return invalid }
+        let b = type_arg(m, tokens, nodes, type.b) else { return invalid }
+        left = a
+        right = b
+        op = op & 223
+    } else if n.tag == 12 && n.label == n.c {
+        let _job = current else { return none }
+        let name = loader::token_text(m, tokens, n.label) else { return invalid }
+        let actual = substitute(name, current)
+        if text_util::text_eq(actual, name) { return none }
+        let token = intern(m, actual, tokens, names) else { return invalid }
+        if !array_set(nodes, at, syntax_expr::Node(12, n.op, n.start, n.end, n.a, n.b, token, token)) { return invalid }
+        return none
+    } else { return none }
+    let name = loader::token_text(m, tokens, member) else { return invalid }
+    let a = substitute(left, current)
+    let b = substitute(right, current)
+    let mut owner = m.id
+    if member != n.label {
+        let qualifier = loader::token_text(m, tokens, n.label) else { return invalid }
+        let target = loader::find_import(imports, m.id, qualifier) else { return fail(m, n, "generic module is not imported") }
+        if semantic::next_path_token(m, tokens, semantic::next_path_token(m, tokens, n.label)) != member {
+            return fail(m, n, "generic calls require a direct import")
+        }
+        owner = target
+        if !scalar(a) || (text_len(b) != 0 && !scalar(b)) { return fail(m, n, "imported generics require scalar arguments") }
+    }
+    let key = request(owner, name, a, b, definitions, jobs) else {
+        return fail(m, n, semantic::named_message("unknown generic, wrong arity or instance limit for `", name, "`"))
+    }
+    let id = intern(m, key, tokens, names) else { return invalid }
+    let label = if n.label == member { id } else { n.label }
+    if !array_set(nodes, at, syntax_expr::Node(n.tag, op, n.start, n.end, n.a, n.b, id, label)) { return invalid }
+    return none
+}
+
+fn body(m: loader::Module, first: usize, end: usize, current: Instance?, imports: loader::ImportEdge[],
+    tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[], definitions: Template[],
+    jobs: mut Instance[], names: mut Name[]): diag::Diag? {
+    let invalid = some(diag::make(m.id, "E_GENERIC", 0, 0, "invalid generic body"))
+    // Visit outer types before their arguments to read the original spelling.
+    let mut cursor = end
+    while cursor > first {
+        cursor = cursor - 1
+        let n = array_get(nodes, cursor) else { return invalid }
+        if (n.tag == 12 && ((n.op & 32) != 0 || array_len(jobs) != 0)) || (n.tag == 6 && (n.op & 16) != 0) {
+            let error = rewrite(m, cursor, current, imports, tokens, nodes, definitions, jobs, names)
+            if semantic::has_error(error) { return error }
+        }
+    }
+    return none
+}
+
+pub fn expand(modules: mut loader::Module[], imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[],
+    nodes: mut syntax_expr::Node[]): diag::Diag? {
+    let mut definitions: Template[] = array_new()
+    let mut jobs: Instance[] = array_new()
+    let mut names: Name[] = array_new()
+    let invalid = some(diag::make(0, "E_GENERIC", 0, 0, "generic expansion exceeds arena limit"))
+    for i in 0..array_len(modules) {
+        let m = array_get(modules, i) else { return invalid }
+        let error = collect(m, tokens, nodes, definitions)
+        if semantic::has_error(error) { return error }
+    }
+    if array_len(definitions) == 0 { return none }
+    for i in 0..array_len(modules) {
+        let m = array_get(modules, i) else { return invalid }
+        let program = loader::mod_node(m, nodes, m.prog_node) else { return invalid }
+        let mut next = program.a
+        let mut first = checked_add(m.node_start, usize(1)) else { return invalid }
+        while next != 0 {
+            let link = loader::mod_node(m, nodes, next) else { return invalid }
+            let n = loader::mod_node(m, nodes, link.a) else { return invalid }
+            let end = checked_add(m.node_start, next) else { return invalid }
+            if (n.tag != 42 && n.tag != 43) || (n.op & 16) == 0 {
+                let error = body(m, first, end, none, imports, tokens, nodes, definitions, jobs, names)
+                if semantic::has_error(error) { return error }
+            }
+            let after = checked_add(end, usize(1)) else { return invalid }
+            first = after
+            next = link.b
+        }
+    }
+    let initial = array_len(nodes)
+    let mut index: usize = 0
+    while index < array_len(jobs) {
+        let job = array_get(jobs, index) else { return invalid }
+        let def = job.definition
+        let m = array_get(modules, def.owner) else { return invalid }
+        let first = array_len(nodes)
+        let local = checked_sub(first, m.node_start) else { return invalid }
+        let delta = checked_sub(local, def.first) else { return invalid }
+        let name = intern(m, job.name, tokens, names) else { return invalid }
+        let limit = checked_add(initial, usize(262144)) else { return invalid }
+        for j in def.first..def.last {
+            let original = loader::mod_node(m, nodes, j) else { return invalid }
+            if array_len(nodes) >= limit || !array_push(nodes, rebase(original, delta)) { return invalid }
+        }
+        let error = body(m, first, array_len(nodes), some(job), imports, tokens, nodes, definitions, jobs, names)
+        if semantic::has_error(error) { return error }
+        let original = loader::mod_node(m, nodes, def.last) else { return invalid }
+        let n = rebase(original, delta)
+        let root = loader::mod_node(m, nodes, m.prog_node) else { return invalid }
+        let at = checked_add(m.node_start, m.prog_node) else { return invalid }
+        let id = checked_sub(array_len(nodes), m.node_start) else { return invalid }
+        let link = checked_add(id, usize(1)) else { return invalid }
+        let count = checked_add(root.b, usize(1)) else { return invalid }
+        if !array_push(nodes, syntax_expr::Node(n.tag, n.op & 239, n.start, n.end, n.a, n.b, n.c, name)) ||
+            !array_push(nodes, syntax_expr::Node(11, 0, n.start, n.end, id, root.a, 0, 0)) ||
+            !array_set(nodes, at, syntax_expr::Node(40, 0, 0, root.end, link, count, 0, 0)) { return invalid }
+        let following = checked_add(index, usize(1)) else { return invalid }
+        index = following
+    }
+    for i in 0..array_len(modules) {
+        let m = array_get(modules, i) else { return invalid }
+        if !finish(m, modules, names, tokens) { return invalid }
+    }
+    return none
+}

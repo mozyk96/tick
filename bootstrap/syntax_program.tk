@@ -78,7 +78,8 @@ fn named_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: us
 
 fn record(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, start: usize, visibility: u8): syntax_expr::Parsed {
     let label = syntax_expr::advance(first)
-    let open = syntax_expr::advance(label)
+    let open = syntax_expr::angles(tokens, label)
+    let generic: u8 = if open != syntax_expr::advance(label) { 16 } else { 0 }
     let paren = syntax_expr::token_at(tokens, open)
     if paren.token.kind != 123 { return syntax_expr::diagnostic(5, paren) }
     let mut pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(open))
@@ -86,7 +87,7 @@ fn record(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize,
     loop {
         let current = syntax_expr::token_at(tokens, pos)
         if current.token.kind == 125 {
-            return syntax_expr::append(nodes, syntax_expr::Node(43, visibility, start, current.token.end,
+            return syntax_expr::append(nodes, syntax_expr::Node(43, visibility | generic, start, current.token.end,
                 fields.head, fields.count, 0, label), syntax_expr::advance(pos), 0)
         }
         let field = named_type(tokens, nodes, pos, false)
@@ -119,7 +120,8 @@ fn function(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[
     let label = syntax_expr::advance(first)
     let name = syntax_expr::token_at(tokens, label)
     if name.token.kind != 2 { return syntax_expr::diagnostic(32, name) }
-    let open = syntax_expr::advance(label)
+    let open = syntax_expr::angles(tokens, label)
+    let generic: u8 = if open != syntax_expr::advance(label) { 16 } else { 0 }
     let paren = syntax_expr::token_at(tokens, open)
     if paren.token.kind != 40 { return syntax_expr::diagnostic(4, paren) }
     let mut pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(open))
@@ -164,6 +166,7 @@ fn function(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[
         pos = syntax_expr::skip_newlines(tokens, ty.next)
         annotated_assignment = syntax_type::assignment(ty, syntax_expr::token_at(tokens, pos))
     }
+    if generic != 0 && (flags & 6) != 0 { return syntax_expr::diagnostic(53, name) }
     if (flags & 2) != 0 {
         return syntax_expr::append(nodes, syntax_expr::Node(42, flags | variadic, start, end, parameters.head, result, 0, label), end_pos, 0)
     }
@@ -175,7 +178,7 @@ fn function(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[
         syntax_stmt::block(source, tokens, nodes, pos, 0)
     }
     if body.error != 0 { return body }
-    return syntax_expr::append(nodes, syntax_expr::Node(42, flags, start, body.end,
+    return syntax_expr::append(nodes, syntax_expr::Node(42, flags | generic, start, body.end,
         parameters.head, result, body.node, label), body.next, 0)
 }
 

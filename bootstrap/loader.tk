@@ -140,6 +140,7 @@ fn syntax_diag(mod_id: usize, parsed: syntax_expr::Parsed): diag::Diag {
     if code == 49 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected module or lib after use") }
     if code == 50 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a colon before the type") }
     if code == 51 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expression-bodied functions require a result type") }
+    if code == 53 { return diag::make(mod_id, "E_GENERIC", parsed.start, parsed.end, "C ABI declarations require concrete types") }
     if code == 52 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "ellipsis requires an extern function with fixed parameters") }
     return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "invalid syntax")
 }

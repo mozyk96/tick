@@ -1,0 +1,21 @@
+use lib(std(sequence)) as seq
+struct Count { x: i32 }
+struct Box<T> { value: T }
+fn wrap<T>(x: T): Box<T> { return Box<T>(x) }
+fn pick<T>(x: T, fallback: T, ok: bool): Result<T, text> {
+    if !ok { return error("bad") }
+    let mut values: T[] = array_new()
+    if !array_push(values, x) { return fallback }
+    let found = array_get(values, 0) else { return fallback }
+    return found
+}
+fn main(): i32 {
+    let n = wrap<Count>(Count(42))
+    let v = pick<Count>(n.value, Count(0), true) else error cause { return 1 }
+    let mut values: text[] = array_new()
+    let mut more: text[] = array_new()
+    if !array_push(more, "a") || !seq.extend<text>(values, more) { return 3 }
+    let s = seq.last<text>(values) else { return 4 }
+    if text_len(s) != 1 || !seq.truncate<text>(values, 0) { return 5 }
+    return if v.x == 42 { 0 } else { 2 }
+}

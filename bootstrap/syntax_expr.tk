@@ -150,6 +150,30 @@ fn expression(tokens: lexer::Lexeme[], nodes: mut Node[], start: usize, minimum:
     }
 }
 
+// Explicit type arguments contain one or two simple type names. Require
+// adjacency on calls to leave spaced comparison expressions alone.
+pub fn angles(tokens: lexer::Lexeme[], member: usize): usize {
+    let start = advance(member)
+    let open = token_at(tokens, start)
+    if open.token.kind != 60 || open.start != token_at(tokens, member).token.end { return start }
+    let first = advance(start)
+    if token_at(tokens, first).token.kind != 2 { return start }
+    let mut close = advance(first)
+    if token_at(tokens, close).token.kind == 44 {
+        let second = advance(close)
+        if token_at(tokens, second).token.kind != 2 { return start }
+        close = advance(second)
+    }
+    return if token_at(tokens, close).token.kind == 62 { advance(close) } else { start }
+}
+
+fn call_open(tokens: lexer::Lexeme[], member: usize, next: usize): usize {
+    if token_at(tokens, next).token.kind != 60 { return next }
+    let open = angles(tokens, member)
+    if token_at(tokens, open).token.kind != 40 { return next }
+    return open
+}
+
 fn prefix(tokens: lexer::Lexeme[], nodes: mut Node[], pos: usize, depth: u8, soft: bool): Parsed {
     let token = token_at(tokens, pos)
     let kind = token.token.kind
@@ -160,15 +184,16 @@ fn prefix(tokens: lexer::Lexeme[], nodes: mut Node[], pos: usize, depth: u8, sof
             let member = after(tokens, advance(next), soft)
             let label = token_at(tokens, member)
             if label.token.kind != 2 { return diagnostic(3, label) }
-            let paren = after(tokens, advance(member), soft)
+            let paren = call_open(tokens, member, after(tokens, advance(member), soft))
             let open = token_at(tokens, paren)
             if open.token.kind != 40 {
                 return append(nodes, Node(15, 0, token.start, label.token.end, 0, 0, member, pos), paren, 0)
             }
             return call(tokens, nodes, pos, member, advance(paren), depth)
         }
-        if token_at(tokens, next).token.kind == 40 {
-            return call(tokens, nodes, pos, pos, advance(next), depth)
+        let open = call_open(tokens, pos, next)
+        if token_at(tokens, open).token.kind == 40 {
+            return call(tokens, nodes, pos, pos, advance(open), depth)
         }
         let mut tail = next
         let mut path_depth = depth
@@ -178,7 +203,7 @@ fn prefix(tokens: lexer::Lexeme[], nodes: mut Node[], pos: usize, depth: u8, sof
             if label.token.kind != 2 { return diagnostic(3, label) }
             if path_depth >= 64 { return diagnostic(9, label) }
             path_depth = path_depth + 1
-            tail = after(tokens, advance(member), soft)
+            tail = call_open(tokens, member, after(tokens, advance(member), soft))
             if token_at(tokens, tail).token.kind == 40 {
                 return call(tokens, nodes, pos, member, advance(tail), depth)
             }
@@ -241,6 +266,7 @@ fn call(tokens: lexer::Lexeme[], nodes: mut Node[], name: usize, member: usize, 
     }
     let close = token_at(tokens, pos)
     if close.token.kind != 41 { return diagnostic(2, close) }
+    if token_at(tokens, advance(member)).token.kind == 60 { named = named | 16 }
     return append(nodes, Node(6, named, token_at(tokens, name).start, close.token.end, args.head, args.count, member, name),
         advance(pos), children)
 }
