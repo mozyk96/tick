@@ -1,0 +1,26 @@
+use module(sha256)
+
+pub fn hex(input: u8[]): text? {
+    let digest = sha256::sha256(input) else { return none }
+    let mut bytes = zero_bytes(32)
+    if !sha256::write_sha256(digest, bytes) { return none }
+    let mut result: u8[] = array_new()
+    for i in usize(0)..usize(32) {
+        let value = buffer_byte(bytes, i) else { return none }
+        let high = text_byte("0123456789abcdef", usize(value >> 4)) else { return none }
+        let low = text_byte("0123456789abcdef", usize(value & 15)) else { return none }
+        if !array_push(result, high) || !array_push(result, low) { return none }
+    }
+    return text_from_utf8(result)
+}
+
+pub fn matches(input: u8[], expected: text): bool {
+    let hash = hex(input) else { return false }
+    if text_len(hash) != text_len(expected) { return false }
+    for i in 0..text_len(hash) {
+        let a = text_byte(hash, i) else { return false }
+        let b = text_byte(expected, i) else { return false }
+        if a != b { return false }
+    }
+    return true
+}

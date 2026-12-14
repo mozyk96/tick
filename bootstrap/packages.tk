@@ -1,4 +1,6 @@
 use module(artifacts)
+use module(digest)
+use module(source_package)
 use module(host_io)
 use module(loader)
 use module(project)
@@ -61,13 +63,19 @@ pub fn dependencies(root: text, out: mut tkl::Dependency[]): bool {
     while link != 0 {
         let item = array_get(members, link) else { return false }
         let metadata = array_get(values, item.value) else { return false }
-        if !tkl::valid_name(item.key) || metadata.kind != tkc_parse::object_kind() || metadata.count != 3 { return false }
+        if !tkl::valid_name(item.key) || metadata.kind != tkc_parse::object_kind() || (metadata.count != 3 && metadata.count != 4) { return false }
         let version = string_field(metadata, "version", values, members) else { return false }
         let _source = string_field(metadata, "source", values, members) else { return false }
         let _pin = string_field(metadata, "pin", values, members) else { return false }
         if !tkl::valid_version(version) { return false }
         let path = package_path(cache, item.key) else { return false }
-        if !array_push(out, tkl::Dependency(item.key, version, path)) { return false }
+        let mut hash = ""
+        if metadata.count == 4 {
+            let expected = string_field(metadata, "sha256", values, members) else { return false }
+            if text_len(expected) != 64 { return false }
+            hash = expected
+        }
+        if !array_push(out, tkl::Dependency(item.key, version, path, hash)) { return false }
         link = item.next
     }
     return true
@@ -121,11 +129,23 @@ fn matching_file(destination: text, expected: u8[]): bool {
 }
 
 fn add_locked(root: text, cache: text, scratch: text, input: text, origin: text, pin: text): bool {
-    let mut archive: u8[] = array_new()
-    if !tkl::read_path(input, archive) { return false }
+    let mut bytes: u8[] = array_new()
+    if !tkl::read_path(input, bytes) { return false }
+    if source_package::compressed(bytes) {
+        let mut expanded: u8[] = array_new()
+        return source_package::unpack(scratch, bytes, expanded) &&
+            install(root, cache, scratch, expanded, origin, pin)
+    }
+    return install(root, cache, scratch, bytes, origin, pin)
+}
+
+fn install(root: text, cache: text, scratch: text, archive: u8[], origin: text, pin: text): bool {
     let mut objects: tkl::Object[] = array_new()
     let header = tkl::decode(archive, objects) else { return false }
-    if !loader::validate_interface(header.interface) { return false }
+    if tkl::source_archive(archive) {
+        if !source_package::valid(header.unit) { return false }
+    } else if !loader::validate_interface(header.interface) { return false }
+    let hash = digest::hex(archive) else { return false }
     let destination = package_path(cache, header.name) else { return false }
     let manifest = text_util::path_join(root, "project.tkc") else { return false }
     let lockfile = text_util::path_join(root, "tick.lock") else { return false }
@@ -150,12 +170,17 @@ fn add_locked(root: text, cache: text, scratch: text, input: text, origin: text,
         let previous = array_get(values, previous_id) else { return false }
         let old_version = string_field(previous, "version", values, members) else { return false }
         let old_pin = string_field(previous, "pin", values, members) else { return false }
+        if optional_field(previous, "sha256", members) {
+            let old_hash = string_field(previous, "sha256", values, members) else { return false }
+            if !text_util::text_eq(old_hash, hash) { return false }
+        } else if !field_string(previous_id, "sha256", hash, values, members) { return false }
         if !text_util::text_eq(old_version, header.version) || !text_util::text_eq(old_pin, resolved_pin) { return false }
     } else {
         if deps.count == 64 { return false }
         let meta = new_object(deps_id, header.name, values, members) else { return false }
         if !field_string(meta, "version", header.version, values, members) ||
             !field_string(meta, "source", origin, values, members) ||
+            !field_string(meta, "sha256", hash, values, members) ||
             !field_string(meta, "pin", resolved_pin, values, members) { return false }
     }
     let new_manifest = text_util::path_join(scratch, "project.tkc") else { return false }
@@ -266,7 +291,7 @@ fn fetch(directory: text, remote: Remote): text? {
 }
 
 fn install_input(root: text, cache: text, scratch: text, input: text): bool {
-    if !text_util::text_starts_with(input, "https://") { return add_locked(root, cache, scratch, input, input, "") }
+    if !text_util::text_starts_with(input, "https://") { return add_locked(root, cache, scratch, input, text_util::path_base(input), "") }
     let remote = github(input) else { return false }
     let directory = text_util::path_join(scratch, "repo") else { return false }
     if !host_io::create_directory(directory) { return false }
@@ -287,6 +312,13 @@ fn remove_tree(directory: text, depth: u8): bool {
         if !removed { ok = false }
     }
     return host_io::remove_directory(directory) && ok
+}
+
+pub fn pack_source(name: text, version: text, path: text, destination: text): bool {
+    let source = regular_text(path) else { return false }
+    let scratch = host_io::reserve_directory(text_util::path_dir(destination), ".tick-pack-") else { return false }
+    let packed = source_package::pack(scratch, name, version, source, destination)
+    return remove_tree(scratch, 0) && packed
 }
 
 pub fn add(input: text): bool {

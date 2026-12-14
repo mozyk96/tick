@@ -1,0 +1,106 @@
+// A source package is a single checksummed Zstandard frame. Only pack
+// and add need the optional compressor. The installed bytes are canonical.
+use module(host_io)
+use module(lexer)
+use module(object_bytes)
+use module(syntax_expr)
+use module(syntax_program)
+use module(text_util)
+use module(tkl)
+
+pub fn valid(source: text): bool {
+    let mut tokens: lexer::Lexeme[] = array_new()
+    let mut nodes: syntax_expr::Node[] = array_new()
+    if !lexer::collect(source, tokens) { return false }
+    let parsed = syntax_program::parse(source, tokens, nodes)
+    if parsed.error != 0 { return false }
+    let root = array_get(nodes, parsed.node) else { return false }
+    let mut next = root.a
+    let mut visible = false
+    while next != 0 {
+        let link = array_get(nodes, next) else { return false }
+        let item = array_get(nodes, link.a) else { return false }
+        next = link.b
+        if item.tag == 41 {
+            if item.op == 0 { return false }
+            continue
+        }
+        if item.tag != 42 && item.tag != 43 { return false }
+        let name = array_get(tokens, item.label) else { return false }
+        if item.tag == 42 && lexer::spelling(source, name, "main") { return false }
+        if (item.op & 1) != 0 { visible = true }
+    }
+    return visible
+}
+
+fn zstd(input: text, output: text, decode: bool): bool {
+    let mut args: text[] = array_new()
+    if !array_push(args, "-q") || !array_push(args, "--single-thread") ||
+        !array_push(args, if decode { "-d" } else { "-3" }) || !array_push(args, "-o") ||
+        !array_push(args, output) || !array_push(args, "--") || !array_push(args, input) { return false }
+    let status = process_run("zstd", args) else {
+        print("error: install zstd to pack or add source libraries")
+        return false
+    }
+    return status == 0
+}
+
+pub fn compressed(bytes: u8[]): bool {
+    let magic = tkl::number(bytes, 0, 4) else { return false }
+    return magic == 0xfd2fb528
+}
+
+// Only accept bounded single-segment frames without dictionaries. Check
+// exact block framing before invoking zstd, including the final checksum.
+fn frame_size(bytes: u8[]): usize? {
+    if array_len(bytes) > 2097152 || !compressed(bytes) { return none }
+    let flags = array_get(bytes, 4) else { return none }
+    if (flags & 63) != 36 || flags >= 192 { return none }
+    let width: usize = if flags < 64 { 1 } else if flags < 128 { 2 } else { 4 }
+    let raw = tkl::number(bytes, 5, width) else { return none }
+    let size = checked_add(raw, if width == 2 { usize(256) } else { usize(0) }) else { return none }
+    if size == 0 || size > 1048788 { return none }
+    let mut pos = 5 + width
+    while pos < array_len(bytes) {
+        if pos > 2097152 { return none }
+        let block = tkl::number(bytes, pos, 3) else { return none }
+        let kind = (block >> 1) & 3
+        if kind == 3 || (block >> 3) > 131072 { return none }
+        let length = if kind == 1 { usize(1) } else { block >> 3 }
+        let end = checked_add(pos + 3, length) else { return none }
+        pos = end
+        if (block & 1) != 0 {
+            let limit = checked_add(pos, usize(4)) else { return none }
+            if limit != array_len(bytes) { return none }
+            return some(size)
+        }
+    }
+    return none
+}
+
+pub fn unpack(scratch: text, bytes: u8[], out: mut u8[]): bool {
+    let size = frame_size(bytes) else { return false }
+    let input = text_util::path_join(scratch, "source.zst") else { return false }
+    let output = text_util::path_join(scratch, "source.raw") else { return false }
+    return host_io::write_file(input, bytes) && zstd(input, output, true) &&
+        tkl::read_path(output, out) && array_len(out) == size && tkl::source_archive(out)
+}
+
+pub fn pack(scratch: text, name: text, version: text, source: text, destination: text): bool {
+    if !tkl::valid_name(name) || !tkl::valid_version(version) || !valid(source) ||
+        !text_util::text_ends_with(destination, ".tkl") { return false }
+    let input = text_util::path_join(scratch, "source.raw") else { return false }
+    let output = text_util::path_join(scratch, "source.zst") else { return false }
+    let mut bytes: u8[] = array_new()
+    if !object_bytes::append_text(bytes, "TICKTKL3") ||
+        !object_bytes::le(bytes, u64(text_len(name)), 4) ||
+        !object_bytes::le(bytes, u64(text_len(version)), 4) ||
+        !object_bytes::le(bytes, u64(text_len(source)), 4) ||
+        !object_bytes::append_text(bytes, name) || !object_bytes::append_text(bytes, version) ||
+        !object_bytes::append_text(bytes, source) || !host_io::write_file(input, bytes) ||
+        !zstd(input, output, false) { return false }
+    let mut archive: u8[] = array_new()
+    if !tkl::read_path(output, archive) { return false }
+    let size = frame_size(archive) else { return false }
+    return size == array_len(bytes) && host_io::write_new_file(destination, archive)
+}

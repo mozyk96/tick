@@ -28,6 +28,7 @@ pub struct Dependency {
     name: text
     version: text
     path: text
+    hash: text
 }
 
 pub struct LinkInput {
@@ -101,7 +102,7 @@ pub fn copy(bytes: u8[], start: usize, length: usize, out: mut u8[]): bool {
     return true
 }
 
-fn number(bytes: u8[], start: usize, width: usize): usize? {
+pub fn number(bytes: u8[], start: usize, width: usize): usize? {
     let mut value: usize = 0
     let mut shift: usize = 0
     if width > 4 { return none }
@@ -143,6 +144,22 @@ fn text_at(bytes: u8[], start: usize, length: usize): text? {
     return text_from_utf8(out)
 }
 
+pub fn source_archive(bytes: u8[]): bool {
+    return equals(bytes, 0, 4, 0x4b434954) && equals(bytes, 4, 4, 0x334c4b54)
+}
+
+fn source_header(bytes: u8[]): Header? {
+    let a = number(bytes, 8, 4) else { return none }
+    let b = number(bytes, 12, 4) else { return none }
+    let c = number(bytes, 16, 4) else { return none }
+    if a > 64 || b > 128 || c > 1048576 || 20 + a + b + c != array_len(bytes) { return none }
+    let name = text_at(bytes, 20, a) else { return none }
+    let version = text_at(bytes, 20 + a, b) else { return none }
+    let source = text_at(bytes, 20 + a + b, c) else { return none }
+    if !valid_name(name) || !valid_version(version) || c == 0 { return none }
+    return some(Header(name, version, "", source, 0))
+}
+
 pub fn decode(bytes: u8[], objects: mut Object[]): Header? {
     let mut tokens: lexer::Lexeme[] = array_new()
     let mut nodes: syntax_expr::Node[] = array_new()
@@ -170,6 +187,7 @@ pub fn decode_into(bytes: u8[], objects: mut Object[], tokens: mut lexer::Lexeme
     nodes: mut syntax_expr::Node[]): Header? {
     if array_len(tokens) != 0 || array_len(nodes) != 0 { return none }
     if array_len(objects) != 0 || array_len(bytes) > size_limit() { return none }
+    if source_archive(bytes) { return source_header(bytes) }
     let portable = equals(bytes, 4, 4, 0x324c4b54)
     if !equals(bytes, 0, 4, 0x4b434954) || (!portable && !equals(bytes, 4, 4, 0x314c4b54)) { return none }
     let name_len = number(bytes, 8, 4) else { return none }

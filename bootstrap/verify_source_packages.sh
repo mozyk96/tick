@@ -1,0 +1,44 @@
+#!/bin/bash
+set -euo pipefail
+c=$(realpath "$1")
+d=$(mktemp -d)
+trap 'rm -rf -- "$d"' EXIT
+cd "$d"
+echo 'pub fn identity<T>(x: T): T { return x }' > base.tk
+cat > top.tk <<'TK'
+use lib(base) as helper
+pub fn answer(): i32 {
+    return helper.identity<i32>(42)
+}
+TK
+"$c" pack base 1.0.0 base.tk base.tkl --source
+"$c" pack top 1.0.0 top.tk top.tkl --source
+"$c" pack base 1.0.0 base.tk copy.tkl --source
+cmp base.tkl copy.tkl
+zstd -tq base.tkl
+cat base.tkl top.tkl > extra.tkl
+"$c" new app
+cd app
+echo 'use lib(top)
+fn main(): i32 { return if top.answer() == 42 { 0 } else { 1 } }' > src/main.tk
+if "$c" add ../extra.tkl; then exit 1; fi
+"$c" add ../top.tkl
+if "$c" check > ../missing; then exit 1; fi
+grep E_PACKAGE ../missing
+"$c" add ../base.tkl
+sha=$(sha256sum .tick-deps/base.tkl | cut -d' ' -f1)
+grep -F "$sha" tick.lock
+cp tick.lock ../expected
+"$c" add ../base.tkl
+cmp tick.lock ../expected
+"$c" run --release
+"$c" emit-object src/main.tk ../main.obj --target x86_64-pc-windows-gnu
+echo '!' >> .tick-deps/base.tkl
+if "$c" check > ../tamper; then exit 1; fi
+grep E_PACKAGE_HASH ../tamper
+cd ..
+"$c" new other
+cd other
+"$c" add ../base.tkl
+"$c" add ../top.tkl
+cmp tick.lock ../expected

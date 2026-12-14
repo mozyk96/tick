@@ -1,5 +1,7 @@
 // Module loader, import resolver, and source map.
 use module(diag)
+use module(digest)
+use module(source_package)
 use module(host_io)
 use module(lexer)
 use module(source_loader)
@@ -224,7 +226,7 @@ fn source_limit_error(mod_id: usize, decl: ImportDecl): diag::Diag {
     return diag::make(mod_id, "E_MODULE_LIMIT", decl.start, decl.end, "project source exceeds 4 MiB")
 }
 
-fn package_import(mod_id: usize, decl: ImportDecl, target: u8, lto: bool, packages: tkl::Dependency[],
+fn package_import(mod_id: usize, decl: ImportDecl, stack: mut usize[], depth: usize, target: u8, lto: bool, packages: tkl::Dependency[],
     library_data: mut u8[], link_inputs: mut tkl::LinkInput[], modules: mut Module[],
     imports: mut ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[]): diag::Diag? {
     let missing = diag::make(mod_id, "E_PACKAGE", decl.start, decl.end, "library is absent from the project dependencies")
@@ -234,12 +236,27 @@ fn package_import(mod_id: usize, decl: ImportDecl, target: u8, lto: bool, packag
         let invalid = diag::make(mod_id, "E_PACKAGE", decl.start, decl.end, "invalid or mismatched installed library")
         let mut bytes: u8[] = array_new()
         if !tkl::read_path(dep.path, bytes) { return some(invalid) }
+        if text_len(dep.hash) != 0 && !digest::matches(bytes, dep.hash) {
+            return some(diag::make(mod_id, "E_PACKAGE_HASH", decl.start, decl.end, "installed package differs from tick.lock"))
+        }
         let mut objects: tkl::Object[] = array_new()
         let mut unit_tokens: lexer::Lexeme[] = array_new()
         let mut unit_nodes: syntax_expr::Node[] = array_new()
         let header = tkl::decode_into(bytes, objects, unit_tokens, unit_nodes) else { return some(invalid) }
         if !text_util::text_eq(header.name, dep.name) || !text_util::text_eq(header.version, dep.version) {
             return some(invalid)
+        }
+        if tkl::source_archive(bytes) {
+            let id = array_len(modules)
+            if id >= module_limit() || !within_source_limit(header.unit, modules) { return some(source_limit_error(mod_id, decl)) }
+            if text_len(dep.hash) == 0 || !source_package::valid(header.unit) { return some(invalid) }
+            let parsed = parse_into(id, dep.name, dep.path, header.unit, modules, tokens, nodes)
+            let _failed = parsed else {
+                if !array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible, "")) { return some(invalid) }
+                return load_module_recursive(id, false, "", false, depth, modules, imports, tokens, nodes,
+                    stack, target, lto, packages, library_data, link_inputs)
+            }
+            return parsed
         }
         let payload = tkl::selected(objects, target) else {
             return some(diag::make(mod_id, "E_PACKAGE_TARGET", decl.start, decl.end, "library has no object for the selected target"))
@@ -284,6 +301,9 @@ fn package_import(mod_id: usize, decl: ImportDecl, target: u8, lto: bool, packag
             return none
         }
         return error
+    }
+    if stack_contains(stack, depth, existing) {
+        return some(diag::make(mod_id, "E_MODULE_CYCLE", decl.start, decl.end, "package dependency cycle"))
     }
     if !array_push(imports, ImportEdge(mod_id, decl.qualifier, existing, decl.visible, "")) { return some(missing) }
     return none
@@ -376,7 +396,7 @@ fn load_module_recursive(
             return some(diag::make(mod_id, "E_MODULE_NAME", istart, iend, "a module name must be a single identifier"))
         }
         if declaration.kind == 2 {
-            let error = package_import(mod_id, declaration, target, lto, packages, library_data, link_inputs,
+            let error = package_import(mod_id, declaration, stack, active_depth, target, lto, packages, library_data, link_inputs,
                 modules, imports, tokens, nodes)
             let _error = error else { continue }
             return error

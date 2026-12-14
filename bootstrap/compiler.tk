@@ -421,6 +421,7 @@ fn help() {
     print("  fmt [file.tk|file.tkc] [--check]    Format source or TKC, or check formatting")
     print("  clean [path]                        Remove Tick-generated build artifacts")
     print("  doctor                              Verify that native compilation works")
+    print("  pack <name> <version> <source> <out.tkl> --source")
     print("  pack <name> <version> <interface> <out.tkl> --lto <source>")
     print("  pack <name> <version> <interface> <out.tkl> <target> <object> [<target> <object>]")
     print("                                      Package a public interface and native objects")
@@ -895,12 +896,21 @@ fn pack_units(name: text, version: text, path: text, output: text, input: text):
 }
 
 fn pack_command(count: usize): i32 {
-    if count != 7 && count != 9 { return usage() }
+    if count != 6 && count != 7 && count != 9 { return usage() }
     let name = arg_at(1) else { return usage() }
     let version = arg_at(2) else { return usage() }
     let interface = arg_at(3) else { return usage() }
     let output = arg_at(4) else { return usage() }
     let mode = arg_at(5) else { return usage() }
+    if count == 6 {
+        if !text_util::text_eq(mode, "--source") { return usage() }
+        if !packages::pack_source(name, version, interface, output) {
+            print("error: source packages require public declarations and only lib imports")
+            return 1
+        }
+        print("packed {output}")
+        return 0
+    }
     if text_util::text_eq(mode, "--lto") {
         if count != 7 { return usage() }
         let input = arg_at(6) else { return usage() }
