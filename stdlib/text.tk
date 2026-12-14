@@ -29,8 +29,48 @@ pub fn ends_with(value: text, suffix: text): bool {
     return matches_at(value, suffix, start)
 }
 
+// Extend the matched prefix, using the failure links for repeated bytes.
+fn advance_prefix(needle: text, links: usize[], matched: usize, byte: u8): usize? {
+    let mut length = matched
+    loop {
+        let expected = text_byte(needle, length) else { return none }
+        if byte == expected { return checked_add(length, usize(1)) }
+        if length == 0 { return some(usize(0)) }
+        let prior = array_get(links, length - 1) else { return none }
+        length = prior
+    }
+}
+
+fn prefixes(needle: text, links: mut usize[]): bool {
+    if !array_push(links, usize(0)) { return false }
+    let mut length: usize = 0
+    for i in usize(1)..text_len(needle) {
+        let byte = text_byte(needle, i) else { return false }
+        let next = advance_prefix(needle, links, length, byte) else { return false }
+        if !array_push(links, next) { return false }
+        length = next
+    }
+    return true
+}
+
 pub fn find(value: text, needle: text): usize? {
     let end = checked_sub(text_len(value), text_len(needle)) else { return none }
+    // Avoid allocating for short searches. Allocation failure retains the
+    // original direct comparison path and its exact first-match semantics.
+    let mut links: usize[] = array_new()
+    if text_len(needle) >= 16 && end >= 32 && prefixes(needle, links) {
+        let mut length: usize = 0
+        for i in usize(0)..text_len(value) {
+            let byte = text_byte(value, i) else { return none }
+            let next = advance_prefix(needle, links, length, byte) else { return none }
+            if next == text_len(needle) {
+                let stop = checked_add(i, usize(1)) else { return none }
+                return checked_sub(stop, next)
+            }
+            length = next
+        }
+        return none
+    }
     for i in 0..end {
         if matches_at(value, needle, i) { return some(i) }
     }

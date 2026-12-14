@@ -101,28 +101,7 @@ fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool,
     return none
 }
 
-// Runtime feature discovery must ignore tokens in inactive target branches.
-struct Span {
-    start: usize
-    end: usize
-}
-
-fn inactive_branches(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool,
-    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], spans: mut Span[]): bool {
-    for i in 1..m.node_count {
-        let node = loader::mod_node(m, nodes, i) else { return false }
-        if node.tag != 10 && node.tag != 24 { continue }
-        let selected = target::condition(m, windows, pointer_bits, amd64, node.a, tokens, nodes)
-        if selected != 1 && selected != 2 { continue }
-        let skipped = if selected == 2 { node.c } else { node.b }
-        if skipped == 0 { continue }
-        let body = loader::mod_node(m, nodes, skipped) else { return false }
-        if !array_push(spans, Span(body.start, body.end)) { return false }
-    }
-    return true
-}
-
-fn token_active(token: lexer::Lexeme, spans: Span[]): bool {
+fn token_active(token: lexer::Lexeme, spans: target::Span[]): bool {
     for i in 0..array_len(spans) {
         let span = array_get(spans, i) else { return false }
         if token.start >= span.start && token.token.end <= span.end { return false }
@@ -140,8 +119,8 @@ pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, modules: mut loader::
     let mut flags: u8 = 0
     for i in 0..array_len(modules) {
         let m = array_get(modules, i) else { return internal() }
-        let mut spans: Span[] = array_new()
-        if !inactive_branches(m, windows, pointer_bits, amd64, tokens, nodes, spans) { return internal() }
+        let mut spans: target::Span[] = array_new()
+        if !target::inactive_branches(m, windows, pointer_bits, amd64, tokens, nodes, spans) { return internal() }
         for j in 0..m.tok_count {
             let token = loader::mod_token(m, tokens, j)
             let required = runtime_flags(m.source, token)

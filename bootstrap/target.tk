@@ -62,3 +62,25 @@ pub fn evaluate(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool,
     }
     return if matches == (test.op == 164) { 2 } else { 1 }
 }
+
+// Reuse target selection for runtime features and generic specialization.
+pub struct Span {
+    owner: usize
+    start: usize
+    end: usize
+}
+
+pub fn inactive_branches(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], spans: mut Span[]): bool {
+    for i in 1..m.node_count {
+        let node = loader::mod_node(m, nodes, i) else { return false }
+        if node.tag != 10 && node.tag != 24 { continue }
+        let selected = condition(m, windows, pointer_bits, amd64, node.a, tokens, nodes)
+        if selected != 1 && selected != 2 { continue }
+        let skipped = if selected == 2 { node.c } else { node.b }
+        if skipped == 0 { continue }
+        let body = loader::mod_node(m, nodes, skipped) else { return false }
+        if !array_push(spans, Span(m.id, body.start, body.end)) { return false }
+    }
+    return true
+}

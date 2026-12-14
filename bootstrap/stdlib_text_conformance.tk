@@ -6,6 +6,9 @@ fn has_scalar(value: u32?): bool {
 }
 
 fn main(): i32 {
+    let repeated = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"
+    let offset = strings::find(repeated, "aaaaaaaaaaaaaaab") else { return 61 }
+    if offset != 49 { return 62 }
     let source = "é\0世界"
     if !strings::starts_with(source, "é\0") || !strings::ends_with(source, "世界") { return 1 }
     if strings::starts_with(source, "e") || strings::ends_with(source, "世") { return 2 }

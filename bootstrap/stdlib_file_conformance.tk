@@ -16,7 +16,10 @@ fn main(): i32 {
 }
 
 fn create(path: text): i32 {
-    let _ = file.write(path, "hé") else error reason { return 20 + i32(reason.code) }
+    let mut output = fs.open(path, mode: fs.truncate()) else error cause { return 19 }
+    let written = output.write("hé")
+    let _ = output.close() else error cause { return 20 }
+    let _ = written else error reason { return 20 + i32(reason.code) }
     let _ = file.append(path, "llo") else error reason { return 30 + i32(reason.code) }
     let present = file.exists(path) else error reason { return 40 + i32(reason.code) }
     let length = file.size(path) else error reason { return 50 + i32(reason.code) }

@@ -3,6 +3,7 @@
 use module(diag)
 use module(lexer)
 use module(loader)
+use module(target)
 use module(semantic)
 use module(syntax_expr)
 use module(text_util)
@@ -223,7 +224,7 @@ fn rewrite(m: loader::Module, at: usize, current: Instance?, imports: loader::Im
     return none
 }
 
-fn body(m: loader::Module, first: usize, end: usize, current: Instance?, imports: loader::ImportEdge[],
+fn body(m: loader::Module, skipped: target::Span[], first: usize, end: usize, current: Instance?, imports: loader::ImportEdge[],
     tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[], definitions: Template[],
     jobs: mut Instance[], names: mut Name[]): diag::Diag? {
     let invalid = some(diag::make(m.id, "E_GENERIC", 0, 0, "invalid generic body"))
@@ -232,7 +233,16 @@ fn body(m: loader::Module, first: usize, end: usize, current: Instance?, imports
     while cursor > first {
         cursor = cursor - 1
         let n = array_get(nodes, cursor) else { return invalid }
-        if (n.tag == 12 && ((n.op & 32) != 0 || array_len(jobs) != 0)) || (n.tag == 6 && (n.op & 16) != 0) {
+        if n.tag == 12 || (n.tag == 6 && (n.op & 16) != 0) {
+            let mut inactive = false
+            for i in 0..array_len(skipped) {
+                let span = array_get(skipped, i) else { return invalid }
+                if span.owner == m.id && n.start >= span.start && n.end <= span.end {
+                    inactive = true
+                    break
+                }
+            }
+            if inactive { continue }
             let error = rewrite(m, cursor, current, imports, tokens, nodes, definitions, jobs, names)
             if semantic::has_error(error) { return error }
         }
@@ -240,7 +250,7 @@ fn body(m: loader::Module, first: usize, end: usize, current: Instance?, imports
     return none
 }
 
-pub fn expand(modules: mut loader::Module[], imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[],
+pub fn expand(windows: bool, small: bool, arm: bool, modules: mut loader::Module[], imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[],
     nodes: mut syntax_expr::Node[]): diag::Diag? {
     let mut definitions: Template[] = array_new()
     let mut jobs: Instance[] = array_new()
@@ -252,8 +262,10 @@ pub fn expand(modules: mut loader::Module[], imports: loader::ImportEdge[], toke
         if semantic::has_error(error) { return error }
     }
     if array_len(definitions) == 0 { return none }
+    let mut skipped: target::Span[] = array_new()
     for i in 0..array_len(modules) {
         let m = array_get(modules, i) else { return invalid }
+        if !target::inactive_branches(m, windows, if small { 32 } else { 64 }, !small && !arm, tokens, nodes, skipped) { return invalid }
         let program = loader::mod_node(m, nodes, m.prog_node) else { return invalid }
         let mut next = program.a
         let mut first = checked_add(m.node_start, usize(1)) else { return invalid }
@@ -262,7 +274,7 @@ pub fn expand(modules: mut loader::Module[], imports: loader::ImportEdge[], toke
             let n = loader::mod_node(m, nodes, link.a) else { return invalid }
             let end = checked_add(m.node_start, next) else { return invalid }
             if (n.tag != 42 && n.tag != 43) || (n.op & 16) == 0 {
-                let error = body(m, first, end, none, imports, tokens, nodes, definitions, jobs, names)
+                let error = body(m, skipped, first, end, none, imports, tokens, nodes, definitions, jobs, names)
                 if semantic::has_error(error) { return error }
             }
             let after = checked_add(end, usize(1)) else { return invalid }
@@ -285,7 +297,7 @@ pub fn expand(modules: mut loader::Module[], imports: loader::ImportEdge[], toke
             let original = loader::mod_node(m, nodes, j) else { return invalid }
             if array_len(nodes) >= limit || !array_push(nodes, rebase(original, delta)) { return invalid }
         }
-        let error = body(m, first, array_len(nodes), some(job), imports, tokens, nodes, definitions, jobs, names)
+        let error = body(m, skipped, first, array_len(nodes), some(job), imports, tokens, nodes, definitions, jobs, names)
         if semantic::has_error(error) { return error }
         let original = loader::mod_node(m, nodes, def.last) else { return invalid }
         let n = rebase(original, delta)

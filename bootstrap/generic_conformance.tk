@@ -10,6 +10,9 @@ fn pick<T>(x: T, fallback: T, ok: bool): Result<T, text> {
     return found
 }
 fn main(): i32 {
+    if target.os == linux {
+        if target.os == windows { missing<i32>(0) }
+    }
     let n = wrap<Count>(Count(42))
     let v = pick<Count>(n.value, Count(0), true) else error cause { return 1 }
     let mut values: text[] = array_new()

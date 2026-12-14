@@ -27,6 +27,8 @@ pub fn binary_search(values: i64[], key: i64): usize? {
 }
 
 fn sift_down(values: mut i64[], start: usize, length: usize): bool {
+    if start >= length / 2 { return true }
+    let value = array_get(values, start) else { return false }
     let mut root = start
     while root < length / 2 {
         let twice = checked_mul(root, 2) else { return false }
@@ -41,12 +43,11 @@ fn sift_down(values: mut i64[], start: usize, length: usize): bool {
                 largest = candidate
             }
         }
-        let value = array_get(values, root) else { return false }
-        if value >= largest { return true }
-        if !array_set(values, root, largest) || !array_set(values, child, value) { return false }
+        if value >= largest { break }
+        if !array_set(values, root, largest) { return false }
         root = child
     }
-    return true
+    return root == start || array_set(values, root, value)
 }
 
 // In-place ascending heapsort with constant auxiliary storage.

@@ -384,7 +384,7 @@ fn receiver_module(ctx: ExprContext, node: syntax_expr::Node, name: text, tokens
     let dot = semantic::next_path_token(ctx.source, tokens, node.label)
     if loader::mod_token(ctx.source, tokens, dot).token.kind != 46 ||
         semantic::next_path_token(ctx.source, tokens, dot) != node.c { return none }
-    let imported = loader::find_import(imports, ctx.source.id, name) else {
+    let _imported = loader::find_import(imports, ctx.source.id, name) else {
         let binding = lookup(bindings, ctx.binding, name) else { return none }
         if binding.stream_module != 0 { return some(binding.stream_module) }
         let ty = binding.contract.ty
@@ -398,13 +398,15 @@ fn receiver_module(ctx: ExprContext, node: syntax_expr::Node, name: text, tokens
 }
 
 fn resolve_direct(ctx: ExprContext, node: syntax_expr::Node, name: text, tokens: lexer::Lexeme[],
-    imports: loader::ImportEdge[], declarations: semantic::Declaration[], receiver: usize?): semantic::SymbolResult {
+    imports: loader::ImportEdge[], declarations: semantic::Declaration[], bindings: Binding[], receiver: usize?): semantic::SymbolResult {
     let owner = receiver else { return semantic::resolve_call(ctx.source, node, name, tokens, imports, declarations) }
     let member = loader::token_text(ctx.source, tokens, node.c) else {
         return semantic::SymbolResult(none, some(semantic::allocation(ctx.source.id, node)))
     }
     let missing = semantic::report(ctx.source.id, node, "E_METHOD", semantic::named_message("unknown method `", member, "`"))
-    let function = semantic::find_symbol(declarations, owner, member) else { return semantic::SymbolResult(none, some(missing)) }
+    let binding = lookup(bindings, ctx.binding, name) else { return semantic::SymbolResult(none, some(missing)) }
+    let method = if binding.stream_module != 0 && text_util::text_eq(member, "write") { "write_text" } else { member }
+    let function = semantic::find_symbol(declarations, owner, method) else { return semantic::SymbolResult(none, some(missing)) }
     if function.node.tag != 42 || (function.node.op & 14) != 0 { return semantic::SymbolResult(none, some(missing)) }
     if owner != ctx.source.id && (function.node.op & 1) == 0 {
         return semantic::SymbolResult(none, some(semantic::report(ctx.source.id, node, "E_MODULE_PRIVATE",
@@ -417,7 +419,7 @@ fn direct_call_hint(ctx: ExprContext, node: syntax_expr::Node, name: text, token
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[], bindings: Binding[]): ir::Ty? {
         let receiver = receiver_module(ctx, node, name, tokens, imports, declarations, bindings)
-        let resolved = resolve_direct(ctx, node, name, tokens, imports, declarations, receiver)
+        let resolved = resolve_direct(ctx, node, name, tokens, imports, declarations, bindings, receiver)
         if semantic::has_error(resolved.error) { return none }
         let symbol = resolved.declaration else {
             if node.label != node.c { return none }
@@ -756,7 +758,13 @@ pub fn stream_initializer(ctx: ExprContext, stmt: syntax_expr::Node, tokens: lex
     if stmt.a != 0 || (stmt.op & 3) != 3 || lexer::spelling(ctx.source.source,
         loader::mod_token(ctx.source, tokens, stmt.label), "_") { return none }
     let node = child(ctx.source, nodes, stmt.b) else { return none }
-    if node.tag != 6 || node.label == node.c || node.b != 1 { return none }
+    if node.tag != 6 || node.label == node.c || (node.op & 16) != 0 { return none }
+    if node.b == 2 {
+        let first = child(ctx.source, nodes, node.a) else { return none }
+        let second = child(ctx.source, nodes, first.b) else { return none }
+        if second.op == 0 || !lexer::spelling(ctx.source.source,
+            loader::mod_token(ctx.source, tokens, second.label), "mode") { return none }
+    } else if node.b != 1 { return none }
     if !lexer::spelling(ctx.source.source, loader::mod_token(ctx.source, tokens, node.c), "open") { return none }
     let name = loader::token_text(ctx.source, tokens, node.label) else { return none }
     let resolved = semantic::resolve_call(ctx.source, node, name, tokens, imports, declarations)
@@ -1003,7 +1011,7 @@ fn direct_call(ctx: ExprContext, node: syntax_expr::Node, name: text, expected: 
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
     params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
     let receiver = receiver_module(ctx, node, name, tokens, imports, declarations, bindings)
-    let resolved = resolve_direct(ctx, node, name, tokens, imports, declarations, receiver)
+    let resolved = resolve_direct(ctx, node, name, tokens, imports, declarations, bindings, receiver)
     if semantic::has_error(resolved.error) { return Result(Value(0, ir::ty_void()), resolved.error) }
     let symbol = resolved.declaration else {
         return builtin(ctx, node, name, expected, tokens, nodes, imports, declarations,

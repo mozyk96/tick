@@ -91,6 +91,21 @@ fn find_module_by_path(modules: Module[], path: text): usize? {
     return none
 }
 
+fn already_loaded(modules: Module[], path: text): bool {
+    let _id = find_module_by_path(modules, path) else { return false }
+    return true
+}
+
+fn has_source(value: text?): bool {
+    let _source = value else { return false }
+    return true
+}
+
+fn source_or_read(local: text?, path: text): text? {
+    let source = local else { return read_dependency(path) }
+    return some(source)
+}
+
 fn stack_contains(stack: usize[], depth: usize, mod_id: usize): bool {
     for i in 0..depth {
         let id = array_get(stack, i) else { return false }
@@ -226,7 +241,7 @@ fn source_limit_error(mod_id: usize, decl: ImportDecl): diag::Diag {
     return diag::make(mod_id, "E_MODULE_LIMIT", decl.start, decl.end, "project source exceeds 4 MiB")
 }
 
-fn package_import(mod_id: usize, decl: ImportDecl, stack: mut usize[], depth: usize, target: u8, lto: bool, packages: tkl::Dependency[],
+fn package_import(mod_id: usize, decl: ImportDecl, stack: mut usize[], depth: usize, sdk_root: text?, target: u8, lto: bool, packages: tkl::Dependency[],
     library_data: mut u8[], link_inputs: mut tkl::LinkInput[], modules: mut Module[],
     imports: mut ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[]): diag::Diag? {
     let missing = diag::make(mod_id, "E_PACKAGE", decl.start, decl.end, "library is absent from the project dependencies")
@@ -253,7 +268,7 @@ fn package_import(mod_id: usize, decl: ImportDecl, stack: mut usize[], depth: us
             let parsed = parse_into(id, dep.name, dep.path, header.unit, modules, tokens, nodes)
             let _failed = parsed else {
                 if !array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible, "")) { return some(invalid) }
-                return load_module_recursive(id, false, "", false, depth, modules, imports, tokens, nodes,
+                return load_module_recursive(id, false, "", false, depth, sdk_root, modules, imports, tokens, nodes,
                     stack, target, lto, packages, library_data, link_inputs)
             }
             return parsed
@@ -315,6 +330,7 @@ fn load_module_recursive(
     dir: text,
     sdk: bool,
     depth: usize,
+    sdk_root: text?,
     modules: mut Module[],
     imports: mut ImportEdge[],
     tokens: mut lexer::Lexeme[],
@@ -396,7 +412,7 @@ fn load_module_recursive(
             return some(diag::make(mod_id, "E_MODULE_NAME", istart, iend, "a module name must be a single identifier"))
         }
         if declaration.kind == 2 {
-            let error = package_import(mod_id, declaration, stack, active_depth, target, lto, packages, library_data, link_inputs,
+            let error = package_import(mod_id, declaration, stack, active_depth, sdk_root, target, lto, packages, library_data, link_inputs,
                 modules, imports, tokens, nodes)
             let _error = error else { continue }
             return error
@@ -417,10 +433,19 @@ fn load_module_recursive(
         }
         let mut dep_path = local_path
         let mut dep_sdk = sdk
-        if declaration.kind == 1 || (!sdk && !host_io::path_test("-L", local_path) && !host_io::path_test("-e", local_path)) {
-            let root = host_io::environment("TICK_STDLIB")
-            if has_library_path(root) {
-                let directory = root else { return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing SDK root")) }
+        // A local module needs no existence probes when there is no SDK
+        // fallback. Only fall back on absence, never on a failed read or link.
+        let mut local_source: text? = none
+        if declaration.kind == 0 && !sdk && has_library_path(sdk_root) {
+            if !already_loaded(modules, local_path) {
+                local_source = read_dependency(local_path)
+                if !has_source(local_source) && !host_io::path_test("-L", local_path) &&
+                    !host_io::path_test("-e", local_path) { dep_sdk = true }
+            }
+        }
+        if declaration.kind == 1 || (!sdk && dep_sdk) {
+            if has_library_path(sdk_root) {
+                let directory = sdk_root else { return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing SDK root")) }
                 let resolved = text_util::path_join(directory, file_name) else {
                     return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid SDK module path"))
                 }
@@ -435,7 +460,7 @@ fn load_module_recursive(
             if array_len(modules) >= module_limit() {
                 return some(diag::make(mod_id, "E_MODULE_LIMIT", istart, iend, "project exceeds 80 modules"))
             }
-            let dep_source = read_dependency(dep_path) else {
+            let dep_source = source_or_read(local_source, dep_path) else {
                 let msg = text_util::text_cat3("cannot read module `", dep_path, "`") else {
                     return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "cannot read module"))
                 }
@@ -451,7 +476,7 @@ fn load_module_recursive(
                 let next_depth = checked_add(depth, 1) else {
                     return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "depth overflow"))
                 }
-                let rec_err = load_module_recursive(new_id, false, text_util::path_dir(dep_path), dep_sdk, next_depth,
+                let rec_err = load_module_recursive(new_id, false, text_util::path_dir(dep_path), dep_sdk, next_depth, sdk_root,
                     modules, imports, tokens, nodes, stack, target, lto, packages, library_data, link_inputs)
                 let _has_rec = rec_err else { continue }
                 return rec_err
@@ -556,7 +581,7 @@ pub fn load_with_packages(entry_path: text, entry_source: text, modules: mut Mod
     let _has_err = err else {
         let dir = text_util::path_dir(entry_path)
         let mut stack: usize[] = array_new()
-        return load_module_recursive(0, true, dir, false, 0, modules, imports, tokens, nodes, stack,
+        return load_module_recursive(0, true, dir, false, 0, host_io::environment("TICK_STDLIB"), modules, imports, tokens, nodes, stack,
             target, lto, packages, library_data, link_inputs)
     }
     return err
