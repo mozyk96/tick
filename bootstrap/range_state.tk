@@ -67,10 +67,11 @@ pub fn widen(old: Value, next: Value, c: ir::Contract): Value {
 }
 
 pub fn copy(src: Value[], start: usize, count: usize, dst: mut Value[]): bool {
+    let existing = array_len(dst)
     for i in 0..count {
         let index = checked_add(start, i) else { return false }
         let value = array_get(src, index) else { return false }
-        if i < array_len(dst) {
+        if i < existing {
             if !array_set(dst, i, value) { return false }
         } else if !array_push(dst, value) { return false }
     }

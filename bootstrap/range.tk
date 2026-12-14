@@ -90,6 +90,7 @@ fn merge(f: ir::IrFunction, target: usize, reachable: bool, widen: bool, contrac
         let mut next = value
         if reachable {
             let old = array_get(entries, slot) else { return 2 }
+            if old.kind == 0 && value.kind == 0 { continue }
             // Intersection alone would forget a release obligation present
             // on just one predecessor, including a loop back edge.
             if (old.kind == 0) != (value.kind == 0) {
@@ -102,7 +103,8 @@ fn merge(f: ir::IrFunction, target: usize, reachable: bool, widen: bool, contrac
                 let contract = array_get(contracts, index) else { return 2 }
                 next = range_state::widen(old, next, contract)
             }
-            changed = changed || !range_state::same(old, next)
+            if range_state::same(old, next) { continue }
+            changed = true
         }
         if !array_set(entries, slot, next) { return 2 }
     }
@@ -141,8 +143,9 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
     let mut states: range_state::Value[] = array_new()
     let mut entries: Entry[] = array_new()
     let mut queue: usize[] = array_new()
+    let empty = range_state::uninit()
     for _slot in 0..state_count {
-        if !array_push(states, range_state::uninit()) { return budget(f) }
+        if !array_push(states, empty) { return budget(f) }
     }
     for i in 0..f.param_count {
         let index = checked_add(f.param_start, i) else { return invalid(f) }
@@ -181,8 +184,8 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
             let flag: u8 = if is_true { 2 } else { 1 }
             let target = if is_true { block.term_a } else { block.term_b }
             if branch && (flags & flag) == 0 { continue }
-            if !range_state::copy(work, 0, f.local_count, edge) { return budget(f) }
             if branch {
+                if !range_state::copy(work, 0, f.local_count, edge) { return budget(f) }
                 let cond = array_get(exprs, block.term_expr) else { return invalid(f) }
                 let possible = range_state::assume(cond, exprs, edge, is_true)
                 if possible == 0 { continue }
@@ -191,8 +194,12 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
             let relative = checked_sub(target, f.block_start) else { return invalid(f) }
             let previous = array_get(entries, relative) else { return invalid(f) }
             let destination = array_get(blocks, target) else { return invalid(f) }
-            let changed = merge(f, relative, previous.reachable,
-                destination.widen && previous.updates >= 8, contracts, edge, states, owned)
+            let widen = destination.widen && previous.updates >= 8
+            let changed = if branch {
+                merge(f, relative, previous.reachable, widen, contracts, edge, states, owned)
+            } else {
+                merge(f, relative, previous.reachable, widen, contracts, work, states, owned)
+            }
             if changed == 3 {
                 return some(diag::make(f.mod_id, "E302", f.start, f.end, "TSS: owned value must be live or released consistently on all incoming paths"))
             }
