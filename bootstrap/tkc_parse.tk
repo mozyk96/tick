@@ -1,7 +1,6 @@
 // Bounded parser for the standalone TKC data language and TKS rules.
 use module(diag)
 use module(semantic)
-use module(syntax_expr)
 use module(text_util)
 
 pub fn object_kind(): u8 = 1
@@ -54,7 +53,10 @@ pub fn byte(source: text, index: usize): u8 {
     return value
 }
 
-pub fn step(index: usize): usize = syntax_expr::advance(index)
+pub fn step(index: usize): usize {
+    if index >= 67108864 { return index }
+    return index + 1
+}
 
 fn issue(index: usize, message: text): diag::Diag {
     return diag::make(0, "TKC_PARSE", index, step(index), message)

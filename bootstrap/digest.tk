@@ -1,4 +1,5 @@
 use module(sha256)
+use module(text_util)
 
 pub fn hex(input: u8[]): text? {
     let digest = sha256::sha256(input) else { return none }
@@ -16,11 +17,5 @@ pub fn hex(input: u8[]): text? {
 
 pub fn matches(input: u8[], expected: text): bool {
     let hash = hex(input) else { return false }
-    if text_len(hash) != text_len(expected) { return false }
-    for i in 0..text_len(hash) {
-        let a = text_byte(hash, i) else { return false }
-        let b = text_byte(expected, i) else { return false }
-        if a != b { return false }
-    }
-    return true
+    return text_util::text_eq(hash, expected)
 }

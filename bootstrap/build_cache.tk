@@ -1,0 +1,90 @@
+// Opt-in object cache for trusted, private directories. Recompute the
+// complete import closure before lookup. Linking always runs afresh.
+use module(digest)
+use module(host_io)
+use module(loader)
+use module(object_bytes)
+use module(text_util)
+use module(tkl)
+use module(x86_cpu)
+
+pub struct Entry {
+    path: text
+    key: text
+}
+
+pub struct Metadata {
+    kernel: bool
+    libraries: u8
+}
+
+fn field(bytes: mut u8[], value: text): bool {
+    return object_bytes::le(bytes, u64(text_len(value)), 8) && object_bytes::append_text(bytes, value)
+}
+
+pub fn entry(modules: loader::Module[], imports: loader::ImportEdge[], passes: u16,
+    cpu: x86_cpu::Cpu, windows: bool, small: bool, arm: bool): Entry? {
+    let root = host_io::environment("TICK_CACHE_DIR") else { return none }
+    if text_len(root) == 0 || host_io::path_test("-L", root) || !host_io::mkdir_p(root) { return none }
+    let mut bytes: u8[] = array_new()
+    if !field(bytes, "tick-1.0.0-rc.1-object-v1") || !object_bytes::le(bytes, u64(passes), 2) ||
+        !array_push(bytes, cpu.features) || !array_push(bytes, if cpu.zen3 { u8(1) } else { u8(0) }) ||
+        !array_push(bytes, if windows { u8(1) } else { u8(0) }) ||
+        !array_push(bytes, if small { u8(1) } else { u8(0) }) ||
+        !array_push(bytes, if arm { u8(1) } else { u8(0) }) ||
+        !object_bytes::le(bytes, u64(array_len(modules)), 8) { return none }
+    for i in 0..array_len(modules) {
+        let m = array_get(modules, i) else { return none }
+        if !field(bytes, m.path) || !field(bytes, m.source) { return none }
+    }
+    for i in 0..array_len(imports) {
+        let edge = array_get(imports, i) else { return none }
+        if !object_bytes::le(bytes, u64(edge.from_mod), 8) || !object_bytes::le(bytes, u64(edge.to_mod), 8) ||
+            !field(bytes, edge.name) || !field(bytes, edge.sdk_name) { return none }
+    }
+    let key = digest::hex(bytes) else { return none }
+    let file = text_util::text_cat(key, ".tick-object") else { return none }
+    let path = text_util::path_join(root, file) else { return none }
+    return some(Entry(path, key))
+}
+
+pub fn read(item: Entry?, bytes: mut u8[]): Metadata? {
+    let cache = item else { return none }
+    let mut file: u8[] = array_new()
+    if !tkl::read_path(cache.path, file) || array_len(file) <= 130 { return none }
+    let mut hash: u8[] = array_new()
+    if !tkl::copy(file, 0, 64, hash) { return none }
+    let expected = text_from_utf8(hash) else { return none }
+    for i in usize(0)..usize(64) {
+        let found = array_get(file, 64 + i) else { return none }
+        let wanted = text_byte(cache.key, i) else { return none }
+        if found != wanted { return none }
+    }
+    let kernel = array_get(file, 128) else { return none }
+    let libraries = array_get(file, 129) else { return none }
+    let mut payload: u8[] = array_new()
+    let size = checked_sub(array_len(file), usize(64)) else { return none }
+    if !tkl::copy(file, 64, size, payload) || !digest::matches(payload, expected) { return none }
+    let length = checked_sub(array_len(file), usize(130)) else { return none }
+    if !tkl::copy(file, 130, length, bytes) { return none }
+    print("cache hit")
+    return some(Metadata(kernel != 0, libraries))
+}
+
+pub fn store(item: Entry?, bytes: u8[], kernel: bool, libraries: u8): bool {
+    let cache = item else { return false }
+    if array_len(bytes) > 67108734 { return false }
+    let mut payload: u8[] = array_new()
+    if !object_bytes::append_text(payload, cache.key) || !array_push(payload, if kernel { u8(1) } else { u8(0) }) ||
+        !array_push(payload, libraries) || !object_bytes::append(payload, bytes) { return false }
+    let hash = digest::hex(payload) else { return false }
+    let mut file: u8[] = array_new()
+    if !object_bytes::append_text(file, hash) || !object_bytes::append(file, payload) { return false }
+    let dir = host_io::reserve_directory(text_util::path_dir(cache.path), ".tick-cache-") else { return false }
+    let temporary = text_util::path_join(dir, "object") else { return false }
+    let published = host_io::write_file(temporary, file) && host_io::replace_file(temporary, cache.path)
+    if !published {
+        let _removed = host_io::remove_file(temporary)
+    }
+    return host_io::remove_directory(dir) && published
+}

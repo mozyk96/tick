@@ -99,6 +99,9 @@ pub fn reserve_directory(parent: text, prefix: text): text? {
             if create_directory(dir) { return some(dir) }
             continue
         }
+        // Avoid invoking mkdir on every existing numbered build directory.
+        // Exclusive creation below remains the authority on races.
+        if path_test("-e", dir) { continue }
         let mut args: text[] = array_new()
         if !array_push(args, "-m") || !array_push(args, "700") ||
             !array_push(args, "--") || !array_push(args, dir) { return none }
