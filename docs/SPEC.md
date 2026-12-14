@@ -1,4 +1,4 @@
-# Tick language — implemented grammar (1.0.0-beta.6)
+# Tick language — implemented grammar (1.0.0-rc.1)
 
 Tick files are UTF-8 and use `.tk`. Keywords are case sensitive. Identifiers
 start with `_` or an alphabetic Unicode scalar and continue with `_` or
@@ -22,13 +22,14 @@ The following notation omits optional whitespace and comment productions.
 file       := (import | record | declaration | stmt) separated by NL+
 import     := ["pub"] "use" ("module" "(" name ")" |
               "lib" "(" (name | "std" "(" name ")") ")") ["as" name]
-record     := ["pub"] "struct" name "{" (name ":" type) separated by NL+ "}"
-declaration:= ["pub"] ["export"] "fn" name "(" parameters? ")" [":" type]
+type_params:= "<" name ["," name] ">"
+record     := ["pub"] "struct" name [type_params] "{" (name ":" type) separated by NL+ "}"
+declaration:= ["pub"] ["export"] "fn" name [type_params] "(" parameters? ")" [":" type]
               (block | "=" expr)
             | ["pub"] "extern" "fn" name "(" parameters? ")" [":" type]
 parameters := parameter ("," parameter)* ","?
 parameter  := ["mut"] name ":" ["mut"] type ["=" expr]
-type       := [name "::"] name ["[" integer? "]" | "?"]
+type       := [name "::"] name [type_params] ["[" integer? "]" | "?"]
             | scalar "[" signed-integer ".." signed-integer "]"
 block      := "{" (stmt separated by NL+)? "}"
 stmt       := "let" ["mut"] name [":" type] "=" expr ["else" block]
@@ -42,7 +43,7 @@ stmt       := "let" ["mut"] name [":" type] "=" expr ["else" block]
 expr       := literal | name | call | "(" expr ")" | expr "." name
             | prefix expr | expr infix expr
             | "if" expr "{" expr "}" "else" ("{" expr "}" | if-expr)
-call       := ([name "::"] name | name ("." name)+) "("
+call       := ([name "::"] name | name ("." name)+) [type_params] "("
               (argument ("," argument)* ","?)? ")"
 argument   := [name ":"] expr
 ```
@@ -89,8 +90,8 @@ it for `..` or including it for `..=`. A reversed range is empty.
 Executable statements outside functions form an implicit, parameterless
 `void` entry. An explicit `main` cannot coexist with top-level executable
 statements. It takes no parameters and returns `void` (status 0) or `i32`
-(passed to the host). Program arguments are forwarded by the SDK but are
-not accessible within Tick yet.
+(passed to the host). The SDK forwards program arguments. Use `arg_count()` and
+`arg_at(index)` for the argument count and optional UTF-8 text.
 
 ### Local modules
 
@@ -132,8 +133,9 @@ A module can re-export an import using `pub use module(child)` or
 `parent.child.score()` follows the public `child` qualifier and calls
 its public `score` function. Every intermediate qualifier must be
 re-exported by its parent. An `as` clause sets the exported qualifier.
-Dotted call syntax names module functions. Dots in value expressions
-still access record fields.
+A direct import takes precedence over a receiver of the same name.
+A single dot can also select a [method](#methods). Dots in value expressions
+access record fields.
 
 ### Structures
 
@@ -162,6 +164,71 @@ value. Structures may contain scalars other than `void`, supported scalar
 options, and other structures. Range-constrained fields, empty structures,
 and recursive by-value layouts are rejected. The limit is 128 machine-word
 slots per structure, counting nested fields and multiword scalars.
+
+### Methods
+
+A local record binding can call a function in the record's defining module
+by placing the receiver before a dot. The first parameter must have the
+receiver type. Its name is conventional. Remaining arguments follow
+the usual positional, named and default rules.
+
+```tick
+struct Page { title: text }
+
+fn has_title(self: Page, minimum: usize = 1): bool {
+    return text_len(self.title) >= minimum
+}
+
+let page = Page("Tick")
+print(page.has_title(minimum: 4))
+```
+
+The call above is equivalent to `has_title(page, minimum: 4)`. Methods
+on imported records must be public. C ABI functions, arbitrary expressions
+as receivers, chained calls and overload resolution are outside this rule.
+Ordinary function calls and `::` continue to work.
+
+A successful short SDK `file.open` also supports receiver calls. The
+compiler uses the original file module even with an import alias. Pass
+`mode:` as the second argument to specify a writable mode. The receiver
+borrows the stream slot exclusively. `document.write(text)` calls
+`file.write_text(document, text)`. See [the example](../examples/methods.tk).
+
+### Generics
+
+The native driver accepts one or two explicit type parameters on ordinary
+functions and structures. Use simple type names as arguments. Attach
+`<` to the name in declarations and calls. The type arguments in an
+expression must be followed by the call parentheses. Write comparisons
+with spaces to avoid ambiguity. The existing `Result<T, E>` syntax and
+its nested closing angles remain supported.
+
+```tick
+struct Box<T> { value: T }
+
+fn wrap<T>(value: T): Box<T> {
+    return Box<T>(value)
+}
+
+let boxed: Box<i32> = wrap<i32>(42)
+print(boxed.value)
+```
+
+Type parameters may appear in annotations, parameters, results, fields,
+array element types, optional payloads and other specializations.
+Use a scalar or a local concrete record as an argument. Through a direct
+import use scalars, including `text`. Use `alias::Name<u8>` for imported
+record types. Concrete type arguments are explicit even for constructors.
+See [two parameters and a collection](../examples/generics.tk).
+
+The compiler parses all declarations and checks each requested instance
+in its defining module. An invalid operator or an unproved arithmetic
+operation in an instantiated function is an error. The ordinary by-value
+layout limit, recursive-layout rejection and array loan rules apply.
+There are no erased values, runtime dictionaries or type constraints.
+Use concrete signatures at C boundaries. The implementation limits each
+program to 512 generic declarations, 512 distinct instances and 262,144
+additional body nodes, with up to 4,096 interned names of 4,096 bytes each.
 
 ## Expressions and types
 
@@ -372,12 +439,13 @@ handle its error without introducing a success binding.
 
 ## Implementation boundary
 
-Both build profiles and both backends implement the same source-level
-semantics. The original backend is the default; CPU selection does not
+The Tick-written compiler is the reference for this grammar. The Rust
+recovery driver accepts the subset needed to rebuild it. Debug and release
+use the same source-level semantics. The original backend is the default; CPU selection does not
 change the grammar, integer proofs, or floating-point comparisons. A NaN
 compares unordered (`!=` is true; `==`, `<`, `<=`, `>`, and `>=` are false).
 
-There are no user-defined methods, enums, generic declarations, interfaces,
+There are no enums, interfaces, generic argument inference,
 complex numbers, `char`, `i128`/`u128`, `f16`/`f128`,
 reference creation, raw pointers, user-written `unsafe`, or async.
 The bootstrap does not parse these constructs as successful stand-ins.

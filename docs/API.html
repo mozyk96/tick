@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tick 1.0.0-beta.6 · API reference</title><style>
+<title>Tick 1.0.0-rc.1 · API reference</title><style>
 *{box-sizing:border-box}body{margin:0;color:#192e38;background:#fafbf9;font:17px/1.6 system-ui,sans-serif}
 header{background:#123746;color:white}nav,main{max-width:72rem;margin:auto;padding:1.2rem 5%}
 nav{display:flex;gap:1.4rem;flex-wrap:wrap}nav strong{margin-right:auto}nav a{color:#cef9ed}
@@ -13,11 +13,67 @@ pre code{font-size:1em;background:none;padding:0}table{display:block;overflow:au
 td,th{border:1px solid #ccdcd7;vertical-align:top;text-align:left;padding:.6em}th{background:#e7f0ec}
 p,li{overflow-wrap:anywhere}main{padding-bottom:6em}h2:target{color:#007361}
 </style></head>
-<body><header><nav><strong>Tick 1.0.0-beta.6</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a></nav></header>
-<main><h1 id="tick-100-beta6-standard-library">Tick 1.0.0-beta.6 standard library</h1>
+<body><header><nav><strong>Tick 1.0.0-rc.1</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a></nav></header>
+<main><h1 id="tick-100-rc1-standard-library">Tick 1.0.0-rc.1 standard library</h1>
 <p>Use the <a href="SDK.html">SDK guide</a> for error codes, limits, platform support and resource lifetimes. Set <code>TICK_STDLIB</code> to the absolute path of <code>stdlib</code>. Each section names the module for <code>use lib(std(name))</code>. A public <code>call</code> also accepts the import qualifier as its function name. Qualified record types use <code>::</code>. The signatures below omit implementation bodies.</p>
-<p><a href="#sys">sys</a> · <a href="#file">file</a> · <a href="#files">files</a> · <a href="#io">io</a> · <a href="#math">math</a> · <a href="#text">text</a> · <a href="#time">time</a> · <a href="#collections">collections</a> · <a href="#sync">sync</a> · <a href="#random">random</a> · <a href="#mem">mem</a> · <a href="#bytes">bytes</a> · <a href="#crypto">crypto</a> · <a href="#sha512">sha512</a> · <a href="#hex">hex</a> · <a href="#base64">base64</a> · <a href="#aes_gcm">aes_gcm</a> · <a href="#entropy">entropy</a> · <a href="#json">json</a> · <a href="#toml">toml</a> · <a href="#toml_value">toml_value</a> · <a href="#net">net</a> · <a href="#net_addr">net_addr</a> · <a href="#net_dns">net_dns</a> · <a href="#net_tcp">net_tcp</a> · <a href="#net_udp">net_udp</a> · <a href="#net_http">net_http</a> · <a href="#net_http_server">net_http_server</a> · <a href="#hw">hw</a> · <a href="#testing">testing</a></p>
+<p><a href="#sys">sys</a> · <a href="#file">file</a> · <a href="#files">files</a> · <a href="#io">io</a> · <a href="#math">math</a> · <a href="#text">text</a> · <a href="#time">time</a> · <a href="#collections">collections</a> · <a href="#sequence">sequence</a> · <a href="#sync">sync</a> · <a href="#random">random</a> · <a href="#mem">mem</a> · <a href="#bytes">bytes</a> · <a href="#crypto">crypto</a> · <a href="#sha512">sha512</a> · <a href="#hex">hex</a> · <a href="#base64">base64</a> · <a href="#aes_gcm">aes_gcm</a> · <a href="#entropy">entropy</a> · <a href="#json">json</a> · <a href="#toml">toml</a> · <a href="#toml_value">toml_value</a> · <a href="#net">net</a> · <a href="#net_addr">net_addr</a> · <a href="#net_dns">net_dns</a> · <a href="#net_tcp">net_tcp</a> · <a href="#net_udp">net_udp</a> · <a href="#net_http">net_http</a> · <a href="#net_http_server">net_http_server</a> · <a href="#hw">hw</a> · <a href="#testing">testing</a></p>
 <h2 id="examples">Examples</h2>
+<h3 id="generics">generics</h3>
+<p><a href="../examples/generics.tk">examples/generics.tk</a> — Build a typed pair and reverse a growable array.</p>
+<pre><code class="language-tick">use lib(std(sequence)) as list
+use lib(std(text))
+
+struct Pair&lt;K, V&gt; {
+    key: K
+    value: V
+}
+
+fn identity&lt;T&gt;(value: T): T {
+    return value
+}
+
+fn make&lt;K, V&gt;(key: K, value: V): Pair&lt;K, V&gt; {
+    return Pair&lt;K, V&gt;(identity&lt;K&gt;(key), value)
+}
+
+fn main(): i32 {
+    let key = text.concat(&quot;Ti&quot;, &quot;ck&quot;) else { return 1 }
+    let item: Pair&lt;text, i32&gt; = make&lt;text, i32&gt;(key, 42)
+    let mut pairs: Pair&lt;text, i32&gt;[] = array_new()
+    if !array_push(pairs, item) { return 2 }
+    let pair = array_get(pairs, 0) else { return 3 }
+    if !text.equal(pair.key, &quot;Tick&quot;) || identity&lt;i32&gt;(pair.value) != 42 { return 4 }
+    let mut values: u16[] = array_new()
+    if !array_push(values, 7) || !array_push(values, 3) { return 5 }
+    if !list.reverse&lt;u16&gt;(values) { return 6 }
+    let first = list.first&lt;u16&gt;(values) else { return 7 }
+    return if first == 3 { 0 } else { 8 }
+}
+</code></pre>
+<h3 id="methods">methods</h3>
+<p><a href="../examples/methods.tk">examples/methods.tk</a> — Read examples/hello.tk from the repository root and check a document prefix.</p>
+<pre><code class="language-tick">use lib(std(file)) as fs
+use lib(std(text))
+
+struct Document {
+    contents: text
+}
+
+fn starts_with(self: Document, prefix: text = &quot;Tick&quot;): bool {
+    return text.starts_with(self.contents, prefix)
+}
+
+fn main(): i32 {
+    let mut document = fs.open(&quot;examples/hello.tk&quot;) else error cause { return 1 }
+    let result = document.read(max_bytes: 4096)
+    let _ = document.close() else error cause { return 2 }
+    let source = result else error cause { return 3 }
+    let page = Document(source)
+    if page.starts_with() || !page.starts_with(prefix: &quot;fn&quot;) { return 4 }
+    let again = document.read() else error cause { return if cause.code == 6 { 0 } else { 5 } }
+    return 6
+}
+</code></pre>
 <h3 id="streams">streams</h3>
 <p><a href="../examples/streams.tk">examples/streams.tk</a> — Read a UTF-8 path supplied as the first argument and compare the stream length.</p>
 <pre><code class="language-tick">use lib(std(file))
@@ -174,6 +230,7 @@ pub fn remove(path: text): Result&lt;void, Error&gt;
 pub fn rename(source: text, destination: text): Result&lt;void, Error&gt;
 pub fn copy(source: text, destination: text): Result&lt;void, Error&gt;
 pub fn open(path: text, slot: mut usize[1], mode: u8 = 0): Result&lt;void, Error&gt;
+pub fn read(slot: mut usize[1], max_bytes: usize = 18446744073709551615): Result&lt;text, Error&gt;
 pub fn read_stream(slot: mut usize[1], buffer: mut u8[4096], offset: usize = 0, count: usize = 4096): Result&lt;usize, Error&gt;
 pub fn write_stream(slot: mut usize[1], buffer: u8[4096], count: usize, offset: usize = 0): Result&lt;void, Error&gt;
 pub fn seek(slot: mut usize[1], offset: i64, origin: usize = 0): Result&lt;usize, Error&gt;
@@ -339,8 +396,16 @@ pub fn get(entries: Entry[], key: text): text?
 pub fn put(entries: mut Entry[], key: text, value: text): Result&lt;bool, Error&gt;
 pub fn erase(entries: mut Entry[], key: text): Result&lt;bool, Error&gt;
 </code></pre>
+<h2 id="sequence">sequence</h2>
+<p>Generic operations on growable arrays · <a href="../stdlib/sequence.tk">Source</a></p>
+<pre><code class="language-tick">pub fn first&lt;T&gt;(values: T[]): T?
+pub fn last&lt;T&gt;(values: T[]): T?
+pub fn reverse&lt;T&gt;(values: mut T[]): bool
+pub fn truncate&lt;T&gt;(values: mut T[], length: usize): bool
+pub fn extend&lt;T&gt;(values: mut T[], source: T[]): bool
+</code></pre>
 <h2 id="sync">sync</h2>
-<p>Scalar workers and counting semaphores · <a href="../stdlib/sync.tk">Source</a></p>
+<p>Native workers, ordered batches, stream transfer and counting semaphores · <a href="../stdlib/sync.tk">Source</a></p>
 <pre><code class="language-tick">pub struct Semaphore {
     handle: usize
 }
@@ -353,6 +418,8 @@ pub fn semaphore(initial: u32): Semaphore?
 pub fn wait(semaphore: Semaphore): bool
 pub fn signal(semaphore: Semaphore): bool
 pub fn close(semaphore: Semaphore): bool
+pub fn spawn_stream(entry: extern fn(usize): u32, stream: mut usize[1], worker: mut usize[1]): Result&lt;void, Error&gt;
+pub fn parallel_map(entry: extern fn(usize): u32, inputs: usize[], output: mut u32[], workers: usize = 4): Result&lt;void, Error&gt;
 </code></pre>
 <h2 id="random">random</h2>
 <p>Reproducible draws and OS randomness · <a href="../stdlib/random.tk">Source</a></p>

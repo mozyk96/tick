@@ -1,7 +1,13 @@
-# Tick 1.0.0-beta.6
+# Tick 1.0.0-rc.1
 
 Tick is a native systems language with a self-hosted compiler and the TKC
 configuration format. The Rust compiler bootstraps the Tick compiler.
+
+RC.1 adds [generic functions and structures](docs/SPEC.md#generics),
+[methods](docs/SPEC.md#methods), [native worker batches](docs/SDK.md#workers-and-stream-transfer),
+[source packages](docs/SDK.md#source-packages) and [Smart Build](docs/SDK.md#smart-build).
+Use the Tick-written compiler for these features. See the
+[release checklist](RC1_CHECKLIST.md) for local verification.
 
 The [SDK guide](docs/SDK.md), [standard-library reference](docs/API.md)
 and [offline HTML](docs/API.html) include runnable file, hardware and

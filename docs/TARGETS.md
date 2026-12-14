@@ -1,7 +1,10 @@
-# Targets — beta.6
+# Targets — 1.0.0-rc.1
 
-The beta.6 release suite covers Linux and Windows x86-64. Other
-target rows record earlier validation. Native Windows testing is due at RC.
+RC.1 ran Linux x86-64 natively and Windows x86-64 under Wine. The
+Windows-hosted compiler emitted the same Linux hello object as the Linux
+compiler and linked an ELF executable that ran on Linux. Native Windows
+validation remains open. RC.1 checked object emission for both i686
+targets and Linux AArch64. Their execution results below are historical.
 
 | Target | Object / linked format | Execution verified on | Default linker driver from Linux |
 |---|---|---|---|
@@ -72,8 +75,12 @@ have no ELF interpreter or needed shared library. The compiler emits a
 weak kernel entry point for compatible objects. Programs using features
 such as managed text, heap arrays, buffered output, or subprocess
 execution still need the CRT and appropriate development libraries.
-`TICK_LINKER` overrides the driver path; `TICK_SYSROOT` optionally supplies
-`--sysroot`. A missing driver is distinguished from a failed link, and the
+`TICK_LINKER` overrides the driver path and `TICK_SYSROOT` supplies an
+optional `--sysroot`. For x86-64 the native driver first looks for
+`TICK_WIN64_LINKER` and `TICK_WIN64_SYSROOT` for Windows, or
+`TICK_LINUX64_LINKER` and `TICK_LINUX64_SYSROOT` for Linux. Each setting
+falls back independently. Use host paths and a GNU-compatible cross driver
+with target startup objects and libraries. A missing driver is distinguished from a failed link, and the
 linker's diagnostics are retained. `tick build` does not require an emulator.
 Use `build` and invoke the target runner separately when `run` cannot execute
 the target in the host OS.
@@ -86,8 +93,8 @@ outgoing stack space, emits `.pdata`/`.xdata` unwind data, and uses the MinGW
 stack probe for large frames. i686 preserves the frame pointer, aligns
 outgoing calls, and probes large frames inline; it has no language SEH
 handlers or handler metadata. Windows executables link with NX and dynamic
-base flags; code and literal data are separate sections. Tick does not yet
-export a foreign-callable user ABI.
+base flags; code and literal data are separate sections. For x86-64 C exports, callbacks and aggregate restrictions see
+[the language specification](SPEC.md).
 
 Cross-runtime tests opt in via `TICK_TEST_{AARCH64,I686,WIN64,WIN32}_LINKER`
 and matching `_RUNNER` paths. The runner receives one executable argument;

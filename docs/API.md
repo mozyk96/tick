@@ -1,10 +1,74 @@
-# Tick 1.0.0-beta.6 standard library
+# Tick 1.0.0-rc.1 standard library
 
 Use the [SDK guide](SDK.md) for error codes, limits, platform support and resource lifetimes. Set `TICK_STDLIB` to the absolute path of `stdlib`. Each section names the module for `use lib(std(name))`. A public `call` also accepts the import qualifier as its function name. Qualified record types use `::`. The signatures below omit implementation bodies.
 
-[sys](#sys) · [file](#file) · [files](#files) · [io](#io) · [math](#math) · [text](#text) · [time](#time) · [collections](#collections) · [sync](#sync) · [random](#random) · [mem](#mem) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_http](#net_http) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
+[sys](#sys) · [file](#file) · [files](#files) · [io](#io) · [math](#math) · [text](#text) · [time](#time) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem](#mem) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_http](#net_http) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
 
 ## Examples
+
+### generics
+
+[examples/generics.tk](../examples/generics.tk) — Build a typed pair and reverse a growable array.
+
+```tick
+use lib(std(sequence)) as list
+use lib(std(text))
+
+struct Pair<K, V> {
+    key: K
+    value: V
+}
+
+fn identity<T>(value: T): T {
+    return value
+}
+
+fn make<K, V>(key: K, value: V): Pair<K, V> {
+    return Pair<K, V>(identity<K>(key), value)
+}
+
+fn main(): i32 {
+    let key = text.concat("Ti", "ck") else { return 1 }
+    let item: Pair<text, i32> = make<text, i32>(key, 42)
+    let mut pairs: Pair<text, i32>[] = array_new()
+    if !array_push(pairs, item) { return 2 }
+    let pair = array_get(pairs, 0) else { return 3 }
+    if !text.equal(pair.key, "Tick") || identity<i32>(pair.value) != 42 { return 4 }
+    let mut values: u16[] = array_new()
+    if !array_push(values, 7) || !array_push(values, 3) { return 5 }
+    if !list.reverse<u16>(values) { return 6 }
+    let first = list.first<u16>(values) else { return 7 }
+    return if first == 3 { 0 } else { 8 }
+}
+```
+
+### methods
+
+[examples/methods.tk](../examples/methods.tk) — Read examples/hello.tk from the repository root and check a document prefix.
+
+```tick
+use lib(std(file)) as fs
+use lib(std(text))
+
+struct Document {
+    contents: text
+}
+
+fn starts_with(self: Document, prefix: text = "Tick"): bool {
+    return text.starts_with(self.contents, prefix)
+}
+
+fn main(): i32 {
+    let mut document = fs.open("examples/hello.tk") else error cause { return 1 }
+    let result = document.read(max_bytes: 4096)
+    let _ = document.close() else error cause { return 2 }
+    let source = result else error cause { return 3 }
+    let page = Document(source)
+    if page.starts_with() || !page.starts_with(prefix: "fn") { return 4 }
+    let again = document.read() else error cause { return if cause.code == 6 { 0 } else { 5 } }
+    return 6
+}
+```
 
 ### streams
 
@@ -181,6 +245,7 @@ pub fn remove(path: text): Result<void, Error>
 pub fn rename(source: text, destination: text): Result<void, Error>
 pub fn copy(source: text, destination: text): Result<void, Error>
 pub fn open(path: text, slot: mut usize[1], mode: u8 = 0): Result<void, Error>
+pub fn read(slot: mut usize[1], max_bytes: usize = 18446744073709551615): Result<text, Error>
 pub fn read_stream(slot: mut usize[1], buffer: mut u8[4096], offset: usize = 0, count: usize = 4096): Result<usize, Error>
 pub fn write_stream(slot: mut usize[1], buffer: u8[4096], count: usize, offset: usize = 0): Result<void, Error>
 pub fn seek(slot: mut usize[1], offset: i64, origin: usize = 0): Result<usize, Error>
@@ -371,9 +436,21 @@ pub fn put(entries: mut Entry[], key: text, value: text): Result<bool, Error>
 pub fn erase(entries: mut Entry[], key: text): Result<bool, Error>
 ```
 
+## sequence
+
+Generic operations on growable arrays · [Source](../stdlib/sequence.tk)
+
+```tick
+pub fn first<T>(values: T[]): T?
+pub fn last<T>(values: T[]): T?
+pub fn reverse<T>(values: mut T[]): bool
+pub fn truncate<T>(values: mut T[], length: usize): bool
+pub fn extend<T>(values: mut T[], source: T[]): bool
+```
+
 ## sync
 
-Scalar workers and counting semaphores · [Source](../stdlib/sync.tk)
+Native workers, ordered batches, stream transfer and counting semaphores · [Source](../stdlib/sync.tk)
 
 ```tick
 pub struct Semaphore {
@@ -388,6 +465,8 @@ pub fn semaphore(initial: u32): Semaphore?
 pub fn wait(semaphore: Semaphore): bool
 pub fn signal(semaphore: Semaphore): bool
 pub fn close(semaphore: Semaphore): bool
+pub fn spawn_stream(entry: extern fn(usize): u32, stream: mut usize[1], worker: mut usize[1]): Result<void, Error>
+pub fn parallel_map(entry: extern fn(usize): u32, inputs: usize[], output: mut u32[], workers: usize = 4): Result<void, Error>
 ```
 
 ## random

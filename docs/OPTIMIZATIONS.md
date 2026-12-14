@@ -1,5 +1,13 @@
 # Smart Compiler technologies in the self-hosted compiler
 
+RC.1 reduces repeated state copies during mandatory range analysis.
+The AMD64 selector skips redundant register moves and uses signed
+eight-bit immediates when exact. Staged copies of more than four words
+use unaligned SSE2 pairs and a scalar tail. Small records retain scalar
+loads so individual field stores can feed them efficiently. An array
+lookup clears the optional payload on a miss. The success path writes
+the complete value. See the [measurements](../experiments/backend-perf/README.md#rc1-comparison).
+
 Select technologies individually. The manifest `optimizations` object accepts
 the same names without `--`, as booleans; quote hyphenated keys. CLI flags
 enable additional technologies. `--explain-opt` (manifest `"explain-opt"`)

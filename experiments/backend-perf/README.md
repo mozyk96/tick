@@ -111,3 +111,53 @@ The module and aggregate medians fell by 12.6% and 6.3% respectively.
 The scalar loop was nearly unchanged. The small RSS differences and
 short text timings provide little evidence of a general improvement.
 The comparison combines several changes and cannot isolate one pass.
+
+## RC.1 comparison
+
+On 2026-12-14 the self-hosted Linux x86-64 compilers from `d56ce8b`
+and `5f21a13` built the same frozen beta.6 sources with the same flags.
+The later RC.1 fix for unused generic arguments is outside these inputs.
+Each row is the median of three alternating trials after one warmup.
+Build time includes linking. Run time includes startup and output capture.
+For the compiler row the resulting program checks the modules fixture.
+The harness compared stdout and exit status, sampled peak RSS with GNU
+time and counted frame-relative moves and unsigned JBE instructions in
+the captured object. Keep both compiler paths absolute when reproducing.
+
+```sh
+frozen=$(mktemp -d)
+git archive d56ce8b bootstrap experiments/backend-perf | tar -x -C "$frozen"
+python3 "$frozen/experiments/backend-perf/beta6.py" \
+    /path/to/beta6 /path/to/rc1 --same-flags --samples 3
+```
+
+Both drivers used `--release --memory-opt --tail-call --fast-div --cpu generic --bounds-opt --copy-prop --lto --whole-program`.
+The object cache was disabled.
+
+| Case | Build | Compile ms | Run ms | Peak KiB | Object bytes | Frame MOV | JBE |
+|---|---|---:|---:|---:|---:|---:|---:|
+| loop | beta.6 | 239.19 | 38.35 | 44,160 | 1,264 | 12 | 0 |
+| loop | RC.1 | 246.46 | 38.70 | 43,988 | 1,248 | 12 | 0 |
+| modules | beta.6 | 269.31 | 47.77 | 43,892 | 1,888 | 77 | 0 |
+| modules | RC.1 | 260.55 | 47.69 | 44,096 | 1,872 | 77 | 0 |
+| aggregate | beta.6 | 423.61 | 130.00 | 43,960 | 2,552 | 157 | 0 |
+| aggregate | RC.1 | 465.74 | 140.57 | 44,064 | 2,552 | 157 | 0 |
+| owned text | beta.6 | 361.38 | 2.94 | 43,980 | 7,536 | 439 | 3 |
+| owned text | RC.1 | 370.04 | 2.98 | 44,068 | 7,520 | 439 | 3 |
+| compiler | beta.6 | 12371.54 | 175.81 | 110,784 | 10,352,320 | 911,872 | 746 |
+| compiler | RC.1 | 5711.83 | 176.81 | 106,364 | 8,935,872 | 670,989 | 746 |
+
+The compiler workload took 53.8% less time to build. Its peak memory
+fell 4.0% and its object shrank 13.7%. Other results were mixed. An
+initial paired-copy implementation took 164.03 ms against 88.11 ms on
+the aggregate workload. Keeping up to four words scalar reduced the gap.
+The final aggregate median remained 8.1% slower. Small workload timings
+varied considerably across runs on this host. These samples do not
+establish a general run-time speedup.
+
+In a separate incremental test, the same RC.1 driver built
+`bootstrap/stdlib_json_conformance.tk --release` with the SDK directory
+configured. Alternating fresh output paths with the cache disabled and a
+warm private `TICK_CACHE_DIR` gave medians of 796.79 and 579.13 ms over
+three measurements after warmup. Every warm build reported a hit and
+produced the same executable bytes. Both paths still link the executable.

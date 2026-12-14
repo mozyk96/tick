@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tick 1.0.0-beta.6 · SDK guide</title><style>
+<title>Tick 1.0.0-rc.1 · SDK guide</title><style>
 *{box-sizing:border-box}body{margin:0;color:#192e38;background:#fafbf9;font:17px/1.6 system-ui,sans-serif}
 header{background:#123746;color:white}nav,main{max-width:72rem;margin:auto;padding:1.2rem 5%}
 nav{display:flex;gap:1.4rem;flex-wrap:wrap}nav strong{margin-right:auto}nav a{color:#cef9ed}
@@ -13,7 +13,7 @@ pre code{font-size:1em;background:none;padding:0}table{display:block;overflow:au
 td,th{border:1px solid #ccdcd7;vertical-align:top;text-align:left;padding:.6em}th{background:#e7f0ec}
 p,li{overflow-wrap:anywhere}main{padding-bottom:6em}h2:target{color:#007361}
 </style></head>
-<body><header><nav><strong>Tick 1.0.0-beta.6</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a></nav></header>
+<body><header><nav><strong>Tick 1.0.0-rc.1</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a></nav></header>
 <main><h1 id="tick-sdk">Tick SDK</h1>
 <p>Tick uses the Rust compiler to build the self-hosted driver. Use a stable Rust
 toolchain compatible with <code>Cargo.lock</code> and a system linker driver for the
@@ -63,6 +63,10 @@ Paths are relative to the invocation directory. Pick files matching the
 program's target ABI. For example, <code>tick build main.tk --link ./libmath.a</code>
 links the static archive after the generated Tick object. With
 <code>emit-object</code>, supply the same inputs to the linker directly.</p>
+<p>The native driver accepts separate <code>TICK_WIN64_LINKER</code> and
+<code>TICK_LINUX64_LINKER</code> paths and corresponding <code>_SYSROOT</code> settings.
+See <a href="TARGETS.md#linking-and-abi">linking and ABI</a> for precedence.
+Wine is only needed to execute Windows binaries on Linux.</p>
 <h3 id="standard-library-source-modules">Standard-library source modules</h3>
 <p>See the <a href="API.html">API reference</a> for signatures and runnable examples.</p>
 <p>Set <code>TICK_STDLIB</code> to the SDK's <code>stdlib</code> directory. Use an absolute
@@ -153,8 +157,12 @@ SDK directory.</p>
 <td>Sorting, search, sorted sets and ordered text maps</td>
 </tr>
 <tr>
+<td><code>sequence</code></td>
+<td>Generic first, last, reverse, truncate and extend operations on growable arrays</td>
+</tr>
+<tr>
 <td><code>sync</code></td>
-<td>Counting semaphores and scalar worker spawn and join</td>
+<td>Counting semaphores, worker spawn and join, ordered parallel map and stream transfer</td>
 </tr>
 <tr>
 <td><code>testing</code></td>
@@ -286,12 +294,36 @@ A semaphore handle may be used as a scalar argument. Signal or wait
 using the same live handle and close it once after all workers join.
 The <a href="../bootstrap/stdlib_sync_conformance.tk">worker example</a> also tests
 duplicate spawn and repeated join.</p>
+<h3 id="generic-sequences">Generic sequences</h3>
+<p><code>sequence.first&lt;T&gt;</code> and <code>sequence.last&lt;T&gt;</code> return <code>none</code> for empty arrays.
+<code>reverse&lt;T&gt;</code> updates the array in place. <code>truncate&lt;T&gt;</code> rejects a length
+greater than the current one. <code>extend&lt;T&gt;</code> appends a distinct source array
+and rolls back appended elements if growth fails.</p>
+<h3 id="workers-and-stream-transfer">Workers and stream transfer</h3>
+<p><code>sync.parallel_map(entry, inputs, output, workers: 4)</code> runs batches of
+1–64 independent native workers. Each takes a <code>usize</code> and returns a
+<code>u32</code>. The parent joins the batch before starting more work and appends
+results in input order. On failure it attempts every outstanding join and
+rolls output back to its original length. A worker must never wait for a
+later batch to start. There is no cancellation or timeout.</p>
+<p><code>sync.spawn_stream(entry, document, worker)</code> moves an open SDK stream
+into a worker and clears the sender's slot. A failed start restores the
+slot. In the callback create <code>let mut slot: usize[1] = array_fill(argument, 1)</code>
+and close it once with <code>file.close(slot)</code>, even on a failed read. The
+sender must still join the worker. This convention relies on the caller
+keeping both slots opaque. See <a href="../bootstrap/workers_conformance.tk">the tested implementation</a>.
+General managed sharing remains unsupported.</p>
 <h3 id="files-and-standard-streams">Files and standard streams</h3>
 <p>The <a href="../examples/streams.tk">stream example</a> uses
 <code>let mut stream = file.open(path) else error cause { return 1 }</code>.
 The compiler reserves a zeroed <code>usize[1]</code> in the caller and passes it to
-the public <code>open</code> function. Keep the explicit slot form for writable
-modes, named options and slot reuse. <code>file.position</code> returns a byte
+the public <code>open</code> function. Use <code>file.open(path, mode: file.truncate())</code>
+to open for writing. Keep the explicit slot form for reuse.
+<code>document.read(max_bytes: 4096)</code> returns UTF-8 from the current position
+through EOF. A limit failure can consume one extra byte. For a recoverable
+read error save the result, close the document, then unwrap the result.
+<code>document.write(value)</code>, <code>document.seek(offset)</code>, <code>document.flush()</code> and
+<code>document.close()</code> borrow the same slot. <code>file.position</code> returns a byte
 offset. <code>file.write_text</code> writes UTF-8 to an open stream.
 <code>file.list(path, names)</code> appends UTF-8 entry names in filesystem order,
 excluding the two dot entries. The default maximum is 65,536 new names.
@@ -444,6 +476,37 @@ it cannot contain <code>..</code> or resolve outside the project. The remaining 
 sections are optional. <code>tick add</code> records a library's source, version, and
 pin in the manifest and <code>tick.lock</code>, and installs the container in
 <code>.tick-deps</code>. Local <code>use module(...)</code> imports resolve independently.</p>
+<h3 id="source-packages">Source packages</h3>
+<p>Ship a single UTF-8 source module with at least one public declaration.
+It may import SDK modules and other explicitly installed libraries.
+Sibling imports, top-level statements and <code>main</code> are rejected. For example,
+run these commands from the repository root with the driver on PATH.</p>
+<pre><code class="language-sh">tick pack sequence 1.0.0 stdlib/sequence.tk sequence.tkl --source
+tick new client
+cd client
+tick add ../sequence.tkl
+</code></pre>
+<p>In the client, use <code>use lib(sequence)</code> and call <code>sequence.first&lt;u16&gt;(items)</code>.
+The package carries source, including private declarations. Resolution
+follows the imports recursively, checks cycles and preserves visibility.
+Install every required package using <code>tick add</code>. Missing names fail the
+build. There is one pinned version per name and no implicit network
+fetch during compilation.</p>
+<p>Source packing and installation use the optional <code>zstd</code> executable on PATH.
+The file is a single checksummed, single-segment Zstandard frame without a
+dictionary. Its payload begins with <code>TICKTKL3</code>, then three little-endian
+32-bit lengths and the UTF-8 name, version and module, in order. Limits
+are 64 bytes, 128 bytes and 1 MiB. The decoder rejects trailing frames,
+oversized lengths and invalid source. The installed copy is the decoded
+payload, so ordinary builds require no compressor or target-specific archive.</p>
+<p>New dependencies pin the SHA-256 of the installed bytes, including the
+metadata. For native archives this covers the original container. Local
+origins use the filename. The lock is the sorted canonical TKC dependency
+object. Check it into version control with the manifest. The compiler
+checks both their agreement and imported payloads. Existing three-field
+beta locks still load for native formats. Adding the same artifact again
+upgrades its record. A digest detects changes relative to a trusted lock.
+Review third-party source and binaries before use.</p>
 <h3 id="native-library-packages">Native library packages</h3>
 <ol>
 <li>Compile library source with <code>tick emit-library-object src/lib.tk out.o --target &lt;triple&gt;</code>.
@@ -502,7 +565,7 @@ commit and uses the installed container for subsequent builds.</p>
 </tr>
 <tr>
 <td><code>--backend native|cranelift</code></td>
-<td>Select the backend. <code>native</code> is the default; <code>cranelift</code> requires a compiler built with Cargo feature <code>cranelift-reference</code> and supports <code>generic</code>, <code>x86-64-v1</code>, or host-detected <code>native</code>.</td>
+<td>Select the Rust recovery backend. <code>native</code> is the default and <code>cranelift</code> requires a compiler built with Cargo feature <code>cranelift-reference</code> and supports <code>generic</code>, <code>x86-64-v1</code>, or host-detected <code>native</code>.</td>
 </tr>
 <tr>
 <td><code>--release</code> or <code>--profile debug|release</code></td>
@@ -536,6 +599,34 @@ file.</p>
 the <code>build/</code> directory. It leaves unrelated files, modified artifacts, and
 explicit <code>--output</code> paths alone. <code>tick run</code> and <code>tick test</code> use temporary
 executables and do not populate <code>build/</code>.</p>
+<h2 id="smart-build">Smart Build</h2>
+<p>For incremental builds set <code>TICK_CACHE_DIR</code> to a private, trusted directory.
+The driver hashes the loaded module contents, paths, import edges, target,
+CPU features, pass selection and cache revision. A hit reuses a verified
+native object and its linker metadata. Each build links afresh. Checks,
+optimization reports, package projects and direct object emission bypass
+the cache. A failed integrity check causes recompilation. Remove stale cache
+files separately from <code>tick clean</code>. Keep separate cache directories for
+locally modified compilers.</p>
+<p>For independent release builds, compile the optional native runner once
+with the Tick-written compiler. From the repository root with
+<code>TICK_STDLIB</code> set, save this as <code>build/jobs.tkc</code>.</p>
+<pre><code class="language-tkc">hello: {path: &quot;examples/hello.tk&quot;}
+files: {path: &quot;examples/streams.tk&quot;}
+demo: {path: &quot;examples/methods.tk&quot;, after: [&quot;hello&quot;, &quot;files&quot;]}
+</code></pre>
+<pre><code class="language-sh">tick build bootstrap/smart_build.tk --release -o build/tick-smart
+export TICK_CACHE_DIR=&quot;$PWD/build/object-cache&quot;
+build/tick-smart &quot;$PWD/build/tick&quot; build/jobs.tkc 2
+</code></pre>
+<p>Each job supplies a source or project path relative to the working directory,
+an optional <code>target</code> triple and optional <code>after</code> names. The runner validates
+up to 64 jobs before launching any. The last argument allows 1–9 concurrent
+compiler processes. It waits for each batch, stops after a failed batch
+and reports failure to the caller. <code>after</code> controls scheduling. The actual
+imports determine cache invalidation. Each job retains its ordinary
+marked build directory. Single programs retain whole-program verification
+and optimization in one process.</p>
 <h2 id="testing-and-formatting">Testing and formatting</h2>
 <p><code>tick test [project] --filter name</code> selects filenames containing the given substring.
 Without a filter, <code>tick test [project]</code> discovers regular <code>tests/*.tk</code> files in a project and

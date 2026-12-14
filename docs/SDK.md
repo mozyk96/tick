@@ -63,6 +63,11 @@ program's target ABI. For example, `tick build main.tk --link ./libmath.a`
 links the static archive after the generated Tick object. With
 `emit-object`, supply the same inputs to the linker directly.
 
+The native driver accepts separate `TICK_WIN64_LINKER` and
+`TICK_LINUX64_LINKER` paths and corresponding `_SYSROOT` settings.
+See [linking and ABI](TARGETS.md#linking-and-abi) for precedence.
+Wine is only needed to execute Windows binaries on Linux.
+
 ### Standard-library source modules
 
 See the [API reference](API.md) for signatures and runnable examples.
@@ -103,7 +108,8 @@ SDK directory.
 | `net` | IPv4, IPv6, DNS, TCP, UDP, HTTP/1.1 and HTTPS |
 | `hw` | CPU, memory, volume, display adapter, battery and temperature snapshots |
 | `collections` | Sorting, search, sorted sets and ordered text maps |
-| `sync` | Counting semaphores and scalar worker spawn and join |
+| `sequence` | Generic first, last, reverse, truncate and extend operations on growable arrays |
+| `sync` | Counting semaphores, worker spawn and join, ordered parallel map and stream transfer |
 | `testing` | Assertions, expected failures and elapsed time measurements |
 
 `math::isqrt` rounds down. Optional numeric results report overflow or
@@ -250,13 +256,42 @@ using the same live handle and close it once after all workers join.
 The [worker example](../bootstrap/stdlib_sync_conformance.tk) also tests
 duplicate spawn and repeated join.
 
+### Generic sequences
+
+`sequence.first<T>` and `sequence.last<T>` return `none` for empty arrays.
+`reverse<T>` updates the array in place. `truncate<T>` rejects a length
+greater than the current one. `extend<T>` appends a distinct source array
+and rolls back appended elements if growth fails.
+
+### Workers and stream transfer
+
+`sync.parallel_map(entry, inputs, output, workers: 4)` runs batches of
+1–64 independent native workers. Each takes a `usize` and returns a
+`u32`. The parent joins the batch before starting more work and appends
+results in input order. On failure it attempts every outstanding join and
+rolls output back to its original length. A worker must never wait for a
+later batch to start. There is no cancellation or timeout.
+
+`sync.spawn_stream(entry, document, worker)` moves an open SDK stream
+into a worker and clears the sender's slot. A failed start restores the
+slot. In the callback create `let mut slot: usize[1] = array_fill(argument, 1)`
+and close it once with `file.close(slot)`, even on a failed read. The
+sender must still join the worker. This convention relies on the caller
+keeping both slots opaque. See [the tested implementation](../bootstrap/workers_conformance.tk).
+General managed sharing remains unsupported.
+
 ### Files and standard streams
 
 The [stream example](../examples/streams.tk) uses
 `let mut stream = file.open(path) else error cause { return 1 }`.
 The compiler reserves a zeroed `usize[1]` in the caller and passes it to
-the public `open` function. Keep the explicit slot form for writable
-modes, named options and slot reuse. `file.position` returns a byte
+the public `open` function. Use `file.open(path, mode: file.truncate())`
+to open for writing. Keep the explicit slot form for reuse.
+`document.read(max_bytes: 4096)` returns UTF-8 from the current position
+through EOF. A limit failure can consume one extra byte. For a recoverable
+read error save the result, close the document, then unwrap the result.
+`document.write(value)`, `document.seek(offset)`, `document.flush()` and
+`document.close()` borrow the same slot. `file.position` returns a byte
 offset. `file.write_text` writes UTF-8 to an open stream.
 `file.list(path, names)` appends UTF-8 entry names in filesystem order,
 excluding the two dot entries. The default maximum is 65,536 new names.
@@ -439,6 +474,44 @@ sections are optional. `tick add` records a library's source, version, and
 pin in the manifest and `tick.lock`, and installs the container in
 `.tick-deps`. Local `use module(...)` imports resolve independently.
 
+### Source packages
+
+Ship a single UTF-8 source module with at least one public declaration.
+It may import SDK modules and other explicitly installed libraries.
+Sibling imports, top-level statements and `main` are rejected. For example,
+run these commands from the repository root with the driver on PATH.
+
+```sh
+tick pack sequence 1.0.0 stdlib/sequence.tk sequence.tkl --source
+tick new client
+cd client
+tick add ../sequence.tkl
+```
+
+In the client, use `use lib(sequence)` and call `sequence.first<u16>(items)`.
+The package carries source, including private declarations. Resolution
+follows the imports recursively, checks cycles and preserves visibility.
+Install every required package using `tick add`. Missing names fail the
+build. There is one pinned version per name and no implicit network
+fetch during compilation.
+
+Source packing and installation use the optional `zstd` executable on PATH.
+The file is a single checksummed, single-segment Zstandard frame without a
+dictionary. Its payload begins with `TICKTKL3`, then three little-endian
+32-bit lengths and the UTF-8 name, version and module, in order. Limits
+are 64 bytes, 128 bytes and 1 MiB. The decoder rejects trailing frames,
+oversized lengths and invalid source. The installed copy is the decoded
+payload, so ordinary builds require no compressor or target-specific archive.
+
+New dependencies pin the SHA-256 of the installed bytes, including the
+metadata. For native archives this covers the original container. Local
+origins use the filename. The lock is the sorted canonical TKC dependency
+object. Check it into version control with the manifest. The compiler
+checks both their agreement and imported payloads. Existing three-field
+beta locks still load for native formats. Adding the same artifact again
+upgrades its record. A digest detects changes relative to a trusted lock.
+Review third-party source and binaries before use.
+
 ### Native library packages
 
 1. Compile library source with `tick emit-library-object src/lib.tk out.o --target <triple>`.
@@ -491,7 +564,7 @@ commit and uses the installed container for subsequent builds.
 | --- | --- |
 | `--target <triple>` | Override the manifest target; see [target matrix](TARGETS.md). Use `build` and a suitable runner for cross-target programs. |
 | `--cpu <name>` | Override compatibility ceiling or tuning profile. `generic` is the default; valid names depend on the [target](TARGETS.md). |
-| `--backend native\|cranelift` | Select the backend. `native` is the default; `cranelift` requires a compiler built with Cargo feature `cranelift-reference` and supports `generic`, `x86-64-v1`, or host-detected `native`. |
+| `--backend native\|cranelift` | Select the Rust recovery backend. `native` is the default and `cranelift` requires a compiler built with Cargo feature `cranelift-reference` and supports `generic`, `x86-64-v1`, or host-detected `native`. |
 | `--release` or `--profile debug\|release` | Select a named profile. `debug` is the default. |
 | `--sccp`, `--const-fold`, `--math-opt`, `--dce`, `--prune-functions`, `--tail-call`, `--memory-opt`, `--fast-div`, `--simd` | Independently enable an [implemented optimization](OPTIMIZATIONS.md). |
 | `--bounds-opt`, `--copy-prop`, `--lto`, `--whole-program` | Select individual self-hosted passes. Bounds elimination and LTO require AMD64. |
@@ -513,6 +586,42 @@ file.
 the `build/` directory. It leaves unrelated files, modified artifacts, and
 explicit `--output` paths alone. `tick run` and `tick test` use temporary
 executables and do not populate `build/`.
+
+## Smart Build
+
+For incremental builds set `TICK_CACHE_DIR` to a private, trusted directory.
+The driver hashes the loaded module contents, paths, import edges, target,
+CPU features, pass selection and cache revision. A hit reuses a verified
+native object and its linker metadata. Each build links afresh. Checks,
+optimization reports, package projects and direct object emission bypass
+the cache. A failed integrity check causes recompilation. Remove stale cache
+files separately from `tick clean`. Keep separate cache directories for
+locally modified compilers.
+
+For independent release builds, compile the optional native runner once
+with the Tick-written compiler. From the repository root with
+`TICK_STDLIB` set, save this as `build/jobs.tkc`.
+
+```tkc
+hello: {path: "examples/hello.tk"}
+files: {path: "examples/streams.tk"}
+demo: {path: "examples/methods.tk", after: ["hello", "files"]}
+```
+
+```sh
+tick build bootstrap/smart_build.tk --release -o build/tick-smart
+export TICK_CACHE_DIR="$PWD/build/object-cache"
+build/tick-smart "$PWD/build/tick" build/jobs.tkc 2
+```
+
+Each job supplies a source or project path relative to the working directory,
+an optional `target` triple and optional `after` names. The runner validates
+up to 64 jobs before launching any. The last argument allows 1–9 concurrent
+compiler processes. It waits for each batch, stops after a failed batch
+and reports failure to the caller. `after` controls scheduling. The actual
+imports determine cache invalidation. Each job retains its ordinary
+marked build directory. Single programs retain whole-program verification
+and optimization in one process.
 
 ## Testing and formatting
 

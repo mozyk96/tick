@@ -1,8 +1,8 @@
-# Reproduce the beta.6 release checks
+# Reproduce the RC.1 release checks
 
 Run from the repository root on x86-64 GNU/Linux. The integrated script
 uses Bash, the locked Rust toolchain, Python 3.11 or later, GNU binary
-utilities, a Linux C toolchain, a MinGW-compatible cross driver, Wine
+utilities, the zstd CLI, a Linux C toolchain, a MinGW-compatible cross driver, Wine
 and a Windows-hosted linker. Use absolute paths for the cross driver
 and Wine wrapper. The HTTP tests use loopback, OpenSSL, stunnel and
 current curl executables for both platforms. Use a Windows curl build
@@ -22,7 +22,11 @@ bootstrap/verify_release.sh /path/to/corpora
 python3 docs/render.py --check
 ```
 
-The harness saves per-suite logs below `build/release.*`. To rerun only
+The harness saves per-suite logs, primary compiler binaries and compared
+objects below `build/release.*`. It always compares Windows-hosted Linux
+object emission with native emission. To also link and execute that Linux
+example, set `WIN_LINUX_LINKER` to the Windows path of a GNU-compatible
+Linux x86-64 cross driver with access to its sysroot. To rerun only
 the SDK, use `bootstrap/verify_sdk.sh /path/to/tick /path/to/corpora`.
 The reference generator uses `markdown-it-py`. Regenerate after edits
 with `python3 docs/render.py`.
@@ -110,24 +114,16 @@ cargo test --locked --test beta2_native checked_file_io
 cargo test --locked --test beta2_native bootstrap_binary_stream
 ```
 
-The Stage 0 **tool** builds these fragments into native executables, but
-does not build a complete Tick compiler. There are no Stage 1 or Stage 2
-compiler binaries. The canonical lexer/parser, AST, semantic and safety
-passes, IR, optimizers, CPU selection, instruction selection and encoding,
-ABI/register handling, object generation, SDK/TKC/TKS and runtime lowering
-still live in `src/`. Rust and Cargo are required to build Tick. The default
-backend emits native ELF or COFF objects directly; the system driver and
-platform C runtime still participate in normal linking and executable
-startup/formatting. Cranelift is only an opt-in reference backend.
+The Rust recovery compiler builds [compiler.tk](compiler.tk). Each
+subsequent stage can build the next from Tick source with a system linker.
+Keep the compiler itself within the recovery grammar. Use the Tick-written
+driver for RC.1 generics, methods and SDK workflows. See the
+[architecture notes](../docs/COMPILER.md).
 
-The immediate blockers to a full compiler in Tick are mutable collections
-and growable text construction, records for tokens/IR, command-line and
-process interfaces, and explicit ownership/allocation/cleanup semantics for
-those facilities. The file interface is deliberately narrow: frame-buffer
-paths, no seek/stat/rename, and no user-level descriptor ownership type.
-No raw-pointer escape hatch, direct syscall API or freestanding platform
-runtime has been added. File transfers use the system `open`, `read`,
-`write`, `close` interfaces on Linux and their CRT counterparts on Windows.
+The compiler includes a generated subset of the SDK SHA-256 module so
+that package and cache validation work without a configured SDK. Refresh
+with `python3 bootstrap/generate_sha256.py > bootstrap/sha256.tk` after
+changing those primitives. The release suite checks this file byte for byte.
 
 ## Focused compiler-phase checks
 

@@ -1,3 +1,88 @@
+# Tick 1.0.0-rc.1
+
+The local checkpoint `v1.0.0-rc.1` follows beta.6 (`d56ce8b`) on
+2026-12-14. See the [release checklist](RC1_CHECKLIST.md),
+[language specification](docs/SPEC.md), [SDK guide](docs/SDK.md) and
+[offline API](docs/API.html).
+
+## What changed
+
+- The Tick-written compiler specializes functions and structures with
+  one or two explicit type parameters. [Generic sequences](examples/generics.tk)
+  use the ordinary array and ownership rules. [Methods](examples/methods.tk)
+  call existing functions through a record binding or a checked file slot.
+- Native workers support ordered batches and explicit stream transfer.
+  A failed worker start restores the sender's slot. Close transferred
+  streams in the worker. Text search uses prefix matching on long patterns,
+  and heap operations avoid redundant element writes.
+- The compiler narrows declaration scans by module, releases per-function
+  bindings, avoids duplicate import probes and reduces redundant state
+  copying in mandatory range analysis. AMD64 uses shorter immediate
+  instructions and paired transfers for larger staged values.
+- [Smart Build](docs/SDK.md#smart-build) adds an opt-in object cache and an
+  optional native TKC job runner. It schedules independent programs in
+  dependency order. Each program retains whole-program verification.
+- [Source packages](docs/SDK.md#source-packages) ship one Zstd-compressed
+  module. The loader follows installed package imports and checks exact
+  dependency pins and SHA-256 digests. Existing native and portable
+  packages and three-field locks remain readable. The TKC cursor now
+  advances through long documents.
+- Separate Linux and Win64 linker and sysroot overrides allow both
+  x86-64 targets in one environment. Native object emission is independent
+  of Rust, LLVM and Wine. The Rust recovery compiler still builds the
+  self-hosted driver from source.
+
+## RC.1 verification
+
+The integrated suite passed all seven groups. Object SHA-256 values
+for the final compiler sources are recorded below.
+
+| Target | Reproduction | SHA-256 |
+|---|---|---|
+| Linux x86-64 | Stage 2 and Stage 3 | `912daa64ca308ed298e3019219b1bf48163a8784fae8885939fc8789ec1a7c70` |
+| Windows x86-64 | Linux cross-build and two Wine-hosted rebuilds | `07bc7bfa4866960c937756bcd47dab8885ab793ea137ea4d04727d671fa04b93` |
+
+The Windows driver also linked a compiler under Wine, emitted an identical
+Linux hello object and cross-linked a Linux program that ran natively.
+Both drivers passed `doctor`. Secondary coverage was limited to i686 Linux,
+i686 Windows and AArch64 Linux hello objects.
+
+- Rust formatting, checking, Clippy and 72 tests passed. The optional
+  Cranelift reference build passed the same test suite.
+- Native checks covered the 13 optimization flags individually and
+  together, mixed LTO and opaque packages, C callbacks, variadics,
+  aggregate ABI, Win64 unwind sections, allocation failures and diagnostics.
+- TSS matched 239 frozen contracts and 167 controls. Eight model tests,
+  46 diagnostic checks, 54 guarded allocation runs and randomized native
+  memory traces passed.
+- SDK tests exercised examples, formatting, HTTP and HTTPS on both
+  primary targets. JSON passed 95 valid round trips and 188 rejections,
+  with 10 optional inputs accepted and 25 rejected. TOML passed 208
+  valid round trips and 509 rejections.
+- RC.1 tests covered generics, method visibility, stream transfer, worker
+  order, package integrity, build graphs and cache invalidation. A project
+  created by beta.6 with native and portable packages ran with and without
+  LTO on RC.1, preserving its lockfile byte for byte.
+
+## Performance and stable release boundary
+
+On frozen beta.6 compiler sources the median build time fell from
+12.37 s to 5.71 s. Peak RSS fell from 110,784 to 106,364 KiB and object
+size from 10,352,320 to 8,935,872 bytes. Small programs had mixed results.
+The aggregate fixture ran 8.1% slower. The JSON fixture built in 797 ms
+without caching and 579 ms with a warm cache. See the [full comparison](experiments/backend-perf/README.md#rc1-comparison)
+for the measured revision, inputs and timing limits.
+
+Native Windows verification remains the primary open release gate.
+[Known issues](KNOWN_ISSUES.md) describe the supported generic forms,
+manual resource cleanup, explicit dependency installation and cache scope.
+General shared ownership, inferred or constrained generics, a registry
+solver and parallel lowering within one verified program are deferred.
+Advanced drivers, freestanding, async, TLGP, phys, Glide, expanded
+platform support and Tick Lite remain outside this release.
+
+---
+
 # Tick 1.0.0-beta.6
 
 The primary release gates passed on 2026-12-13. The local checkpoint

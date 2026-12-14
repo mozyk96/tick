@@ -1,16 +1,43 @@
 # Known issues
 
-## Beta.6 verification boundary
+## RC.1 verification boundary
 
 Linux x86-64 ran natively. Windows x86-64 ran under Wine with both
-cross-linking and Windows-hosted linking. For RC, repeat the Win64
+cross-linking and Windows-hosted linking. Before stable 1.0.0, repeat the Win64
 bootstrap and object comparisons on native Windows. Check Unicode
 console and path handling, filesystem permissions and sharing, inherited
 temporary-directory ACLs, process termination, worker and socket cleanup,
 IPv6, system trust and hostname rejection with the installed curl provider.
 Compare hardware results against native processor groups, physical
 memory, disk quotas, multi-adapter displays and battery readings.
-Secondary-target results below are historical.
+The Windows-hosted Linux link probe used an external Windows linker
+with access to Linux startup objects and libc. It covers one executable.
+RC.1 checked hello object emission for Linux AArch64 and both i686 targets.
+Their execution and self-hosting results below are historical.
+
+## Language and tools
+
+- Generic functions and structures require one or two explicit simple
+  arguments. Direct imports accept scalar arguments including text. Use
+  concrete local records within their defining module. Type inference for
+  generic calls, constraints, arbitrary nested arguments and generic C ABI
+  exports remain outside [this subset](docs/SPEC.md#generics). Bodies
+  receive semantic checks when instantiated. Exercise public templates
+  with representative types in the library's tests.
+- Method calls accept local record bindings and the short file-open form.
+  Use ordinary calls for computed receivers. A matching module qualifier
+  takes precedence. Use the native compiler for RC.1 language additions.
+- Source packages contain a single module. Install dependencies explicitly,
+  including transitive packages. One exact pin per name is supported.
+  There is no registry solver. Packing and adding compressed source requires
+  a trusted zstd executable. Existing three-field native pins lack a digest
+  until the dependency is added again.
+- Smart Build schedules independent compiler processes in batches. A
+  changed source invalidates the entire affected program. The opt-in cache
+  skips package builds and has no automatic eviction. Use private cache
+  paths and remove outdated entries when appropriate. Concurrent jobs
+  sharing a build directory may log a directory reservation collision
+  before selecting another output slot.
 
 ## HTTP and hardware limits
 
@@ -94,7 +121,10 @@ and the execution environments used for verification.
 
 The semaphore API requires the caller to keep the handle alive until
 all waits have completed. Worker entry points take a scalar and return
-a 32-bit status. General transfers of ownership and mutable sharing
+a 32-bit status. The SDK supports [stream transfer](docs/SDK.md#workers-and-stream-transfer)
+by invalidating the sender slot and restoring it on a failed start.
+The worker must close the handle even when an operation fails. General
+transfers of ownership and mutable sharing
 across threads remain deferred. Array loans and the
 existing frame-owned resource slots do not establish data-race
 freedom across native callbacks.

@@ -1,7 +1,8 @@
 # Future Tick language and library directions
 
-This is a design record, not an extension of the [implemented grammar](SPEC.md).
-The compiler migration should not implement unrelated library features.
+This historical design record predates RC.1. For current syntax see
+[methods](SPEC.md#methods), [generics](SPEC.md#generics) and the
+[implemented grammar](SPEC.md).
 
 ## Approved direction
 

@@ -1,4 +1,31 @@
-# Bootstrap compiler
+# Compiler architecture
+
+## Native compiler
+
+[compiler.tk](../bootstrap/compiler.tk) coordinates commands, target
+selection, object emission and linking. The driver loads the entry unit,
+manifest, pinned packages and reachable modules. Each module owns its
+source and slices of the token and syntax arenas. Import edges preserve
+qualifiers and visibility. The optional [object cache](SDK.md#smart-build)
+uses that complete closure before semantic analysis.
+
+[generics.tk](../bootstrap/generics.tk) expands requests on a bounded
+worklist before layout. It copies syntax nodes, rebases references and
+interns concrete names in the defining module. Repeated requests share
+one instance. A target-inactive branch does not request an instance.
+Method selection resolves a binding to its defining module and passes
+the receiver through the ordinary argument and loan checks.
+
+Lowering resolves layouts, functions and control flow. Symbol searches
+narrow to sorted module runs. Binding storage is scoped to a function.
+The same TSS checks, mandatory range verification, ownership rules and
+[optimization passes](OPTIMIZATIONS.md) apply to each concrete function.
+The native emitters write ELF and COFF directly. The system linker consumes
+the object and target libraries. Neither Rust nor LLVM participates in
+native code generation. Independent programs can build concurrently via
+[smart_build.tk](../bootstrap/smart_build.tk).
+
+## Rust recovery compiler
 
 1. `syntax` parses bounded UTF-8 to a spanned AST. `modules` loads sibling
    sources, resolves imports, and preserves a diagnostic source map.
@@ -34,7 +61,7 @@ paths. File operations call the platform C runtime (`open`/`read`/`write`/
 raw pointer, direct syscall or user-level descriptor type is exposed. The 64-bit Linux backends use glibc `strfromf`/`strfromd`
 for floating output; 32-bit Linux uses `snprintf` with an exactly promoted
 `f32`. Windows uses MinGW formatting and CRT `_write` in binary mode.
-There are no user-level pointers, heap operations, or foreign declarations.
+See [the specification](SPEC.md) for the native C ABI and ownership rules.
 `text_len` projects the length from the internal UTF-8 view. `text_byte`
 evaluates its operands left to right, compares the native-width unsigned
 index against the length, and loads one byte only on the in-bounds path.
@@ -45,8 +72,7 @@ The optional `cranelift-reference` Cargo feature provides the beta.1 backend
 for explicit differential testing on x86-64 GNU/Linux; the default compiler
 never depends on or falls back to it.
 
-See the [bootstrap notes](../bootstrap/README.md) for the Tick source
-fragments and what still runs in Rust.
+See the [bootstrap notes](../bootstrap/README.md) for reproduction and recovery checks.
 
 ## Design references
 

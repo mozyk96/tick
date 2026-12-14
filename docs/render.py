@@ -19,7 +19,8 @@ MODULES = {
     "text": "UTF-8 bytes, Unicode scalars and decimal conversion",
     "time": "Monotonic time, durations and UTC",
     "collections": "Integer sequences, sorted sets and ordered text maps",
-    "sync": "Scalar workers and counting semaphores",
+    "sequence": "Generic operations on growable arrays",
+    "sync": "Native workers, ordered batches, stream transfer and counting semaphores",
     "random": "Reproducible draws and OS randomness",
     "mem": "Byte array operations and checked layout",
     "bytes": "Byte search, comparison and append",
@@ -59,10 +60,19 @@ def declarations(source):
         elif line.startswith(("pub fn ", "pub extern fn ")):
             while line.count("(") > line.count(")") and " {" not in line:
                 line += " " + next(lines).strip()
-            # Expression-bodied declarations may contain more function calls.
-            yield re.sub(
-                r"(?<=\))(: [^={]+?)?\s+[={].*$", r"\1", line
-            )
+            # Defaults after nested callbacks belong to the parameter list.
+            depth = 0
+            for i, char in enumerate(line):
+                if char == "(":
+                    depth += 1
+                elif char == ")":
+                    depth -= 1
+                elif depth == 0 and char in "={":
+                    line = line[:i].rstrip()
+                    break
+            if depth:
+                raise ValueError(line)
+            yield line
 
 
 def reference():
@@ -77,6 +87,8 @@ def reference():
         "## Examples",
     ]
     for example, description in (
+        ("generics", "Build a typed pair and reverse a growable array."),
+        ("methods", "Read examples/hello.tk from the repository root and check a document prefix."),
         ("streams", "Read a UTF-8 path supplied as the first argument and compare the stream length."),
         ("inspect", "Inspect host resources, enumerate files and convert a configuration label to JSON."),
         ("http", "Run without arguments to serve one request. Pass a URL to run the client."),

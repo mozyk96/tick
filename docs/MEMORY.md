@@ -1,5 +1,14 @@
 # Memory and ownership
 
+Native worker entry points receive one scalar. The SDK can transfer an
+open stream through [spawn_stream](SDK.md#workers-and-stream-transfer).
+The parent relinquishes its slot before launch and regains it on failure.
+After a successful launch only the worker may use and close that handle.
+Join workers before closing semaphores or releasing other shared resources.
+Never copy raw handles or pass managed array descriptors across threads.
+The compiler checks loans at the call site. It cannot enforce the worker's
+cleanup or prevent a callback from forging a handle.
+
 The implemented subset uses initialized values and immutable UTF-8 text.
 Literal text has static backing storage. `text_from_utf8` copies bytes
 into owned backing storage that can outlive the source array. Assignments,

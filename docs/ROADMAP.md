@@ -1,7 +1,9 @@
 # Roadmap
 
-Goals below are not compiler switches. See [development status](../DEVELOPMENT_STATUS.md)
-for what runs today.
+The current [RC.1 checklist](../RC1_CHECKLIST.md) tracks readiness for
+stable 1.0.0. The beta milestones below preserve their original design
+goals. See [development status](../DEVELOPMENT_STATUS.md) for delivered
+features and [known issues](../KNOWN_ISSUES.md) for the verification boundary.
 
 ## Beta.4: complete self-hosting and prepare verified safety research
 

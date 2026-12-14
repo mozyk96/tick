@@ -2,8 +2,12 @@
 
 TKC is a standalone text format for data such as project manifests. The Rust
 module `tick::tkc` exposes `parse`, `serialize`, and `validate`. The examples
-below are data and schema documents; this does not provide a Tick `std(tkc)`
-module or give manifests build behavior.
+below illustrate the data and schema syntax. The native compiler uses
+[tkc.tk](../bootstrap/tkc.tk) and TKS validation for project manifests,
+canonical dependency locks and [Smart Build graphs](SDK.md#smart-build).
+RC.1 fixes a cursor stall on long inputs, including documents with over
+100,000 leading spaces. See [source packages](SDK.md#source-packages)
+for lock verification. There is no public `std(tkc)` module.
 
 ## Example manifest
 
