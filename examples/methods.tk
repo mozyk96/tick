@@ -1,0 +1,21 @@
+use lib(std(file)) as fs
+use lib(std(text))
+
+struct Document {
+    contents: text
+}
+
+fn starts_with(self: Document, prefix: text = "Tick"): bool {
+    return text.starts_with(self.contents, prefix)
+}
+
+fn main(): i32 {
+    let mut document = fs.open("examples/hello.tk") else error cause { return 1 }
+    let result = document.read(max_bytes: 4096)
+    let _ = document.close() else error cause { return 2 }
+    let source = result else error cause { return 3 }
+    let page = Document(source)
+    if page.starts_with() || !page.starts_with(prefix: "fn") { return 4 }
+    let again = document.read() else error cause { return if cause.code == 6 { 0 } else { 5 } }
+    return 6
+}

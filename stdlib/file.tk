@@ -200,6 +200,16 @@ fn get_fd(slot: usize[1]): usize? {
     return checked_sub(state, usize(1))
 }
 
+// Read UTF-8 from the current position to EOF. The caller retains the slot.
+pub fn read(slot: mut usize[1], max_bytes: usize = 18446744073709551615): Result<text, Error> {
+    let fd = get_fd(slot) else { return error(Error(6)) }
+    let mut data: u8[] = array_new()
+    let status = stream::read_all(fd, max_bytes, data)
+    if status != 0 { return error(Error(status)) }
+    let value = text_from_utf8(data) else { return error(Error(5)) }
+    return value
+}
+
 pub fn read_stream(slot: mut usize[1], buffer: mut u8[4096], offset: usize = 0, count: usize = 4096): Result<usize, Error> {
     let fd = get_fd(slot) else { return error(Error(6)) }
     let got = file_read(fd, buffer, offset, count) else { return error(Error(1)) }

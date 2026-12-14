@@ -229,7 +229,7 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, w
         let local = checked_sub(array_len(contracts), local_start) else { return internal(m, decl.node) }
         let ty = param.contract.ty
         let writable = (ty.kind == ir::ty_kind_byte_ref() || ty.kind == ir::ty_kind_array()) && ty.access == ir::access_write()
-        if !array_push(contracts, param.contract) || !array_push(bindings, lower_expr::Binding(param.name, local, head, writable, param.contract)) {
+        if !array_push(contracts, param.contract) || !array_push(bindings, lower_expr::Binding(param.name, local, head, writable, param.contract, 0)) {
             return some(semantic::allocation(m.id, decl.node))
         }
         head = array_len(bindings)
@@ -396,6 +396,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                 signatures, params, layouts, fields)
             let owner = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
             let mut stream_call = lower_expr::Result(lower_expr::Value(0, ir::ty_void()), none)
+            let mut stream_module: usize = 0
             let mut creates_stream = false
             if semantic::has_symbol(stream) {
                 let symbol = stream else { return failed(internal(m, stmt)) }
@@ -413,7 +414,8 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                     return failed(some(semantic::allocation(m.id, stmt)))
                 }
                 stream_call = lower_expr::call_arguments(ctx, node, symbol, tokens, nodes, imports, declarations,
-                    layouts, fields, signatures, params, bindings, exprs, args, some(owner))
+                    layouts, fields, signatures, params, bindings, exprs, args, some(owner), false)
+                stream_module = symbol.mod_id
                 creates_stream = true
             }
             let value = if creates_stream { stream_call } else if unwrap {
@@ -470,7 +472,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                     if semantic::has_error(error_value.error) { return failed(error_value.error) }
                     let local = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
                     let cause = ir::contract_from_ty(arm.ty)
-                    if !array_push(contracts, cause) || !array_push(bindings, lower_expr::Binding(name, local, head, false, cause)) ||
+                    if !array_push(contracts, cause) || !array_push(bindings, lower_expr::Binding(name, local, head, false, cause, 0)) ||
                         !array_push(ops, ir::IrOp(ir::op_set(), local, error_value.value.id)) {
                         return failed(some(semantic::allocation(m.id, stmt)))
                     }
@@ -498,7 +500,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                         if duplicate_in_scope(bindings, head, scope, name) {
                             return failed(some(semantic::report(m.id, stmt, "E207", "duplicate stream binding")))
                         }
-                        if !array_push(bindings, lower_expr::Binding(name, owner, head, true, contract)) {
+                        if !array_push(bindings, lower_expr::Binding(name, owner, head, true, contract, stream_module)) {
                             return failed(some(semantic::allocation(m.id, stmt)))
                         }
                         head = array_len(bindings)
@@ -524,7 +526,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                 return failed(some(semantic::report(m.id, stmt, "E207", semantic::named_message("duplicate local `", name, "` in the same scope"))))
             }
             let local = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
-            if !array_push(contracts, contract) || !array_push(bindings, lower_expr::Binding(name, local, head, (stmt.op & 1) != 0, contract)) || !array_push(ops, ir::IrOp(ir::op_set(), local, initial.id)) {
+            if !array_push(contracts, contract) || !array_push(bindings, lower_expr::Binding(name, local, head, (stmt.op & 1) != 0, contract, 0)) || !array_push(ops, ir::IrOp(ir::op_set(), local, initial.id)) {
                 return failed(some(semantic::allocation(m.id, stmt)))
             }
             head = array_len(bindings)
@@ -746,7 +748,7 @@ fn range_loop(ctx: lower_expr::ExprContext, stmt: syntax_expr::Node, ret: ir::Ty
     let limit = checked_add(index, 1) else { return failed(internal(m, stmt)) }
     let contract = ir::contract_from_ty(ty)
     if !array_push(contracts, contract) || !array_push(contracts, contract) ||
-        !array_push(bindings, lower_expr::Binding(name, index, ctx.binding, false, contract)) ||
+        !array_push(bindings, lower_expr::Binding(name, index, ctx.binding, false, contract, 0)) ||
         !array_push(ops, ir::IrOp(ir::op_set(), index, start.value.id)) ||
         !array_push(ops, ir::IrOp(ir::op_set(), limit, end.value.id)) {
         return failed(some(semantic::allocation(m.id, stmt)))

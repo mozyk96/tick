@@ -253,7 +253,7 @@ pub fn resolve(m: loader::Module, node: syntax_expr::Node, member: usize, tokens
     return SymbolResult(some(symbol), none)
 }
 
-fn next_path_token(m: loader::Module, tokens: lexer::Lexeme[], index: usize): usize {
+pub fn next_path_token(m: loader::Module, tokens: lexer::Lexeme[], index: usize): usize {
     let mut cursor = syntax_expr::advance(index)
     while loader::mod_token(m, tokens, cursor).token.kind == 10 {
         cursor = syntax_expr::advance(cursor)

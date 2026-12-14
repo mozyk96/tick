@@ -15,6 +15,7 @@ pub struct Binding {
     previous: usize
     mutable: bool
     contract: ir::Contract
+    stream_module: usize
 }
 
 pub struct ExprContext {
@@ -170,7 +171,7 @@ fn name_value(ctx: ExprContext, node: syntax_expr::Node, bindings: Binding[],
         return error(ctx, node, "E218", semantic::named_message("unknown name `", name, "`"))
     }
     if ir::ty_is_region(binding.contract.ty) {
-        return error(ctx, node, "E223", "byte buffers cannot be copied or returned; pass them to a buffer parameter")
+        return error(ctx, node, "E223", "arrays and buffers cannot be copied or returned. Pass the binding to a borrowing parameter")
     }
     return emit_node(ctx, node, exprs, binding.contract.ty, ir::k_local(), 0, binding.local, 0, 0, 0)
 }
@@ -375,10 +376,48 @@ fn pointer_result(pointer: Binding?, layouts: semantic::Layout[], fields: semant
     return some(field.ty)
 }
 
+// A direct import keeps precedence over a same-named binding. Only a
+// single dot can introduce a receiver. :: always denotes a namespace.
+fn receiver_module(ctx: ExprContext, node: syntax_expr::Node, name: text, tokens: lexer::Lexeme[],
+    imports: loader::ImportEdge[], declarations: semantic::Declaration[], bindings: Binding[]): usize? {
+    if node.label == node.c { return none }
+    let dot = semantic::next_path_token(ctx.source, tokens, node.label)
+    if loader::mod_token(ctx.source, tokens, dot).token.kind != 46 ||
+        semantic::next_path_token(ctx.source, tokens, dot) != node.c { return none }
+    let imported = loader::find_import(imports, ctx.source.id, name) else {
+        let binding = lookup(bindings, ctx.binding, name) else { return none }
+        if binding.stream_module != 0 { return some(binding.stream_module) }
+        let ty = binding.contract.ty
+        if ty.kind != ir::ty_kind_record() { return none }
+        // Record declarations precede functions and are indexed by layout id.
+        let decl = array_get(declarations, ty.id) else { return none }
+        if decl.node.tag != 43 || decl.id != ty.id { return none }
+        return some(decl.mod_id)
+    }
+    return none
+}
+
+fn resolve_direct(ctx: ExprContext, node: syntax_expr::Node, name: text, tokens: lexer::Lexeme[],
+    imports: loader::ImportEdge[], declarations: semantic::Declaration[], receiver: usize?): semantic::SymbolResult {
+    let owner = receiver else { return semantic::resolve_call(ctx.source, node, name, tokens, imports, declarations) }
+    let member = loader::token_text(ctx.source, tokens, node.c) else {
+        return semantic::SymbolResult(none, some(semantic::allocation(ctx.source.id, node)))
+    }
+    let missing = semantic::report(ctx.source.id, node, "E_METHOD", semantic::named_message("unknown method `", member, "`"))
+    let function = semantic::find_symbol(declarations, owner, member) else { return semantic::SymbolResult(none, some(missing)) }
+    if function.node.tag != 42 || (function.node.op & 14) != 0 { return semantic::SymbolResult(none, some(missing)) }
+    if owner != ctx.source.id && (function.node.op & 1) == 0 {
+        return semantic::SymbolResult(none, some(semantic::report(ctx.source.id, node, "E_MODULE_PRIVATE",
+            semantic::named_message("method `", member, "` is private"))))
+    }
+    return semantic::SymbolResult(some(function), none)
+}
+
 fn direct_call_hint(ctx: ExprContext, node: syntax_expr::Node, name: text, tokens: lexer::Lexeme[],
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[], bindings: Binding[]): ir::Ty? {
-        let resolved = semantic::resolve_call(ctx.source, node, name, tokens, imports, declarations)
+        let receiver = receiver_module(ctx, node, name, tokens, imports, declarations, bindings)
+        let resolved = resolve_direct(ctx, node, name, tokens, imports, declarations, receiver)
         if semantic::has_error(resolved.error) { return none }
         let symbol = resolved.declaration else {
             if node.label != node.c { return none }
@@ -626,7 +665,7 @@ fn bad_region(ctx: ExprContext, node: syntax_expr::Node, code: text, message: te
 
 fn region(ctx: ExprContext, node: syntax_expr::Node, tokens: lexer::Lexeme[], bindings: Binding[],
     write: bool, bytes_only: bool): Region {
-    let invalid = bad_region(ctx, node, "E223", "expected a local byte buffer")
+    let invalid = bad_region(ctx, node, "E223", "expected an array or buffer binding")
     if node.tag != 2 { return invalid }
     let name = loader::token_text(ctx.source, tokens, node.label) else { return invalid }
     let binding = lookup(bindings, ctx.binding, name) else { return invalid }
@@ -667,7 +706,7 @@ fn borrow_allowed(borrows: Borrow[], buf: ir::Buffer, write: bool): bool {
 // denotes an omitted argument. Positional arguments form a prefix.
 fn bind_arguments(ctx: ExprContext, node: syntax_expr::Node, first: usize, count: usize,
     tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], params: semantic::Parameter[],
-    mapped: mut usize[]): diag::Diag? {
+    mapped: mut usize[], implicit: usize): diag::Diag? {
     for _i in 0..count {
         if !array_push(mapped, 0) { return some(semantic::allocation(ctx.source.id, node)) }
     }
@@ -692,11 +731,13 @@ fn bind_arguments(ctx: ExprContext, node: syntax_expr::Node, first: usize, count
                 }
             }
             if slot == count {
-                return some(semantic::report(ctx.source.id, link, "E224", "unknown named argument"))
+                return some(semantic::report(ctx.source.id, link, "E224", semantic::named_message("unknown named argument `", label, "`")))
             }
         } else if named {
             return some(semantic::report(ctx.source.id, link, "E224", "positional arguments must precede named arguments"))
         }
+        let physical = checked_add(slot, implicit) else { return some(semantic::allocation(ctx.source.id, link)) }
+        slot = physical
         let previous = array_get(mapped, slot) else { return some(semantic::allocation(ctx.source.id, link)) }
         if previous != 0 {
             return some(semantic::report(ctx.source.id, link, "E224", "parameter supplied more than once"))
@@ -739,7 +780,7 @@ pub fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semanti
     tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
     declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
     signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
-    exprs: mut ir::IrExpr[], args: mut usize[], stream_slot: usize?): Result {
+    exprs: mut ir::IrExpr[], args: mut usize[], stream_slot: usize?, method: bool): Result {
     let record = symbol.node.tag == 43
     let variadic = !record && (symbol.node.op & 8) != 0
     let mut first: usize = 0
@@ -759,14 +800,18 @@ pub fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semanti
     let exported = !record && (symbol.node.op & 4) != 0
     let mut native_export = exported && result.kind == ir::ty_kind_record()
     if record && node.op != 0 { return error(ctx, node, "E224", "named arguments require a function") }
-    if (!variadic && node.b > count) || (record && node.b != count) { return arity(ctx, node, symbol.name, count) }
+    let implicit: usize = if method { 1 } else { 0 }
+    let explicit = checked_sub(count, implicit) else { return error(ctx, node, "E_METHOD", "method needs a receiver parameter") }
+    if (!variadic && node.b > explicit) || (record && node.b != count) { return arity(ctx, node, symbol.name, explicit) }
     if variadic && node.b > count && node.op != 0 {
         return error(ctx, node, "E_FFI", "variadic arguments require a positional call")
     }
-    let remap = !record && (node.op != 0 || node.b < count)
+    let remap = !record && (node.op != 0 || node.b < explicit)
     let mut mapped: usize[] = array_new()
     if remap {
-        let error = bind_arguments(ctx, node, first, count, tokens, nodes, params, mapped)
+        let start = checked_add(first, implicit) else { return oom(ctx, node) }
+        if method && !array_push(mapped, 0) { return oom(ctx, node) }
+        let error = bind_arguments(ctx, node, start, explicit, tokens, nodes, params, mapped, implicit)
         if semantic::has_error(error) {
             let problem = error else { return oom(ctx, node) }
             return failed(problem)
@@ -778,7 +823,11 @@ pub fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semanti
     for i in 0..count {
         let index = checked_add(first, i) else { return oom(ctx, node) }
         let mut arg_id: usize = 0
-        if remap {
+        let receiver = method && i == 0
+        if receiver {
+            // The implicit argument is the original lexical binding.
+            arg_id = 0
+        } else if remap {
             let candidate = array_get(mapped, i) else { return oom(ctx, node) }
             arg_id = candidate
         } else {
@@ -794,7 +843,7 @@ pub fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semanti
             let param = array_get(params, index) else { return oom(ctx, node) }
             ty = param.contract.ty
             if exported && ty.kind == ir::ty_kind_record() { native_export = true }
-            if arg_id == 0 {
+            if arg_id == 0 && !receiver {
                 if i == 1 && ir::ty_is_region(ty) {
                     let local = stream_slot else {
                         return error(ctx, node, "E224", semantic::named_message("missing argument for `", param.name, "`"))
@@ -814,7 +863,9 @@ pub fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semanti
         }
         let mut value = Result(Value(0, ty), none)
         if ir::ty_is_region(ty) {
-            let arg = child(ctx.source, nodes, arg_id) else { return oom(ctx, node) }
+            let received = syntax_expr::Node(2, 0, node.start, node.end, 0, 0, 0, node.label)
+            let candidate = if receiver { some(received) } else { child(ctx.source, nodes, arg_id) }
+            let arg = candidate else { return oom(ctx, node) }
             let write = ty.access == ir::access_write()
             let bytes_only = ty.kind == ir::ty_kind_byte_ref()
             let buf = region(ctx, arg, tokens, bindings, write, bytes_only)
@@ -835,6 +886,12 @@ pub fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semanti
                 continue
             }
             return failed(e)
+        } else if receiver {
+            let name = loader::token_text(ctx.source, tokens, node.label) else { return oom(ctx, node) }
+            value = name_value(ctx, node, bindings, exprs, name)
+            if !semantic::has_error(value.error) && !ir::ty_eq(value.value.ty, ty) {
+                return error(ctx, node, "E_METHOD", "first parameter does not match the receiver type")
+            }
         } else {
             value = expression(ctx, arg_id, some(ty), tokens, nodes, imports, declarations,
                 layouts, fields, signatures, params, bindings, exprs, args)
@@ -944,14 +1001,20 @@ fn direct_call(ctx: ExprContext, node: syntax_expr::Node, name: text, expected: 
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
     params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
-    let resolved = semantic::resolve_call(ctx.source, node, name, tokens, imports, declarations)
+    let receiver = receiver_module(ctx, node, name, tokens, imports, declarations, bindings)
+    let resolved = resolve_direct(ctx, node, name, tokens, imports, declarations, receiver)
     if semantic::has_error(resolved.error) { return Result(Value(0, ir::ty_void()), resolved.error) }
     let symbol = resolved.declaration else {
         return builtin(ctx, node, name, expected, tokens, nodes, imports, declarations,
             layouts, fields, signatures, params, bindings, exprs, args)
     }
     return call_arguments(ctx, node, symbol, tokens, nodes, imports, declarations,
-        layouts, fields, signatures, params, bindings, exprs, args, none)
+        layouts, fields, signatures, params, bindings, exprs, args, none, has_receiver(receiver))
+}
+
+fn has_receiver(receiver: usize?): bool {
+    let _owner = receiver else { return false }
+    return true
 }
 
 fn printable(ty: ir::Ty): bool {
