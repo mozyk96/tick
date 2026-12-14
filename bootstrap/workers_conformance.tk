@@ -1,0 +1,37 @@
+use lib(std(sync))
+use lib(std(file))
+use lib(std(text))
+
+export fn consume(argument: usize): u32 {
+    let mut slot: usize[1] = array_fill(argument, 1)
+    let result = file.read(slot, 4096)
+    let _ = file.close(slot) else error cause { return 1 }
+    let source = result else error cause { return 2 }
+    return if text.starts_with(source, "fn increment") { 42 } else { 3 }
+}
+
+export fn masked(argument: usize): u32 {
+    return u32(argument & 255)
+}
+
+fn main(): i32 {
+    let mut inputs: usize[] = array_new()
+    let mut results: u32[] = array_new()
+    for i in usize(0)..usize(13) {
+        if !array_push(inputs, i) { return 1 }
+    }
+    let _ = sync.parallel_map(masked, inputs, results, workers: 3) else error cause { return 2 }
+    if array_len(results) != 13 { return 3 }
+    for i in usize(0)..usize(13) {
+        let value = array_get(results, i) else { return 4 }
+        if value != u32(i & 255) { return 5 }
+    }
+    let mut document = file.open("examples/hello.tk") else error cause { return 6 }
+    let mut thread: usize[1] = array_fill(usize(0), 1)
+    let _ = sync.spawn_stream(consume, document, thread) else error cause { return 7 }
+    let invalid = document.read() else error cause {
+        let result = sync.join(thread) else error detail { return 8 }
+        return if cause.code == 6 && result == 42 { 0 } else { 9 }
+    }
+    return 10
+}

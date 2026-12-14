@@ -2,7 +2,7 @@ use lib(std(sync))
 
 export fn worker(argument: usize): u32 {
     let gate = sync::Semaphore(argument)
-    if !sync.wait(gate) { return 1 }
+    if !gate.wait() { return 1 }
     return 4294967295
 }
 
@@ -11,9 +11,9 @@ fn main(): i32 {
     let mut slot: usize[1] = array_fill(usize(0), 1)
     let _ = sync.spawn(worker, gate.handle, slot) else error cause { return 10 + i32(cause.code) }
     let _ = sync.spawn(worker, gate.handle, slot) else error cause {
-        if cause.code != 2 || !sync.signal(gate) { return 2 }
+        if cause.code != 2 || !gate.signal() { return 2 }
         let value = sync.join(slot) else error detail { return 20 + i32(detail.code) }
-        if value != 4294967295 || !sync.close(gate) { return 3 }
+        if value != 4294967295 || !gate.close() { return 3 }
         let _again = sync.join(slot) else error detail { return if detail.code == 2 { 0 } else { 4 } }
         return 5
     }

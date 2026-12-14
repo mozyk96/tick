@@ -2,6 +2,7 @@
 use module(elf_object)
 use module(x86_code)
 use module(x86_frame)
+use module(x86_process)
 use module(x86_runtime)
 
 pub fn sleep_millis(input: i32, dest: i32, windows: bool, frame: mut x86_frame::Frame[],
@@ -68,7 +69,7 @@ pub fn semaphore_use(op: u8, input: i32, dest: i32, windows: bool, frame: mut x8
     let value = x86_frame::slot(frame, 8) else { return false }
     if op == 6 && (!x86_code::imm(code, 0, 1) || !x86_code::store(code, 5, value, 0)) { return false }
     return x86_code::lea(code, 6, 5, value) && x86_code::imm(code, 2, 8) &&
-        x86_code::syscall(code, if op == 6 { 1 } else { 0 }) &&
+        x86_process::restart(code, if op == 6 { 1 } else { 0 }) &&
         x86_code::imm(code, 1, 8) && x86_code::alu(code, 57, 0, 1) && x86_code::set(code, 4, 0) &&
         x86_code::store(code, 5, dest, 0)
 }

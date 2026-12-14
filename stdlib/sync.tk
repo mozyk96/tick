@@ -43,3 +43,66 @@ pub fn signal(semaphore: Semaphore): bool {
 pub fn close(semaphore: Semaphore): bool {
     return __tick_semaphore_close(semaphore.handle)
 }
+
+// Move the encoded stream slot into a successful worker. The worker
+// reconstructs its local slot with array_fill(argument, 1) and closes it.
+// Never pass an uninitialized or manually modified slot.
+pub fn spawn_stream(entry: extern fn(usize): u32, stream: mut usize[1], worker: mut usize[1]): Result<void, Error> {
+    let state = array_get(stream, 0) else { return error(Error(2)) }
+    if state == 0 || !array_set(stream, 0, usize(0)) { return error(Error(2)) }
+    let _ = spawn(entry, state, worker) else error cause {
+        let _restored = array_set(stream, 0, state)
+        return error(cause)
+    }
+    return
+}
+
+// Handles live only in the parent. Always drain the batch after a partial
+// start, failed join or output allocation failure.
+fn batch(entry: extern fn(usize): u32, inputs: usize[], start: usize, stop: usize, output: mut u32[]): bool {
+    let mut handles: usize[64] = array_fill(usize(0), 64)
+    let mut running: usize = 0
+    for i in start..stop {
+        if running >= 64 { break }
+        let value = array_get(inputs, i) else { break }
+        let handle = __tick_thread_start(entry, value) else { break }
+        if handle == 0 { break }
+        if !array_set(handles, running, handle) {
+            let _joined = __tick_thread_join(handle)
+            break
+        }
+        running = running + 1
+    }
+    let mut ok = running != 0
+    for i in usize(0)..running {
+        let handle = array_get(handles, i) else { return false }
+        let value = __tick_thread_join(handle) else {
+            ok = false
+            continue
+        }
+        if ok && !array_push(output, u32(value & 0xffffffff)) { ok = false }
+    }
+    let length = checked_sub(stop, start) else { return false }
+    return ok && running == length
+}
+
+// Append results in input order. The callback must be independent of the
+// other jobs. On failure the caller's original output prefix is preserved.
+pub fn parallel_map(entry: extern fn(usize): u32, inputs: usize[], output: mut u32[], workers: usize = 4): Result<void, Error> {
+    if workers == 0 || workers > 64 { return error(Error(2)) }
+    let original = array_len(output)
+    let total = array_len(inputs)
+    let mut start: usize = 0
+    while start < total {
+        let limit = checked_add(start, workers) else { return error(Error(2)) }
+        let end = if limit < total { limit } else { total }
+        if !batch(entry, inputs, start, end, output) {
+            while array_len(output) > original {
+                let _last = array_pop(output) else { return error(Error(2)) }
+            }
+            return error(Error(1))
+        }
+        start = end
+    }
+    return
+}
