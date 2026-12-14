@@ -27,7 +27,7 @@ pub fn entry(modules: loader::Module[], imports: loader::ImportEdge[], passes: u
     let root = host_io::environment("TICK_CACHE_DIR") else { return none }
     if text_len(root) == 0 || host_io::path_test("-L", root) || !host_io::mkdir_p(root) { return none }
     let mut bytes: u8[] = array_new()
-    if !field(bytes, "tick-1.0.0-rc.1-object-v2") || !object_bytes::le(bytes, u64(passes), 2) ||
+    if !field(bytes, "tick-1.0.0-rc.1-object-v3") || !object_bytes::le(bytes, u64(passes), 2) ||
         !array_push(bytes, cpu.features) || !array_push(bytes, if cpu.zen3 { u8(1) } else { u8(0) }) ||
         !array_push(bytes, if windows { u8(1) } else { u8(0) }) ||
         !array_push(bytes, if small { u8(1) } else { u8(0) }) ||

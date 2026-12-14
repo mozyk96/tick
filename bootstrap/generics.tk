@@ -42,6 +42,22 @@ fn scalar(name: text): bool {
     return true
 }
 
+// An unused parameter still needs a concrete type. Layout checking alone
+// cannot catch a misspelling when the body never mentions the parameter.
+fn concrete(m: loader::Module, name: text, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[]): bool {
+    if scalar(name) { return true }
+    let root = loader::mod_node(m, nodes, m.prog_node) else { return false }
+    let mut next = root.a
+    while next != 0 {
+        let link = loader::mod_node(m, nodes, next) else { return false }
+        let item = loader::mod_node(m, nodes, link.a) else { return false }
+        if item.tag == 43 && (item.op & 16) == 0 &&
+            lexer::spelling(m.source, loader::mod_token(m, tokens, item.label), name) { return true }
+        next = link.b
+    }
+    return false
+}
+
 fn argument(m: loader::Module, tokens: lexer::Lexeme[], member: usize, second: bool): text? {
     let start = checked_add(member, usize(2)) else { return none }
     if !second { return loader::token_text(m, tokens, start) }
@@ -214,6 +230,8 @@ fn rewrite(m: loader::Module, at: usize, current: Instance?, imports: loader::Im
         }
         owner = target
         if !scalar(a) || (text_len(b) != 0 && !scalar(b)) { return fail(m, n, "imported generics require scalar arguments") }
+    } else if !concrete(m, a, tokens, nodes) || (text_len(b) != 0 && !concrete(m, b, tokens, nodes)) {
+        return fail(m, n, "expected a scalar or a concrete local structure as type argument")
     }
     let key = request(owner, name, a, b, definitions, jobs) else {
         return fail(m, n, semantic::named_message("unknown generic, wrong arity or instance limit for `", name, "`"))

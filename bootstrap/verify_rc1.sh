@@ -30,6 +30,8 @@ reject() {
 reject E223
 printf 'fn f<T>(n: T): T { return n }\nprint(f<i32, u8>(1))\n' > "$d/negative.tk"
 reject E_GENERIC
+printf 'fn count<T>(): i32 { return 42 }\nprint(count<Nonesuch>())\n' > "$d/negative.tk"
+reject E_GENERIC
 printf 'struct Box<T> { value: T }\nlet x = Box<u8>(256)\n' > "$d/negative.tk"
 if "$c" check "$d/negative.tk"; then exit 1; fi
 printf 'struct A { x: i32 }\nfn f(n: i32) {}\nlet a = A(1)\na.f()\n' > "$d/negative.tk"
