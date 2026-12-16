@@ -80,7 +80,6 @@ def module_import_errors_and_source_locations():
         ("\npub fn f(: i32 { return 1 }", "E_SYNTAX", "player.tk:2:"),
         ("\npub fn f(value: unknown) {}", "E204", "player.tk:2:17:"),
         ("pub fn i32(): i32 = 7", "E202", "player.tk:1:"),
-        (" " * 1048577, "E_MODULE_IO", "main.tk:1:"),
     ]:
         project.write("player.tk", source)
         reject(project, code, location)
@@ -91,16 +90,62 @@ def module_import_errors_and_source_locations():
 @test
 def module_depth_count_and_source_limits():
     project = Scratch("use module(m0)")
-    for i in range(33):
+    for i in range(256):
         project.write(f"m{i}.tk", f"use module(m{i + 1})")
-    reject(project, "E_MODULE_LIMIT", "depth")
+    project.write("m255.tk", "")
+    result = project.run_tick(["check", "main.tk"])
+    assert result.returncode == 0, diagnostics(result)[:500]
+    project.write("m255.tk", "use module(m256)")
+    project.write("m256.tk", "")
+    reject(project, "E_MODULE_LIMIT", "module import depth permits 256, observed at least 257")
+
+    # Use trivia to exercise the byte limits independently of token count.
+    comment = "/*" + "x" * (1 << 20) + "*/\n"
     for i in range(80):
-        project.write(f"m{i}.tk", "")
-    project.write("main.tk", "".join(f"use module(m{i})\n" for i in range(80)))
-    reject(project, "E_MODULE_LIMIT", "main.tk:80:")
-    status, _, text = check_source(" " * 1048577)
-    if status != 1 or "cannot read source main.tk" not in text:
-        raise AssertionError(text[:200])
+        project.write(f"m{i}.tk", comment if i < 4 else "")
+    imports = "".join(f"use module(m{i})\n" for i in range(80))
+    project.write("main.tk", comment + imports + "print(42)\n")
+    assert_run(project.build_binary("large"), 0, b"42\n")
+
+    project = Scratch()
+    entry = 'use module(dep) as first\nuse module(dep) as second\nprint(first::n())\n'
+    dependency = 'pub fn n(): i32 = 7 /* γ */\n'
+    total = len((entry + dependency).encode())
+    file_size = len(entry.encode())
+    project.write("main.tk", entry)
+    project.write("dep.tk", dependency)
+
+    def manifest(limits):
+        project.write("project.tkc", 'project: {name: "limits", entry: "main.tk"}\n'
+                      f"limits: {{{limits}}}\n")
+
+    manifest(f"modules: 2, source-bytes: {total}, file-bytes: {file_size}")
+    result = project.run_tick(["run"])
+    assert result.returncode == 0 and b"7\n" in result.stdout, diagnostics(result)[:500]
+
+    for limits, key, maximum, observed, location in [
+        ("modules: 1", "modules", 1, 2, "main.tk:1:"),
+        (f"source-bytes: {total - 1}", "source-bytes", total - 1, total, "main.tk:1:"),
+        (f"file-bytes: {file_size - 1}", "file-bytes", file_size - 1, file_size, "main.tk:1:1:"),
+    ]:
+        manifest(limits)
+        result = project.run_tick(["check"])
+        text = diagnostics(result)
+        assert result.returncode == 1 and location in text and "error[E_MODULE_LIMIT]" in text, text[:500]
+        assert f"limits.{key} permits {maximum}, observed at least {observed}" in text, text[:500]
+
+    project.write("main.tk", "use module(dep)\n")
+    dependency_size = len(dependency.encode())
+    manifest(f"file-bytes: {dependency_size - 1}")
+    result = project.run_tick(["check"])
+    text = diagnostics(result)
+    assert result.returncode == 1 and "main.tk:1:" in text, text[:500]
+    assert f"limits.file-bytes permits {dependency_size - 1}, observed at least {dependency_size}" in text, text[:500]
+
+    for bad in ["0", "-2", "1.5", "2e1", "18446744073709551616"]:
+        manifest(f"modules: {bad}")
+        result = project.run_tick(["check"])
+        assert result.returncode == 1 and "limits.modules" in diagnostics(result), diagnostics(result)[:500]
 
 
 @test

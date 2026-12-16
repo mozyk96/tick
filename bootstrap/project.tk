@@ -1,6 +1,7 @@
 // Project discovery, manifest settings, and scaffold generation.
 use module(diag)
 use module(host_io)
+use module(loader)
 use module(optimize)
 use module(semantic)
 use module(source_loader)
@@ -17,6 +18,7 @@ pub struct Settings {
     release: bool
     passes: u16
     explain: bool
+    limits: loader::Limits
 }
 
 pub struct Input {
@@ -27,7 +29,7 @@ pub struct Input {
 }
 
 fn defaults(entry: text): Settings {
-    return Settings(entry, "generic", host_io::host_target(), false, true, 0, false)
+    return Settings(entry, "generic", host_io::host_target(), false, true, 0, false, loader::default_limits())
 }
 
 fn failure(message: text): Input {
@@ -64,7 +66,22 @@ fn profile(container: tkc_parse::Value, key: text, fallback: u8,
 }
 
 fn schema(): text {
-    return "{{ project: {{name: string, version?: string, entry?: string}}, build?: {{target?: string, cpu?: string}}, profiles?: {{debug?: {{optimization?: number}}, release?: {{optimization?: number}}}}, dependencies?: any, optimizations?: {{sccp?: bool, const-fold?: bool, math-opt?: bool, dce?: bool, prune-functions?: bool, tail-call?: bool, memory-opt?: bool, fast-div?: bool, simd?: bool, copy-prop?: bool, bounds-opt?: bool, lto?: bool, whole-program?: bool, explain-opt?: bool}} }}"
+    return "{{ project: {{name: string, version?: string, entry?: string}}, build?: {{target?: string, cpu?: string}}, profiles?: {{debug?: {{optimization?: number}}, release?: {{optimization?: number}}}}, limits?: {{modules?: number, source-bytes?: number, file-bytes?: number}}, dependencies?: any, optimizations?: {{sccp?: bool, const-fold?: bool, math-opt?: bool, dce?: bool, prune-functions?: bool, tail-call?: bool, memory-opt?: bool, fast-div?: bool, simd?: bool, copy-prop?: bool, bounds-opt?: bool, lto?: bool, whole-program?: bool, explain-opt?: bool}} }}"
+}
+
+fn positive_limit(section: tkc_parse::Value, key: text, fallback: usize, values: tkc_parse::Value[],
+    members: tkc_parse::Member[]): usize? {
+    let value = field(section, key, values, members) else { return some(fallback) }
+    let mut number: usize = 0
+    for i in 0..text_len(value.scalar) {
+        let digit = tkc_parse::byte(value.scalar, i)
+        if digit < 48 || digit > 57 { return none }
+        let scaled = checked_mul(number, usize(10)) else { return none }
+        let next = checked_add(scaled, usize(digit - 48)) else { return none }
+        number = next
+    }
+    if number == 0 { return none }
+    return some(number)
 }
 
 // Every project entry component stays below the project directory. The
@@ -126,7 +143,19 @@ fn load(root: text): Input {
             passes = passes | (u16(1) << u16(i))
         }
     }
-    return Input(root, true, Settings(entry, cpu, target, debug == 3, release == 3, passes, explain), none)
+    let limits = object(root_value, "limits", values, members)
+    let defaults = loader::default_limits()
+    let modules = positive_limit(limits, "modules", defaults.modules, values, members) else {
+        return failure("limits.modules must be a positive integer that fits usize")
+    }
+    let source_bytes = positive_limit(limits, "source-bytes", defaults.source_bytes, values, members) else {
+        return failure("limits.source-bytes must be a positive integer that fits usize")
+    }
+    let file_bytes = positive_limit(limits, "file-bytes", defaults.file_bytes, values, members) else {
+        return failure("limits.file-bytes must be a positive integer that fits usize")
+    }
+    return Input(root, true, Settings(entry, cpu, target, debug == 3, release == 3, passes, explain,
+        loader::Limits(modules, source_bytes, file_bytes)), none)
 }
 
 pub fn locate_manifest(): text? {

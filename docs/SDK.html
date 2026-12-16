@@ -54,6 +54,16 @@ inherits standard input/output/error, forwards arguments after <code>--</code>, 
 returns the program's exit status. On Unix, a signal termination is reported
 as <code>128 + signal</code>. Programs can read their arguments through
 <code>arg_count</code> and <code>arg_at</code> on the primary targets.</p>
+<h3 id="project-source-limits">Project source limits</h3>
+<p>Set <code>limits</code> in <code>project.tkc</code> to override the compiler defaults. Each
+setting is optional and takes a positive integer.</p>
+<pre><code class="language-tkc">limits: {modules: 4096, source-bytes: 268435456, file-bytes: 16777216}
+</code></pre>
+<p><code>modules</code> counts the entry and distinct imported modules, including SDK and
+package modules. <code>source-bytes</code> caps their combined UTF-8 byte count, and
+<code>file-bytes</code> caps each source separately. Multiple imports of the same module
+count once. Import depth is capped at 256 edges from the entry. Standalone
+<code>.tk</code> compilations use the defaults.</p>
 <h3 id="native-link-inputs">Native link inputs</h3>
 <p>Use repeatable <code>--link &lt;file&gt;</code> options with <code>build</code>, <code>run</code>, or <code>test</code>
 to pass object files or external libraries to the linker in order.

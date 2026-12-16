@@ -32,6 +32,22 @@ cp tick.lock ../expected
 "$c" add ../base.tkl
 cmp tick.lock ../expected
 "$c" run --release
+cp project.tkc ../project-without-limits.tkc
+set_limits() {
+    awk -v limits="$1" '/^}$/ { print "  \"limits\": {" limits "}," } { print }' \
+        ../project-without-limits.tkc > project.tkc
+}
+set_limits 'modules: 2'
+if "$c" check > ../module-limit; then exit 1; fi
+grep -F 'limits.modules permits 2, observed at least 3' ../module-limit
+source_bytes=$(wc -c < src/main.tk)
+source_bytes=$((source_bytes + $(wc -c < ../top.tk) + $(wc -c < ../base.tk)))
+set_limits "source-bytes: $source_bytes"
+"$c" check
+set_limits "source-bytes: $((source_bytes - 1))"
+if "$c" check > ../source-limit; then exit 1; fi
+grep -F "limits.source-bytes permits $((source_bytes - 1)), observed at least $source_bytes" ../source-limit
+mv ../project-without-limits.tkc project.tkc
 "$c" emit-object src/main.tk ../main.obj --target x86_64-pc-windows-gnu
 echo '!' >> .tick-deps/base.tkl
 if "$c" check > ../tamper; then exit 1; fi

@@ -52,6 +52,21 @@ returns the program's exit status. On Unix, a signal termination is reported
 as `128 + signal`. Programs can read their arguments through
 `arg_count` and `arg_at` on the primary targets.
 
+### Project source limits
+
+Set `limits` in `project.tkc` to override the compiler defaults. Each
+setting is optional and takes a positive integer.
+
+```tkc
+limits: {modules: 4096, source-bytes: 268435456, file-bytes: 16777216}
+```
+
+`modules` counts the entry and distinct imported modules, including SDK and
+package modules. `source-bytes` caps their combined UTF-8 byte count, and
+`file-bytes` caps each source separately. Multiple imports of the same module
+count once. Import depth is capped at 256 edges from the entry. Standalone
+`.tk` compilations use the defaults.
+
 ### Native link inputs
 
 Use repeatable `--link <file>` options with `build`, `run`, or `test`

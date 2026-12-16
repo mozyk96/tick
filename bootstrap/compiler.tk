@@ -35,6 +35,7 @@ struct Settings {
     arm: bool
     package_root: text
     library: bool
+    limits: loader::Limits
 }
 
 fn report(error: diag::Diag, modules: loader::Module[]): i32 {
@@ -60,8 +61,15 @@ fn compile_only(input: text, output: text, check_only: bool, settings: Settings)
 
 fn compile(input: text, output: text, check_only: bool, settings: Settings, scratch: text,
     artifacts: mut text[]): Compilation {
-    let source = source_loader::read_path(input) else {
-        print("error: cannot read source {input}")
+    let read = source_loader::read_path_limited(input, loader::source_allowance(settings.limits, 0))
+    let source = read.source else {
+        let error = loader::source_read_error(read, settings.limits, 0, 0, 0, 0) else {
+            print("error: cannot read source {input}")
+            return Compilation(1, false, 0)
+        }
+        let code = error.code
+        let message = error.message
+        print("{input}:1:1: error[{code}]: {message}")
         return Compilation(1, false, 0)
     }
     let mut bytes: u8[] = array_new()
@@ -84,7 +92,8 @@ fn compile_unit(input: text, source: text, check_only: bool, settings: Settings,
     let mut library_data: u8[] = array_new()
     let mut link_inputs: tkl::LinkInput[] = array_new()
     let loaded = loader::load_with_packages(input, source, modules, imports, tokens, nodes,
-        tkl::target(settings.windows, settings.small, settings.arm), (settings.passes & 2048) != 0, dependencies, library_data, link_inputs)
+        tkl::target(settings.windows, settings.small, settings.arm), (settings.passes & 2048) != 0, settings.limits,
+        dependencies, library_data, link_inputs)
     if semantic::has_error(loaded) {
         let error = loaded else { return Compilation(1, false, 0) }
         return Compilation(report(error, modules), false, 0)
@@ -183,7 +192,7 @@ fn lower_and_emit(check_only: bool, settings: Settings, modules: mut loader::Mod
             }
             if settings.explain { print("  TSS: discarded IR rewrites after loss of a required proof") }
             let safe = Settings(settings.passes & (32 | 64 | 128 | 256 | 512), settings.explain,
-                settings.cpu, settings.windows, settings.small, settings.arm, settings.package_root, settings.library)
+                settings.cpu, settings.windows, settings.small, settings.arm, settings.package_root, settings.library, settings.limits)
             return lower_and_emit(false, safe, original, imports, tokens, nodes, bytes)
         }
         return Compilation(report(error, modules), false, 0)
@@ -637,7 +646,7 @@ fn command(name: text, count: usize): i32 {
     }
     let dependencies = if located.manifest { located.root } else { package_root(located.root) }
     let settings = Settings(passes | located.settings.passes, explain || located.settings.explain,
-        cpu, windows, small, arm, dependencies, false)
+        cpu, windows, small, arm, dependencies, false, located.settings.limits)
     if !optimize::compatible(settings.passes, !small && !arm) { return 1 }
     if check {
         let status = compile_only(source, "", true, settings)
@@ -892,7 +901,7 @@ fn doctor(): i32 {
     let libraries: text[] = array_new()
     let host = host_io::host_target()
     let settings = Settings(0, false, x86_cpu::Cpu(0, false), windows_target(host) || small_windows(host),
-        small_linux(host) || small_windows(host), arm_linux(host), "", false)
+        small_linux(host) || small_windows(host), arm_linux(host), "", false, loader::default_limits())
     let result = if written { build(source, directory, none, true, arguments, libraries, settings) } else { 1 }
     let removed = host_io::remove_file(source)
     let closed = host_io::remove_directory(directory)
@@ -919,7 +928,7 @@ fn pack_units(name: text, version: text, path: text, output: text, input: text):
     for code in 1..3 {
         let mut artifacts: text[] = array_new()
         let mut bytes: u8[] = array_new()
-        let settings = Settings(16, false, x86_cpu::Cpu(0, false), code == 2, false, false, "", true)
+        let settings = Settings(16, false, x86_cpu::Cpu(0, false), code == 2, false, false, "", true, loader::default_limits())
         let result = compile_unit(input, source, false, settings, "", artifacts, bytes)
         if result.status != 0 || !tkl::encode_object(u8(code), bytes, encoded) { return false }
     }
@@ -1034,7 +1043,7 @@ fn main(): i32 {
         }
         let passes: u16 = if library { 16 } else { 0 }
         return compile_only(input, output, false, Settings(passes, false, x86_cpu::Cpu(0, false),
-            windows, small, arm, package_root(text_util::path_dir(input)), library))
+            windows, small, arm, package_root(text_util::path_dir(input)), library, loader::default_limits()))
     }
     return command(name, count)
 }

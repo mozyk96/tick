@@ -1,25 +1,44 @@
-// Read at most Stage 0's source-file limit. A false result can leave an
-// incomplete byte sequence in the caller-owned array; it must not be parsed.
-pub fn read_source(fd: usize, bytes: mut u8[]): bool {
-    if array_len(bytes) != 0 { return false }
+pub struct SourceRead {
+    source: text?
+    exceeded: usize
+    exhausted: bool
+}
+
+struct ReadStatus {
+    ok: bool
+    exceeded: usize
+    exhausted: bool
+}
+
+// A failed read can leave the destination incomplete. Discard it on failure.
+fn read_bytes(fd: usize, limit: usize, bytes: mut u8[]): ReadStatus {
+    if array_len(bytes) != 0 { return ReadStatus(false, 0, false) }
     let mut chunk = zero_bytes(4096)
     loop {
-        let count = file_read(fd, chunk) else { return false }
-        if count == 0 { return true }
-        let size = array_len(bytes)
-        if size > 1048576 { return false }
-        if count > 1048576 - size { return false }
+        let count = file_read(fd, chunk) else { return ReadStatus(false, 0, false) }
+        if count == 0 { return ReadStatus(true, 0, false) }
+        let size = checked_add(array_len(bytes), count) else { return ReadStatus(false, 0, true) }
+        if size > limit { return ReadStatus(false, size, false) }
         for i in 0..count {
-            let byte = buffer_byte(chunk, i) else { return false }
-            if !array_push(bytes, byte) { return false }
+            let byte = buffer_byte(chunk, i) else { return ReadStatus(false, 0, false) }
+            if !array_push(bytes, byte) { return ReadStatus(false, 0, true) }
         }
     }
 }
 
-pub fn read_text(fd: usize): text? {
+pub fn read_source(fd: usize, bytes: mut u8[]): bool {
+    return read_bytes(fd, 1048576, bytes).ok
+}
+
+pub fn read_limited(fd: usize, limit: usize): SourceRead {
     let mut bytes: u8[] = array_new()
-    if !read_source(fd, bytes) { return none }
-    return text_from_utf8(bytes)
+    let status = read_bytes(fd, limit, bytes)
+    if !status.ok { return SourceRead(none, status.exceeded, status.exhausted) }
+    return SourceRead(text_from_utf8(bytes), 0, false)
+}
+
+pub fn read_text(fd: usize): text? {
+    return read_limited(fd, 1048576).source
 }
 
 pub fn open_path(path: text): usize? {
@@ -34,8 +53,12 @@ pub fn open_path(path: text): usize? {
 }
 
 pub fn read_path(path: text): text? {
-    let fd = open_path(path) else { return none }
-    let result = read_text(fd)
-    if !file_close(fd) { return none }
+    return read_path_limited(path, 1048576).source
+}
+
+pub fn read_path_limited(path: text, limit: usize): SourceRead {
+    let fd = open_path(path) else { return SourceRead(none, 0, false) }
+    let result = read_limited(fd, limit)
+    if !file_close(fd) { return SourceRead(none, 0, false) }
     return result
 }

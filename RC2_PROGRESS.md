@@ -4,8 +4,8 @@ Read `RC2_DESIGN.md` first. This file is the short, always-current checkpoint.
 
 ## Current milestone
 
-M2 — native bootstrap and recovery toolchain retirement. **Complete.**
-M3 — growable compiler storage and configurable limits is next.
+M3 — growable compiler storage and configurable limits. **In progress.**
+The loader limits and import depth are complete.
 
 ## Completed changes
 
@@ -70,6 +70,39 @@ M3 — growable compiler storage and configurable limits is next.
   level. The final gate passed with `TICK_LINUX64_LINKER` set to the Zig wrapper.
 - `python3 docs/render.py --check` and the staged diff whitespace check passed.
 
+### M3 — module and source limits
+
+- `project.tkc` accepts `limits.modules`, `limits.source-bytes`, and
+  `limits.file-bytes`. Defaults are 4096 modules, 256 MiB across the project,
+  and 16 MiB per source file. Standalone files use the same defaults.
+- The loader counts each entry, local, SDK or packaged module once. It
+  checks each file against both the per-file and remaining project budget
+  and reports the configured limit with the observed count. Import depth is
+  capped at 256 edges. The lexer accepts byte offsets beyond 1 MiB.
+- Tests compile 81 modules, a project above 4 MiB, and individual files
+  above 1 MiB. They also cover exact configured limits, overflows, repeated
+  imports, transitive package accounting and both sides of the depth cap.
+- Linux x86-64, Windows x86-64 and Linux AArch64 seeds each reproduced
+  byte for byte. The full release gate passed all eight suites, including
+  41 native groups with zero failures and zero skips. Logs are in
+  `build/release.GUFNzp/` and `build/rc2/m3/loader-release.log`.
+
+### M3 performance baseline (§4.2)
+
+Use the source tree from `7d0a9c0` as the fixed corpus. From its root on
+x86-64 Linux (Ryzen 5 5600H), unset `TICK_CACHE_DIR` and `TICK_STDLIB` and
+set `LC_ALL=C`. Run `/usr/bin/time -f '%e %M' "$compiler" emit-object "$source" "$object"`
+three times for each source, using absolute compiler and output paths.
+Report the median wall time and median of the per-process peak RSS values.
+The baseline compiler was the verified M2 seed. Local raw measurements are
+in `build/rc2/m3/m2-baseline.tsv` and `build/rc2/m3/loader-final.tsv`.
+
+| Corpus source under `bootstrap/` | M2 wall / peak RSS | M3 loader wall / peak RSS |
+| --- | ---: | ---: |
+| `compiler.tk` | 3.64 s / 109908 KiB | 2.82 s / 109520 KiB |
+| `optimization_conformance.tk` | 0.09 s / 10384 KiB | 0.10 s / 10464 KiB |
+| `tkc_conformance.tk` | 0.65 s / 29180 KiB | 0.54 s / 28860 KiB |
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -95,10 +128,10 @@ M3 — growable compiler storage and configurable limits is next.
 - Full RC.2 language redesign (design §3) is not implemented yet; the compiler
   still accepts only rc.1 syntax.
 - Fixed limits remain in rc.1 places:
-  `bootstrap/loader.tk:13` (80 modules), `:237` (4 MiB project),
-  `bootstrap/lexer.tk:59` (100,000 tokens), `bootstrap/generics.tk:93,151`
-  (512 templates/jobs), `:313` (262,144 nodes),
-  `bootstrap/lower_body.tk:26,28` (4096-byte frame budget).
+  `bootstrap/lexer.tk` and the parser (100,000 ordinary tokens and 64 levels
+  of nesting), `bootstrap/generics.tk` (512 templates/jobs, 262,144 extra nodes
+  and bounded names), `bootstrap/lower_body.tk` (4096-byte frame budget), and
+  `bootstrap/tkc_parse.tk` (1 MiB documents and 16,384 nodes).
 - No ownership/borrowing (`ref`, `ref mut`), no move analysis, no closures,
   no `async`, no enums/`match`, no `type` aliases, no attributes, no
   `extern "C"`/`export "C"` spelling, no general text interpolation.
@@ -120,11 +153,9 @@ M3 — growable compiler storage and configurable limits is next.
 
 ## Exact next actionable step
 
-Record the M2 compiler's wall time and peak RSS on a fixed corpus before
-changing compiler code (§4.2). Start M3 with the loader's module, project
-source and per-file limits (§4.1). Extend the existing loader limit tests to
-cover acceptance above the RC.1 ceilings and diagnostics at the configured
-limits.
+Continue M3 by removing the fixed token and parser cursor ceilings. Account
+for token storage by source size and raise the syntax and comment nesting
+limits (§4.1). Keep the remaining generic, frame and TKC limits in M3.
 
 ## Resuming
 
