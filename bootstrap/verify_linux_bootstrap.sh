@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 repo=$PWD
-stage0=${1:-target/debug/tick}
+stage0=${1:-build/tick}
 linker=${CC:-cc}
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT HUP INT TERM

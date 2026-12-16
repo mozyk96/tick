@@ -1,0 +1,57 @@
+use module(x86_code) as x
+use module(x86_frame)
+use module(elf_object) as elf
+
+fn relocation(offset: usize): bool {
+    let mut code: u8[] = array_new()
+    let mut out: u8[] = array_new()
+    let data: u8[] = array_new()
+    let mut functions: elf::SymbolRange[] = array_new()
+    let mut relocs: elf::Reloc[] = array_new()
+    let call = x.call(code) else { return false }
+    if call != 1 || !array_push(code, 195) || !array_push(code, 195) ||
+        !array_push(functions, elf::SymbolRange(6, 1, "")) ||
+        !array_push(relocs, elf::function_reloc(offset, 0)) { return false }
+    return elf::object(elf::amd64(), out, code, data, functions, elf::SymbolRange(0, 6, ""), none, relocs)
+}
+
+fn main(): i32 {
+    let mut code: u8[] = array_new()
+    let call = x.call(code) else { return 1 }
+    let jump = x.jump(code, some(5)) else { return 2 }
+    let lea = x.rip(code, 9, false) else { return 3 }
+    let load = x.rip(code, 0, true) else { return 4 }
+    let branch = x.jump(code, none) else { return 5 }
+    if call != 1 || jump != 7 || lea != 14 || load != 21 || branch != 26 { return 6 }
+    if !x.patch_jump(code, call, 30) || !x.patch_jump(code, jump, 0) ||
+        !x.patch_jump(code, lea, 18) || !x.patch_jump(code, load, 24) ||
+        !x.patch_jump(code, branch, 0) { return 7 }
+    if x.patch_jump(code, 27, 0) || x.patch_jump(code, 1, 31) ||
+        x.patch_jump(code, 18446744073709551615, 0) { return 8 }
+    if !x.imm(code, 9, 4294967295) || !x.imm(code, 0, 18446744073709551615) ||
+        !x.imm(code, 9, 0x0123456789abcdef) || !x.mov(code, 11, 0) ||
+        !x.alu(code, 0x29, 1, 10) || !x.imul(code, 8, 2) ||
+        !x.group(code, 0xf7, 11, 7) || !x.group(code, 0xd3, 3, 4) { return 9 }
+    if !x.load(code, 8, 5, 0) || !x.store(code, 4, -128, 11) ||
+        !x.lea(code, 7, 12, 128) || !x.load(code, 0, 13, 0) ||
+        !x.store(code, 3, 0, 2) { return 10 }
+    if !x.norm(code, 0, 8, true) || !x.norm(code, 7, 8, false) ||
+        !x.norm(code, 9, 16, true) || !x.norm(code, 6, 16, false) ||
+        !x.norm(code, 11, 32, true) || !x.norm(code, 10, 32, false) ||
+        !x.norm(code, 2, 64, true) || !x.set(code, 4, 4) || !x.set(code, 5, 8) { return 11 }
+    if !x.xmm_load(code, 9, 4, 0, false) || !x.xmm_to_reg(code, 11, 1, true) ||
+        !x.reg_to_xmm(code, 9, 0, false) || !x.fp(code, 0x58, 9, 10, true) ||
+        !x.fp(code, 0x5e, 2, 1, false) || !x.fp_cmp(code, 10, 1, false) ||
+        !x.fp_cmp(code, 1, 10, true) { return 12 }
+    let frame = x.prologue(code) else { return 13 }
+    if frame == 0 || !x.leave_ret(code) { return 14 }
+    if !x86_frame::adjust_stack(code, 0, true) || !x86_frame::adjust_stack(code, 8, true) ||
+        !x86_frame::adjust_stack(code, 127, false) || !x86_frame::adjust_stack(code, 128, true) ||
+        !x86_frame::adjust_stack(code, -2147483648, false) { return 16 }
+    if !relocation(1) || relocation(4) { return 17 }
+    for i in 0..array_len(code) {
+        let byte = array_get(code, i) else { return 15 }
+        print(byte)
+    }
+    return 0
+}

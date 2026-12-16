@@ -1,0 +1,36 @@
+// Read a TKC document from stdin and a schema from argv. Leave size checks
+// to the parser so the probe can exercise oversized documents.
+use module(tkc)
+use module(tkc_parse)
+use module(tks)
+
+fn main(): i32 {
+    let schema = arg_at(0) else { return 1 }
+    let mut input: u8[] = array_new()
+    let mut chunk = zero_bytes(2048)
+    loop {
+        let n = read_bytes(chunk) else { return 2 }
+        if n == 0 { break }
+        for i in 0..n {
+            let b = buffer_byte(chunk, i) else { return 3 }
+            if !array_push(input, b) { return 4 }
+        }
+    }
+    let source = text_from_utf8(input) else { return 5 }
+    let mut values: tkc_parse::Value[] = array_new()
+    let mut members: tkc_parse::Member[] = array_new()
+    let parsed = tkc::parse(source, values, members)
+    let error = parsed.error else {
+        let invalid = tks::validate(parsed.value, values, members, schema) else {
+            let mut out: u8[] = array_new()
+            if !tkc::serialize(parsed.value, values, members, out) { return 6 }
+            let formatted = text_from_utf8(out) else { return 7 }
+            print(formatted)
+            return 0
+        }
+        print(invalid.code)
+        return 8
+    }
+    print(error.code)
+    return 9
+}

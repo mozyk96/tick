@@ -9,14 +9,9 @@ mkdir -p build
 out=$(mktemp -d "$PWD/build/release.XXXXXX")
 echo "Verification output in $out"
 export TICK_RELEASE_OUT="$out"
-cargo fmt --check
-cargo check --locked --all-targets
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-cargo build --locked
-target/debug/tick check bootstrap/compiler.tk
-target/debug/tick build bootstrap/compiler.tk --release -o "$out/tick"
+sh bootstrap/bootstrap.sh -o "$out/tick"
 c=$out/tick
+"$c" check bootstrap/compiler.tk
 "$c" --version
 for fixture in lexer syntax_expr syntax_program lower_body; do
     "$c" run "bootstrap/${fixture}_conformance.tk" --release
@@ -38,6 +33,7 @@ safety() {
     (cd experiments/safety-synthesis/real && python3 -B -m unittest discover -s tests) &&
     (cd experiments/safety-synthesis && python3 -B -m unittest test_model)
 }
+run_suite native env TICK="$c" TICK_TEST_WIN64_LINKER="$WIN_CC" TICK_TEST_WIN64_RUNNER="$WINE" python3 -B tests/run_tests.py
 run_suite rc1 bootstrap/verify_rc1.sh "$c"
 run_suite linux bootstrap/verify_linux_bootstrap.sh "$c"
 run_suite windows env CC="$WIN_CC" bootstrap/verify_windows_bootstrap.sh "$c"
@@ -48,6 +44,7 @@ run_suite sdk bootstrap/verify_sdk.sh "$c" "$corpora"
 status=0
 for pid in "${pids[@]}"; do wait "$pid" || status=1; done
 if ((status)); then exit 1; fi
+tail -1 "$out/native.log"
 tail -2 "$out/linux.log"
 tail -3 "$out/windows.log"
 grep -E '^(TOML|JSON|HTTP|Tick HTTPS)' "$out/sdk.log"

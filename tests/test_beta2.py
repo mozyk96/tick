@@ -1,4 +1,4 @@
-"""Native compiler integration tests ported from tests/beta2_native.rs."""
+"""Native backend, ABI, binary I/O and cross-target integration tests."""
 
 import os
 import re
@@ -793,7 +793,7 @@ def rejects_unavailable_backend():
 
 
 @test
-def stage_zero_builds_and_runs_ported_encoding_fields():
+def native_x86_encoding_fields():
     scratch = Scratch((ROOT / "bootstrap" / "x86_probe.tk").read_text())
     scratch.write(
         "x86_fields.tk", (ROOT / "bootstrap" / "x86_fields.tk").read_text()

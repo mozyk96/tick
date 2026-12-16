@@ -3,13 +3,12 @@ import argparse
 from html import escape
 from pathlib import Path
 import re
-import tomllib
 
 from markdown_it import MarkdownIt
 
 DOCS = Path(__file__).resolve().parent
 ROOT = DOCS.parent
-VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
+VERSION = (ROOT / "VERSION").read_text().strip()
 MODULES = {
     "sys": "Arguments, environment, working directory and child processes",
     "file": "UTF-8 files, paths, directories and owned streams",

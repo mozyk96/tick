@@ -13,7 +13,7 @@ printf 'fn main() {  \r\n\tprint(" a ") \t\r}\r' > "$work/input.tk"
 printf 'fn main() {\n    print(" a ")\n}\n' > "$work/want.tk"
 if "$compiler" fmt "$work/input.tk" --check; then exit 1; fi
 "$compiler" fmt "$work/input.tk" | cmp - "$work/want.tk"
-for src in stdlib/*.tk bootstrap/*.tk examples/*.tk; do
+for src in stdlib/*.tk bootstrap/*.tk examples/*.tk tests/*.tk; do
     "$compiler" fmt --check "$src"
 done
 cat > "$work/escape.tk" <<'TK'

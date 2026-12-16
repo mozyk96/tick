@@ -31,7 +31,7 @@ def require_compiler():
 
 def base_env(extra=None):
     env = os.environ.copy()
-    env.setdefault("TICK_STDLIB", str(STDLIB))
+    env["TICK_STDLIB"] = str(STDLIB)
     env["LC_ALL"] = "C"
     if extra:
         env.update(extra)
@@ -63,7 +63,7 @@ class Scratch:
 
     def build(self, name, options=(), env=None, expect_success=True):
         argv, cwd, environ = self.build_command(name, options, env)
-        result = subprocess.run(argv, cwd=cwd, env=environ, capture_output=True)
+        result = subprocess.run(argv, cwd=cwd, env=environ, capture_output=True, timeout=60)
         if expect_success and result.returncode != 0:
             raise AssertionError(
                 f"build {name} {list(options)} failed: {diagnostics(result)}"
@@ -79,12 +79,10 @@ class Scratch:
             [str(COMPILER), *args],
             cwd=cwd or self.path,
             env=base_env(env),
+            timeout=60,
             input=stdin,
             capture_output=True,
         )
-
-    def cleanup(self):
-        shutil.rmtree(self.path, ignore_errors=True)
 
 
 def cleanup_all():
@@ -99,6 +97,7 @@ def run_with_input(executable, stdin=b"", cwd=None, env=None):
         cwd=cwd,
         env=environ,
         input=stdin,
+        timeout=60,
         capture_output=True,
     )
 
@@ -149,8 +148,8 @@ def expect_error(source, code=None, contains=None):
 
 def expect_build_error(scratch, name, options=(), env=None):
     result = scratch.build(name, options, env, expect_success=False)
-    if result.returncode == 0:
-        raise AssertionError(f"build accepted: {name}")
+    if result.returncode != 1:
+        raise AssertionError(f"expected failed build: {name}, status {result.returncode}")
     text = diagnostics(result)
     if "error[E" not in text:
         raise AssertionError(f"missing error[E...] diagnostic: {text}")

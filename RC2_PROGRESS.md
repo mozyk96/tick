@@ -39,6 +39,21 @@ M2 — native bootstrap. **In progress.** Native integration tests and refreshed
   i686/AArch64 via QEMU. Six additional compiler groups passed for
   imports, diagnostics, syntax, range semantics, limits and DCE.
 
+### M2 — native release gate
+- Switched all bootstrap and release scripts to the verified driver. All
+  eight release groups passed with 37 native groups and no skips
+  (`build/release.4gBdLM`). All four additional probe groups passed
+  separately. Test coverage is grouped by behavior, not by the original
+  function count. Frontend and lowering fixtures also run in the release gate.
+- The native suite compares x86 instruction bytes, frame and branch encoding,
+  valid/invalid ELF relocations, deterministic objects, 32/64-bit division
+  rules, TKC/TKS schema, round trips, malformed input and resource budgets.
+  Retired implementation-specific IR checks use native diagnostics, pass
+  reports and runtime results. No alternate backend is required.
+- Switched the doc generator and CLI version test to `VERSION`. Verified
+  the replacement Unicode generator against both Unicode 18.0.0 input
+  files. Its output matched `lexer_unicode_data.tk` byte for byte.
+
 ## Baseline facts (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -95,8 +110,8 @@ M2 — native bootstrap. **In progress.** Native integration tests and refreshed
 
 ## Exact next actionable step
 
-M2: finish TKC and backend unit coverage, verify the native release gate,
-then retire the recovery compiler and update active documentation.
+M2: update active documentation and retire the recovery tree. Run the full
+release gate with all 41 native groups in the resulting tree.
 
 ## Resuming
 

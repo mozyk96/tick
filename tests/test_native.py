@@ -1,14 +1,14 @@
-"""Native compiler integration tests (ported from tests/native.rs).
+"""Native language, safety, and project integration tests.
 
 Every test drives the compiler executable through its public CLI and runs the
 produced program. No test depends on the implementation language of the
 compiler.
 """
 
-import re
 import subprocess
 
 from harness import (
+    ROOT,
     Scratch,
     Suite,
     assert_run,
@@ -504,9 +504,8 @@ def local_modules_link_and_preserve_diagnostic_paths():
 def cli_scaffolds_checks_builds_and_runs():
     scratch = Scratch()
     version = scratch.run_tick(["--version"])
-    text = version.stdout.decode(errors="replace")
-    match = re.fullmatch(r"tick (\d+\.\d+\.\d+[^\n]*)\n", text)
-    if not match:
+    expected = b"tick " + (ROOT / "VERSION").read_bytes()
+    if version.returncode or version.stdout != expected:
         raise AssertionError(f"unexpected version output: {version.stdout!r}")
     create = scratch.run_tick(["new", "hello"])
     if create.returncode != 0:

@@ -4,7 +4,7 @@
 # Set WIN_TICK_LINKER to a Windows driver path to exercise host linking too.
 set -eu
 cd "$(dirname "$0")/.."
-stage0=${1:-target/debug/tick}
+stage0=${1:-build/tick}
 linker=${CC:-x86_64-w64-mingw32-gcc}
 runner=$(command -v "${WINE:-wine}")
 mkdir -p build

@@ -1,10 +1,10 @@
 """Exercise compiler modules through the CLI and small Tick probes."""
 
 import re
+import subprocess
 
 from harness import (
     ROOT, Scratch, Suite, assert_run, check_source, diagnostics, expect_error,
-    run_with_input,
 )
 
 suite = Suite()
@@ -208,3 +208,127 @@ fn main() {
     if not re.search(r"--dce \(IR\): [1-9]", diagnostics(result)):
         raise AssertionError(diagnostics(result))
     assert_run(project.path / "dce", 0, b"1\n2\n3\nreachable\n")
+
+
+def build_probe(name):
+    project = Scratch((ROOT / "tests" / f"{name}.tk").read_text())
+    return project.build_binary(name, env={"TICK_STDLIB": str(ROOT / "bootstrap")})
+
+
+@test
+def x86_encoding_and_relative_offsets():
+    expected = bytes.fromhex("""
+        e819000000 0f85f5ffffff 4c8d0d00000000 488b05ffffffff e9e2ffffff
+        41b9ffffffff 48c7c0ffffffff 49b9efcdab8967452301 4989c3 4c29d1
+        4c0fafc2 49f7fb 48d3e3 4c8b4500 4c895c2480 498dbc2480000000
+        498b4500 488913 480fbec0 400fb6ff 4d0fbfc9 0fb7f6 4d63db 4589d2
+        400f94c4 400fb6e4 410f95c0 450fb6c0 f3440f100c24 66490f7ecb
+        66440f6ec8 f2450f58ca f30f5ed1 440f2ed1 66410f2eca 554889e54881ec00000000 c9c3
+        4881ec08000000 4881c47f000000 4881ec80000000 4881c400000080
+    """)
+    assert_run(build_probe("encoding_probe"), 0, b"".join(b"%d\n" % n for n in expected))
+
+
+@test
+def deterministic_relocatable_elf():
+    project = Scratch("fn f(): i32 = 4\nfn main(): i32 = f()")
+    for output in ["a.o", "b.o"]:
+        result = project.run_tick(["emit-object", "main.tk", output])
+        if result.returncode:
+            raise AssertionError(diagnostics(result))
+    obj = (project.path / "a.o").read_bytes()
+    if obj != (project.path / "b.o").read_bytes():
+        raise AssertionError("non-deterministic object")
+    if obj[:7] != b"\x7fELF\x02\x01\x01" or obj[16:20] != b"\x01\0\x3e\0":
+        raise AssertionError("expected AMD64 ET_REL")
+
+
+@test
+def reciprocal_division_at_native_widths():
+    source = """use module(division)
+fn show(d: u64, width: u8) {
+    let rule = division::magic(d, width) else {
+        print("-")
+        return
+    }
+    print(rule.multiplier)
+    print(rule.shift)
+}
+fn main() {
+"""
+    expected = []
+    for width in [32, 64]:
+        maximum = (1 << width) - 1
+        for divisor in [*range(256), maximum // 2, maximum]:
+            source += f"    show({divisor}, {width})\n"
+            shift = divisor.bit_length() - 1
+            scale = 1 << (width + shift)
+            multiplier = (scale + divisor - 1) // divisor if divisor else 0
+            if divisor & (divisor - 1) and multiplier * divisor - scale <= 1 << shift:
+                expected.extend([str(multiplier), str(shift)])
+                for x in [*range(256), divisor - 1, divisor, maximum - 1, maximum]:
+                    if (x * multiplier) >> (width + shift) != x // divisor:
+                        raise AssertionError((width, x, divisor))
+            else:
+                expected.append("-")
+    project = Scratch(source + "}\n")
+    exe = project.build_binary("division", env={"TICK_STDLIB": str(ROOT / "bootstrap")})
+    assert_run(exe, 0, ("\n".join(expected) + "\n").encode())
+
+
+@test
+def tkc_schema_interpolation_limits_and_roundtrips():
+    exe = build_probe("tkc_probe")
+
+    def parse(source, schema="any", error=None):
+        result = subprocess.run([exe, schema], input=source.encode(), capture_output=True, timeout=15)
+        text = result.stdout.decode().rstrip()
+        if error:
+            if result.returncode not in (8, 9) or text != error:
+                raise AssertionError(f"{source[:80]!r} expected {error}, got {result.returncode} {text[:120]}")
+        elif result.returncode:
+            raise AssertionError(f"{source[:80]!r} rejected: {result}")
+        return text
+
+    manifest, schema = re.findall(r"```tkc\n(.*?)```", (ROOT / "docs/TKC.md").read_text(), re.S)[:2]
+    formatted = parse(manifest, schema)
+    if '"target": "build/hello"' not in formatted or '"timeout": 250ms' not in formatted:
+        raise AssertionError(formatted)
+    strings = parse(r'{ z: "$${x} $$x \uD83D\uDE00 \u0000", "$a": 1.0e+2 }')
+    if not strings.startswith('{\n  "$a": 1.0e+2,') or r'"$${x} $$x 😀 \u0000"' not in strings:
+        raise AssertionError(strings)
+    greeting = parse('''greeting = "${user.title}: ${ready} ${timeout} ${nothing}"
+user = { title: "${name} $${literal}" }
+ready = true
+timeout = 2s
+nothing = null
+name = "Tick"''')
+    if '"greeting": "Tick $${literal}: true 2s null"' not in greeting:
+        raise AssertionError(greeting)
+    for document in [formatted, strings, greeting]:
+        if parse(document) != document:
+            raise AssertionError(f"unstable serialization: {document}")
+    for bad in ["", "[1 2]", "[1,,2]", "{a:1,a:2}", "{a:1", "{é:1}", "{a:01}",
+                "true trailing", "/* unclosed", r'"\uD800"']:
+        parse(bad, error="TKC_PARSE")
+    for bad in ['a="${a}"', '{a:"${b.c}", b:{c:"${a}"}}', 'a="${unknown}"',
+                '{a:"${b}", b:[]}', 'a="${invalid path}"']:
+        parse(bad, error="TKC_INTERPOLATION")
+    ports = "{ports:[int[-1..65535]], note?:string}"
+    parse("{ports:[-1,65535]}", ports)
+    for bad in ["{ports:[65536]}", "{ports:[1.0]}", "{ports:[1e1]}", "{ports:[1ms]}",
+                "{ports:[],note:3}", "{ports:[],typo:null}", "{}"]:
+        parse(bad, ports, "TKC_VALIDATION")
+    for invalid in ["int[2..1]", "[]", "{typo?:sting}", "{a:int,a?:int}"]:
+        parse("{}", invalid, "TKC_SCHEMA")
+    parse(str(-(1 << 127)), "int")
+    parse(str((1 << 127) - 1), "int")
+    parse(str(1 << 127), "int", "TKC_VALIDATION")
+    parse("[" * 64 + "null" + "]" * 64)
+    expansion = 'x0="1234567890"\n'
+    for i in range(1, 19):
+        expansion += 'x%d="${x%d}${x%d}"\n' % (i, i - 1, i - 1)
+    for excessive in ["[" * 65 + "null" + "]" * 65, "[" + "0," * 16384 + "]",
+                      " " * 1048577, expansion]:
+        parse(excessive, error="TKC_LIMIT")
+    parse("[" + "{}," * 8000 + "]", "[{a?:int,b?:int,c?:int,d?:int,e?:int,f?:int,g?:int,h?:int}]", "TKC_LIMIT")
