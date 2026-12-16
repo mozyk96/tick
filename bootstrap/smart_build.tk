@@ -2,7 +2,6 @@
 // Verify the entire graph before launching the first job.
 use lib(std(sys))
 use module(semantic)
-use module(source_loader)
 use module(text_util)
 use module(tkc)
 use module(tkc_parse)
@@ -156,7 +155,11 @@ fn main(): i32 {
     let parallel = arg_at(2) else { return 2 }
     let digit = text_byte(parallel, 0) else { return 2 }
     if text_len(parallel) != 1 || digit < 49 || digit > 57 { return 2 }
-    let source = source_loader::read_path(path) else { return 1 }
+    let source = tkc::read_path(path) else error failure {
+        let message = failure.message
+        print("{path}: {message}")
+        return 1
+    }
     let mut tasks: Task[] = array_new()
     if !graph(source, tasks) {
         print("error: invalid build graph, missing prerequisite or cycle in {path}")

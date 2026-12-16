@@ -867,7 +867,12 @@ fn format_path(path: text, check: bool): i32 {
         print("error: tick fmt expects a .tk or .tkc file")
         return 1
     }
-    let source = source_loader::read_path(path) else { return 1 }
+    let source = tkc::read_path(path) else error failure {
+        let code = failure.code
+        let message = failure.message
+        print("{path}: error[{code}]: {message}")
+        return 1
+    }
     let mut values: tkc_parse::Value[] = array_new()
     let mut members: tkc_parse::Member[] = array_new()
     let parsed = tkc::parse(source, values, members)

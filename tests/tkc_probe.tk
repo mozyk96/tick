@@ -5,7 +5,15 @@ use module(tkc_parse)
 use module(tks)
 
 fn main(): i32 {
-    let schema = arg_at(0) else { return 1 }
+    let mut schema = arg_at(0) else { return 1 }
+    if arg_count() == 2 {
+        let path = arg_at(1) else { return 1 }
+        let read = tkc::read_path(path) else error failure {
+            print(failure.code)
+            return 8
+        }
+        schema = read
+    }
     let mut input: u8[] = array_new()
     let mut chunk = zero_bytes(2048)
     loop {

@@ -99,10 +99,10 @@ formatting can make a document exceed the input-size limit.
 
 ## Limits and diagnostics
 
-Data and schema input are each limited to 1 MiB of UTF-8, 16,384 value nodes,
+Data and schema input are each limited to 8 MiB of UTF-8, 1,048,576 value nodes,
 and nesting depth 64 (root depth is zero). Resolving strings allows 64
-active string expansions, at most 4 MiB of cumulative string bytes examined,
-and at most 1 MiB of cumulative resolved string bytes. Validation allows
+active string expansions, at most 32 MiB of cumulative string bytes examined,
+and at most 8 MiB of cumulative resolved string bytes. Validation allows
 65,536 steps, counting rule applications, schema fields visited, and input
 object keys checked for unknown fields. There is no file access or code
 execution.

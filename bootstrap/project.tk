@@ -4,7 +4,6 @@ use module(host_io)
 use module(loader)
 use module(optimize)
 use module(semantic)
-use module(source_loader)
 use module(text_util)
 use module(tkc)
 use module(tkc_parse)
@@ -113,7 +112,7 @@ fn entry_path(root: text, path: text): text? {
 fn load(root: text): Input {
     let path = text_util::path_join(root, "project.tkc") else { return failure("invalid manifest path") }
     if !host_io::path_test("-f", path) { return failure("project.tkc is not a regular file") }
-    let source = source_loader::read_path(path) else { return failure("cannot read project.tkc") }
+    let source = tkc::read_path(path) else error problem { return Input(root, true, defaults(""), some(problem)) }
     let mut values: tkc_parse::Value[] = array_new()
     let mut members: tkc_parse::Member[] = array_new()
     let parsed = tkc::parse(source, values, members)

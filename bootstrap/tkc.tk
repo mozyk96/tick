@@ -1,6 +1,7 @@
 // TKC interpolation and canonical formatting over the parsed value arena.
 use module(diag)
 use module(semantic)
+use module(source_loader)
 use module(text_util)
 use module(tkc_parse)
 
@@ -10,23 +11,39 @@ struct Limits {
 }
 
 fn limit(): diag::Diag? {
-    return some(diag::make(0, "TKC_LIMIT", 0, 0, "interpolation work, output or depth limit exceeded"))
+    return some(diag::make(0, "TKC_LIMIT", 0, 0, "TKC interpolation storage exhausted"))
+}
+
+fn exceeded(kind: text, maximum: usize, observed: usize): diag::Diag? {
+    return some(diag::make(0, "TKC_LIMIT", 0, 0, diag::limit_message(kind, maximum, observed)))
+}
+
+pub fn read_path(path: text): Result<text, diag::Diag> {
+    let read = source_loader::read_path_limited(path, tkc_parse::byte_limit())
+    let source = read.source else {
+        if read.exceeded != 0 { return error(tkc_parse::byte_error(read.exceeded)) }
+        if read.exhausted { return error(diag::make(0, "TKC_LIMIT", 0, 0, "TKC input storage exhausted")) }
+        return error(diag::make(0, "TKC_IO", 0, 0, "cannot read UTF-8 configuration"))
+    }
+    return source
 }
 
 fn invalid(message: text): diag::Diag? {
     return some(diag::make(0, "TKC_INTERPOLATION", 0, 0, message))
 }
 
-fn charge(out: mut u8[], source: text, start: usize, end: usize, budget: mut Limits[]): bool {
-    let before = array_get(budget, 0) else { return false }
-    let length = checked_sub(end, start) else { return false }
-    let total = checked_add(before.expanded, length) else { return false }
-    if total > 1048576 || !array_set(budget, 0, Limits(total, before.work)) { return false }
+fn charge(out: mut u8[], source: text, start: usize, end: usize, budget: mut Limits[]): diag::Diag? {
+    let before = array_get(budget, 0) else { return limit() }
+    let length = checked_sub(end, start) else { return limit() }
+    let total = checked_add(before.expanded, length) else { return limit() }
+    let maximum = tkc_parse::byte_limit()
+    if total > maximum { return exceeded("TKC interpolation output bytes", maximum, total) }
+    if !array_set(budget, 0, Limits(total, before.work)) { return limit() }
     for i in start..end {
-        let ch = text_byte(source, i) else { return false }
-        if !array_push(out, ch) { return false }
+        let ch = text_byte(source, i) else { return limit() }
+        if !array_push(out, ch) { return limit() }
     }
-    return true
+    return none
 }
 
 fn lookup(source: text, first: usize, end: usize, root: usize, values: tkc_parse::Value[],
@@ -51,7 +68,7 @@ fn lookup(source: text, first: usize, end: usize, root: usize, values: tkc_parse
 
 fn render(id: usize, root: usize, depth: usize, values: tkc_parse::Value[], members: tkc_parse::Member[],
     active: mut usize[], out: mut u8[], budget: mut Limits[]): diag::Diag? {
-    if depth >= 64 { return limit() }
+    if depth >= 64 { return exceeded("TKC interpolation depth", 64, 65) }
     let v = array_get(values, id) else { return invalid("invalid interpolation value") }
     let size = text_len(v.scalar)
     for i in 0..depth {
@@ -60,8 +77,8 @@ fn render(id: usize, root: usize, depth: usize, values: tkc_parse::Value[], memb
     }
     let before = array_get(budget, 0) else { return limit() }
     let work = checked_add(before.work, size) else { return limit() }
-    if work > 4194304 || !array_set(budget, 0, Limits(before.expanded, work)) ||
-        !array_set(active, depth, id) { return limit() }
+    if work > 33554432 { return exceeded("TKC interpolation work bytes", 33554432, work) }
+    if !array_set(budget, 0, Limits(before.expanded, work)) || !array_set(active, depth, id) { return limit() }
 
     let mut cursor: usize = 0
     let mut pending: usize = 0
@@ -76,9 +93,11 @@ fn render(id: usize, root: usize, depth: usize, values: tkc_parse::Value[], memb
             cursor = next
             continue
         }
-        if !charge(out, v.scalar, pending, cursor, budget) { return limit() }
+        let prefix = charge(out, v.scalar, pending, cursor, budget)
+        if semantic::has_error(prefix) { return prefix }
         if mark == 36 {
-            if !charge(out, "$", 0, 1, budget) { return limit() }
+            let dollar = charge(out, "$", 0, 1, budget)
+            if semantic::has_error(dollar) { return dollar }
             cursor = tkc_parse::step(next)
         } else {
             let first = tkc_parse::step(next)
@@ -94,14 +113,17 @@ fn render(id: usize, root: usize, depth: usize, values: tkc_parse::Value[], memb
                 if semantic::has_error(result) { return result }
             } else if item.kind == tkc_parse::object_kind() || item.kind == tkc_parse::array_kind() {
                 return invalid("interpolation target must be a scalar")
-            } else if !charge(out, item.scalar, 0, text_len(item.scalar), budget) ||
-                !charge(out, item.unit, 0, text_len(item.unit), budget) { return limit() }
+            } else {
+                let number = charge(out, item.scalar, 0, text_len(item.scalar), budget)
+                if semantic::has_error(number) { return number }
+                let unit = charge(out, item.unit, 0, text_len(item.unit), budget)
+                if semantic::has_error(unit) { return unit }
+            }
             cursor = tkc_parse::step(end)
         }
         pending = cursor
     }
-    if !charge(out, v.scalar, pending, size, budget) { return limit() }
-    return none
+    return charge(out, v.scalar, pending, size, budget)
 }
 
 pub fn parse(source: text, output: mut tkc_parse::Value[], members: mut tkc_parse::Member[]): tkc_parse::Parsed {

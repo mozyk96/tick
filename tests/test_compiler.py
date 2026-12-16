@@ -355,8 +355,9 @@ fn main() {
 def tkc_schema_interpolation_limits_and_roundtrips():
     exe = build_probe("tkc_probe")
 
-    def parse(source, schema="any", error=None):
-        result = subprocess.run([exe, schema], input=source.encode(), capture_output=True, timeout=15)
+    def parse(source, schema="any", error=None, schema_file=None):
+        args = [exe, schema] if schema_file is None else [exe, schema, schema_file]
+        result = subprocess.run(args, input=source.encode(), capture_output=True, timeout=30)
         text = result.stdout.decode().rstrip()
         if error:
             if result.returncode not in (8, 9) or text != error:
@@ -400,10 +401,23 @@ name = "Tick"''')
     parse(str((1 << 127) - 1), "int")
     parse(str(1 << 127), "int", "TKC_VALIDATION")
     parse("[" * 64 + "null" + "]" * 64)
-    expansion = 'x0="1234567890"\n'
-    for i in range(1, 19):
+    expansion = 'x0="' + "0123456789" * 1000 + '"\n'
+    for i in range(1, 10):
         expansion += 'x%d="${x%d}${x%d}"\n' % (i, i - 1, i - 1)
-    for excessive in ["[" * 65 + "null" + "]" * 65, "[" + "0," * 16384 + "]",
-                      " " * 1048577, expansion]:
+    for excessive in ["[" * 65 + "null" + "]" * 65, "[" + "0," * 1_048_576 + "]",
+                      " " * 8_388_609, expansion]:
         parse(excessive, error="TKC_LIMIT")
+    assert parse(" " * ((1 << 20) + 1) + "42") == "42"
+    large_array = parse("[" + "0," * 16_384 + "]", "[int]")
+    assert large_array.count("0,") == 16_384
+    project = Scratch()
+    schema_file = project.write("large-schema.tks", " " * ((1 << 20) + 1) + "int")
+    assert parse("42", schema_file=schema_file) == "42"
+    data_file = project.write("large-config.tkc", " " * ((1 << 20) + 1) + "{value: 42}")
+    result = project.run_tick(["fmt", data_file])
+    assert result.returncode == 0 and b'"value": 42' in result.stdout, diagnostics(result)[:200]
+    project.write("main.tk", 'print(42)\n')
+    project.write("project.tkc", " " * ((1 << 20) + 1) + 'project: {name: "large", entry: "main.tk"}\n')
+    result = project.run_tick(["check"])
+    assert result.returncode == 0, diagnostics(result)[:200]
     parse("[" + "{}," * 8000 + "]", "[{a?:int,b?:int,c?:int,d?:int,e?:int,f?:int,g?:int,h?:int}]", "TKC_LIMIT")

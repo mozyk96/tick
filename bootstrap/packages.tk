@@ -29,17 +29,17 @@ fn package_path(cache: text, name: text): text? {
     return text_util::path_join(cache, file)
 }
 
-fn regular_text(path: text): text? {
+fn regular_text(path: text, limit: usize): text? {
     let fd = host_io::open_regular(path) else { return none }
-    let contents = source_loader::read_text(fd)
+    let contents = source_loader::read_limited(fd, limit)
     if !file_close(fd) { return none }
-    return contents
+    return contents.source
 }
 
 pub fn dependencies(root: text, out: mut tkl::Dependency[]): bool {
     if text_len(root) == 0 { return true }
     let manifest = text_util::path_join(root, "project.tkc") else { return false }
-    let source = regular_text(manifest) else { return false }
+    let source = regular_text(manifest, tkc_parse::byte_limit()) else { return false }
     let mut values: tkc_parse::Value[] = array_new()
     let mut members: tkc_parse::Member[] = array_new()
     let parsed = tkc_parse::document(source, false, values, members)
@@ -52,7 +52,7 @@ pub fn dependencies(root: text, out: mut tkl::Dependency[]): bool {
     if deps.count == 0 { return true }
     if deps.count > 64 { return false }
     let lockfile = text_util::path_join(root, "tick.lock") else { return false }
-    let locked = regular_text(lockfile) else { return false }
+    let locked = regular_text(lockfile, tkc_parse::byte_limit()) else { return false }
     let mut bytes: u8[] = array_new()
     if !tkc::serialize_unresolved(index, values, members, bytes) { return false }
     let canonical = text_from_utf8(bytes) else { return false }
@@ -84,7 +84,7 @@ pub fn dependencies(root: text, out: mut tkl::Dependency[]): bool {
 pub fn pack(name: text, version: text, interface_path: text, destination: text,
     targets: text[], paths: text[]): bool {
     if !text_util::text_ends_with(destination, ".tkl") || array_len(targets) != array_len(paths) { return false }
-    let interface = regular_text(interface_path) else { return false }
+    let interface = regular_text(interface_path, 1048576) else { return false }
     if !loader::validate_interface(interface) { return false }
     let mut encoded: u8[] = array_new()
     let count = array_len(targets)
@@ -150,7 +150,7 @@ fn install(root: text, cache: text, scratch: text, archive: u8[], origin: text, 
     let manifest = text_util::path_join(root, "project.tkc") else { return false }
     let lockfile = text_util::path_join(root, "tick.lock") else { return false }
     if host_io::path_test("-L", lockfile) || host_io::path_test("-L", destination) { return false }
-    let source = regular_text(manifest) else { return false }
+    let source = regular_text(manifest, tkc_parse::byte_limit()) else { return false }
     let mut values: tkc_parse::Value[] = array_new()
     let mut members: tkc_parse::Member[] = array_new()
     let parsed = tkc_parse::document(source, false, values, members)
@@ -281,7 +281,7 @@ fn fetch(directory: text, remote: Remote): text? {
     if !array_push(pin_args, "refs/tick/pin") || !array_push(pin_args, "FETCH_HEAD^{{commit}}") ||
         !git(directory, "update-ref", pin_args) { return none }
     let path = text_util::path_join(directory, ".git/refs/tick/pin") else { return none }
-    let contents = regular_text(path) else { return none }
+    let contents = regular_text(path, 1048576) else { return none }
     let pin = text_util::text_slice(contents, 0, 40) else { return none }
     if !commit_id(pin) || (commit_id(remote.pin) && !text_util::text_eq(remote.pin, pin)) { return none }
     let mut checkout: text[] = array_new()
@@ -315,7 +315,7 @@ fn remove_tree(directory: text, depth: u8): bool {
 }
 
 pub fn pack_source(name: text, version: text, path: text, destination: text): bool {
-    let source = regular_text(path) else { return false }
+    let source = regular_text(path, 1048576) else { return false }
     let scratch = host_io::reserve_directory(text_util::path_dir(destination), ".tick-pack-") else { return false }
     let packed = source_package::pack(scratch, name, version, source, destination)
     return remove_tree(scratch, 0) && packed

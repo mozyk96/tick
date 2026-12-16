@@ -5,7 +5,7 @@ Read `RC2_DESIGN.md` first. This file is the short, always-current checkpoint.
 ## Current milestone
 
 M3 — growable compiler storage and configurable limits. **In progress.**
-Loader, lexer, parser and generic storage changes are complete.
+Loader, lexer, parser, generic storage and TKC limits are complete.
 
 ## Completed changes
 
@@ -102,6 +102,18 @@ Loader, lexer, parser and generic storage changes are complete.
   suites, with 42 native groups and no failures or skips. Logs are in
   `build/release.mrOrlF/` and `build/rc2/m3/frontend-release-final.log`.
 
+### M3 — TKC limits
+
+- TKC data and schemas accept up to 8 MiB and 1,048,576 value nodes with
+  checked growth and named limit diagnostics. Project manifests, formatter
+  input and Smart Build graphs use the same byte budget. Interpolation is
+  limited to 8 MiB of resolved strings and 32 MiB examined.
+- Fixtures cover large data and schemas, manifest and formatter entry
+  points, node and byte limits, and bounded interpolation and validation.
+- All three seeds reproduced. The release gate passed all eight suites,
+  with 42 native groups and no failures or skips. Logs are in
+  `build/release.esfqzj/` and `build/rc2/m3/tkc-release.log`.
+
 ### M3 performance baseline (§4.2)
 
 Use the source tree from `7d0a9c0` as the fixed corpus. From its root on
@@ -110,14 +122,13 @@ set `LC_ALL=C`. Run `/usr/bin/time -f '%e %M' "$compiler" emit-object "$source" 
 three times for each source, using absolute compiler and output paths.
 Report the median wall time and median of the per-process peak RSS values.
 The baseline compiler was the verified M2 seed. Local raw measurements are
-in `build/rc2/m3/m2-baseline.tsv`, `build/rc2/m3/loader-final.tsv` and
-`build/rc2/m3/frontend-final.tsv`.
+in `build/rc2/m3/`.
 
-| Corpus source under `bootstrap/` | M2 wall / peak RSS | M3 loader wall / peak RSS | M3 frontend wall / peak RSS |
-| --- | ---: | ---: | ---: |
-| `compiler.tk` | 3.64 s / 109908 KiB | 2.82 s / 109520 KiB | 2.81 s / 109608 KiB |
-| `optimization_conformance.tk` | 0.09 s / 10384 KiB | 0.10 s / 10464 KiB | 0.10 s / 10432 KiB |
-| `tkc_conformance.tk` | 0.65 s / 29180 KiB | 0.54 s / 28860 KiB | 0.53 s / 28856 KiB |
+| Corpus source under `bootstrap/` | M2 wall / peak RSS | M3 loader | M3 frontend | M3 TKC |
+| --- | ---: | ---: | ---: | ---: |
+| `compiler.tk` | 3.64 s / 109908 KiB | 2.82 s / 109520 KiB | 2.81 s / 109608 KiB | 2.79 s / 109248 KiB |
+| `optimization_conformance.tk` | 0.09 s / 10384 KiB | 0.10 s / 10464 KiB | 0.10 s / 10432 KiB | 0.10 s / 10344 KiB |
+| `tkc_conformance.tk` | 0.65 s / 29180 KiB | 0.54 s / 28860 KiB | 0.53 s / 28856 KiB | 0.53 s / 28800 KiB |
 
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
@@ -143,8 +154,7 @@ in `build/rc2/m3/m2-baseline.tsv`, `build/rc2/m3/loader-final.tsv` and
 
 - Full RC.2 language redesign (design §3) is not implemented yet; the compiler
   still accepts only rc.1 syntax.
-- Fixed RC.1 limits remain in `bootstrap/lower_body.tk` (4096-byte frame budget) and
-  `bootstrap/tkc_parse.tk` (1 MiB documents and 16,384 nodes).
+- The 4096-byte fixed-array frame budget remains in `bootstrap/lower_body.tk`.
 - No ownership/borrowing (`ref`, `ref mut`), no move analysis, no closures,
   no `async`, no enums/`match`, no `type` aliases, no attributes, no
   `extern "C"`/`export "C"` spelling, no general text interpolation.
@@ -166,8 +176,8 @@ in `build/rc2/m3/m2-baseline.tsv`, `build/rc2/m3/loader-final.tsv` and
 
 ## Exact next actionable step
 
-Continue M3 with the TKC data and schema limits in §4.1. The fixed-array
-frame budget and cross-target frame verification follow.
+Complete M3 with the configurable fixed-array frame budget and verify large
+frame arrays on all five supported targets (§4.1).
 
 ## Resuming
 
