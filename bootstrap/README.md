@@ -1,3 +1,20 @@
+# Native bootstrap
+
+Run `sh bootstrap/bootstrap.sh` on x86-64 GNU/Linux. It verifies the
+decompressed seed against `seed/SHA256SUMS`, builds the compiler twice
+from source, and installs `build/tick` only if all three executables
+match byte for byte. Use `-o PATH` for a different destination and
+`TICK_BOOTSTRAP_DIR` for the scratch directory.
+
+Install zstd and GNU coreutils/diffutils. Reproducing this seed requires
+the same linker and startup objects. Its `cc` is a shell wrapper running
+`zig cc "$@"` with Zig 0.17.1 (LLD 22.1.8). Set `TICK_LINUX64_LINKER`
+to the path of that wrapper if the system default differs. Another
+linker can produce identical stages with a different final executable,
+which fails the seed check. For development, use the verified compiler
+to build changed sources directly into a new path, for example
+`build/tick build bootstrap/compiler.tk --release -o build/candidate`.
+
 # Reproduce the RC.1 release checks
 
 Run from the repository root on x86-64 GNU/Linux. The integrated script

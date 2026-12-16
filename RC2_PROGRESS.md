@@ -4,14 +4,20 @@ Read `RC2_DESIGN.md` first. This file is the short, always-current checkpoint.
 
 ## Current milestone
 
-M1 — baseline, design and progress tracking. **Done.**
-Next: M2 — Rust-free native bootstrap (seed, bootstrap script, native test suite).
+M2 — native bootstrap. **In progress.** Linux host seed verified.
 
 ## Completed changes
 
 ### M1 (commit: see git log "rc2: establish baseline, design and progress")
 - Verified baseline at `82dcc09` (`1.0.0-rc.1`).
 - Wrote `RC2_DESIGN.md` (normative) and this file.
+
+### M2 — Linux seed
+- Verified the existing rc.1 x86-64 Linux seed with a tool-only PATH
+  excluding Cargo and rustc. With Zig 0.17.1 cc, seed == stage1 == stage2
+  (SHA-256 `6e7218b0fafcd025d4717044b68108fe0e47314e377c185d82a610d484f28f61`).
+- Checked rejection of a modified checksum and of a different executable
+  linked by /usr/bin/cc, with no installation in either case.
 
 ## Baseline facts (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
@@ -53,8 +59,7 @@ Next: M2 — Rust-free native bootstrap (seed, bootstrap script, native test sui
 
 ## Remaining tasks (order)
 
-1. M2: seed + `bootstrap/bootstrap.sh` (Rust-free) + native test suite ported
-   from `tests/*.rs`; verify; delete Rust tree, manifests and docs.
+1. M2: cross seeds and native test suite, verify coverage, retire the recovery toolchain.
 2. M3: replace fixed capacities with growable checked storage; add configurable
    limits; extend tests.
 3. M4: canonical syntax parser (dual acceptance) + fixtures.
@@ -70,17 +75,13 @@ Next: M2 — Rust-free native bootstrap (seed, bootstrap script, native test sui
 
 ## Exact next actionable step
 
-M2 step 1: commit `bootstrap/seed/` (zstd-compressed fixed-point native compiler
-built from `bootstrap/compiler.tk` + SHA-256 of the decompressed binary) and
-`bootstrap/bootstrap.sh` that verifies the checksum and reproduces stage1 ==
-stage2 == seed without Rust.
+M2: finish the in-tree Python test port (8 initial failures), verify
+cross seeds and account for unit coverage before removing the recovery tree.
 
 ## Resuming
 
 1. `git log --oneline -5`, `git status --short`, read this file and
    `RC2_DESIGN.md`.
-2. Recreate any scratch compiler with `sh bootstrap/bootstrap.sh` (after M2) or
-   `cargo build --locked && target/debug/tick build bootstrap/compiler.tk
-   --release -o build/s1` (before M2).
+2. Recreate the compiler with `sh bootstrap/bootstrap.sh` (see `bootstrap/README.md`).
 3. Never commit `experiments/build/`, `target/`, `build/` or untracked audit
    files.
