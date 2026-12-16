@@ -4,7 +4,8 @@ Read `RC2_DESIGN.md` first. This file is the short, always-current checkpoint.
 
 ## Current milestone
 
-M2 — native bootstrap. **In progress.** Native integration tests and refreshed seeds verified.
+M2 — native bootstrap and recovery toolchain retirement. **Complete.**
+M3 — growable compiler storage and configurable limits is next.
 
 ## Completed changes
 
@@ -54,7 +55,22 @@ M2 — native bootstrap. **In progress.** Native integration tests and refreshed
   the replacement Unicode generator against both Unicode 18.0.0 input
   files. Its output matched `lexer_unicode_data.tk` byte for byte.
 
-## Baseline facts (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
+### M2 — recovery toolchain retirement
+- Removed the Rust compiler, Cargo manifests, recovery tests and Rust Unicode
+  generator. The README, SDK and compiler docs use the verified native seed.
+- Disabled the object cache during bootstrap. Reverified Linux with Zig
+  0.17.1 on a tool-only PATH without Cargo or rustc and with `TICK_CACHE_DIR`
+  set. Both rebuilds matched the seed, and the cache path was never created.
+- Verified the full release gate in the retirement tree. All eight release
+  suites passed and the native suite reported 41 passed, zero failed and zero
+  skipped, with all five targets exercised. The Linux and Win64 compiler
+  objects reproduced byte for byte. Local logs are in `build/release.QKf7NZ/`.
+- The object-header comparison now uses `emit-object` directly, and the
+  allocation probe selects its wrapping linker at the Linux x86-64 target
+  level. The final gate passed with `TICK_LINUX64_LINKER` set to the Zig wrapper.
+- `python3 docs/render.py --check` and the staged diff whitespace check passed.
+
+## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
 - `target/debug/tick build bootstrap/compiler.tk --release -o s1`: exit 0 (~1 s).
@@ -63,15 +79,12 @@ M2 — native bootstrap. **In progress.** Native integration tests and refreshed
 - `sha256(s2) == sha256(s3)` (byte-identical fixed point). `s1 != s2` because
   s1 is emitted by the Rust compiler's backend.
 - `s2 version` and `s3 version`: `tick 1.0.0-rc.1`.
-- `bootstrap/build/` is empty (no committed seed yet).
-- The Rust compiler is required today to produce the first compiler binary.
+- At this baseline, the initial compiler came from the Rust recovery build.
 
-## Repository map (facts)
+## Repository map
 
-- Native compiler: `bootstrap/*.tk` (138 files, ~24,655 lines).
-- Rust recovery compiler: `src/*.rs` + `src/backend/*.rs` (~17,022 lines),
-  `Cargo.toml`, `Cargo.lock`, `tests/beta2_native.rs`, `tests/native.rs`.
-- Rust-only helper: `bootstrap/generate_lexer_unicode.rs`.
+- Native compiler and seeds in `bootstrap/*.tk` and `bootstrap/seed/`.
+- Native integration suite in `tests/`, run by `tests/run_tests.py`.
 - Conformance fixtures: `bootstrap/*_conformance.tk` and related scripts.
 - Docs: `docs/*.md` (rendered to `.html` by `docs/render.py`).
 - Untracked user files to preserve: `experiments/build/`, `RC2_AUDIT.md`,
@@ -89,29 +102,29 @@ M2 — native bootstrap. **In progress.** Native integration tests and refreshed
 - No ownership/borrowing (`ref`, `ref mut`), no move analysis, no closures,
   no `async`, no enums/`match`, no `type` aliases, no attributes, no
   `extern "C"`/`export "C"` spelling, no general text interpolation.
-- Rust integration tests exercise the Rust compiler, not the native one; their
-  coverage must be ported to a native-runnable suite before Rust is deleted.
 
 ## Remaining tasks (order)
 
-1. M2: native test suite, verify coverage, retire the recovery toolchain.
-2. M3: replace fixed capacities with growable checked storage; add configurable
+1. M3: replace fixed capacities with growable checked storage; add configurable
    limits; extend tests.
-3. M4: canonical syntax parser (dual acceptance) + fixtures.
-4. M5: semantic analysis (methods, enums/match, type alias, closures,
+2. M4: canonical syntax parser (dual acceptance) + fixtures.
+3. M5: semantic analysis (methods, enums/match, type alias, closures,
    interpolation), generics redesign.
-5. M6: TSS v2 ownership/borrow/init/cleanup; defer.
-6. M7: Smart Memory + proof-driven check elimination.
-7. M8: remaining features (async, error handling generalizations, attributes,
+4. M6: TSS v2 ownership/borrow/init/cleanup; defer.
+5. M7: Smart Memory + proof-driven check elimination.
+6. M8: remaining features (async, error handling generalizations, attributes,
    FFI spelling).
-8. M9: migrate compiler/stdlib/examples/tests to canonical syntax; refresh seed.
-9. M10: remove legacy syntax acceptance; refresh seed; docs reconciliation.
-10. M11: final verification record.
+7. M9: migrate compiler/stdlib/examples/tests to canonical syntax; refresh seed.
+8. M10: remove legacy syntax acceptance; refresh seed; docs reconciliation.
+9. M11: final verification record.
 
 ## Exact next actionable step
 
-M2: update active documentation and retire the recovery tree. Run the full
-release gate with all 41 native groups in the resulting tree.
+Record the M2 compiler's wall time and peak RSS on a fixed corpus before
+changing compiler code (§4.2). Start M3 with the loader's module, project
+source and per-file limits (§4.1). Extend the existing loader limit tests to
+cover acceptance above the RC.1 ceilings and diagnostics at the configured
+limits.
 
 ## Resuming
 

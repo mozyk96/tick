@@ -111,10 +111,11 @@ def allocations(root):
     wrapper.chmod(0o700)
     obj = root / "guards.o"
     run("cc", "-Wall", "-Werror", "-c", HERE / "allocation_conformance.c", "-o", obj)
+    env = dict(os.environ, TICK_LINUX64_LINKER=str(wrapper))
     for flags in [[], ALL]:
         exe = root / "alloc"
         run(TICK, "build", HERE / "allocation_conformance.tk", *flags, "--link", obj,
-            "-o", exe, env=dict(os.environ, TICK_LINKER=str(wrapper)))
+            "-o", exe, env=env)
         for i in range(27):
             run(exe, env=dict(os.environ, FAIL_AT=str(i)))
         exe.unlink()

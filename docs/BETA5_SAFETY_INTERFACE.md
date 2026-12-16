@@ -1,8 +1,7 @@
 # Beta.5 safety integration boundary (design only)
 
 Beta.4 must not load experimental rules. Beta.5 work starts in the
-self-hosted compiler after the Stage 2 bootstrap gate; the Rust compiler
-remains recovery infrastructure, not the place to integrate these rules.
+self-hosted compiler after the Stage 2 bootstrap gate.
 
 ## Proof input and results
 

@@ -1,16 +1,14 @@
 # Tick SDK
 
-Tick uses the Rust compiler to build the self-hosted driver. Use a stable Rust
-toolchain compatible with `Cargo.lock` and a system linker driver for the
-selected target. See [target support](TARGETS.md) for drivers, runtime
-requirements and validation status.
+Build the self-hosted driver on x86-64 GNU/Linux using the
+[verified seed and matching linker](../bootstrap/README.md). See
+[target support](TARGETS.md) for runtime requirements, cross drivers
+and validation status.
 
-From the Tick repository:
+From the Tick repository, run
 
 ```sh
-cargo build --locked
-mkdir -p build
-target/debug/tick build bootstrap/compiler.tk --release -o build/tick
+sh bootstrap/bootstrap.sh
 export PATH="$PWD/build:$PATH"
 export TICK_STDLIB="$PWD/stdlib"
 tick --version
@@ -564,7 +562,7 @@ commit and uses the installed container for subsequent builds.
 | --- | --- |
 | `--target <triple>` | Override the manifest target; see [target matrix](TARGETS.md). Use `build` and a suitable runner for cross-target programs. |
 | `--cpu <name>` | Override compatibility ceiling or tuning profile. `generic` is the default; valid names depend on the [target](TARGETS.md). |
-| `--backend native\|cranelift` | Select the Rust recovery backend. `native` is the default and `cranelift` requires a compiler built with Cargo feature `cranelift-reference` and supports `generic`, `x86-64-v1`, or host-detected `native`. |
+| `--backend native` | Explicitly select the native backend, the only available backend. |
 | `--release` or `--profile debug\|release` | Select a named profile. `debug` is the default. |
 | `--sccp`, `--const-fold`, `--math-opt`, `--dce`, `--prune-functions`, `--tail-call`, `--memory-opt`, `--fast-div`, `--simd` | Independently enable an [implemented optimization](OPTIMIZATIONS.md). |
 | `--bounds-opt`, `--copy-prop`, `--lto`, `--whole-program` | Select individual self-hosted passes. Bounds elimination and LTO require AMD64. |

@@ -1,4 +1,10 @@
-# Tick 1.0.0-rc.1
+# Tick development history
+
+For current work see the [RC.2 checkpoint](RC2_PROGRESS.md) and
+[native bootstrap](bootstrap/README.md). The release records below
+describe their respective tags.
+
+## Tick 1.0.0-rc.1
 
 The local checkpoint `v1.0.0-rc.1` follows beta.6 (`d56ce8b`) on
 2026-12-14. See the [release checklist](RC1_CHECKLIST.md),
@@ -29,8 +35,7 @@ The local checkpoint `v1.0.0-rc.1` follows beta.6 (`d56ce8b`) on
   advances through long documents.
 - Separate Linux and Win64 linker and sysroot overrides allow both
   x86-64 targets in one environment. Native object emission is independent
-  of Rust, LLVM and Wine. The Rust recovery compiler still builds the
-  self-hosted driver from source.
+  of Rust, LLVM and Wine. The release used a recovery compiler for its initial build.
 
 ## RC.1 verification
 
@@ -86,7 +91,7 @@ platform support and Tick Lite remain outside this release.
 # Tick 1.0.0-beta.6
 
 The primary release gates passed on 2026-12-13. The local checkpoint
-is `v1.0.0-beta.6`. The Rust compiler remains the recovery path.
+is `v1.0.0-beta.6`. That tag retained a recovery compiler.
 The Tick-written driver provides the SDK host operations.
 
 Start with the [SDK guide](docs/SDK.md), [API reference](docs/API.md)
@@ -322,7 +327,7 @@ IDs, square root, and test assertions. Linux uses direct socket, event,
 sleep, and process-ID syscalls. Module and package reads validate the
 opened file with `openat` and `fstat` without following the final symlink.
 
-The Tick-written compiler independently rebuilds on Linux x86-64 and Windows x86-64 under Wine. The Rust reference serves as Stage 0 for bootstrapping and recovery.
+The Tick-written compiler independently rebuilds on Linux x86-64 and Windows x86-64 under Wine. That release used a separate Stage 0 for bootstrapping and recovery.
 
 | Area | Implemented and validated |
 |---|---|
@@ -631,7 +636,7 @@ module graph. The conformance probe checks that the embedded native frontend
 UTF-8 validator matches the Stage 0 source file.
 
 The body and owned cleanup probe was built and run on Linux x86-64 with
-`target/debug/tick build bootstrap/lower_body_conformance.tk --release`.
+a release build of `bootstrap/lower_body_conformance.tk`.
 It checks successful lowering, immutable and unknown assignments, duplicate
 bindings, unreachable statements, aggregate storage limits, and array/text cleanup. It checks range-loop and conditional block targets, widening headers, cleanup on fallthrough, break and continue, and diagnoses invalid loop control, out-of-scope references and invalid optional destructuring. The Stage 0 aggregate range-analysis work limit was raised from one to four million for the growing bootstrap; the focused fail-closed budget test passed.
 
@@ -652,17 +657,6 @@ Recorded before the pause:
 - Before argument support, relocatable objects for the source probe were
   emitted for i686 Linux, AArch64 Linux, and Win32/Win64. No cross link or
   execution was performed for these changes.
-
-```sh
-cargo build --locked --features cranelift-reference
-d=$(mktemp -d)
-for backend in native cranelift; do
-    target/debug/tick build bootstrap/source_probe.tk --backend "$backend" --release -o "$d/source-$backend"
-    "$d/source-$backend" bootstrap/syntax_program.tk
-    "$d/source-$backend" < bootstrap/source_loader.tk
-done
-cargo test --locked --features cranelift-reference --test native constructed_text_outlives_its_input_and_releases_copies
-```
 
 See [bootstrap instructions](bootstrap/README.md) for the parser and earlier
 probe commands, and [README](README.md) for the full check commands.

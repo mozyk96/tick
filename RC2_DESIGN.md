@@ -5,8 +5,8 @@ this document wins until it is amended. `RC2_PROGRESS.md` records what is
 actually implemented; this file records what must be true when RC.2 is done.
 
 Baseline: `82dcc09` (`1.0.0-rc.1`), master. The native compiler written in Tick
-(`bootstrap/*.tk`) is the authoritative implementation. The Rust compiler in
-`src/` is a recovery bootstrap subset and is scheduled for removal.
+(`bootstrap/*.tk`) is the authoritative implementation. The baseline's
+recovery compiler is archived in the RC.1 tag. RC.2 bootstraps from native seeds.
 
 ## 1. Scope
 

@@ -1,13 +1,13 @@
 # Tick 1.0.0-rc.1
 
 Tick is a native systems language with a self-hosted compiler and the TKC
-configuration format. The Rust compiler bootstraps the Tick compiler.
+configuration format. The [RC.2 development checkpoint](RC2_PROGRESS.md)
+uses verified native seeds and retains the RC.1 language and version.
 
 RC.1 adds [generic functions and structures](docs/SPEC.md#generics),
 [methods](docs/SPEC.md#methods), [native worker batches](docs/SDK.md#workers-and-stream-transfer),
 [source packages](docs/SDK.md#source-packages) and [Smart Build](docs/SDK.md#smart-build).
-Use the Tick-written compiler for these features. See the
-[release checklist](RC1_CHECKLIST.md) for local verification.
+See the [release checklist](RC1_CHECKLIST.md) for local verification.
 
 The [SDK guide](docs/SDK.md), [standard-library reference](docs/API.md)
 and [offline HTML](docs/API.html) include runnable file, hardware and
@@ -16,13 +16,13 @@ HTTP examples. See [release verification](DEVELOPMENT_STATUS.md) and
 
 ## Build and use
 
-On x86-64 GNU/Linux, use stable Rust 1.97 or later and a `cc` linker driver
-with the system glibc development files:
+On x86-64 GNU/Linux, follow the [bootstrap setup](bootstrap/README.md).
+The fixed point requires zstd, GNU utilities and the same linker used
+for the seed (Zig 0.17.1 as `cc`). Ordinary builds need a linker driver
+for the selected target.
 
 ```sh
-cargo build --locked
-mkdir -p build
-target/debug/tick build bootstrap/compiler.tk --release -o build/tick
+sh bootstrap/bootstrap.sh
 export TICK_STDLIB="$PWD/stdlib"
 build/tick doctor
 build/tick new hello
@@ -63,18 +63,14 @@ for exact limits and cross-linker setup.
 ./build/tick build example.tk --cpu znver3 --sccp --tail-call --fast-div --explain-opt
 ```
 
-The default build has no Cargo dependencies. To compare with
-the beta.1 backend, build the Rust compiler with `--features cranelift-reference`
-and select `target/debug/tick build --backend cranelift`.
-There is no source transpilation, interpreter, VM, or garbage collector.
-
-For development:
+For development, use Python 3.11 or later and GNU binutils to run the
+[native tests](bootstrap/README.md#native-tests). The compiler writes
+native objects directly.
 
 ```sh
-cargo fmt --check
-cargo check --locked --all-targets
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+python3 -B tests/run_tests.py
+bootstrap/verify_compiler_phase.sh build/tick
+python3 docs/render.py --check
 ```
 
 See the [language specification](docs/SPEC.md), [compiler design](docs/COMPILER.md),

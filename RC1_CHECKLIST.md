@@ -23,7 +23,6 @@ no Wine installation for cross-emission.
 
 ```sh
 bootstrap/verify_release.sh /path/to/corpora
-cargo test --locked --features cranelift-reference
 python3 docs/render.py --check
 git diff --check
 ```

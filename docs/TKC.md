@@ -1,7 +1,6 @@
 # TKC data format
 
-TKC is a standalone text format for data such as project manifests. The Rust
-module `tick::tkc` exposes `parse`, `serialize`, and `validate`. The examples
+TKC is a standalone text format for data such as project manifests. The examples
 below illustrate the data and schema syntax. The native compiler uses
 [tkc.tk](../bootstrap/tkc.tk) and TKS validation for project manifests,
 canonical dependency locks and [Smart Build graphs](SDK.md#smart-build).

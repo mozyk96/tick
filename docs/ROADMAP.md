@@ -1,7 +1,7 @@
 # Roadmap
 
-The current [RC.1 checklist](../RC1_CHECKLIST.md) tracks readiness for
-stable 1.0.0. The beta milestones below preserve their original design
+The [RC.2 checkpoint](../RC2_PROGRESS.md) tracks current development.
+The beta milestones below preserve their original design
 goals. See [development status](../DEVELOPMENT_STATUS.md) for delivered
 features and [known issues](../KNOWN_ISSUES.md) for the verification boundary.
 
@@ -22,26 +22,17 @@ features and [known issues](../KNOWN_ISSUES.md) for the verification boundary.
 3. **I/O and diagnostics:** supply a narrow trusted system layer for files,
    command-line arguments, process exit and invoking the linker. Specify
    resource ownership, typed I/O errors, UTF-8 validation, escape processing
-   and short read/write handling. Make TKC/TKS available to the Tick CLI
-   without calling the Rust implementation at runtime. Beta.4 starts this
+   and short read/write handling. Implement TKC/TKS in the Tick CLI. Beta.4 starts this
    with frame-buffer open/read/write/close over NUL-terminated paths;
    offsets and counts now support chunked binary transfers without padding
    output. Arguments, process control and linker invocation remain to be
    designed.
 4. **Port and validate:** migrate lexer, parser, resolution and diagnostics,
    CFG and range verification, optimization, x86 byte emission, ABI, ELF,
-   linking and CLI. Port against the Rust behavior and regression fixtures.
+   linking and CLI. Compare the results against regression fixtures.
 
-| Stage | Gate |
-|---|---|
-| 0 | Retained Rust bootstrap with native code generation and no Cranelift requirement. It builds the probes, not a complete Tick compiler. |
-| 1 | The full compiler built by Stage 0 runs and compiles its complete Tick sources itself. |
-| 2 | The self-compiled compiler builds itself again and emits and runs representative programs. Compare diagnostics, exit codes, output, normalized artifacts and exact bytes where linker inputs permit. |
-
-The [bootstrap notes](../bootstrap/README.md) explain why the probes do not
-constitute Stage 1.
-The higher bootstrap stages must run without Rust, LLVM or Cranelift at
-runtime; an external system linker is still allowed.
+See the [bootstrap notes](../bootstrap/README.md) for the current seed,
+self-compilation stages and checks.
 
 ## Beta.5: validated memory-safety analysis in Tick
 

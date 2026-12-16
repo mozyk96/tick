@@ -438,9 +438,8 @@ or continue. The success binding is visible after the fallback.
 <code>Result&lt;void, E&gt;</code> accepts a bare <code>return</code> for success. Use <code>let _</code> to
 handle its error without introducing a success binding.</p>
 <h2 id="implementation-boundary">Implementation boundary</h2>
-<p>The Tick-written compiler is the reference for this grammar. The Rust
-recovery driver accepts the subset needed to rebuild it. Debug and release
-use the same source-level semantics. The original backend is the default; CPU selection does not
+<p>The Tick-written compiler is the reference for this grammar. Debug and
+release use the same source-level semantics. CPU selection does not
 change the grammar, integer proofs, or floating-point comparisons. A NaN
 compares unordered (<code>!=</code> is true; <code>==</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, and <code>&gt;=</code> are false).</p>
 <p>There are no enums, interfaces, generic argument inference,

@@ -2,13 +2,13 @@
 
 Run `sh bootstrap/bootstrap.sh` on x86-64 GNU/Linux. It verifies the
 decompressed seed against `seed/SHA256SUMS`, builds the compiler twice
-from source, and installs `build/tick` only if all three executables
-match byte for byte. Use `-o PATH` for a different destination and
-`TICK_BOOTSTRAP_DIR` for the scratch directory.
+from source with the object cache disabled, and installs `build/tick`
+only if all three executables match byte for byte. Use `-o PATH` for a
+different destination and `TICK_BOOTSTRAP_DIR` for the scratch directory.
 
 Install zstd, grep and GNU coreutils/diffutils. Reproducing this seed requires
-the same linker and startup objects. The seed linker adds `-g0 -s` to
-exclude build-machine debug paths. Its `cc` is a shell wrapper running
+the same linker and startup objects. The script adds `-g0 -s` to exclude
+host-specific debug paths. The seed uses a `cc` shell wrapper running
 `zig cc "$@"` with Zig 0.17.1 (LLD 22.1.8). Set `TICK_LINUX64_LINKER`
 to the path of that wrapper if the system default differs. Another
 linker can produce identical stages with a different final executable,
@@ -32,10 +32,31 @@ and its successor to recompile the same source. Both objects and binaries
 must match. All three links use the same external cross driver with
 `SOURCE_DATE_EPOCH=1` to make the PE timestamp deterministic.
 
-## Reproduce the RC.1 release checks
+## Native tests
+
+After bootstrapping, run `python3 -B tests/run_tests.py` from the repository
+root on Linux x86-64. Use Python 3.11 or later and GNU binutils. Pass
+substrings of test names to run a subset. Set `TICK` to test a different
+compiler. Examples include `python3 -B tests/run_tests.py checked_file_io`
+and `TICK=build/candidate python3 -B tests/run_tests.py parser_spans`.
+
+The suite exercises CLI behavior, diagnostics and executable output.
+Small Tick probes call the compiler modules directly. Cross-execution
+requires a pair of executable paths per target. The runner receives
+the program path as its first argument. A missing linker skips that
+target, while a configured linker without its runner fails the test.
+
+| Target | Linker | Runner |
+| --- | --- | --- |
+| Linux AArch64 | `TICK_TEST_AARCH64_LINKER` | `TICK_TEST_AARCH64_RUNNER` |
+| Linux i686 | `TICK_TEST_I686_LINKER` | `TICK_TEST_I686_RUNNER` |
+| Windows x86-64 | `TICK_TEST_WIN64_LINKER` | `TICK_TEST_WIN64_RUNNER` |
+| Windows i686 | `TICK_TEST_WIN32_LINKER` | `TICK_TEST_WIN32_RUNNER` |
+
+## Integrated release checks
 
 Run from the repository root on x86-64 GNU/Linux. The integrated script
-uses Bash, the locked Rust toolchain, Python 3.11 or later, GNU binary
+uses the native bootstrap above, Bash, Python 3.11 or later, GNU binary
 utilities, the zstd CLI, a Linux C toolchain, a MinGW-compatible cross driver, Wine
 and a Windows-hosted linker. Use absolute paths for the cross driver
 and Wine wrapper. The HTTP tests use loopback, OpenSSL, stunnel and
@@ -47,6 +68,7 @@ as `JSONTestSuite/` and [toml-test at 96fd088](https://github.com/toml-lang/toml
 as `toml-test/`. Replace the sample tool paths below with local paths.
 
 ```sh
+export TICK_LINUX64_LINKER=/path/to/zig-cc-wrapper
 export WIN_CC=/usr/bin/x86_64-w64-mingw32-gcc
 export WINE=/usr/bin/wine
 export WIN_TICK_LINKER='C:\llvm-mingw\bin\gcc.exe'
@@ -56,6 +78,8 @@ bootstrap/verify_release.sh /path/to/corpora
 python3 docs/render.py --check
 ```
 
+The integrated runner supplies the Win64 test pair from `WIN_CC` and
+`WINE`. Configure the remaining pairs above for all-target execution.
 The harness saves per-suite logs, primary compiler binaries and compared
 objects below `build/release.*`. It always compares Windows-hosted Linux
 object emission with native emission. To also link and execute that Linux
@@ -71,7 +95,7 @@ Use the integrated scripts to check byte-for-byte object reproduction and
 run representative programs after self-compilation:
 
 ```sh
-cargo build --locked
+sh bootstrap/bootstrap.sh
 sh bootstrap/verify_linux_bootstrap.sh
 CC=x86_64-w64-mingw32-gcc WINE=wine sh bootstrap/verify_windows_bootstrap.sh
 ```
@@ -82,32 +106,21 @@ rebuilds under Wine. Set `WIN_TICK_LINKER` to the Windows path of a
 GNU-compatible linker driver to also verify the Win64 compiler's own
 linker invocation, explicit-output project builds, and project runs.
 
-Run from the repository root on x86-64 GNU/Linux with the Rust toolchain
-and the SDK's ordinary GCC-compatible system driver:
+To exercise individual compiler modules, run the probes directly.
 
 ```sh
-cargo build --locked
-mkdir -p build
-target/debug/tick build bootstrap/x86_probe.tk --release -o build/x86-probe
-target/debug/tick build bootstrap/lexer_probe.tk --release -o build/lexer-probe
-target/debug/tick build bootstrap/lexer_conformance.tk --release -o build/lexer-conformance
-target/debug/tick build bootstrap/source_probe.tk --release -o build/source-probe
-target/debug/tick build bootstrap/syntax_expr_conformance.tk --release -o build/syntax-expr-conformance
-target/debug/tick build bootstrap/syntax_program_conformance.tk --release -o build/syntax-program-conformance
-./build/x86-probe
-./build/lexer-probe
-./build/lexer-conformance
+build/tick run bootstrap/x86_probe.tk --release
+build/tick run bootstrap/lexer_probe.tk --release
+build/tick run bootstrap/lexer_conformance.tk --release
+build/tick build bootstrap/source_probe.tk --release -o build/source-probe
 ./build/source-probe < examples/hello.tk
-./build/syntax-expr-conformance
-./build/syntax-program-conformance
+build/tick run bootstrap/syntax_expr_conformance.tk --release
+build/tick run bootstrap/syntax_program_conformance.tk --release
 ```
 
-`x86_fields.tk` contains the existing beta.3 leaf instruction-field port.
-`numeric_digits.tk` ports the digit-and-separator loop from
-`src/syntax.rs`, using the new native checked UTF-8 byte access. It returns
-a byte offset or `none`; the lexer probe covers base 2, 10 and 16, malformed
-separators, UTF-8 boundaries, and EOF. It does not tokenize source or
-replace the Rust scanner in the production compiler.
+`numeric_digits.tk` scans digits and separators using checked byte access.
+The lexer probe covers bases 2, 10 and 16, malformed separators, UTF-8
+boundaries and end of input.
 
 `lexer.tk` uses the digit scanner to classify full numeric literals. It also
 scans comments, newlines, keywords, Unicode identifiers, punctuation,
@@ -123,18 +136,18 @@ The source probe connects the loader to the lexer and parser. The
 on entire Tick files, for example `./build/source-probe < bootstrap/lexer.tk`.
 The probe stops after parsing; it does not resolve imports or emit code.
 
-The Tick lexer uses the committed `lexer_unicode_data.tk` at build time and
-does not call Rust for Unicode classification. The table is pinned to the
-Unicode version in its header. To refresh it against the Stage 0 reference:
+The lexer builds with the committed `lexer_unicode_data.tk`. For
+regeneration, place Unicode 18.0.0
+[DerivedCoreProperties.txt](https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt)
+and [DerivedGeneralCategory.txt](https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt)
+in one directory. Verify the Alphabetic and numeric ranges with
 
 ```sh
-rustc bootstrap/generate_lexer_unicode.rs -o build/generate-lexer-unicode
-./build/generate-lexer-unicode > bootstrap/lexer_unicode_data.tk
+python3 bootstrap/generate_lexer_unicode.py /path/to/ucd | cmp - bootstrap/lexer_unicode_data.tk
 ```
 
-`elf64_header.tk`, `elf32_header.tk` and `coff_header.tk` port the object
-header writers and are checked byte-for-byte against `backend/elf` and
-`backend/coff` for the x86-64, AArch64, i686, Win64 and Win32 targets.
+The standalone header writers are checked byte for byte against the
+compiler's ELF and COFF objects for all five targets.
 Checked frame byte buffers and the `file_open`/`file_read`/`file_write`/
 `file_close` intrinsics are exercised by the native and cross-runner tests.
 `binary_stream.tk` uses checked ranged file transfers for byte-exact chunked
@@ -143,16 +156,10 @@ descriptors or provide a compiler entry point. Reproduce the object-header
 comparison, file I/O and stream tests from the repository root:
 
 ```sh
-cargo test --locked --test beta2_native tick_object_headers_match_native_writers
-cargo test --locked --test beta2_native checked_file_io
-cargo test --locked --test beta2_native bootstrap_binary_stream
+python3 -B tests/run_tests.py tick_object_headers checked_file_io bootstrap_binary_stream
 ```
 
-The Rust recovery compiler builds [compiler.tk](compiler.tk). Each
-subsequent stage can build the next from Tick source with a system linker.
-Keep the compiler itself within the recovery grammar. Use the Tick-written
-driver for RC.1 generics, methods and SDK workflows. See the
-[architecture notes](../docs/COMPILER.md).
+See the [architecture notes](../docs/COMPILER.md) for the compiler pipeline.
 
 The compiler includes a generated subset of the SDK SHA-256 module so
 that package and cache validation work without a configured SDK. Refresh

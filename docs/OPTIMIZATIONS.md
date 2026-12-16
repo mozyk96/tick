@@ -78,5 +78,4 @@ retain the staged copy and old-value cleanup. A nonempty fixed fill can
 transfer its initializer to the first element and retain only later copies.
 
 Arbitrary native object rewriting, general loop vectorization, PGO and
-unrestricted inlining remain outside these passes. The Rust recovery
-compiler retains its own legacy registry.
+unrestricted inlining remain outside these passes.

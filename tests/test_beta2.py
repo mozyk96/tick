@@ -657,12 +657,7 @@ def checked_byte_buffers():
 
 @test
 def tick_object_headers_match_native_writers():
-    scratch = Scratch("fn main(): i32 = 0")
-    driver = scratch.write(
-        "capture",
-        '#!/bin/sh\nfirst=$1\nfor last do :; done\ncp "$first" "$last"\n',
-    )
-    driver.chmod(0o700)
+    scratch = Scratch()
     for module in ["elf32_header", "elf64_header", "coff_header"]:
         scratch.write(
             f"{module}.tk", (ROOT / "bootstrap" / f"{module}.tk").read_text()
@@ -681,17 +676,10 @@ def tick_object_headers_match_native_writers():
             ),
         )
         fixture = f"{target}.o"
-        env = base_env({"TICK_LINKER": str(driver)})
-        env.pop("TICK_SYSROOT", None)
-        result = subprocess.run(
-            [str(COMPILER), "build", "main.tk", "-o", fixture, "--target", target],
-            cwd=scratch.path,
-            env=env,
-            capture_output=True,
-        )
+        result = scratch.run_tick(["emit-object", "main.tk", fixture, "--target", target])
         if result.returncode != 0:
             raise AssertionError(
-                f"object build {target} failed: {diagnostics(result)}"
+                f"object emission for {target} failed: {diagnostics(result)}"
             )
         obj = (scratch.path / fixture).read_bytes()
         if "windows" in target:

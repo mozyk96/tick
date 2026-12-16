@@ -439,9 +439,8 @@ handle its error without introducing a success binding.
 
 ## Implementation boundary
 
-The Tick-written compiler is the reference for this grammar. The Rust
-recovery driver accepts the subset needed to rebuild it. Debug and release
-use the same source-level semantics. The original backend is the default; CPU selection does not
+The Tick-written compiler is the reference for this grammar. Debug and
+release use the same source-level semantics. CPU selection does not
 change the grammar, integer proofs, or floating-point comparisons. A NaN
 compares unordered (`!=` is true; `==`, `<`, `<=`, `>`, and `>=` are false).
 

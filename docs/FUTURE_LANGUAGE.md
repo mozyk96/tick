@@ -8,9 +8,8 @@ This historical design record predates RC.1. For current syntax see
 
 - Keep braces, newline-separated statements, `let`/`let mut`, explicit
   parameter types, `: type` results, and inference for unambiguous bindings.
-  Author new code with brace-bodied functions. Stage 0 still accepts its
-  existing expression bodies for source compatibility; this is not a new
-  syntax direction.
+  Author new code with brace-bodied functions. RC.1 also accepts
+  expression bodies for source compatibility.
 - Keep unified `text`, `bool`, the existing explicit and range-constrained
   numeric types, simple structures, and fixed and growable arrays. Plan for
   `char`. Ownership and access control must not require manual

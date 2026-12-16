@@ -15,14 +15,12 @@ p,li{overflow-wrap:anywhere}main{padding-bottom:6em}h2:target{color:#007361}
 </style></head>
 <body><header><nav><strong>Tick 1.0.0-rc.1</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a></nav></header>
 <main><h1 id="tick-sdk">Tick SDK</h1>
-<p>Tick uses the Rust compiler to build the self-hosted driver. Use a stable Rust
-toolchain compatible with <code>Cargo.lock</code> and a system linker driver for the
-selected target. See <a href="TARGETS.md">target support</a> for drivers, runtime
-requirements and validation status.</p>
-<p>From the Tick repository:</p>
-<pre><code class="language-sh">cargo build --locked
-mkdir -p build
-target/debug/tick build bootstrap/compiler.tk --release -o build/tick
+<p>Build the self-hosted driver on x86-64 GNU/Linux using the
+<a href="../bootstrap/README.md">verified seed and matching linker</a>. See
+<a href="TARGETS.md">target support</a> for runtime requirements, cross drivers
+and validation status.</p>
+<p>From the Tick repository, run</p>
+<pre><code class="language-sh">sh bootstrap/bootstrap.sh
 export PATH=&quot;$PWD/build:$PATH&quot;
 export TICK_STDLIB=&quot;$PWD/stdlib&quot;
 tick --version
@@ -564,8 +562,8 @@ commit and uses the installed container for subsequent builds.</p>
 <td>Override compatibility ceiling or tuning profile. <code>generic</code> is the default; valid names depend on the <a href="TARGETS.md">target</a>.</td>
 </tr>
 <tr>
-<td><code>--backend native|cranelift</code></td>
-<td>Select the Rust recovery backend. <code>native</code> is the default and <code>cranelift</code> requires a compiler built with Cargo feature <code>cranelift-reference</code> and supports <code>generic</code>, <code>x86-64-v1</code>, or host-detected <code>native</code>.</td>
+<td><code>--backend native</code></td>
+<td>Explicitly select the native backend, the only available backend.</td>
 </tr>
 <tr>
 <td><code>--release</code> or <code>--profile debug|release</code></td>
