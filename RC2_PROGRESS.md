@@ -4,7 +4,7 @@ Read `RC2_DESIGN.md` first. This file is the short, always-current checkpoint.
 
 ## Current milestone
 
-M2 — native bootstrap. **In progress.** Host and cross seeds verified.
+M2 — native bootstrap. **In progress.** Native integration tests and refreshed seeds verified.
 
 ## Completed changes
 
@@ -24,6 +24,20 @@ M2 — native bootstrap. **In progress.** Host and cross seeds verified.
   (QEMU 11.0.3) passed. Each cross-build, seed and both rebuilds
   matched byte for byte with Zig 0.17.1 cross linking. Rechecked Linux
   after sharing the unpack and checksum step.
+
+### M2 — integration suite and target diagnostics
+- Finished the Python CLI port. Combined stdout/stderr for diagnostics,
+  tested the documented scalar SIMD fallback, isolated file I/O, fixed
+  runner arguments and separated unconfigured targets from passes.
+- The port exposed an i686 regression. Reject unsupported scalar widths
+  before wrapping them in optional, array, record or Result types. Both
+  i686 targets now report E_TARGET_TYPE before invoking any linker.
+- Refreshed the three seeds after the compiler fix, stripping host-specific
+  startup debug paths. All three fixed points reverified. Current checksums
+  are in `bootstrap/seed/SHA256SUMS`. The version string remains rc.1.
+- All 31 integration groups passed, including Win32/Win64 via Wine and
+  i686/AArch64 via QEMU. Six additional compiler groups passed for
+  imports, diagnostics, syntax, range semantics, limits and DCE.
 
 ## Baseline facts (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
@@ -81,7 +95,8 @@ M2 — native bootstrap. **In progress.** Host and cross seeds verified.
 
 ## Exact next actionable step
 
-M2: finish the in-tree Python test port (8 initial failures), account for unit coverage before removing the recovery tree.
+M2: finish TKC and backend unit coverage, verify the native release gate,
+then retire the recovery compiler and update active documentation.
 
 ## Resuming
 

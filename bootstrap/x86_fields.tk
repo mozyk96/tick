@@ -1,4 +1,4 @@
-// Pure field encoding port from the Rust bootstrap. No I/O or dynamic storage.
+// Pure field encodings. No I/O or dynamic storage.
 pub fn rex(wide: bool, reg: u8[0..15], rm: u8[0..15], force: bool): u8? {
     let w: u8 = if wide { 8 } else { 0 }
     let prefix: u8 = 64 | w | ((reg & 8) >> 1) | (rm >> 3)

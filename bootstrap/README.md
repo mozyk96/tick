@@ -7,7 +7,8 @@ match byte for byte. Use `-o PATH` for a different destination and
 `TICK_BOOTSTRAP_DIR` for the scratch directory.
 
 Install zstd, grep and GNU coreutils/diffutils. Reproducing this seed requires
-the same linker and startup objects. Its `cc` is a shell wrapper running
+the same linker and startup objects. The seed linker adds `-g0 -s` to
+exclude build-machine debug paths. Its `cc` is a shell wrapper running
 `zig cc "$@"` with Zig 0.17.1 (LLD 22.1.8). Set `TICK_LINUX64_LINKER`
 to the path of that wrapper if the system default differs. Another
 linker can produce identical stages with a different final executable,

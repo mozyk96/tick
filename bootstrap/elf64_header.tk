@@ -1,4 +1,4 @@
-// Port of the ELF64 header serialization in src/backend/elf.rs.
+// Standalone ELF64 header writer.
 // The caller must lay out the sections and compute shoff first.
 fn byte(value: u64, index: u64[0..7]): u8 {
     return u8((value >> (index << 3)) & 255)

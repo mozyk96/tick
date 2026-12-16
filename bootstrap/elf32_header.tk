@@ -1,4 +1,4 @@
-// Port of the ELF32 header serialization in src/backend/elf.rs.
+// Standalone ELF32 header writer.
 fn byte(value: u32, index: u32[0..3]): u8 {
     return u8((value >> (index << 3)) & 255)
 }

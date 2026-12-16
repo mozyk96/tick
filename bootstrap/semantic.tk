@@ -433,6 +433,10 @@ fn type_result(m: loader::Module, node: syntax_expr::Node, symbol: Declaration?,
         let base = scalar(name, pointer_bits, context == type_result_context()) else {
             return bad_type(report(m.id, node, "E204", named_message("type `", name, "` is not supported here")))
         }
+        // Check the scalar before wrapping it in an array, optional or aggregate.
+        if pointer_bits == 32 && (base.kind == ir::ty_kind_f64() || base.bits == 64) {
+            return bad_type(report(m.id, node, "E_TARGET_TYPE", named_message("type `", name, "` is not implemented on i686")))
+        }
         return apply_type(m, node, tokens, base, pointer_bits, context)
     }
     if decl.node.tag != 43 {
@@ -511,9 +515,6 @@ pub fn resolve_type(m: loader::Module, node: syntax_expr::Node, tokens: lexer::L
         if has_error(ok.error) { return ok }
         let err = resolve_type(m, failure, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_field())
         if has_error(err.error) { return err }
-        if !target_field_supported(ok.contract.ty, pointer_bits) || !target_field_supported(err.contract.ty, pointer_bits) {
-            return bad_type(report(m.id, node, "E_TARGET_TYPE", "Result payload type is not implemented on i686"))
-        }
         let result = result_type(m, node, ok.contract.ty, err.contract.ty, layouts, fields, slots)
         if has_error(result.error) { return result }
         return apply_type(m, node, tokens, result.contract.ty, pointer_bits, context)
@@ -635,12 +636,6 @@ fn collect_declarations(modules: loader::Module[], tokens: lexer::Lexeme[], node
         }
     }
     return none
-}
-
-fn target_field_supported(ty: ir::Ty, pointer_bits: u8): bool {
-    if pointer_bits != 32 { return true }
-    let payload = ir::ty_inner(ty) else { return ty.kind != ir::ty_kind_f64() && ty.bits != 64 }
-    return payload.kind != ir::ty_kind_f64() && payload.bits != 64
 }
 
 fn native_width(ty: ir::Ty): u16 {
@@ -809,9 +804,6 @@ fn layout_record(decl: Declaration, depth: usize, modules: loader::Module[], tok
         let typed = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_field())
         if has_error(typed.error) { return typed.error }
         let ty = typed.contract.ty
-        if !target_field_supported(ty, pointer_bits) {
-            return some(report(mod_id, type_node, "E_TARGET_TYPE", "structure field type is not implemented on i686"))
-        }
         let end = checked_add(words, ir::ty_words(ty)) else { return some(too_large) }
         if end > 128 { return some(too_large) }
         if !add_text_slots(ty, words, layouts, slots, record_slots) ||

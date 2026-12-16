@@ -50,6 +50,9 @@ trap 'exit 1' HUP INT TERM
 seed="$work/$seed_name"
 (cd "$work" && sh "$root/bootstrap/unpack_seed.sh" "$seed_name")
 
+# Omit host-specific CRT debug paths from the fixed point.
+export TICK_SEED_CC="${TICK_LINUX64_LINKER:-${TICK_LINKER:-cc}}"
+export TICK_LINUX64_LINKER="$root/bootstrap/seed_linker.sh"
 "$seed" build "$root/bootstrap/compiler.tk" --release -o "$work/stage1"
 "$work/stage1" build "$root/bootstrap/compiler.tk" --release -o "$work/stage2"
 if ! cmp -s "$work/stage1" "$work/stage2"; then
