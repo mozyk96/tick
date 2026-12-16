@@ -48,13 +48,7 @@ trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
 seed="$work/$seed_name"
-zstd -dq -c "$seed_dir/$seed_name.zst" > "$seed"
-# Bind the digest to the executable we are about to run.
-(cd "$work" && sha256sum "$seed_name") | cmp - "$seed_dir/SHA256SUMS" || {
-    echo "bootstrap: seed SHA-256 mismatch" >&2
-    exit 1
-}
-chmod 755 "$seed"
+(cd "$work" && sh "$root/bootstrap/unpack_seed.sh" "$seed_name")
 
 "$seed" build "$root/bootstrap/compiler.tk" --release -o "$work/stage1"
 "$work/stage1" build "$root/bootstrap/compiler.tk" --release -o "$work/stage2"

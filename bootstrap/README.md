@@ -6,7 +6,7 @@ from source, and installs `build/tick` only if all three executables
 match byte for byte. Use `-o PATH` for a different destination and
 `TICK_BOOTSTRAP_DIR` for the scratch directory.
 
-Install zstd and GNU coreutils/diffutils. Reproducing this seed requires
+Install zstd, grep and GNU coreutils/diffutils. Reproducing this seed requires
 the same linker and startup objects. Its `cc` is a shell wrapper running
 `zig cc "$@"` with Zig 0.17.1 (LLD 22.1.8). Set `TICK_LINUX64_LINKER`
 to the path of that wrapper if the system default differs. Another
@@ -15,7 +15,23 @@ which fails the seed check. For development, use the verified compiler
 to build changed sources directly into a new path, for example
 `build/tick build bootstrap/compiler.tk --release -o build/candidate`.
 
-# Reproduce the RC.1 release checks
+## Cross seeds
+
+Run `bootstrap/verify_cross_seed.sh win64` and
+`bootstrap/verify_cross_seed.sh aarch64` from the repository root after
+the Linux bootstrap. Set `WIN_CC` and `ARM64_CC` to driver wrappers
+running Zig 0.17.1 with `cc -target x86_64-windows-gnu -g0 -s "$@"` and
+`cc -target aarch64-linux-gnu -g0 -s "$@"` respectively. Set `WINE` and
+`ARM64_RUNNER` to Wine and a QEMU wrapper with the target libc sysroot.
+Each runner takes the executable followed by its arguments.
+
+The script checks the decompressed target seed, compares it with a
+fresh cross-build from the Linux compiler, and runs the target seed
+and its successor to recompile the same source. Both objects and binaries
+must match. All three links use the same external cross driver with
+`SOURCE_DATE_EPOCH=1` to make the PE timestamp deterministic.
+
+## Reproduce the RC.1 release checks
 
 Run from the repository root on x86-64 GNU/Linux. The integrated script
 uses Bash, the locked Rust toolchain, Python 3.11 or later, GNU binary

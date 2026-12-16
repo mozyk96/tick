@@ -4,7 +4,7 @@ Read `RC2_DESIGN.md` first. This file is the short, always-current checkpoint.
 
 ## Current milestone
 
-M2 — native bootstrap. **In progress.** Linux host seed verified.
+M2 — native bootstrap. **In progress.** Host and cross seeds verified.
 
 ## Completed changes
 
@@ -18,6 +18,12 @@ M2 — native bootstrap. **In progress.** Linux host seed verified.
   (SHA-256 `6e7218b0fafcd025d4717044b68108fe0e47314e377c185d82a610d484f28f61`).
 - Checked rejection of a modified checksum and of a different executable
   linked by /usr/bin/cc, with no installation in either case.
+
+### M2 — cross seeds
+- `bootstrap/verify_cross_seed.sh win64` (Wine 10) and `aarch64`
+  (QEMU 11.0.3) passed. Each cross-build, seed and both rebuilds
+  matched byte for byte with Zig 0.17.1 cross linking. Rechecked Linux
+  after sharing the unpack and checksum step.
 
 ## Baseline facts (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
@@ -59,7 +65,7 @@ M2 — native bootstrap. **In progress.** Linux host seed verified.
 
 ## Remaining tasks (order)
 
-1. M2: cross seeds and native test suite, verify coverage, retire the recovery toolchain.
+1. M2: native test suite, verify coverage, retire the recovery toolchain.
 2. M3: replace fixed capacities with growable checked storage; add configurable
    limits; extend tests.
 3. M4: canonical syntax parser (dual acceptance) + fixtures.
@@ -75,8 +81,7 @@ M2 — native bootstrap. **In progress.** Linux host seed verified.
 
 ## Exact next actionable step
 
-M2: finish the in-tree Python test port (8 initial failures), verify
-cross seeds and account for unit coverage before removing the recovery tree.
+M2: finish the in-tree Python test port (8 initial failures), account for unit coverage before removing the recovery tree.
 
 ## Resuming
 
