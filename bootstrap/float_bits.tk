@@ -91,7 +91,7 @@ fn parse(src: text, token: lexer::Lexeme, limbs: mut u32[]): Decimal? {
     let mut leading = true
     let mut sticky = false
     let mut exponent: i32 = 0
-    while pos < token.token.end {
+    while pos < lexer::token_end(token.token) {
         let byte = text_byte(src, pos) else { return none }
         let next = checked_add(pos, 1) else { return none }
         pos = next
@@ -101,7 +101,7 @@ fn parse(src: text, token: lexer::Lexeme, limbs: mut u32[]): Decimal? {
             continue
         }
         if byte == 101 || byte == 69 {
-            let explicit = exponent_value(src, pos, token.token.end) else { return none }
+            let explicit = exponent_value(src, pos, lexer::token_end(token.token)) else { return none }
             exponent = explicit
             break
         }

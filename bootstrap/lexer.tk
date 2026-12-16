@@ -15,12 +15,13 @@ use module(lexer_unicode)
 //   182 &, 183 |, 184 ^, 185 <<, 186 >> (compound assignments)
 //   224 unexpected character, 225 expected digit, 226 bad numeric suffix,
 //   227 unterminated text, 228 bad escape, 229 unterminated comment,
-//   230 comment depth limit, 231 invalid cursor or source size,
-//   232 token count limit
+//   230 comment depth limit, 231 invalid cursor or source size
 
+// Keep each stored lexeme within 16 bytes. The end offset fits the same
+// unsigned 32-bit representation as portable IR source spans.
 struct Token {
     kind: u8
-    end: usize
+    end: u32
 }
 
 pub struct Lexeme {
@@ -29,22 +30,25 @@ pub struct Lexeme {
 }
 
 // A specialized identifier lives in the name pool after the original source.
-pub fn identifier(start: usize, end: usize): Lexeme {
+pub fn identifier(start: usize, end: u32): Lexeme {
     return Lexeme(start, Token(2, end))
 }
+
+pub fn token_end(token: Token): usize = usize(token.end)
 
 pub fn next_lexeme(source: text, start: usize): Lexeme {
     let mut pos = start
     loop {
         let token = next(source, pos)
         if token.kind != 1 { return Lexeme(pos, token) }
-        pos = token.end
+        pos = token_end(token)
     }
 }
 
 // Collect a complete token stream for the parser. A lexical error is stored
 // as the final entry when allocation succeeds; false with no final error
 // token indicates an allocation failure (or a nonempty destination).
+// Each non-EOF lexeme consumes at least one byte of source.
 pub fn collect(source: text, tokens: mut Lexeme[]): bool {
     if array_len(tokens) != 0 { return false }
     let mut pos: usize = 0
@@ -56,12 +60,8 @@ pub fn collect(source: text, tokens: mut Lexeme[]): bool {
             let _stored = array_push(tokens, lexeme)
             return false
         }
-        if array_len(tokens) == 100000 {
-            let _stored = array_push(tokens, Lexeme(lexeme.start, Token(232, lexeme.token.end)))
-            return false
-        }
         if !array_push(tokens, lexeme) { return false }
-        pos = lexeme.token.end
+        pos = token_end(lexeme.token)
     }
 }
 
@@ -78,7 +78,7 @@ pub fn scan_window(source: text, start: usize, window: mut Lexeme[32]): usize {
             if i >= 32 { return i }
             return i + 1
         }
-        pos = lexeme.token.end
+        pos = token_end(lexeme.token)
     }
     return limit
 }
@@ -86,7 +86,7 @@ pub fn scan_window(source: text, start: usize, window: mut Lexeme[32]): usize {
 // Stage 0 points bad escapes at the backslash rather than the opening quote.
 pub fn diagnostic_start(source: text, start: usize, step: Token): usize {
     if step.kind != 228 { return start }
-    let stop = step.end
+    let stop = token_end(step)
     if stop <= start || stop == 0 { return start }
     let mut escaped = stop - 1
     while escaped > start {
@@ -102,7 +102,8 @@ pub fn diagnostic_start(source: text, start: usize, step: Token): usize {
 }
 
 fn step_at(stop: usize, code: u8): Token {
-    return Token(code, stop)
+    if stop > 4294967295 { return Token(231, 0) }
+    return Token(code, u32(stop))
 }
 
 fn at(source: text, pos: usize, expected: u8): bool {
@@ -165,7 +166,7 @@ fn matches(source: text, start: usize, stop: usize, word: text): bool {
 }
 
 pub fn spelling(source: text, token: Lexeme, word: text): bool {
-    return matches(source, token.start, token.token.end, word)
+    return matches(source, token.start, token_end(token.token), word)
 }
 
 fn ident_kind(source: text, start: usize, stop: usize): u8 {
@@ -210,7 +211,7 @@ fn line_comment(source: text, first: usize): Token {
 
 fn block_comment(source: text, first: usize): Token {
     let mut pos = first
-    let mut depth: u8 = 1
+    let mut depth: u16 = 1
     let mut code: u8 = 1
     let length = text_len(source)
     while pos < length {
@@ -218,7 +219,7 @@ fn block_comment(source: text, first: usize): Token {
         pos += 1
         if byte == 47 && pos < length && at(source, pos, 42) {
             pos += 1
-            if depth >= 64 { return step_at(pos, 230) }
+            if depth >= 256 { return step_at(pos, 230) }
             depth += 1
         } else if byte == 42 && pos < length && at(source, pos, 47) {
             pos += 1
@@ -325,6 +326,7 @@ fn operator(source: text, first: usize, plain: u8, compound: u8): Token {
 
 pub fn next(source: text, start: usize): Token {
     let length = text_len(source)
+    if length > 4294967295 { return Token(231, 0) }
     if start >= length { return if start == length { step_at(start, 0) } else { Token(231, 0) } }
     let ch = text_byte(source, start) else { return step_at(start, 0) }
     let pos = start + 1

@@ -72,7 +72,7 @@ fn public_items(source: text, interface: bool, items: mut text[]): bool {
                 while pos < array_len(tokens) {
                     let tok = array_get(tokens, pos) else { return false }
                     if tok.start >= body.start { break }
-                    if tok.token.kind == 41 { end = tok.token.end }
+                    if tok.token.kind == 41 { end = lexer::token_end(tok.token) }
                     let after = checked_add(pos, 1) else { return false }
                     pos = after
                 }

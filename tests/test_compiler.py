@@ -171,7 +171,11 @@ def parser_spans_newlines_and_limits():
         "1 + " * 512 + "1", "1 ** " * 512 + "1",
     ]:
         expect_error(source, "E_SYNTAX", "nesting limit")
-    expect_error("\n" * 100001, "E_SYNTAX", "100001:1:")
+    expect_error("/* " * 257 + " */" * 257, "E_SYNTAX", "comment nesting limit is 256")
+    nested = "/* " * 256 + " */" * 256
+    parens = "(" * 250 + "12" + ")" * 250
+    large = Scratch("\n" * 100_001 + nested + f"\nprint({parens})\n")
+    assert_run(large.build_binary("large-syntax"), 0, b"12\n")
     project = Scratch("""// first
 const n: i8 = -128
 let greeting = /* nested /* test */ */ "hé"
@@ -180,6 +184,32 @@ print(if true { -2 ** 2 ** 3 } else { 1 + 2 * 3 })
 print(0xA_B)
 """.replace("\n", "\r\n"))
     assert_run(project.build_binary("precedence"), 0, "hé\n-256\n171\n".encode())
+
+
+@test
+def generic_storage_and_instance_budget():
+    names = [f"generic{i}" for i in range(512)] + ["g" * 4100]
+    functions = "".join(f"fn {name}<T>(x: T): T = x\n" for name in names)
+    calls = "".join(f"fn use{i}(): i32 = {name}<i32>({i})\n" for i, name in enumerate(names))
+    project = Scratch(functions + calls + "print(use512())\n")
+    assert_run(project.build_binary("generic-storage"), 0, b"512\n")
+
+    def configure(limit):
+        project.write("project.tkc", 'project: {name: "generics", entry: "main.tk"}\n'
+                      f"limits: {{generic-instances: {limit}}}\n")
+
+    project.write("main.tk", "fn id<T>(x: T): T = x\nprint(id<i32>(3))\nprint(id<i32>(7))\n")
+    configure(1)
+    result = project.run_tick(["run"])
+    assert result.returncode == 0 and b"3\n7\n" in result.stdout, diagnostics(result)[:500]
+    project.write("main.tk", "fn id<T>(x: T): T = x\nprint(id<i32>(3))\nprint(id<u8>(7))\n")
+    result = project.run_tick(["check"])
+    text = diagnostics(result)
+    assert result.returncode == 1 and "error[E_GENERIC]" in text, text[:500]
+    assert "limits.generic-instances permits 1, observed at least 2" in text, text[:500]
+    configure(2)
+    result = project.run_tick(["check"])
+    assert result.returncode == 0, diagnostics(result)[:500]
 
 
 @test

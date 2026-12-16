@@ -323,7 +323,7 @@ pub fn integer_token(m: loader::Module, tokens: lexer::Lexeme[], label: usize): 
     let first = text_byte(m.source, pos) else { return none }
     if first == 48 {
         let next = checked_add(pos, 1) else { return none }
-        if next < token.token.end {
+        if next < lexer::token_end(token.token) {
             let second = text_byte(m.source, next) else { return none }
             if second == 120 || second == 98 {
                 radix = if second == 120 { 16 } else { 2 }
@@ -333,7 +333,7 @@ pub fn integer_token(m: loader::Module, tokens: lexer::Lexeme[], label: usize): 
         }
     }
     let mut value: u64 = 0
-    while pos < token.token.end {
+    while pos < lexer::token_end(token.token) {
         let byte = text_byte(m.source, pos) else { return none }
         let next = checked_add(pos, 1) else { return none }
         pos = next

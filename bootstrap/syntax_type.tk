@@ -29,14 +29,15 @@ fn type_error(code: u8, token: lexer::Lexeme): TypeParse {
 pub fn assignment(parsed: syntax_expr::Parsed, token: lexer::Lexeme): bool {
     if token.token.kind == 61 { return true }
     if token.token.kind != 167 && token.token.kind != 186 { return false }
-    let equals = checked_sub(token.token.end, 1) else { return false }
+    let equals = checked_sub(lexer::token_end(token.token), 1) else { return false }
     return parsed.end == equals && parsed.end > token.start
 }
 
 fn function_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], name: usize,
-    keyword: usize, depth: u8): TypeParse {
+    keyword: usize, depth: u16): TypeParse {
     let open = syntax_expr::advance(keyword)
-    if depth >= 64 { return type_error(9, syntax_expr::token_at(tokens, open)) }
+    let limit = syntax_expr::nesting_limit()
+    if depth >= limit { return type_error(9, syntax_expr::token_at(tokens, open)) }
     if syntax_expr::token_at(tokens, open).token.kind != 40 {
         return type_error(4, syntax_expr::token_at(tokens, open))
     }
@@ -57,7 +58,7 @@ fn function_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], name: 
     if close.token.kind != 41 { return type_error(2, close) }
     pos = syntax_expr::advance(pos)
     let mut result_node: usize = 0
-    let mut end = close.token.end
+    let mut end = lexer::token_end(close.token)
     let mut tail: u8 = 0
     if syntax_expr::token_at(tokens, pos).token.kind == 58 {
         let result = parse_inner(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos)),
@@ -84,8 +85,9 @@ pub fn parse(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usi
 }
 
 fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize,
-    parameter: bool, prefix_mut: bool, depth: u8): TypeParse {
-    if depth >= 64 { return type_error(9, syntax_expr::token_at(tokens, first)) }
+    parameter: bool, prefix_mut: bool, depth: u16): TypeParse {
+    let limit = syntax_expr::nesting_limit()
+    if depth >= limit { return type_error(9, syntax_expr::token_at(tokens, first)) }
     let mut flags: u8 = 0
     let mut pos = first
     let start = syntax_expr::token_at(tokens, first).start
@@ -97,7 +99,7 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
     let name = pos
     let token = syntax_expr::token_at(tokens, pos)
     if token.token.kind != 2 { return type_error(16, token) }
-    let mut end = token.token.end
+    let mut end = lexer::token_end(token.token)
     pos = syntax_expr::advance(pos)
     if flags == 0 && syntax_expr::token_at(tokens, pos).token.kind == 128 {
         return function_type(tokens, nodes, name, pos, depth)
@@ -107,7 +109,7 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
         member = syntax_expr::advance(pos)
         let named = syntax_expr::token_at(tokens, member)
         if named.token.kind != 2 { return type_error(16, named) }
-        end = named.token.end
+        end = lexer::token_end(named.token)
         pos = syntax_expr::advance(member)
     }
     let mut low: usize = 0
@@ -134,7 +136,7 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
         else if close.token.kind == 186 { tail = if failure.tail == 2 { 3 } else { 2 } }
         else if close.token.kind == 167 { tail = 3 }
         else if close.token.kind != 62 && close.token.kind != 171 { return type_error(21, close) }
-        end = close.token.end
+        end = lexer::token_end(close.token)
         if tail != 0 {
             let remaining: usize = if tail == 2 { 2 } else { 1 }
             let split = checked_sub(end, remaining) else { return type_error(21, close) }
@@ -171,7 +173,7 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
                 high = upper_start
             }
         }
-        end = syntax_expr::token_at(tokens, pos).token.end
+        end = lexer::token_end(syntax_expr::token_at(tokens, pos).token)
         pos = syntax_expr::advance(pos)
     }
     if (flags & 2) != 0 && (flags & 12) == 0 {
@@ -180,7 +182,7 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
     let suffix = syntax_expr::token_at(tokens, pos)
     if tail == 0 && suffix.token.kind == 63 {
         flags = flags | 1
-        end = suffix.token.end
+        end = lexer::token_end(suffix.token)
         pos = syntax_expr::advance(pos)
     }
     let parsed = syntax_expr::append(nodes, syntax_expr::Node(12, flags, start, end, low, high, member, name), pos, 0)

@@ -273,7 +273,7 @@ fn lower_text(ctx: ExprContext, node: syntax_expr::Node, tokens: lexer::Lexeme[]
     exprs: mut ir::IrExpr[]): Result {
     let token = loader::mod_token(ctx.source, tokens, node.label)
     let first = checked_add(token.start, 1) else { return oom(ctx, node) }
-    let end = checked_sub(token.token.end, 1) else { return oom(ctx, node) }
+    let end = checked_sub(lexer::token_end(token.token), 1) else { return oom(ctx, node) }
     let source = ctx.source.source
     let initial = text_part(source, first, end) else { return template_error(ctx, node) }
     if initial.name || initial.next != end {
@@ -1034,7 +1034,7 @@ fn print_template(ctx: ExprContext, node: syntax_expr::Node, arg: syntax_expr::N
     tokens: lexer::Lexeme[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
     let token = loader::mod_token(ctx.source, tokens, arg.label)
     let first = checked_add(token.start, 1) else { return oom(ctx, node) }
-    let end = checked_sub(token.token.end, 1) else { return oom(ctx, node) }
+    let end = checked_sub(lexer::token_end(token.token), 1) else { return oom(ctx, node) }
     let start = array_len(args)
     let mut pos = first
     let mut count: usize = 0

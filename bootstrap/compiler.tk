@@ -126,7 +126,8 @@ fn compile_unit(input: text, source: text, check_only: bool, settings: Settings,
 fn compile_loaded(check_only: bool, settings: Settings, modules: mut loader::Module[], imports: loader::ImportEdge[],
     tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[], bytes: mut u8[], cache: build_cache::Entry?,
     scratch: text, library_data: u8[], link_inputs: tkl::LinkInput[], artifacts: mut text[]): Compilation {
-    let expanded = generics::expand(settings.windows, settings.small, settings.arm, modules, imports, tokens, nodes)
+    let expanded = generics::expand(settings.windows, settings.small, settings.arm, settings.limits.generic_instances,
+        modules, imports, tokens, nodes)
     if semantic::has_error(expanded) {
         let error = expanded else { return Compilation(1, false, 0) }
         return Compilation(report(error, modules), false, 0)

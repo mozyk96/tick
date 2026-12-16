@@ -5,7 +5,7 @@ Read `RC2_DESIGN.md` first. This file is the short, always-current checkpoint.
 ## Current milestone
 
 M3 — growable compiler storage and configurable limits. **In progress.**
-The loader limits and import depth are complete.
+Loader, lexer, parser and generic storage changes are complete.
 
 ## Completed changes
 
@@ -87,6 +87,21 @@ The loader limits and import depth are complete.
   41 native groups with zero failures and zero skips. Logs are in
   `build/release.GUFNzp/` and `build/rc2/m3/loader-release.log`.
 
+### M3 — syntax and generic storage
+
+- The lexer and parser use checked growable token and node arrays without
+  the 100,000-token or cursor ceiling. Stored lexemes use at most 16 bytes
+  each plus a single EOF entry per source. The 32-bit token end offset is
+  checked. Syntax and nested comments now allow 256 levels.
+- Generic declarations, cloned nodes and interned names grow with allocation
+  checks. `limits.generic-instances` defaults to 65,536 specializations,
+  reports the configured and observed counts, and counts reused jobs once.
+- Fixtures compile more than 100,000 tokens and 513 distinct specializations,
+  including a specialized name beyond the old 4096-byte limit.
+- All three native seeds reproduced. The release gate passed all eight
+  suites, with 42 native groups and no failures or skips. Logs are in
+  `build/release.mrOrlF/` and `build/rc2/m3/frontend-release-final.log`.
+
 ### M3 performance baseline (§4.2)
 
 Use the source tree from `7d0a9c0` as the fixed corpus. From its root on
@@ -95,13 +110,14 @@ set `LC_ALL=C`. Run `/usr/bin/time -f '%e %M' "$compiler" emit-object "$source" 
 three times for each source, using absolute compiler and output paths.
 Report the median wall time and median of the per-process peak RSS values.
 The baseline compiler was the verified M2 seed. Local raw measurements are
-in `build/rc2/m3/m2-baseline.tsv` and `build/rc2/m3/loader-final.tsv`.
+in `build/rc2/m3/m2-baseline.tsv`, `build/rc2/m3/loader-final.tsv` and
+`build/rc2/m3/frontend-final.tsv`.
 
-| Corpus source under `bootstrap/` | M2 wall / peak RSS | M3 loader wall / peak RSS |
-| --- | ---: | ---: |
-| `compiler.tk` | 3.64 s / 109908 KiB | 2.82 s / 109520 KiB |
-| `optimization_conformance.tk` | 0.09 s / 10384 KiB | 0.10 s / 10464 KiB |
-| `tkc_conformance.tk` | 0.65 s / 29180 KiB | 0.54 s / 28860 KiB |
+| Corpus source under `bootstrap/` | M2 wall / peak RSS | M3 loader wall / peak RSS | M3 frontend wall / peak RSS |
+| --- | ---: | ---: | ---: |
+| `compiler.tk` | 3.64 s / 109908 KiB | 2.82 s / 109520 KiB | 2.81 s / 109608 KiB |
+| `optimization_conformance.tk` | 0.09 s / 10384 KiB | 0.10 s / 10464 KiB | 0.10 s / 10432 KiB |
+| `tkc_conformance.tk` | 0.65 s / 29180 KiB | 0.54 s / 28860 KiB | 0.53 s / 28856 KiB |
 
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
@@ -127,10 +143,7 @@ in `build/rc2/m3/m2-baseline.tsv` and `build/rc2/m3/loader-final.tsv`.
 
 - Full RC.2 language redesign (design §3) is not implemented yet; the compiler
   still accepts only rc.1 syntax.
-- Fixed limits remain in rc.1 places:
-  `bootstrap/lexer.tk` and the parser (100,000 ordinary tokens and 64 levels
-  of nesting), `bootstrap/generics.tk` (512 templates/jobs, 262,144 extra nodes
-  and bounded names), `bootstrap/lower_body.tk` (4096-byte frame budget), and
+- Fixed RC.1 limits remain in `bootstrap/lower_body.tk` (4096-byte frame budget) and
   `bootstrap/tkc_parse.tk` (1 MiB documents and 16,384 nodes).
 - No ownership/borrowing (`ref`, `ref mut`), no move analysis, no closures,
   no `async`, no enums/`match`, no `type` aliases, no attributes, no
@@ -153,9 +166,8 @@ in `build/rc2/m3/m2-baseline.tsv` and `build/rc2/m3/loader-final.tsv`.
 
 ## Exact next actionable step
 
-Continue M3 by removing the fixed token and parser cursor ceilings. Account
-for token storage by source size and raise the syntax and comment nesting
-limits (§4.1). Keep the remaining generic, frame and TKC limits in M3.
+Continue M3 with the TKC data and schema limits in §4.1. The fixed-array
+frame budget and cross-target frame verification follow.
 
 ## Resuming
 

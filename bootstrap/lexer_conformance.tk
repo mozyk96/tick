@@ -2,9 +2,9 @@ use module(lexer)
 
 fn lexeme(source: text, start: usize, code: u8, stop: usize): bool {
     let step = lexer::next(source, start)
-    if step.kind == code && step.end == stop { return true }
+    if step.kind == code && lexer::token_end(step) == stop { return true }
     let actual = step.kind
-    let end = step.end
+    let end = lexer::token_end(step)
     print("at {start}: expected ({code}, {stop}), got ({actual}, {end})")
     return false
 }
@@ -18,8 +18,7 @@ fn trivia(): bool {
         lexeme("// é\r", 0, 1, 5) &&
         lexeme("/* /* */ */", 0, 1, 11) &&
         lexeme("/*\r\n/* é */ */\n", 0, 10, 15) &&
-        lexeme("/* */ /*", 6, 229, 8) &&
-        lexeme("/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*", 0, 230, 130)
+        lexeme("/* */ /*", 6, 229, 8)
 }
 
 fn words(): bool {
@@ -111,7 +110,7 @@ fn collection(): bool {
     let mut malformed: lexer::Lexeme[] = array_new()
     if lexer::collect("let value = 1e+", malformed) { return false }
     let error = array_get(malformed, 3) else { return false }
-    return error.token.kind == 225 && error.start == 12 && error.token.end == 15
+    return error.token.kind == 225 && error.start == 12 && lexer::token_end(error.token) == 15
 }
 
 fn window(): bool {

@@ -14,9 +14,10 @@ pub struct Limits {
     modules: usize
     source_bytes: usize
     file_bytes: usize
+    generic_instances: usize
 }
 
-pub fn default_limits(): Limits = Limits(4096, 268435456, 16777216)
+pub fn default_limits(): Limits = Limits(4096, 268435456, 16777216, 65536)
 
 pub struct Module {
     id: usize
@@ -61,7 +62,7 @@ pub fn mod_node(m: Module, nodes: syntax_expr::Node[], id: usize): syntax_expr::
 
 pub fn token_text(m: Module, tokens: lexer::Lexeme[], idx: usize): text? {
     let tok = mod_token(m, tokens, idx)
-    return text_util::text_slice(m.source, tok.start, tok.token.end)
+    return text_util::text_slice(m.source, tok.start, lexer::token_end(tok.token))
 }
 
 pub fn find_import(imports: ImportEdge[], from_mod: usize, name: text): usize? {
@@ -143,7 +144,7 @@ fn syntax_diag(mod_id: usize, parsed: syntax_expr::Parsed): diag::Diag {
     if code == 6 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a closing brace") }
     if code == 7 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an else branch") }
     if code == 8 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "unexpected postfix operator") }
-    if code == 9 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "syntax nesting limit exceeded") }
+    if code == 9 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "syntax nesting limit is 256, observed at least 257") }
     if code == 10 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "could not allocate a syntax node") }
     if code == 11 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "invalid syntax arena entry") }
     if code == 16 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a type name") }
@@ -165,6 +166,7 @@ fn syntax_diag(mod_id: usize, parsed: syntax_expr::Parsed): diag::Diag {
     if code == 51 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expression-bodied functions require a result type") }
     if code == 53 { return diag::make(mod_id, "E_GENERIC", parsed.start, parsed.end, "C ABI declarations require concrete types") }
     if code == 52 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "ellipsis requires an extern function with fixed parameters") }
+    if code == 230 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "comment nesting limit is 256, observed at least 257") }
     return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "invalid syntax")
 }
 
@@ -234,16 +236,7 @@ fn dependency(named: text, packages: tkl::Dependency[]): tkl::Dependency? {
 }
 
 fn limit_error(option: text, limit: usize, observed: usize, mod_id: usize, start: usize, end: usize): diag::Diag {
-    let mut message: u8[] = array_new()
-    if text_util::bytes_push_text(message, option) && text_util::bytes_push_text(message, " permits ") &&
-        text_util::bytes_push_u64(message, u64(limit)) && text_util::bytes_push_text(message, ", observed at least ") &&
-        text_util::bytes_push_u64(message, u64(observed)) {
-        let summary = text_from_utf8(message) else {
-            return diag::make(mod_id, "E_MODULE_LIMIT", start, end, option)
-        }
-        return diag::make(mod_id, "E_MODULE_LIMIT", start, end, summary)
-    }
-    return diag::make(mod_id, "E_MODULE_LIMIT", start, end, option)
+    return diag::make(mod_id, "E_MODULE_LIMIT", start, end, diag::limit_message(option, limit, observed))
 }
 
 fn module_limit_error(limit: usize, loaded: usize, mod_id: usize, decl: ImportDecl): diag::Diag {
@@ -563,6 +556,11 @@ pub fn parse_into(
     tokens: mut lexer::Lexeme[],
     nodes: mut syntax_expr::Node[]
 ): diag::Diag? {
+    let size = text_len(source)
+    if size > 4294967295 {
+        let _stored = array_push(modules, Module(mod_id, name, path, "", 0, 0, 0, 0, 0))
+        return some(limit_error("32-bit token offset", 4294967295, size, mod_id, 0, 0))
+    }
     let mut local_tokens: lexer::Lexeme[] = array_new()
     if !lexer::collect(source, local_tokens) {
         let count = array_len(local_tokens)

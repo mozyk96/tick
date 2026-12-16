@@ -17,17 +17,18 @@ pub fn end_statement(kind: u8): bool {
     return kind == 0 || kind == 10 || kind == 125
 }
 
-pub fn block(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
+pub fn block(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u16): syntax_expr::Parsed {
     let open = syntax_expr::skip_newlines(tokens, first)
     let token = syntax_expr::token_at(tokens, open)
     if token.token.kind != 123 { return syntax_expr::diagnostic(5, token) }
-    if depth > 64 { return syntax_expr::diagnostic(9, token) }
+    let limit = syntax_expr::nesting_limit()
+    if depth > limit { return syntax_expr::diagnostic(9, token) }
     let mut pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(open))
     let mut items = syntax_expr::Chain(0, 0, 0)
     loop {
         let current = syntax_expr::token_at(tokens, pos)
         if current.token.kind == 125 {
-            return syntax_expr::append(nodes, syntax_expr::Node(20, 0, token.start, current.token.end,
+            return syntax_expr::append(nodes, syntax_expr::Node(20, 0, token.start, lexer::token_end(current.token),
                 items.head, items.count, 0, 0), syntax_expr::advance(pos), 0)
         }
         if current.token.kind == 0 { return syntax_expr::diagnostic(6, current) }
@@ -57,9 +58,10 @@ fn const_literal(nodes: syntax_expr::Node[], id: usize): bool {
     return false
 }
 
-fn binding(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
+fn binding(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u16): syntax_expr::Parsed {
     let keyword = syntax_expr::token_at(tokens, first)
-    if depth > 64 { return syntax_expr::diagnostic(9, keyword) }
+    let limit = syntax_expr::nesting_limit()
+    if depth > limit { return syntax_expr::diagnostic(9, keyword) }
     let constant = keyword.token.kind == 133
     let mut pos = syntax_expr::advance(first)
     let mut flags: u8 = 0
@@ -114,9 +116,10 @@ fn binding(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[]
         annotation, value.node, 0, name), value.next, 0)
 }
 
-fn conditional(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
+fn conditional(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u16): syntax_expr::Parsed {
     let keyword = syntax_expr::token_at(tokens, first)
-    if depth > 64 { return syntax_expr::diagnostic(9, keyword) }
+    let limit = syntax_expr::nesting_limit()
+    if depth > limit { return syntax_expr::diagnostic(9, keyword) }
     let test = syntax_expr::parse(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(first)), depth + 1, false)
     if test.error != 0 { return test }
     let yes = block(source, tokens, nodes, test.next, depth)
@@ -138,9 +141,10 @@ fn conditional(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::No
         test.node, yes.node, no.node, 0), no.next, 0)
 }
 
-fn for_loop(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
+fn for_loop(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u16): syntax_expr::Parsed {
     let keyword = syntax_expr::token_at(tokens, first)
-    if depth > 64 { return syntax_expr::diagnostic(9, keyword) }
+    let limit = syntax_expr::nesting_limit()
+    if depth > limit { return syntax_expr::diagnostic(9, keyword) }
     let name = syntax_expr::advance(first)
     let identifier = syntax_expr::token_at(tokens, name)
     if identifier.token.kind != 2 { return syntax_expr::diagnostic(32, identifier) }
@@ -160,15 +164,16 @@ fn for_loop(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[
         lower.node, upper.node, body.node, name), body.next, 0)
 }
 
-pub fn statement(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u8): syntax_expr::Parsed {
+pub fn statement(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u16): syntax_expr::Parsed {
     let token = syntax_expr::token_at(tokens, first)
-    if depth > 64 { return syntax_expr::diagnostic(9, token) }
+    let limit = syntax_expr::nesting_limit()
+    if depth > limit { return syntax_expr::diagnostic(9, token) }
     let kind = token.token.kind
     let next = syntax_expr::advance(first)
     if kind == 132 || kind == 133 { return binding(source, tokens, nodes, first, depth) }
     if kind == 135 {
         if end_statement(syntax_expr::token_at(tokens, next).token.kind) {
-            return syntax_expr::append(nodes, syntax_expr::Node(23, 0, token.start, token.token.end, 0, 0, 0, 0), next, 0)
+            return syntax_expr::append(nodes, syntax_expr::Node(23, 0, token.start, lexer::token_end(token.token), 0, 0, 0, 0), next, 0)
         }
         let value = syntax_expr::parse(tokens, nodes, next, depth + 1, false)
         if value.error != 0 { return value }
@@ -191,7 +196,7 @@ pub fn statement(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::
     }
     if kind == 142 || kind == 143 {
         let tag: u8 = if kind == 142 { 30 } else { 31 }
-        return syntax_expr::append(nodes, syntax_expr::Node(tag, 0, token.start, token.token.end, 0, 0, 0, 0), next, 0)
+        return syntax_expr::append(nodes, syntax_expr::Node(tag, 0, token.start, lexer::token_end(token.token), 0, 0, 0, 0), next, 0)
     }
     let op = syntax_expr::token_at(tokens, next).token.kind
     if kind == 2 && (op == 61 || (op >= 176 && op <= 186)) {

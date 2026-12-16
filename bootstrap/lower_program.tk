@@ -104,7 +104,7 @@ fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool,
 fn token_active(token: lexer::Lexeme, spans: target::Span[]): bool {
     for i in 0..array_len(spans) {
         let span = array_get(spans, i) else { return false }
-        if token.start >= span.start && token.token.end <= span.end { return false }
+        if token.start >= span.start && lexer::token_end(token.token) <= span.end { return false }
     }
     return true
 }

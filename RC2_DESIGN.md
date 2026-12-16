@@ -390,7 +390,7 @@ Rules:
 | Tokens | 100,000 | bounded by source bytes; 16 bytes of storage per byte of source |
 | Import depth | 32 | 256 |
 | Syntax arena | fixed | growable |
-| Generic declarations / instances | 512 / 512 | growable, default budget 65536 instances |
+| Generic declarations / instances | 512 / 512 | growable, default budget 65536 instances (configurable `limits.generic-instances`) |
 | Extra generic nodes | 262,144 | growable |
 | Interned generic names | 4096 x 4096 B | growable |
 | Fixed-array frame budget | 4096 B/function | 64 KiB default (configurable `limits.frame-bytes`) |
