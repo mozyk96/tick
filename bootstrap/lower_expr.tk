@@ -24,6 +24,7 @@ pub struct ExprContext {
     pointer_bits: u8
     windows: bool
     amd64: bool
+    cpu_name: text
     process_args: bool
     argc: usize
     argv: usize
@@ -347,7 +348,7 @@ pub fn hint(ctx: ExprContext, id: usize, tokens: lexer::Lexeme[], nodes: syntax_
         return hint(ctx, node.a, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
     }
     if node.tag == 10 {
-        let selected = target::condition(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, node.a, tokens, nodes)
+        let selected = target::condition(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, node.a, tokens, nodes)
         if selected == 1 || selected == 2 {
             let branch = if selected == 2 { node.b } else { node.c }
             return hint(ctx, branch, tokens, nodes, imports, declarations, layouts, fields, signatures, bindings)
@@ -517,7 +518,7 @@ fn lower(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens: l
             layouts, fields, signatures, params, bindings, exprs, args)
     }
     if node.tag == 8 || node.tag == 9 {
-        let selected = target::evaluate(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, node, tokens, nodes)
+        let selected = target::evaluate(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, node, tokens, nodes)
         if selected == 3 { return error(ctx, node, "E_TARGET", "invalid target condition") }
         if selected != 0 {
             return emit_node(ctx, node, exprs, ir::ty_bool(), ir::k_bool(), 0, 0, 0, 0, if selected == 2 { 1 } else { 0 })
@@ -565,7 +566,7 @@ fn compound(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens
     let select = node.tag == 10
     let mut condition: usize = 0
     if select {
-        let selected = target::condition(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, node.a, tokens, nodes)
+        let selected = target::condition(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, node.a, tokens, nodes)
         if selected == 3 { return error(ctx, node, "E_TARGET", "invalid target condition") }
         if selected != 0 {
             let branch = if selected == 2 { node.b } else { node.c }

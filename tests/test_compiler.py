@@ -1078,3 +1078,32 @@ fn main(): i32 {
     project.write("main.tk", "let n = checked_cast<u8>(1)\n")
     result = project.run_tick(["emit-object", "main.tk", "cast-arm.o", "--target", "aarch64-linux-gnu"])
     assert "error[E_TARGET]" in diagnostics(result), diagnostics(result)
+
+
+@test
+def rc2_compile_time_cpu_predicates():
+    project = Scratch("""
+fn identity<T>(x: T): T { return x }
+fn default_code(n: i32 = if target.cpu == "generic" { 11 } else { 22 }): i32 {
+    return n
+}
+fn main() {
+    if target.cpu == "generic" and target.os == linux {
+        print(identity<i32>(default_code()))
+    } elif target.cpu == "x86-64-v1" {
+        print(default_code())
+    } else {
+        missing_generic<i32>(0)
+    }
+    print(target.cpu != "generic")
+}
+""")
+    cache = str(project.path / "objects")
+    for i, (cpu, output) in enumerate([("generic", b"11\nfalse\n"), ("x86-64-v1", b"22\ntrue\n"),
+                                      ("generic", b"11\nfalse\n")]):
+        name = f"cpu-{i}"
+        result = project.build(name, ["--cpu", cpu], env={"TICK_CACHE_DIR": cache})
+        assert ("cache hit" in diagnostics(result)) == (i == 2), diagnostics(result)
+        assert_run(project.path / name, 0, output)
+    expect_error('if target.cpu == "unknown-cpu" { print(1) }', "E_TARGET")
+    expect_error('if target.cpu < "generic" { print(1) }', "E_TARGET")

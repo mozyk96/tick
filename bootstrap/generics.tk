@@ -392,7 +392,7 @@ fn body(m: loader::Module, skipped: target::Span[], first: usize, end: usize, cu
     return none
 }
 
-pub fn expand(windows: bool, small: bool, arm: bool, limit: usize, modules: mut loader::Module[], imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[],
+pub fn expand(windows: bool, small: bool, arm: bool, cpu_name: text, limit: usize, modules: mut loader::Module[], imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[],
     nodes: mut syntax_expr::Node[]): diag::Diag? {
     let mut definitions: Template[] = array_new()
     let mut jobs: Instance[] = array_new()
@@ -407,7 +407,7 @@ pub fn expand(windows: bool, small: bool, arm: bool, limit: usize, modules: mut 
     let mut skipped: target::Span[] = array_new()
     for i in 0..array_len(modules) {
         let m = array_get(modules, i) else { return invalid }
-        if !target::inactive_branches(m, windows, if small { 32 } else { 64 }, !small && !arm, tokens, nodes, skipped) { return invalid }
+        if !target::inactive_branches(m, windows, if small { 32 } else { 64 }, !small && !arm, cpu_name, tokens, nodes, skipped) { return invalid }
         let program = loader::mod_node(m, nodes, m.prog_node) else { return invalid }
         let mut next = program.a
         let mut first = checked_add(m.node_start, usize(1)) else { return invalid }

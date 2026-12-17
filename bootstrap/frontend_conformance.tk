@@ -28,7 +28,7 @@ fn check(path: text, source: text, expected: text): bool {
     let mut ops: ir::IrOp[] = array_new()
     let mut blocks: ir::IrBlock[] = array_new()
     let mut functions: ir::IrFunction[] = array_new()
-    let result = lower_program::lower(64, false, true, loader::default_limits().frame_bytes, modules, imports, tokens, nodes, layouts, fields, slots,
+    let result = lower_program::lower(64, false, true, "generic", loader::default_limits().frame_bytes, modules, imports, tokens, nodes, layouts, fields, slots,
         contracts, exprs, args, ops, blocks, functions)
     let error = result.error else {
         return text_len(expected) == 0 && result.program.entry < array_len(functions)

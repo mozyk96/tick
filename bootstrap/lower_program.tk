@@ -45,7 +45,7 @@ fn constant_default(ctx: lower_expr::ExprContext, id: usize, tokens: lexer::Lexe
         return true
     }
     if node.tag == 10 {
-        let selected = target::condition(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, node.a, tokens, nodes)
+        let selected = target::condition(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, node.a, tokens, nodes)
         if selected == 1 || selected == 2 {
             return constant_default(ctx, if selected == 2 { node.b } else { node.c }, tokens, nodes)
         }
@@ -59,7 +59,7 @@ fn constant_default(ctx: lower_expr::ExprContext, id: usize, tokens: lexer::Lexe
     return false
 }
 
-fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool,
+fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text,
     modules: loader::Module[], imports: loader::ImportEdge[], tokens: lexer::Lexeme[],
     nodes: syntax_expr::Node[], declarations: semantic::Declaration[], layouts: semantic::Layout[],
     fields: semantic::Field[], signatures: semantic::Signature[], params: mut semantic::Parameter[],
@@ -75,7 +75,7 @@ fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool,
     for i in 0..array_len(signatures) {
         let sig = array_get(signatures, i) else { return some(invalid) }
         let m = array_get(modules, sig.declaration.mod_id) else { return some(invalid) }
-        let ctx = lower_expr::ExprContext(m, 0, pointer_bits, windows, amd64, false, 0, 0, false, 0)
+        let ctx = lower_expr::ExprContext(m, 0, pointer_bits, windows, amd64, cpu_name, false, 0, 0, false, 0)
         for j in 0..sig.count {
             let index = checked_add(sig.start, j) else { return some(invalid) }
             let param = array_get(params, index) else { return some(invalid) }
@@ -111,7 +111,7 @@ fn token_active(token: lexer::Lexeme, spans: target::Span[]): bool {
 
 // The caller passes a loaded project and empty output arenas. Discard the
 // output arenas on error.
-pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, frame_bytes: usize, modules: mut loader::Module[],
+pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, frame_bytes: usize, modules: mut loader::Module[],
     imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[],
     layouts: mut semantic::Layout[], fields: mut semantic::Field[], slots: mut u16[], contracts: mut ir::Contract[],
     exprs: mut ir::IrExpr[], args: mut usize[], ops: mut ir::IrOp[], blocks: mut ir::IrBlock[],
@@ -120,7 +120,7 @@ pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, frame_bytes: usize, m
     for i in 0..array_len(modules) {
         let m = array_get(modules, i) else { return internal() }
         let mut spans: target::Span[] = array_new()
-        if !target::inactive_branches(m, windows, pointer_bits, amd64, tokens, nodes, spans) { return internal() }
+        if !target::inactive_branches(m, windows, pointer_bits, amd64, cpu_name, tokens, nodes, spans) { return internal() }
         for j in 0..m.tok_count {
             let token = loader::mod_token(m, tokens, j)
             let required = runtime_flags(m.source, token)
@@ -140,7 +140,7 @@ pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, frame_bytes: usize, m
     let declared = semantic::declarations(modules, imports, tokens, nodes, pointer_bits,
         declarations, layouts, fields, slots, signatures, params)
     if semantic::has_error(declared) { return failed(declared) }
-    let defaults = lower_defaults(pointer_bits, windows, amd64, modules, imports, tokens, nodes,
+    let defaults = lower_defaults(pointer_bits, windows, amd64, cpu_name, modules, imports, tokens, nodes,
         declarations, layouts, fields, signatures, params, exprs, args)
     if semantic::has_error(defaults) { return failed(defaults) }
     let mut validator: usize = 0
@@ -172,7 +172,7 @@ pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, frame_bytes: usize, m
         }
         let mut bindings: lower_expr::Binding[] = array_new()
         let user = !heap_text || i != validator
-        let error = lower_body::function(m, sig, pointer_bits, windows, amd64, frame_bytes, process_args && user, heap_text, heap_text,
+        let error = lower_body::function(m, sig, pointer_bits, windows, amd64, cpu_name, frame_bytes, process_args && user, heap_text, heap_text,
             validator, tokens, nodes, imports, declarations, layouts, fields, slots, signatures,
             params, bindings, contracts, exprs, args, ops, blocks, functions)
         if semantic::has_error(error) { return failed(error) }

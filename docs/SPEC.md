@@ -374,7 +374,13 @@ left unless noted):
 Target tests such as `if target.os == linux` and `if target.arch == x86_64`
 select their branch during compilation. Target tests support equality,
 inequality, and boolean combinations of target tests. Only the selected
-branch is type checked and emitted.
+branch is type checked and emitted. CPU profile tests use the requested
+build profile as a string literal, e.g. `target.cpu == "x86-64-v3"`.
+Supported names are the same as `--cpu`; when not specified, the default
+profile is `"generic"`. A `"native"` test identifies the selected native
+profile, not a particular detected hardware model. Unknown names and
+ordering comparisons are errors. CPU profile selection is part of the
+incremental object cache key.
 
 `&&`, `||`, and conditional expressions are lazy. Other operands are
 evaluated left to right. Call arguments are evaluated in parameter order.

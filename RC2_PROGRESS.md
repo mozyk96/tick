@@ -411,6 +411,24 @@ in `build/rc2/m3/`.
 - M8 is now in progress; target CPU predicates, typed variadics, function
   values, attributes and other system-facing mechanisms are still open.
 
+### M8 — compile-time CPU predicates
+
+- Compare `target.cpu` to the selected CPU profile by string literal, e.g.
+  `target.cpu == "x86-64-v3"`. Equality/inequality and boolean combinations
+  use the existing target evaluator; invalid names and ordering reject with
+  E_TARGET. The selected profile name (default "generic", "native" means
+  the native profile, not an inferred vendor name) flows through generic
+  expansion, runtime feature selection, default arguments and lowering.
+- Cache format v4 includes the exact profile name as well as ISA feature
+  mask; profiles with equal masks cannot incorrectly share an object when
+  target.cpu differs. Regression verifies a real cache hit only when the
+  same profile is repeated, different executable output, inactive generic
+  branch skipping and compile-time defaults.
+- Native integration: 56 passed, 0 failed, 4 skipped. Frontend, TSS, generic
+  and target conformance probes passed. Linux seed == stage1 == stage2;
+  AArch64 and Win64 cross-emitted objects and linked seeds reproduced.
+  Hosted cross runtime and whole release gate remain pending.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -502,10 +520,10 @@ semantics, verifier, backend, fixture), rather than adding syntax stubs.
 ## Exact next actionable step
 
 M5: generalize generic inference to resolved argument types rather than
-extending the literal heuristic. In M8, carry the selected CPU through
-the target predicates and generic inactive-branch selection; implement
-remaining checked conversion targets. M7 fixed-region bounds elimination
-is implemented for AMD64/AArch64; other M7 work remains open.
+extending the literal heuristic. M8 independent work: checked conversion
+target coverage and typed callable/variadic ABI support. Target CPU
+predicates are implemented. M7 fixed-region bounds elimination is
+implemented for AMD64/AArch64; other M7 work remains open.
 Keep legacy_syntax until M9/M10. Hosted cross execution is still unavailable
 in this environment; distinguish cross object verification from execution.
 

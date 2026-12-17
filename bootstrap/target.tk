@@ -1,33 +1,34 @@
 use module(lexer)
 use module(loader)
 use module(syntax_expr)
+use module(text_util)
 
 fn is_word(m: loader::Module, tokens: lexer::Lexeme[], label: usize, expected: text): bool {
     return lexer::spelling(m.source, loader::mod_token(m, tokens, label), expected)
 }
 
 // 0 is a runtime condition, 1 and 2 are false and true, 3 is invalid.
-pub fn condition(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool,
+pub fn condition(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool, cpu_name: text,
     id: usize, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[]): u8 {
     let test = loader::mod_node(m, nodes, id) else { return 0 }
-    return evaluate(m, windows, pointer_bits, amd64, test, tokens, nodes)
+    return evaluate(m, windows, pointer_bits, amd64, cpu_name, test, tokens, nodes)
 }
 
-pub fn evaluate(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool,
+pub fn evaluate(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool, cpu_name: text,
     test: syntax_expr::Node, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[]): u8 {
     if test.tag == 8 && test.op == 33 {
-        let operand = condition(m, windows, pointer_bits, amd64, test.a, tokens, nodes)
+        let operand = condition(m, windows, pointer_bits, amd64, cpu_name, test.a, tokens, nodes)
         if operand == 1 { return 2 }
         if operand == 2 { return 1 }
         return operand
     }
     if test.tag != 9 { return 0 }
     if test.op == 168 || test.op == 169 {
-        let left = condition(m, windows, pointer_bits, amd64, test.a, tokens, nodes)
+        let left = condition(m, windows, pointer_bits, amd64, cpu_name, test.a, tokens, nodes)
         if left == 3 { return 3 }
         if test.op == 168 && left == 1 { return 1 }
         if test.op == 169 && left == 2 { return 2 }
-        let right = condition(m, windows, pointer_bits, amd64, test.b, tokens, nodes)
+        let right = condition(m, windows, pointer_bits, amd64, cpu_name, test.b, tokens, nodes)
         if right == 3 { return 3 }
         if left == 0 || right == 0 { return 0 }
         if test.op == 168 && (left == 1 || right == 1) { return 1 }
@@ -40,11 +41,21 @@ pub fn evaluate(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool,
     if base.tag != 2 || !is_word(m, tokens, base.label, "target") { return 0 }
     let os = is_word(m, tokens, field.label, "os")
     let arch = is_word(m, tokens, field.label, "arch")
-    if !os && !arch { return 0 }
+    let cpu = is_word(m, tokens, field.label, "cpu")
+    if !os && !arch && !cpu { return 0 }
     if test.op != 164 && test.op != 165 { return 3 }
     let value = loader::mod_node(m, nodes, test.b) else { return 3 }
-    if value.tag != 2 { return 3 }
     let mut matches = false
+    if cpu {
+        if value.tag != 5 { return 3 }
+        let raw = loader::token_text(m, tokens, value.label) else { return 3 }
+        let end = checked_sub(text_len(raw), usize(1)) else { return 3 }
+        let name = text_util::text_slice(raw, 1, end) else { return 3 }
+        if !supported_cpu(name) { return 3 }
+        matches = text_util::text_eq(name, cpu_name)
+        return if matches == (test.op == 164) { 2 } else { 1 }
+    }
+    if value.tag != 2 { return 3 }
     if os {
         if is_word(m, tokens, value.label, "linux") {
             matches = !windows
@@ -63,6 +74,14 @@ pub fn evaluate(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool,
     return if matches == (test.op == 164) { 2 } else { 1 }
 }
 
+fn supported_cpu(name: text): bool {
+    return text_util::text_eq(name, "generic") || text_util::text_eq(name, "native") ||
+        text_util::text_eq(name, "x86-64-v1") || text_util::text_eq(name, "x86-64-v2") ||
+        text_util::text_eq(name, "x86-64-v3") || text_util::text_eq(name, "x86-64-v4") ||
+        text_util::text_eq(name, "znver3") || text_util::text_eq(name, "i686") ||
+        text_util::text_eq(name, "armv8-a")
+}
+
 // Reuse target selection for runtime features and generic specialization.
 pub struct Span {
     owner: usize
@@ -70,12 +89,12 @@ pub struct Span {
     end: usize
 }
 
-pub fn inactive_branches(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool,
+pub fn inactive_branches(m: loader::Module, windows: bool, pointer_bits: u8, amd64: bool, cpu_name: text,
     tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], spans: mut Span[]): bool {
     for i in 1..m.node_count {
         let node = loader::mod_node(m, nodes, i) else { return false }
         if node.tag != 10 && node.tag != 24 { continue }
-        let selected = condition(m, windows, pointer_bits, amd64, node.a, tokens, nodes)
+        let selected = condition(m, windows, pointer_bits, amd64, cpu_name, node.a, tokens, nodes)
         if selected != 1 && selected != 2 { continue }
         let skipped = if selected == 2 { node.c } else { node.b }
         if skipped == 0 { continue }
