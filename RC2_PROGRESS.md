@@ -450,6 +450,18 @@ in `build/rc2/m3/`.
 - M4 remains active; finish remaining canonical syntax work before moving
   to M5. No milestone completion is claimed for this increment.
 
+### M4 — public module constants
+
+- Public constants are evaluated in dependency order across imports and
+  reexports. Both constant initializers and ordinary expressions can use
+  qualified constants, including closed parameter defaults; private access
+  reports E_MODULE_PRIVATE. No runtime storage is added.
+- Native integration: 58 passed, 0 failed, 4 skipped. Strict Linux seed
+  reproduces both bootstrap stages; AArch64 and Win64 object and linked
+  output pairs match exactly. Cross-host execution remains unavailable.
+- Next: defaults referencing earlier parameters and lazy optional expression
+  fallback. General floating arithmetic in constants remains unsupported.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -540,9 +552,8 @@ semantics, verifier, backend, fixture), rather than adding syntax stubs.
 
 ## Exact next actionable step
 
-M4: finish constant visibility and remaining canonical declaration and
-expression grammar (including default parameters and optional expression
-fallback). Then close M5, M6, M7 and M8 in milestone order, using the
+M4: finish default expressions referencing earlier parameters, lazy optional
+expression fallback, and remaining canonical declaration/expression grammar. Then close M5, M6, M7 and M8 in milestone order, using the
 completion gates. Do not restart completed increments or mark partial
 features complete.
 Keep legacy_syntax until M9/M10. Hosted cross execution is still unavailable

@@ -45,6 +45,12 @@ fn dependencies(ctx: lower_expr::ExprContext, id: usize, depth: usize,
         return resolve(ctx, binding, depth, pending, tokens, nodes, imports, declarations, layouts,
             fields, slots, signatures, params, bindings, exprs, args)
     }
+    if node.tag == 7 || node.tag == 15 {
+        let resolved = semantic::constant_symbol(m, node, tokens, nodes, imports, declarations)
+        if semantic::has_error(resolved.error) { return resolved.error }
+        if semantic::has_symbol(resolved.declaration) { return none }
+        return failure(m, node, "constant references an unknown qualified constant")
+    }
     if node.tag == 8 || node.tag == 9 {
         let selected = target::evaluate(m, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, node, tokens, nodes)
         if selected == 1 || selected == 2 { return none }

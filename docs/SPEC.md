@@ -54,8 +54,11 @@ an inner scope may shadow it. Parameters are immutable. A `const` is an immutabl
 lexical scope may refer to one another regardless of declaration order;
 cycles, runtime dependencies, overflow and unsupported constant operations
 are errors. Module constants are visible in that module, including function
-default expressions. They do not allocate runtime locals. Public qualified
-constants are not yet supported. Integer/bool expressions and scalar
+default expressions. They do not allocate runtime locals. A module-level
+`public const` is accessible through directly imported module qualifiers and
+public namespace reexports; private constants cannot be accessed from other
+modules. Imported constants are evaluated before their dependents. Integer/bool
+expressions and scalar
 literals are supported; floating arithmetic is not yet evaluated here.
 Functions are resolved independently of declaration order. An expression body
 returns its value; a block for a non-void result must return a value on

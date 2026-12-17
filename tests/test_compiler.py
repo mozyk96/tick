@@ -1151,3 +1151,23 @@ fn main() {
 """)
     module.write("values.tk", "const next = factor * 2\nconst factor = 21\npublic fn answer(): i32 { return next }\n")
     assert_run(module.build_binary("module"), 0, b"12\n42\n")
+
+
+@test
+def rc2_public_constants_and_reexports():
+    project = Scratch("""
+use project.facade as api
+const answer = api.inner.value + 1
+fn defaulted(n: i32 = api.inner.value): i32 { return n }
+fn main() {
+    print(answer)
+    print(api.inner.value)
+    print(defaulted())
+}
+""")
+    project.write("facade.tk", "public use project.inner\n")
+    project.write("inner.tk", "public const value = factor * 2\nconst factor = 20\n")
+    assert_run(project.build_binary("public-const"), 0, b"41\n40\n40\n")
+    project.write("inner.tk", "const value = 40\n")
+    result = project.run_tick(["check", "main.tk"])
+    assert "E_MODULE_PRIVATE" in diagnostics(result), diagnostics(result)

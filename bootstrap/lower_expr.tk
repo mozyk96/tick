@@ -336,6 +336,14 @@ pub fn hint(ctx: ExprContext, id: usize, tokens: lexer::Lexeme[], nodes: syntax_
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
     bindings: Binding[]): ir::Ty? {
     let node = child(ctx.source, nodes, id) else { return none }
+    if node.tag == 7 || node.tag == 15 {
+        let resolved = semantic::constant_symbol(ctx.source, node, tokens, nodes, imports, declarations)
+        if semantic::has_error(resolved.error) { return none }
+        if semantic::has_symbol(resolved.declaration) { 
+            let value = resolved.declaration else { return none }
+            return some(value.constant_ty)
+        }
+    }
     if node.tag == 2 || node.tag == 15 {
         let name = loader::token_text(ctx.source, tokens, node.label) else { return none }
         let local = if node.tag == 2 { lookup(bindings, ctx.binding, name) } else { none }
@@ -492,6 +500,15 @@ fn lower(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens: l
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
     params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
     if node.tag == 16 { return error(ctx, node, "E223", "array literals are only supported as local initializers") }
+    if node.tag == 7 || node.tag == 15 {
+        let resolved = semantic::constant_symbol(ctx.source, node, tokens, nodes, imports, declarations)
+        if semantic::has_error(resolved.error) { return Result(Value(0, ir::ty_void()), resolved.error) }
+        if semantic::has_symbol(resolved.declaration) {
+            let decl = resolved.declaration else { return oom(ctx, node) }
+            let value = array_get(exprs, decl.id) else { return oom(ctx, node) }
+            return emit(exprs, value)
+        }
+    }
     if node.tag == 2 || node.tag == 15 {
         let name = loader::token_text(ctx.source, tokens, node.label) else { return oom(ctx, node) }
         let local = if node.tag == 2 { lookup(bindings, ctx.binding, name) } else { none }

@@ -10,6 +10,7 @@ pub struct Declaration {
     mod_id: usize
     node: syntax_expr::Node
     name: text
+    constant_ty: ir::Ty
 }
 
 pub struct Parameter {
@@ -207,6 +208,45 @@ pub fn find_symbol(declarations: Declaration[], mod_id: usize, name: text): Decl
         return some(record)
     }
     return some(function)
+}
+
+// Resolve an import namespace without interpreting ordinary record fields as imports.
+fn namespace_path(m: loader::Module, id: usize, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], depth: usize): usize? {
+    if depth > 256 { return none }
+    let node = loader::mod_node(m, nodes, id) else { return none }
+    let name = loader::token_text(m, tokens, node.label) else { return none }
+    if node.tag == 2 { return loader::find_import(imports, m.id, name) }
+    if node.tag != 7 { return none }
+    let parent = namespace_path(m, node.a, tokens, nodes, imports, depth + 1) else { return none }
+    return loader::find_namespace(imports, parent, name, true)
+}
+
+pub fn constant_symbol(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: Declaration[]): SymbolResult {
+    if node.tag != 7 && node.tag != 15 { return SymbolResult(none, none) }
+    let mut target_opt: usize? = none
+    if node.tag == 15 {
+        let q = loader::token_text(m, tokens, node.label) else { return SymbolResult(none, none) }
+        target_opt = loader::find_import(imports, m.id, q)
+    } else {
+        target_opt = namespace_path(m, node.a, tokens, nodes, imports, 0)
+    }
+    let target = target_opt else { return SymbolResult(none, none) }
+    let member = loader::token_text(m, tokens, if node.tag == 15 { node.c } else { node.label }) else { return SymbolResult(none, none) }
+    let mut cursor = array_len(declarations)
+    while cursor != 0 {
+        let previous = checked_sub(cursor, 1) else { return SymbolResult(none, none) }
+        cursor = previous
+        let decl = array_get(declarations, cursor) else { return SymbolResult(none, none) }
+        if decl.node.tag != 22 { break }
+        if decl.mod_id != target || !text_util::text_eq(decl.name, member) { continue }
+        if (decl.node.op & 1) == 0 {
+            return SymbolResult(none, some(report(m.id, node, "E_MODULE_PRIVATE", named_message("constant `", member, "` is private"))))
+        }
+        return SymbolResult(some(decl), none)
+    }
+    return SymbolResult(none, none)
 }
 
 pub fn has_symbol(symbol: Declaration?): bool {
@@ -673,14 +713,14 @@ fn collect_declarations(modules: loader::Module[], tokens: lexer::Lexeme[], node
                     }
                     let id = array_len(layouts)
                     if !array_push(layouts, Layout(0, ir::RecordMeta(id, 0, 0, 0), 0, 0, no_native_layout(), no_alias())) ||
-                        !array_push(declarations, Declaration(id, i, node, name)) {
+                        !array_push(declarations, Declaration(id, i, node, name, ir::ty_void())) {
                         return some(allocation(i, node))
                     }
                 } else {
                     if used || builtin(name) {
                         return some(report(i, node, "E202", named_message("duplicate or reserved function `", name, "`")))
                     }
-                    if !array_push(declarations, Declaration(function_id, i, node, name)) { return some(allocation(i, node)) }
+                    if !array_push(declarations, Declaration(function_id, i, node, name, ir::ty_void())) { return some(allocation(i, node)) }
                     let following = checked_add(function_id, 1) else { return some(allocation(i, node)) }
                     function_id = following
                 }
@@ -1030,7 +1070,7 @@ fn complete_entry(modules: loader::Module[], nodes: syntax_expr::Node[], symbols
     // The implicit body refers to the program chain. Lowering skips
     // declarations and imports while visiting this function's statements.
     let node = syntax_expr::Node(42, 0, program.start, program.end, 0, 0, m.prog_node, 0)
-    let decl = Declaration(array_len(signatures), 0, node, "$entry")
+    let decl = Declaration(array_len(signatures), 0, node, "$entry", ir::ty_void())
     let result = ir::contract_from_ty(ir::ty_void())
     if !array_push(signatures, Signature(decl, 0, 0, result, ir::ty_void())) { return some(allocation(0, node)) }
     return none
