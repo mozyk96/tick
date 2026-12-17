@@ -357,6 +357,16 @@ in `build/rc2/m3/`.
   requires migrating the remaining tests/docs and external source
   compatibility policy.
 
+### M6 — ownership join regression
+
+- Added a mutation to the TSS conformance fixture which first verifies
+  valid IR, then removes the destructor of a branch-local owned dynamic
+  array on exactly one predecessor. The verifier must reject the join
+  with the specific E302 inconsistent-ownership diagnostic. This tests
+  the existing must-release rule, not general source-level moves.
+- All 19 IR mutations passed in debug and release; the compiler-phase
+  verification suite passed. No compiler binary changes.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).

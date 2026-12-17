@@ -12,7 +12,7 @@ use module(text_util)
 use module(tss)
 
 fn rejects(test: usize): bool {
-    let source = "struct Item {{\n n: usize\n value: text\n}}\nstruct Tiny {{\n a: i8\n b: u16\n}}\nexport fn one(i: usize): usize = i\nexport fn two(i: usize, j: usize): usize = i\nfn echo(i: usize, j: usize): text? = arg_at(i)\nfn read(a: mut u8[4], i: usize) {{\n let x = array_get(a, i) else {{ return }}\n if !array_set(a, i, x) {{ return }}\n let n = file_read(0, a, i, i) else {{ return }}\n print(n)\n}}\nfn main() {{\n let s = echo(0, 0) else {{ return }}\n let v = Item(7, s)\n let fixed: text[2] = array_fill(\"x\", 2)\n let alternate: text[2] = [\"a\", \"b\"]\n let cell = array_get(fixed, 0) else {{ return }}\n let tiny = Tiny(b: 65530, a: -5)\n let f = one\n print(v.value)\n print(cell)\n print(tiny.a)\n print(f(1))\n}}"
+    let source = "struct Item {{\n n: usize\n value: text\n}}\nstruct Tiny {{\n a: i8\n b: u16\n}}\nexport fn one(i: usize): usize = i\nexport fn two(i: usize, j: usize): usize = i\nfn echo(i: usize, j: usize): text? = arg_at(i)\nfn read(a: mut u8[4], i: usize) {{\n let x = array_get(a, i) else {{ return }}\n if !array_set(a, i, x) {{ return }}\n let n = file_read(0, a, i, i) else {{ return }}\n print(n)\n}}\nfn branch(flag: bool) {{\n if flag {{\n  mut values: i32[] = array_new()\n  print(array_len(values))\n }}\n print(1)\n}}\nfn main() {{\n let s = echo(0, 0) else {{ return }}\n let v = Item(7, s)\n let fixed: text[2] = array_fill(\"x\", 2)\n let alternate: text[2] = [\"a\", \"b\"]\n let cell = array_get(fixed, 0) else {{ return }}\n let tiny = Tiny(b: 65530, a: -5)\n let f = one\n print(v.value)\n print(cell)\n print(tiny.a)\n print(f(1))\n}}"
     let mut modules: loader::Module[] = array_new()
     let mut imports: loader::ImportEdge[] = array_new()
     let mut tokens: lexer::Lexeme[] = array_new()
@@ -47,7 +47,39 @@ fn rejects(test: usize): bool {
             have_int = true
         }
     }
-    if test == 15 {
+    if test == 18 {
+        // Remove the branch-local owner's destructor on one predecessor.
+        // The join must reject the unmatched ownership obligation.
+        let baseline = range::verify(functions, contracts, blocks, ops, exprs, args, layouts, fields, slots, true, false)
+        if semantic::has_error(baseline) { return false }
+        let mut changed = false
+        for i in 0..array_len(functions) {
+            let f = array_get(functions, i) else { return false }
+            if !text_util::text_eq(f.name, "branch") { continue }
+            for j in 0..f.block_count {
+                let at = checked_add(f.block_start, j) else { return false }
+                let block = array_get(blocks, at) else { return false }
+                for k in 0..block.op_count {
+                    let slot = checked_add(block.op_start, k) else { return false }
+                    let op = array_get(ops, slot) else { return false }
+                    let e = array_get(exprs, op.expr) else { return false }
+                    if e.kind != ir::k_array_drop() { continue }
+                    let harmless = array_len(exprs)
+                    if !array_push(exprs, ir::expression(ir::ty_i32(), ir::k_int(), 0, e.mod_id, e.start, e.end, 0, 0, 0, 0, "")) {
+                        return false
+                    }
+                    changed = array_set(ops, slot, ir::IrOp(ir::op_eval(), 0, harmless))
+                    if changed { break }
+                }
+                if changed { break }
+            }
+            if changed { break }
+        }
+        if !changed { return false }
+        let error = range::verify(functions, contracts, blocks, ops, exprs, args, layouts, fields, slots, true, false) else { return false }
+        return text_util::text_eq(error.code, "E302") &&
+            text_util::text_eq(error.message, "TSS: owned value must be live or released consistently on all incoming paths")
+    } else if test == 15 {
         let mut changed = false
         for i in 0..array_len(blocks) {
             let b = array_get(blocks, i) else { return false }
@@ -169,7 +201,7 @@ fn rejects(test: usize): bool {
 
 fn main(): i32 {
     let mut failures: i32 = 0
-    for i in usize(0)..usize(18) {
+    for i in usize(0)..usize(19) {
         if !rejects(i) {
             print("mutation {i} failed")
             failures = 1
