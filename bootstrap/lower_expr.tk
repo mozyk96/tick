@@ -471,6 +471,7 @@ fn lower(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens: l
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
     params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    if node.tag == 16 { return error(ctx, node, "E223", "array literals are only supported as local initializers") }
     if node.tag == 2 || node.tag == 15 {
         let name = loader::token_text(ctx.source, tokens, node.label) else { return oom(ctx, node) }
         let local = if node.tag == 2 { lookup(bindings, ctx.binding, name) } else { none }
@@ -1645,6 +1646,10 @@ pub fn initializer(ctx: ExprContext, id: usize, expected: ir::Ty?, tokens: lexer
     let node = child(ctx.source, nodes, id) else {
         return failed(diag::make(ctx.source.id, "E_INTERNAL", 0, 0, "missing initializer"))
     }
+    if node.tag == 16 {
+        return array_literal(ctx, node, expected, tokens, nodes, imports, declarations, layouts, fields,
+            signatures, params, bindings, exprs, args)
+    }
     if node.tag == 6 && node.c == node.label {
         let name = loader::token_text(ctx.source, tokens, node.label) else { return oom(ctx, node) }
         let kind = intrinsic_kind(name)
@@ -1659,6 +1664,78 @@ pub fn initializer(ctx: ExprContext, id: usize, expected: ir::Ty?, tokens: lexer
     }
     return expression(ctx, id, expected, tokens, nodes, imports, declarations,
         layouts, fields, signatures, params, bindings, exprs, args)
+}
+
+fn array_literal(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
+    declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
+    signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    let problem = error(ctx, node, "E223", "array literal needs a fixed array type or an empty explicitly typed dynamic array")
+    let initial_type = array_element(expected)
+    let annotation = expected else {
+        if node.b == 0 { return problem }
+        return fixed_literal(ctx, node, none, none, tokens, nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
+    }
+    if !ir::ty_is_region(annotation) || annotation.access != ir::access_local() { return problem }
+    if node.b == 0 && annotation.kind == ir::ty_kind_array() && annotation.len == 0 {
+        return emit_node(ctx, node, exprs, annotation, ir::k_array_new(), 0, 0, 0, 0, 0)
+    }
+    if annotation.len == 0 {
+        return error(ctx, node, "E223", "nonempty dynamic array literals require a fallible allocation contract")
+    }
+    if usize(annotation.len) != node.b { return error(ctx, node, "E223", "array literal length does not match the declared type") }
+    return fixed_literal(ctx, node, initial_type, expected, tokens, nodes, imports, declarations, layouts, fields,
+        signatures, params, bindings, exprs, args)
+}
+
+fn fixed_literal(ctx: ExprContext, node: syntax_expr::Node, expected_element: ir::Ty?, expected: ir::Ty?,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
+    declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
+    signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    let count = u64(node.b)
+    if count == 0 || count > 524280 { return error(ctx, node, "E223", "invalid array literal length") }
+    let mut item_type = expected_element
+    let mut values: usize[] = array_new()
+    let mut next = node.a
+    for i in 0..node.b {
+        let link = child(ctx.source, nodes, next) else { return oom(ctx, node) }
+        next = link.b
+        let value = expression(ctx, link.a, item_type, tokens, nodes, imports, declarations,
+            layouts, fields, signatures, params, bindings, exprs, args)
+        if semantic::has_error(value.error) { return value }
+        if i == 0 { item_type = some(value.value.ty) }
+        if !array_push(values, value.value.id) { return oom(ctx, node) }
+    }
+    let element = item_type else { return oom(ctx, node) }
+    let stride = ir::ty_array_stride(element, u32(ctx.pointer_bits / 8))
+    if stride == 0 || u64(node.b) > ir::max_array_bytes() / stride {
+        return error(ctx, node, "E223", "array literal exceeds backend storage or has invalid element type")
+    }
+    let len = u32(count)
+    let mut ty = ir::ty_bytes(len)
+    if !ir::ty_eq(element, ir::ty_u8()) {
+        let array_ty = ir::ty_array(element, len, ir::access_local()) else {
+            return error(ctx, node, "E223", "array needs a scalar or structure element type")
+        }
+        ty = array_ty
+    }
+    let annotation = expected else {
+        return emit_array_literal(ctx, node, ty, values, exprs, args)
+    }
+    if !ir::ty_eq(ty, annotation) { return error(ctx, node, "E215", "array literal does not match the declared type") }
+    return emit_array_literal(ctx, node, ty, values, exprs, args)
+}
+
+fn emit_array_literal(ctx: ExprContext, node: syntax_expr::Node, ty: ir::Ty, values: usize[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    let start = array_len(args)
+    for i in 0..array_len(values) {
+        let value = array_get(values, i) else { return oom(ctx, node) }
+        if !array_push(args, value) { return oom(ctx, node) }
+    }
+    return emit_node(ctx, node, exprs, ty, ir::k_array_literal(), 0, start, node.b, 0, 0)
 }
 
 fn array_initializer(ctx: ExprContext, node: syntax_expr::Node, name: text, kind: u8, expected: ir::Ty?,

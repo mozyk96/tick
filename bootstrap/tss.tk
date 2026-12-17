@@ -45,6 +45,7 @@ pub fn initializes(e: ir::IrExpr, exprs: ir::IrExpr[]): bool {
     if ty.access != ir::access_local() { return false }
     if e.kind == ir::k_array_new() { return ty.kind == ir::ty_kind_array() && ty.len == 0 }
     if ty.len == 0 { return false }
+    if e.kind == ir::k_array_literal() { return e.b == usize(ty.len) }
     if e.kind == ir::k_zero_bytes() { return ty.kind == ir::ty_kind_bytes() }
     let item = element(ty) else { return false }
     return e.kind == ir::k_array_fill() && stored(e.a, item, exprs)

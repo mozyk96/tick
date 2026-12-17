@@ -93,6 +93,9 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
     if !spend(fuel, 1) { return budget(e.mod_id, e.start, e.end) }
     let kind = e.kind
     if strict {
+        if kind == ir::k_array_literal() && position != ir::k_array_literal() {
+            return fail(e, "E302", "TSS: array literal must initialize a local region")
+        }
         if kind == ir::k_move_local() && position != ir::k_move_local() {
             return fail(e, "E302", "TSS: only a terminal return may move a value")
         }
@@ -156,7 +159,7 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
             return fail(e, "E302", "TSS: argument vector and count must be initialized together")
         }
     }
-    if kind == ir::k_call() || kind == ir::k_native_call() || kind == ir::k_record() || kind == ir::k_print() {
+    if kind == ir::k_call() || kind == ir::k_native_call() || kind == ir::k_record() || kind == ir::k_print() || kind == ir::k_array_literal() {
         let mut param_start: usize = 0
         let mut param_count: usize = 0
         let mut result = top

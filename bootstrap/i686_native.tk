@@ -946,8 +946,33 @@ fn branch(code: mut u8[], fixups: mut Fixup[], cc: u8?, block: usize): bool {
     return array_push(fixups, Fixup(field, block))
 }
 
+fn literal_region(op: ir::IrOp, value: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    let element = if value.ty.kind == ir::ty_kind_bytes() { some(ir::ty_u8()) } else { ir::ty_inner(value.ty) }
+    let ty = element else { return false }
+    let stride = ir::ty_array_stride(ty, 4)
+    let words = ir::ty_words(ty)
+    let size = i32(words) * 4
+    let nested = checked_add(depth, size) else { return false }
+    if !reserve(code, size) { return false }
+    for i in 0..value.b {
+        let at = checked_add(value.a, i) else { return false }
+        let id = array_get(args, at) else { return false }
+        let offset = checked_mul(u64(i), stride) else { return false }
+        if offset > 2147483647 || !store_value(id, nested, 0, exprs, args, code, refs, passes, report, data, platform) ||
+            !region_address(op.local, 1, code) { return false }
+        if stride == 1 {
+            if !stack_word(code, 139, 0, 0) || !pointer_word(code, 136, 0, 1, i32(offset)) { return false }
+        } else if !pointer_word(code, 141, 1, 1, i32(offset)) || !copy_stack_to_pointer(code, words, 0) { return false }
+    }
+    return stack_adjust(code, -size)
+}
+
 fn init_region(op: ir::IrOp, value: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
+    if value.kind == ir::k_array_literal() {
+        return literal_region(op, value, depth, exprs, args, code, refs, passes, report, data, platform)
+    }
     if value.kind == ir::k_array_fill() && value.ty.kind != ir::ty_kind_bytes() {
         let ty = ir::ty_inner(value.ty) else { return false }
         if ir::ty_array_stride(ty, 4) != 1 {

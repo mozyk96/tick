@@ -1153,8 +1153,32 @@ fn print_values(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], data: mut u8[
     return literal_bytes("\n", data, code, refs) && write_stdout(code, refs)
 }
 
+fn literal_region(op: ir::IrOp, value: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
+    refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], plan: usize[]): bool {
+    let element = if value.ty.kind == ir::ty_kind_bytes() { some(ir::ty_u8()) } else { ir::ty_inner(value.ty) }
+    let ty = element else { return false }
+    let stride = ir::ty_array_stride(ty, 8)
+    let words = ir::ty_words(ty)
+    let size = acquire_stack(code, words) else { return false }
+    for i in 0..value.b {
+        let at = checked_add(value.a, i) else { return false }
+        let id = array_get(args, at) else { return false }
+        let offset = checked_mul(u64(i), stride) else { return false }
+        if offset > 2147483647 || !store_value(id, 0, exprs, args, code, refs, passes, report, data, plan) ||
+            !region_address(op.local, 9, code) { return false }
+        if stride == 1 {
+            if !a64_code::memory(code, true, 0, 31, 0) || !a64_code::address(code, 9, 9, i32(offset)) ||
+                !a64_code::rr(code, 956301312, 0, 9) { return false }
+        } else if !copy_words(code, words, 0, 31, i32(offset), 9) { return false }
+    }
+    return a64_code::address(code, 31, 31, size)
+}
+
 fn init_region(op: ir::IrOp, value: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], plan: usize[]): bool {
+    if value.kind == ir::k_array_literal() {
+        return literal_region(op, value, exprs, args, code, refs, passes, report, data, plan)
+    }
     if value.kind == ir::k_array_fill() {
         if value.ty.kind != ir::ty_kind_bytes() {
             let ty = ir::ty_inner(value.ty) else { return false }

@@ -2,7 +2,7 @@
 use module(ir)
 
 pub fn list(kind: u8): bool {
-    return kind == ir::k_call() || kind == ir::k_native_call() || kind == ir::k_print() || kind == ir::k_record()
+    return kind == ir::k_call() || kind == ir::k_native_call() || kind == ir::k_print() || kind == ir::k_record() || kind == ir::k_array_literal()
 }
 
 pub fn operands(kind: u8): u8 {

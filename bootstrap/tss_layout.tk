@@ -183,6 +183,7 @@ fn representation(e: ir::IrExpr, exprs: ir::IrExpr[]): bool {
     if kind == ir::k_zero_bytes() {
         return e.ty.kind == ir::ty_kind_bytes() && e.ty.len != 0 && e.ty.access == ir::access_local()
     }
+    if kind == ir::k_array_literal() { return local_region(e.ty) && e.b == usize(e.ty.len) }
     if kind == ir::k_array_fill() {
         if !local_region(e.ty) || (e.uval != 0 && e.uval != u64(e.ty.len)) { return false }
         let item = element(e.ty) else { return false }
@@ -224,6 +225,14 @@ fn matches(e: ir::IrExpr, layouts: semantic::Layout[], fields: semantic::Field[]
         return signature.field_count == 2 && ir::ty_eq(result.ty, ir::ty_int(false, 32)) &&
             ir::ty_eq(argument.ty, ir::ty_usize(64)) && optional(e.ty, ir::ty_usize(64)) &&
             index(exprs, e.b)
+    }
+    if e.kind == ir::k_array_literal() {
+        let item = element(e.ty) else { return false }
+        for i in 0..e.b {
+            let actual = argument(e, i, args, exprs) else { return false }
+            if !tss::same_type(actual.ty, item) { return false }
+        }
+        return true
     }
     if e.kind == ir::k_record() {
         let layout = product(e.ty, layouts) else { return false }
@@ -287,7 +296,7 @@ pub fn verify(layouts: semantic::Layout[], fields: semantic::Field[], slots: u16
             return some(diag::make(e.mod_id, "E302", e.start, e.end, "TSS: invalid address, index or memory-operation representation"))
         }
         if (e.kind == ir::k_record() || e.kind == ir::k_field() || e.kind == ir::k_function_ref() ||
-            e.kind == ir::k_native_call()) && !matches(e, layouts, fields, args, exprs, contracts, functions) {
+            e.kind == ir::k_native_call() || e.kind == ir::k_array_literal()) && !matches(e, layouts, fields, args, exprs, contracts, functions) {
             return some(diag::make(e.mod_id, "E302", e.start, e.end, "TSS: value does not match the field or callback representation"))
         }
     }

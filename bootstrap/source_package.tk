@@ -25,7 +25,7 @@ pub fn valid(source: text): bool {
             if item.op == 0 || item.op == 3 { return false }
             continue
         }
-        if item.tag != 42 && item.tag != 43 { return false }
+        if item.tag != 42 && item.tag != 43 && item.tag != 45 { return false }
         let name = array_get(tokens, item.label) else { return false }
         if item.tag == 42 && lexer::spelling(source, name, "main") { return false }
         if (item.op & 1) != 0 { visible = true }

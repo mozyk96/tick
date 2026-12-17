@@ -391,6 +391,26 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
         let storage = x86_array::storage_words(e.ty) else { return false }
         return x86_frame::clear(code, dest, storage)
     }
+    if kind == ir::k_array_literal() {
+        let storage = x86_array::storage_words(e.ty) else { return false }
+        if !x86_frame::clear(code, dest, storage) { return false }
+        let scratch = if e.ty.kind == ir::ty_kind_bytes() { x86_frame::slot(frame, 8) } else { some(i32(0)) }
+        let byte_slot = scratch else { return false }
+        for i in 0..e.b {
+            let at = checked_add(e.a, i) else { return false }
+            let id = array_get(args, at) else { return false }
+            let item = array_get(exprs, id) else { return false }
+            let stride = ir::ty_array_stride(item.ty, 8)
+            let offset = checked_mul(u64(i), stride) else { return false }
+            if offset > 2147483647 { return false }
+            let place = checked_add(dest, i32(offset)) else { return false }
+            if stride == 1 {
+                if !emit(id, byte_slot, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
+                    !x86_code::load(code, 0, 5, byte_slot) || !x86_code::store_byte(code, 5, place, 0) { return false }
+            } else if !emit(id, place, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
+        }
+        return true
+    }
     if kind == ir::k_array_fill() {
         let value = array_get(exprs, e.a) else { return false }
         let source = x86_frame::value_slot(frame, value.ty) else { return false }

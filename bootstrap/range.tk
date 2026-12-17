@@ -31,7 +31,9 @@ fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
     for i in 0..block.op_count {
         let index = checked_add(block.op_start, i) else { return internal }
         let op = array_get(ops, index) else { return internal }
-        let role = if op.kind == ir::op_eval() { ir::k_drop_local() } else { u8(0) }
+        let root = array_get(exprs, op.expr) else { return internal }
+        let role = if op.kind == ir::op_eval() { ir::k_drop_local() }
+            else if op.kind == ir::op_set() && root.kind == ir::k_array_literal() { ir::k_array_literal() } else { u8(0) }
         let value = range_eval::expression(op.expr, strict, exprs, args, contracts, functions, working, fuel, findings, scope, role)
         if semantic::has_error(value.error) { return value }
         if op.kind == ir::op_eval() {
@@ -61,10 +63,11 @@ fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
         if !tss::same_type(contract.ty, e.ty) || (ir::ty_is_region(contract.ty) && !tss::initializes(e, exprs)) {
             return range_eval::error(e.mod_id, e.start, e.end, "E302", "TSS: initializer does not match the destination storage")
         }
-        if strict && contract.ty.kind == ir::ty_kind_array() && contract.ty.len == 0 {
+        if strict && ir::ty_is_region(contract.ty) {
+            let obligated = array_get(owned, op.local) else { return internal }
             let old = array_get(working, op.local) else { return internal }
-            if old.kind != 0 {
-                return range_eval::error(e.mod_id, e.start, e.end, "E302", "TSS: release the previous allocation before initializing this region")
+            if obligated && old.kind != 0 {
+                return range_eval::error(e.mod_id, e.start, e.end, "E302", "TSS: release the previous owned region before initializing it again")
             }
         }
         let fitted = range_eval::fit(e, value.value, contract, strict)
@@ -276,6 +279,8 @@ pub fn verify(functions: ir::IrFunction[], contracts: ir::Contract[], blocks: ir
     if !array_push(fuel, 8000000) { return range_eval::budget(0, 0, 0).error }
     for i in 0..array_len(functions) {
         let f = array_get(functions, i) else { return range_eval::budget(0, 0, 0).error }
+        // Independent CFGs must not exhaust each other's verification budget.
+        if !array_set(fuel, 0, 8000000) { return budget(f) }
         let mut owned: bool[] = array_new()
         for j in 0..f.local_count {
             let slot = checked_add(f.local_start, j) else { return invalid(f) }

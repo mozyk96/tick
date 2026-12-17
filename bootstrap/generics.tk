@@ -177,7 +177,7 @@ fn shifted(index: usize, delta: usize, reference: bool): usize? {
 
 fn rebase(n: syntax_expr::Node, delta: usize): syntax_expr::Node? {
     let t = n.tag
-    let a = (t >= 6 && t <= 14 && t != 12) || (t >= 20 && t <= 29) || t == 32 || (t >= 42 && t <= 44)
+    let a = (t >= 6 && t <= 14 && t != 12) || (t >= 20 && t <= 29) || t == 16 || t == 32 || (t >= 42 && t <= 45)
     let b = (t >= 9 && t <= 14 && t != 12) || t == 21 || t == 22 || t == 24 || t == 25 || t == 26 || t == 42 || t == 44
     let c = t == 10 || (t == 12 && (n.op & 32) != 0) || t == 21 || t == 22 || t == 24 || t == 26 || t == 42
     let first = shifted(n.a, delta, a) else { return none }

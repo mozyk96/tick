@@ -8,6 +8,7 @@ use module(lexer)
 //  9 Binary: a=left, b=right, op=operator token kind
 // 10 If: a=condition, b=true branch, c=false branch
 // 11 List link: a=item, b=next link, label=named argument token when op=1
+// 16 Array literal: a=element-list head, b=count
 // 15 Qualified value: label=module token, c=member token
 pub struct Node {
     tag: u8
@@ -212,6 +213,9 @@ fn prefix(tokens: lexer::Lexeme[], nodes: mut Node[], pos: usize, depth: u16, so
         }
         return append(nodes, Node(2, 0, token.start, lexer::token_end(token.token), 0, 0, 0, pos), next, 0)
     }
+    if kind == 91 {
+        return array_literal(tokens, nodes, pos, depth)
+    }
     if kind == 40 {
         let inside = expression(tokens, nodes, skip_newlines(tokens, advance(pos)), 0, depth + 1, true)
         if inside.error != 0 { return inside }
@@ -236,6 +240,29 @@ fn prefix(tokens: lexer::Lexeme[], nodes: mut Node[], pos: usize, depth: u16, so
         return append(nodes, Node(kind, 0, token.start, lexer::token_end(token.token), 0, 0, 0, pos), advance(pos), 0)
     }
     return diagnostic(1, token)
+}
+
+fn array_literal(tokens: lexer::Lexeme[], nodes: mut Node[], first: usize, depth: u16): Parsed {
+    let opening = token_at(tokens, first)
+    let limit = nesting_limit()
+    if depth > limit { return diagnostic(9, opening) }
+    let mut pos = skip_newlines(tokens, advance(first))
+    let mut elements = Chain(0, 0, 0)
+    let mut children: u16 = 0
+    while token_at(tokens, pos).token.kind != 93 {
+        let item = expression(tokens, nodes, pos, 0, depth + 1, true)
+        if item.error != 0 { return item }
+        children = larger(children, item.depth)
+        let next = link(nodes, elements, item) else { return diagnostic(10, opening) }
+        elements = next
+        pos = item.next
+        if token_at(tokens, pos).token.kind != 44 { break }
+        pos = skip_newlines(tokens, advance(pos))
+    }
+    let close = token_at(tokens, pos)
+    if close.token.kind != 93 { return diagnostic(19, close) }
+    return append(nodes, Node(16, 0, opening.start, lexer::token_end(close.token),
+        elements.head, elements.count, 0, 0), advance(pos), children)
 }
 
 fn call(tokens: lexer::Lexeme[], nodes: mut Node[], name: usize, member: usize, first: usize, depth: u16): Parsed {

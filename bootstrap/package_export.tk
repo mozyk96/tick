@@ -1,3 +1,4 @@
-export fn package_answer(): i32 {
+public type Answer = i32
+export fn package_answer(): Answer {
     return if target.os == windows { 43 } else { 42 }
 }

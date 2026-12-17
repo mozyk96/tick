@@ -236,7 +236,7 @@ fn interface_ok(m: Module, nodes: syntax_expr::Node[]): bool {
         let item = mod_node(m, nodes, link.a) else { return false }
         if item.tag == 42 {
             if (item.op & 3) != 3 { return false }
-        } else if item.tag != 43 || (item.op & 1) == 0 { return false }
+        } else if (item.tag != 43 && item.tag != 45) || (item.op & 1) == 0 { return false }
         next = link.b
     }
     return true

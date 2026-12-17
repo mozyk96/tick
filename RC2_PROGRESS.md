@@ -8,7 +8,8 @@ M4 — canonical syntax parser (dual acceptance). **In progress.**
 M3 completed at `1c20486`. The first M4 increment implements canonical
 binding, visibility, logical operators and namespace imports. The next
 checkpoint also implements part of M5 (type aliases and contracts) and
-M6 (scoped array loans and ownership IR checks). M4, M5 and M6 remain
+M6 (scoped array loans and ownership IR checks). Array literals and
+package alias support are now implemented as a third increment. M4, M5 and M6 remain
 incomplete; see remaining tasks.
 
 ## Completed changes
@@ -234,6 +235,29 @@ in `build/rc2/m3/`.
   as a performance claim.
 - No release tag; compiler version remains rc.1.
 
+### M4/M5/M6 — array literals and package aliases
+
+- Parse canonical array literals with trailing commas. Infer a homogeneous
+  fixed array or check its declared element type and length. Empty literals
+  initialize explicitly typed dynamic arrays. Nonempty dynamic literals,
+  nested literals and non-local-initializer literals diagnose E223 until
+  ownership and fallible allocation contracts support those forms.
+- Lower literal values in source order exactly once, including effectful
+  calls. Added typed IR list verification and scratch storage layout; all
+  native backends emit fixed literals, including managed record elements.
+- Strict TSS replay rejects a malformed element count and reinitialization
+  of an already-owned fixed managed region, as well as the existing
+  dynamic-region check. Analysis fuel is now reset per function rather
+  than per module; individual CFGs retain the same analysis fuel/state caps.
+- Public transparent aliases are carried through source-package and native
+  interface validation (including unit declaration matching).
+- Final native integration: 44 passed, 0 failed, 4 skipped. TSS corruption
+  and source-package probes passed. Linux bootstrap suite and strict
+  seed == stage1 == stage2 passed using Zig 0.17.1. Two Linux compiler
+  stages emitted identical cross objects and stripped seeds for AArch64
+  and Win64. Cross-target hosted execution and the full release gate
+  remain pending because Wine/QEMU and release dependencies are absent.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -281,10 +305,10 @@ in `build/rc2/m3/`.
 ## Exact next actionable step
 
 Continue remaining M4/M5 parser and semantic work. Start with canonical
-array/sequence expressions and types, then named structure constructors,
-type-argument inference/specialization, methods, enum/match, interpolation
-and evaluation order. Preserve the existing alias contracts. Add aliases
-to source package/interface validation in a tested increment. For M6,
+array aliases in local and parameter contexts, exclusive range migration,
+named structure constructors/evaluation order, type-argument inference and
+specialization, methods, enum/match and interpolation. Preserve existing
+alias contracts and package interfaces. For M6,
 implement explicit ownership state, move/reinitialization and scoped
 reference lifetimes without weakening existing TSS checks. Keep the
 legacy_syntax gate until M9/M10. Run cross target-hosted seed execution and

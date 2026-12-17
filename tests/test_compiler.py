@@ -179,6 +179,65 @@ fn main(): i32 {
 
 
 @test
+def rc2_array_literals_evaluation_and_layout():
+    project = Scratch("""
+struct Pair {
+    x: i32
+    label: text
+}
+fn mark(n: i32): i32 {
+    print(n)
+    return n
+}
+fn pair(n: i32): Pair {
+    return Pair(mark(n), "label")
+}
+fn generic<T>(value: T): T {
+    let a: T[2] = [value, value]
+    let first = array_get(a, 0) else { return value }
+    return first
+}
+fn main(): i32 {
+    let numbers = [mark(1), mark(2), mark(3),]
+    let v = array_get(numbers, 1) else { return 1 }
+    print(v)
+    let bytes: u8[3] = [65, 66, 67]
+    if not write_bytes(bytes) { return 2 }
+    let records: Pair[2] = [pair(4), pair(5)]
+    let item = array_get(records, 1) else { return 3 }
+    print(item.label)
+    print(item.x)
+    mut dynamic: i32[] = []
+    if not array_push(dynamic, 6) { return 4 }
+    let d = array_get(dynamic, 0) else { return 5 }
+    print(d)
+    print(generic<i32>(7))
+    return 0
+}
+""")
+    output = b"1\n2\n3\n2\nABC4\n5\nlabel\n5\n6\n7\n"
+    for name, options in [("debug", ()), ("release", ("--release",))]:
+        assert_run(project.build_binary(name, options), 0, output)
+    for target in ["x86_64-pc-windows-gnu", "aarch64-linux-gnu",
+                   "i686-linux-gnu", "i686-pc-windows-gnu"]:
+        result = project.run_tick(["emit-object", "main.tk", target+".o", "--target", target])
+        if result.returncode != 0:
+            raise AssertionError(f"{target}: {diagnostics(result)}")
+    for source, code in [
+        ("let x = []", "E223"),
+        ("let x: i32[2] = [1]", "E223"),
+        ("let x: i32[] = [1]", "E223"),
+        ("let x: i32 = [1]", "E223"),
+        ("let x = [1, true]", "E215"),
+        ("let x: u8[2] = [1, 256]", "E305"),
+        ("let x = [1, 2", "E_SYNTAX"),
+        ("let x = [1, [2]]", "E223"),
+        ("let x = [1, 2]\narray_set(x, 0, 3)", "E210"),
+    ]:
+        expect_error(source, code)
+
+
+@test
 def module_aliases_visibility_and_diamond_imports():
     project = Scratch()
     project.write("outer.tk", """pub use module(inner) as nested

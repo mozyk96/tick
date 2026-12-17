@@ -62,7 +62,8 @@ cmp tick.lock ../expected
 cd ..
 cat > canonical.tk <<'TK'
 use base as helper
-public fn answer(): i32 {
+public type Value = i32
+public fn answer(): Value {
     return helper.identity<i32>(42)
 }
 TK
@@ -73,7 +74,10 @@ cd canonical-app
 "$c" add ../canonical.tkl
 cat > src/main.tk <<'TK'
 use canonical
-fn main(): i32 { return if canonical.answer() == 42 { 0 } else { 1 } }
+fn main(): i32 {
+    let value: canonical.Value = canonical.answer()
+    return if value == 42 { 0 } else { 1 }
+}
 TK
 "$c" run --release
 cd ..

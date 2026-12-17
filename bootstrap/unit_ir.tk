@@ -42,7 +42,7 @@ fn public_items(source: text, interface: bool, items: mut text[]): bool {
         let link = array_get(nodes, next) else { return false }
         next = link.b
         let n = array_get(nodes, link.a) else { return false }
-        if n.tag == 43 {
+        if n.tag == 43 || n.tag == 45 {
             if (n.op & 1) == 0 {
                 if interface { return false }
                 continue
