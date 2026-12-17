@@ -710,10 +710,11 @@ fn borrow_allowed(borrows: Borrow[], buf: ir::Buffer, write: bool): bool {
 // denotes an omitted argument. Positional arguments form a prefix.
 fn bind_arguments(ctx: ExprContext, node: syntax_expr::Node, first: usize, count: usize,
     tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], params: semantic::Parameter[],
-    mapped: mut usize[], implicit: usize): diag::Diag? {
+    fields: semantic::Field[], record: bool, mapped: mut usize[], order: mut usize[], implicit: usize): diag::Diag? {
     for _i in 0..count {
         if !array_push(mapped, 0) { return some(semantic::allocation(ctx.source.id, node)) }
     }
+    if implicit != 0 && !array_push(order, 0) { return some(semantic::allocation(ctx.source.id, node)) }
     let mut next = node.a
     let mut named = false
     for i in 0..node.b {
@@ -728,8 +729,15 @@ fn bind_arguments(ctx: ExprContext, node: syntax_expr::Node, first: usize, count
             slot = count
             for j in 0..count {
                 let index = checked_add(first, j) else { return some(semantic::allocation(ctx.source.id, link)) }
-                let param = array_get(params, index) else { return some(semantic::allocation(ctx.source.id, link)) }
-                if text_util::text_eq(param.name, label) {
+                let mut name = ""
+                if record {
+                    let field = array_get(fields, index) else { return some(semantic::allocation(ctx.source.id, link)) }
+                    name = field.name
+                } else {
+                    let param = array_get(params, index) else { return some(semantic::allocation(ctx.source.id, link)) }
+                    name = param.name
+                }
+                if text_util::text_eq(name, label) {
                     slot = j
                     break
                 }
@@ -737,8 +745,8 @@ fn bind_arguments(ctx: ExprContext, node: syntax_expr::Node, first: usize, count
             if slot == count {
                 return some(semantic::report(ctx.source.id, link, "E224", semantic::named_message("unknown named argument `", label, "`")))
             }
-        } else if named {
-            return some(semantic::report(ctx.source.id, link, "E224", "positional arguments must precede named arguments"))
+        } else if named || (record && node.op != 0) {
+            return some(semantic::report(ctx.source.id, link, "E224", "positional arguments must precede named arguments; constructors cannot mix forms"))
         }
         let physical = checked_add(slot, implicit) else { return some(semantic::allocation(ctx.source.id, link)) }
         slot = physical
@@ -746,7 +754,11 @@ fn bind_arguments(ctx: ExprContext, node: syntax_expr::Node, first: usize, count
         if previous != 0 {
             return some(semantic::report(ctx.source.id, link, "E224", "parameter supplied more than once"))
         }
-        if !array_set(mapped, slot, link.a) { return some(semantic::allocation(ctx.source.id, link)) }
+        if !array_set(mapped, slot, link.a) || !array_push(order, slot) { return some(semantic::allocation(ctx.source.id, link)) }
+    }
+    for i in implicit..array_len(mapped) {
+        let value = array_get(mapped, i) else { return some(semantic::allocation(ctx.source.id, node)) }
+        if value == 0 && !array_push(order, i) { return some(semantic::allocation(ctx.source.id, node)) }
     }
     return none
 }
@@ -810,19 +822,19 @@ pub fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semanti
     }
     let exported = !record && (symbol.node.op & 4) != 0
     let mut native_export = exported && result.kind == ir::ty_kind_record()
-    if record && node.op != 0 { return error(ctx, node, "E224", "named arguments require a function") }
     let implicit: usize = if method { 1 } else { 0 }
     let explicit = checked_sub(count, implicit) else { return error(ctx, node, "E_METHOD", "method needs a receiver parameter") }
     if (!variadic && node.b > explicit) || (record && node.b != count) { return arity(ctx, node, symbol.name, explicit) }
     if variadic && node.b > count && node.op != 0 {
         return error(ctx, node, "E_FFI", "variadic arguments require a positional call")
     }
-    let remap = !record && (node.op != 0 || node.b < explicit)
+    let remap = node.op != 0 || (!record && node.b < explicit)
     let mut mapped: usize[] = array_new()
+    let mut order: usize[] = array_new()
     if remap {
         let start = checked_add(first, implicit) else { return oom(ctx, node) }
         if method && !array_push(mapped, 0) { return oom(ctx, node) }
-        let error = bind_arguments(ctx, node, start, explicit, tokens, nodes, params, mapped, implicit)
+        let error = bind_arguments(ctx, node, start, explicit, tokens, nodes, params, fields, record, mapped, order, implicit)
         if semantic::has_error(error) {
             let problem = error else { return oom(ctx, node) }
             return failed(problem)
@@ -944,12 +956,31 @@ pub fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semanti
         let arg = array_get(lowered, i) else { return oom(ctx, node) }
         if !array_push(args, arg) { return oom(ctx, node) }
     }
-    if variadic || native_export {
-        return emit(exprs, ir::expression(result, ir::k_native_call(), if variadic { 1 } else { 3 }, ctx.source.id,
-            node.start, node.end, start, length, symbol.id, u64(count), symbol.name))
+    let mut permutation: usize = 0
+    if remap {
+        for i in array_len(order)..length {
+            if !array_push(order, i) { return oom(ctx, node) }
+        }
+        if array_len(order) != length { return oom(ctx, node) }
+        let mut changed = false
+        for i in 0..length {
+            let slot = array_get(order, i) else { return oom(ctx, node) }
+            if slot != i { changed = true }
+        }
+        if changed {
+            let offset = checked_add(array_len(args), 1) else { return oom(ctx, node) }
+            permutation = offset
+            for i in 0..length {
+                let slot = array_get(order, i) else { return oom(ctx, node) }
+                if !array_push(args, slot) { return oom(ctx, node) }
+            }
+        }
     }
-    let kind = if record { ir::k_record() } else { ir::k_call() }
-    return emit_node(ctx, node, exprs, result, kind, 0, start, length, symbol.id, 0)
+    let kind = if record { ir::k_record() } else { if variadic || native_export { ir::k_native_call() } else { ir::k_call() } }
+    let op: u8 = if variadic { 1 } else { if native_export { 3 } else { 0 } }
+    return emit(exprs, ir::IrExpr(result, kind, op, false, ctx.source.id, node.start, node.end,
+        start, length, symbol.id, permutation, if variadic || native_export { u64(count) } else { 0 },
+        0.0, if variadic || native_export { symbol.name } else { "" }, ir::Buffer(0, 0, false), ir::ty_void()))
 }
 
 fn indirect_call(ctx: ExprContext, node: syntax_expr::Node, pointer: Binding, layout: semantic::Layout,

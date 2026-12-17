@@ -281,6 +281,22 @@ fn matches(e: ir::IrExpr, layouts: semantic::Layout[], fields: semantic::Field[]
     return true
 }
 
+fn argument_order(e: ir::IrExpr, args: usize[]): bool {
+    if e.d == 0 { return true }
+    if e.kind != ir::k_call() && e.kind != ir::k_record() &&
+        !(e.kind == ir::k_native_call() && (e.op == 1 || e.op == 3)) { return false }
+    let mut seen: bool[] = array_new()
+    for i in 0..e.b {
+        if !array_push(seen, false) { return false }
+    }
+    for step in 0..e.b {
+        let slot = ir::argument_position(e, step, args) else { return false }
+        let previous = array_get(seen, slot) else { return false }
+        if previous || !array_set(seen, slot, true) { return false }
+    }
+    return true
+}
+
 pub fn verify(layouts: semantic::Layout[], fields: semantic::Field[], slots: u16[], args: usize[],
     exprs: ir::IrExpr[], contracts: ir::Contract[], functions: ir::IrFunction[]): diag::Diag? {
     for i in 0..array_len(layouts) {
@@ -292,6 +308,10 @@ pub fn verify(layouts: semantic::Layout[], fields: semantic::Field[], slots: u16
     }
     for i in 0..array_len(exprs) {
         let e = array_get(exprs, i) else { return some(diag::make(0, "E302", 0, 0, "TSS: missing expression")) }
+        if (e.kind == ir::k_call() || e.kind == ir::k_record() || e.kind == ir::k_native_call()) &&
+            !argument_order(e, args) {
+            return some(diag::make(e.mod_id, "E302", e.start, e.end, "TSS: invalid argument evaluation order"))
+        }
         if !representation(e, exprs) {
             return some(diag::make(e.mod_id, "E302", e.start, e.end, "TSS: invalid address, index or memory-operation representation"))
         }

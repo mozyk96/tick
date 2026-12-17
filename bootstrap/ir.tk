@@ -170,6 +170,30 @@ pub fn expression(ty: Ty, kind: u8, op: u8, mod_id: usize, start: usize, end: us
         text_val, Buffer(0, 0, false), ty_void())
 }
 
+// Call/record operands are stored in ABI/field order. d is zero for
+// identity order, otherwise one plus the arena offset of source-order slots.
+pub fn argument_position(e: IrExpr, step: usize, args: usize[]): usize? {
+    if step >= e.b { return none }
+    if e.d == 0 { return some(step) }
+    let base = checked_sub(e.d, 1) else { return none }
+    let at = checked_add(base, step) else { return none }
+    let position = array_get(args, at) else { return none }
+    if position >= e.b { return none }
+    return some(position)
+}
+
+pub fn argument_words_before(e: IrExpr, position: usize, args: usize[], exprs: IrExpr[]): u16? {
+    let mut words: u16 = 0
+    for i in 0..position {
+        let index = checked_add(e.a, i) else { return none }
+        let id = array_get(args, index) else { return none }
+        let arg = array_get(exprs, id) else { return none }
+        let next = checked_add(words, ty_words(arg.ty)) else { return none }
+        words = next
+    }
+    return some(words)
+}
+
 // Only fixed byte owners can back a Win64 directory search. The hidden
 // word follows the padded region and is never part of the visible extent.
 pub fn search_owner(t: Ty): bool = t.kind == ty_kind_bytes() && t.len >= 600 && t.len <= 4096

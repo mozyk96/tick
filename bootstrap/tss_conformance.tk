@@ -12,7 +12,7 @@ use module(text_util)
 use module(tss)
 
 fn rejects(test: usize): bool {
-    let source = "struct Item {{\n n: usize\n value: text\n}}\nstruct Tiny {{\n a: i8\n b: u16\n}}\nexport fn one(i: usize): usize = i\nexport fn two(i: usize, j: usize): usize = i\nfn echo(i: usize, j: usize): text? = arg_at(i)\nfn read(a: mut u8[4], i: usize) {{\n let x = array_get(a, i) else {{ return }}\n if !array_set(a, i, x) {{ return }}\n let n = file_read(0, a, i, i) else {{ return }}\n print(n)\n}}\nfn main() {{\n let s = echo(0, 0) else {{ return }}\n let v = Item(7, s)\n let fixed: text[2] = array_fill(\"x\", 2)\n let alternate: text[2] = [\"a\", \"b\"]\n let cell = array_get(fixed, 0) else {{ return }}\n let tiny = Tiny(-5, 65530)\n let f = one\n print(v.value)\n print(cell)\n print(tiny.a)\n print(f(1))\n}}"
+    let source = "struct Item {{\n n: usize\n value: text\n}}\nstruct Tiny {{\n a: i8\n b: u16\n}}\nexport fn one(i: usize): usize = i\nexport fn two(i: usize, j: usize): usize = i\nfn echo(i: usize, j: usize): text? = arg_at(i)\nfn read(a: mut u8[4], i: usize) {{\n let x = array_get(a, i) else {{ return }}\n if !array_set(a, i, x) {{ return }}\n let n = file_read(0, a, i, i) else {{ return }}\n print(n)\n}}\nfn main() {{\n let s = echo(0, 0) else {{ return }}\n let v = Item(7, s)\n let fixed: text[2] = array_fill(\"x\", 2)\n let alternate: text[2] = [\"a\", \"b\"]\n let cell = array_get(fixed, 0) else {{ return }}\n let tiny = Tiny(b: 65530, a: -5)\n let f = one\n print(v.value)\n print(cell)\n print(tiny.a)\n print(f(1))\n}}"
     let mut modules: loader::Module[] = array_new()
     let mut imports: loader::ImportEdge[] = array_new()
     let mut tokens: lexer::Lexeme[] = array_new()
@@ -147,6 +147,12 @@ fn rejects(test: usize): bool {
             if test == 10 && have_int && e.kind == ir::k_array_fill() {
                 changed = array_set(exprs, i, ir_walk::children(e, int_value, e.b, e.c))
             }
+            if (test == 16 || test == 17) && e.kind == ir::k_record() && e.d != 0 {
+                let at = checked_sub(e.d, 1) else { return false }
+                let second = checked_add(at, 1) else { return false }
+                let prior = array_get(args, at) else { return false }
+                changed = array_set(args, second, if test == 16 { prior } else { e.b })
+            }
             if test == 14 && e.kind == ir::k_array_literal() {
                 changed = array_set(exprs, i, ir_walk::children(e, e.a, 1, e.c))
             }
@@ -163,7 +169,7 @@ fn rejects(test: usize): bool {
 
 fn main(): i32 {
     let mut failures: i32 = 0
-    for i in usize(0)..usize(16) {
+    for i in usize(0)..usize(18) {
         if !rejects(i) {
             print("mutation {i} failed")
             failures = 1

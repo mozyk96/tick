@@ -240,11 +240,16 @@ fn place_argument(code: mut u8[], ty: ir::Ty, offset: i32, load: bool): i32? {
 fn stage_arguments(e: ir::IrExpr, nested: i32, first: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
     let mut offset = first
-    for i in 0..e.b {
+    for step in 0..e.b {
+        let i = ir::argument_position(e, step, args) else { return false }
         let index = checked_add(e.a, i) else { return false }
         let id = array_get(args, index) else { return false }
         let arg = array_get(exprs, id) else { return false }
-        if !store_value(id, nested, offset, exprs, args, code, refs, passes, report, data, platform) { return false }
+        let field_words = if e.d == 0 { some(u16(0)) } else { ir::argument_words_before(e, i, args, exprs) }
+        let prefix = field_words else { return false }
+        let physical = if e.d == 0 { some(offset) } else { checked_add(first, i32(prefix) * 4) }
+        let place = physical else { return false }
+        if !store_value(id, nested, place, exprs, args, code, refs, passes, report, data, platform) { return false }
         let next = checked_add(offset, i32(value_words(arg.ty)) * 4) else { return false }
         offset = next
     }
@@ -632,14 +637,18 @@ fn record(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code: m
     let nested = checked_add(depth, bytes) else { return false }
     if !reserve(code, bytes) { return false }
     let mut offset: i32 = 0
-    for i in 0..e.b {
+    for step in 0..e.b {
+        let i = ir::argument_position(e, step, args) else { return false }
         let index = checked_add(e.a, i) else { return false }
         let id = array_get(args, index) else { return false }
         let field = array_get(exprs, id) else { return false }
         let end = checked_add(offset, if pair(field.ty) { 8 } else { 4 }) else { return false }
         if end > bytes || !expression(id, nested, exprs, args, code, refs, passes, report, data, platform) { return false }
-        let next = place_argument(code, field.ty, offset, false) else { return false }
-        offset = next
+        let field_words = if e.d == 0 { some(u16(0)) } else { ir::argument_words_before(e, i, args, exprs) }
+        let prefix = field_words else { return false }
+        let physical = if e.d == 0 { offset } else { i32(prefix) * 4 }
+        let _next = place_argument(code, field.ty, physical, false) else { return false }
+        offset = end
     }
     let restored = place_argument(code, e.ty, 0, true) else { return false }
     return offset == restored && restored == bytes && stack_adjust(code, -bytes)
@@ -704,12 +713,15 @@ fn store_value(id: usize, depth: i32, dest: i32, exprs: ir::IrExpr[], args: usiz
 fn wide_fields(e: ir::IrExpr, depth: i32, dest: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
     let mut words: u16 = 0
-    for i in 0..e.b {
+    for step in 0..e.b {
+        let i = ir::argument_position(e, step, args) else { return false }
         let index = checked_add(e.a, i) else { return false }
         let field_id = array_get(args, index) else { return false }
         let field = array_get(exprs, field_id) else { return false }
         let next = checked_add(words, value_words(field.ty)) else { return false }
-        let offset = checked_add(dest, i32(words) * 4) else { return false }
+        let field_words = if e.d == 0 { some(words) } else { ir::argument_words_before(e, i, args, exprs) }
+        let prefix = field_words else { return false }
+        let offset = checked_add(dest, i32(prefix) * 4) else { return false }
         if next > e.ty.words ||
             !store_value(field_id, depth, offset, exprs, args, code, refs, passes, report, data, platform) { return false }
         words = next
@@ -1093,7 +1105,7 @@ fn function(id: usize, f: ir::IrFunction, platform: Platform, contracts: ir::Con
         } else if b.term == ir::term_return() {
             if f.ret.kind != ir::ty_kind_void() {
                 let value = array_get(exprs, b.term_expr) else { return false }
-                if (passes & 32) != 0 && value.kind == ir::k_call() && value.c == id && value.b == f.param_count &&
+                if (passes & 32) != 0 && value.kind == ir::k_call() && value.d == 0 && value.c == id && value.b == f.param_count &&
                     native_regions::tail_eligible(value, args, exprs) {
                     if !arguments(value, locals_size, true, none, false, exprs, args, code, refs, passes, report, data, platform) ||
                         !branch(code, fixups, none, f.block_start) || !opt_fold::increment(report, 5) { return false }

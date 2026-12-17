@@ -196,6 +196,7 @@ fn reusable(f: ir::IrFunction, contracts: ir::Contract[], heap: bool, layouts: s
 }
 
 fn tail_eligible(call: ir::IrExpr, args: usize[], exprs: ir::IrExpr[]): bool {
+    if call.d != 0 { return false }
     for i in 0..call.b {
         let index = checked_add(call.a, i) else { return false }
         let id = array_get(args, index) else { return false }

@@ -96,6 +96,123 @@ print(math.min_i64(3, 8))
 
 
 @test
+def rc2_named_argument_source_order():
+    project = Scratch("""
+fn mark(value: i32): i32 {
+    print(value)
+    return value
+}
+fn show(a: i32, b: i32, c: i32 = 30) {
+    print(a)
+    print(b)
+    print(c)
+}
+fn main(): i32 {
+    show(b: mark(2), a: mark(1))
+    show(c: mark(3), a: mark(4), b: mark(5))
+    return 0
+}
+""")
+    expected = b"2\n1\n1\n2\n30\n3\n4\n5\n4\n5\n3\n"
+    for name, options in [("debug", ()), ("release", ("--release",))]:
+        assert_run(project.build_binary(name, options), 0, expected)
+
+
+@test
+def rc2_named_structure_constructors():
+    project = Scratch("""
+struct Point { x: i32
+ y: i32 }
+fn mark(value: i32): i32 {
+ print(value)
+ return value
+}
+fn main(): i32 {
+    let p = Point(y: mark(2), x: mark(1))
+    print(p.x)
+    print(p.y)
+    return 0
+}
+""")
+    for name, options in [("debug", ()), ("release", ("--release",))]:
+        assert_run(project.build_binary(name, options), 0, b"2\n1\n1\n2\n")
+    for target in ["x86_64-pc-windows-gnu", "aarch64-linux-gnu",
+                   "i686-linux-gnu", "i686-pc-windows-gnu"]:
+        result = project.run_tick(["emit-object", "main.tk", target+".o", "--target", target])
+        if result.returncode != 0:
+            raise AssertionError(f"{target}: {diagnostics(result)}")
+    for source in [
+        "struct P { x: i32\n y: i32 }\nlet p = P(1, y: 2)",
+        "struct P { x: i32\n y: i32 }\nlet p = P(x: 1, x: 2)",
+        "struct P { x: i32\n y: i32 }\nlet p = P(x: 1, z: 2)",
+    ]:
+        expect_error(source, "E224")
+
+
+@test
+def rc2_named_argument_aggregate_order():
+    project = Scratch("""
+struct Wide { label: text
+ x: i32
+ y: i32 }
+fn number(x: i32): i32 {
+    print(x)
+    return x
+}
+fn label(x: i32): text {
+    print(x)
+    return "label"
+}
+fn result(x: i32, item: Wide, a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) {
+    print(x)
+    print(item.label)
+    print(item.x)
+    print(item.y)
+    print(a)
+    print(b)
+    print(c)
+    print(d)
+    print(e)
+    print(f)
+}
+fn main(): i32 {
+    result(f: number(8), item: Wide(y: number(3), label: label(1), x: number(2)),
+        b: number(5), x: number(9), a: number(4), c: number(6), e: number(7), d: number(0))
+    return 0
+}
+""")
+    expected = b"8\n3\n1\n2\n5\n9\n4\n6\n7\n0\n9\nlabel\n2\n3\n4\n5\n6\n0\n7\n8\n"
+    for name, options in [("debug", ()), ("release", ("--release",))]:
+        assert_run(project.build_binary(name, options), 0, expected)
+    for target in ["x86_64-pc-windows-gnu", "aarch64-linux-gnu",
+                   "i686-linux-gnu", "i686-pc-windows-gnu"]:
+        result = project.run_tick(["emit-object", "main.tk", target+".o", "--target", target])
+        if result.returncode != 0:
+            raise AssertionError(f"{target}: {diagnostics(result)}")
+
+
+    native = Scratch("""
+struct Point { x: i32
+ y: i32 }
+fn mark(x: i32): i32 {
+    print(x)
+    return x
+}
+export fn pass(a: Point, b: i32): Point {
+    print(b)
+    return a
+}
+fn main() {
+    let p = pass(b: mark(3), a: Point(y: mark(2), x: mark(1)))
+    print(p.x)
+    print(p.y)
+}
+""")
+    for name, options in [("debug", ()), ("release", ("--release",))]:
+        assert_run(native.build_binary(name, options), 0, b"3\n2\n1\n3\n1\n2\n")
+
+
+@test
 def rc2_transparent_type_aliases_and_contracts():
     project = Scratch("""
 use project.types

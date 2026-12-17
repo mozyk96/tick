@@ -229,6 +229,21 @@ pub fn call_function(e: ir::IrExpr, dest: i32, forward: i32?, exprs: ir::IrExpr[
     let start: usize = if hidden { 1 } else { 0 }
     let mut cursor = x86_frame::Cursor(start, 0, if windows { 32 } else { 0 })
     let mut indirect: i32? = none
+    let mut staged: i32[] = array_new()
+    if e.d != 0 {
+        for i in 0..e.b {
+            if !array_push(staged, 0) { return false }
+        }
+        for step in 0..e.b {
+            let i = ir::argument_position(e, step, args) else { return false }
+            let index = checked_add(e.a, i) else { return false }
+            let id = array_get(args, index) else { return false }
+            let value = array_get(exprs, id) else { return false }
+            let place = x86_frame::value_slot(frame, value.ty) else { return false }
+            if !emit(id, place, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
+                !array_set(staged, i, place) { return false }
+        }
+    }
     for i in 0..e.b {
         let index = checked_add(e.a, i) else { return false }
         let id = array_get(args, index) else { return false }
@@ -236,12 +251,12 @@ pub fn call_function(e: ir::IrExpr, dest: i32, forward: i32?, exprs: ir::IrExpr[
         let class = x86_float::class(expr.ty)
         // Scalar locals cannot be borrowed or assigned by a later argument.
         // Read the existing frame slot when marshaling, after evaluating effects.
-        let reuse = (state.passes & 64) != 0 && expr.kind == ir::k_local() && scalar_type(expr.ty)
-        let location = if reuse { array_get(locals, expr.a) } else { x86_frame::value_slot(frame, expr.ty) }
+        let reuse = e.d == 0 && (state.passes & 64) != 0 && expr.kind == ir::k_local() && scalar_type(expr.ty)
+        let location = if e.d != 0 { array_get(staged, i) } else { if reuse { array_get(locals, expr.a) } else { x86_frame::value_slot(frame, expr.ty) } }
         let source = location else { return false }
         if reuse {
             if !x86_frame::count_reuse(frame) { return false }
-        } else if !emit(id, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
+        } else if e.d == 0 && !emit(id, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
         if i == 0 && e.kind == ir::k_native_call() && e.op == 2 {
             indirect = some(source)
             continue
@@ -340,11 +355,14 @@ fn record(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], locals: 
     frame: mut x86_frame::Frame[], code: mut u8[], data: mut u8[],
     relocs: mut elf_object::Reloc[]): bool {
     let mut word: u16 = 0
-    for i in 0..e.b {
+    for step in 0..e.b {
+        let i = ir::argument_position(e, step, args) else { return false }
         let index = checked_add(e.a, i) else { return false }
         let id = array_get(args, index) else { return false }
         let member = array_get(exprs, id) else { return false }
-        let place = x86_frame::part(dest, word) else { return false }
+        let offset = if e.d == 0 { some(word) } else { ir::argument_words_before(e, i, args, exprs) }
+        let physical = offset else { return false }
+        let place = x86_frame::part(dest, physical) else { return false }
         if !emit(id, place, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
         let next = checked_add(word, x86_frame::part_count(member.ty)) else { return false }
         word = next

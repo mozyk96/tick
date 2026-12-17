@@ -186,7 +186,11 @@ pub fn expression(id: usize, strict: bool, exprs: ir::IrExpr[], args: usize[],
             param_start = callee.param_start
             result = range_state::from_contract(callee.ret_contract)
         }
-        for i in 0..e.b {
+        for step in 0..e.b {
+            let position = if kind == ir::k_call() || fixed_native || kind == ir::k_record() {
+                ir::argument_position(e, step, args)
+            } else { some(step) }
+            let i = position else { return internal(e) }
             let index = checked_add(e.a, i) else { return internal(e) }
             let arg = array_get(args, index) else { return internal(e) }
             let role = if vector != 0 && i == vector { ir::k_arg_at() }

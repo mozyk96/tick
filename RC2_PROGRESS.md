@@ -10,7 +10,8 @@ binding, visibility, logical operators and namespace imports. The next
 checkpoint also implements part of M5 (type aliases and contracts) and
 M6 (scoped array loans and ownership IR checks). Array literals and
 package alias support are implemented, followed by array type aliases and
-call-scoped loans of aliased regions. M4, M5 and M6 remain
+call-scoped loans of aliased regions. Named constructors and source-order
+argument evaluation are implemented. M4, M5 and M6 remain
 incomplete; see remaining tasks.
 
 ## Completed changes
@@ -274,6 +275,27 @@ in `build/rc2/m3/`.
   reproduced AArch64 and Win64 objects and binaries. The full hosted
   cross-target release gate remains pending.
 
+### M4/M5/M6 — named constructors and argument evaluation
+
+- Named structure constructors map fields by name, reject duplicates, unknown
+  fields, and mixed positional/named forms. Explicit call arguments and
+  constructor values evaluate once in source order rather than ABI order,
+  including nested calls, omitted defaults, and wide aggregate parameters.
+- Call/record IR retains physical argument storage and an optional separate
+  evaluation permutation. TSS validates a complete, in-bounds bijection
+  and replays in source order while preserving type and loan checks.
+  Corrupted duplicate and out-of-range permutations are rejected.
+- AMD64, AArch64 and i686 backends stage in source order then marshal to ABI
+  or field positions. Reordered tail calls currently use the normal call
+  path; restoring tail-call optimization for them is a follow-up.
+- Native integration: 48 passed, 0 failed, 4 skipped. Named-call/constructor
+  tests passed in debug and release, native record ABI and all four cross
+  object targets covered. TSS mutation probe, source package suite, Linux
+  bootstrap suite and strict seed == stage1 == stage2 passed. Two Linux
+  stages reproduced AArch64 and Win64 cross objects and linked binaries.
+  The i686 static linker succeeded, but this host cannot run i686 executables
+  (Exec format error); no hosted cross execution or full release gate claimed.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -321,7 +343,8 @@ in `build/rc2/m3/`.
 ## Exact next actionable step
 
 Continue remaining M4/M5 parser and semantic work. Start with canonical
-exclusive range migration, named structure constructors/evaluation order, type-argument inference and
+restoring tail-call optimization for reordered arguments, exclusive range
+migration, type-argument inference and
 specialization, methods, enum/match and interpolation. Preserve existing
 alias contracts and package interfaces. For M6,
 implement explicit ownership state, move/reinitialization and scoped

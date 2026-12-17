@@ -340,6 +340,31 @@ def _verify_cross(target, env_prefix):
         raise AssertionError(f"set {env_prefix}_RUNNER for cross execution")
     _cross_run(target, linker, runner, TEXT_BYTES, 0, TEXT_BYTES_OUTPUT)
     _cross_run(target, linker, runner, LARGE_FRAME, 0, b"42\n")
+    _cross_run(target, linker, runner, r"""
+        struct Wide { label: text
+            x: i32
+            y: i32 }
+        fn mark(x: i32): i32 {
+            print(x)
+            return x
+        }
+        fn show(a: i32, wide: Wide, b: i32, c: i32, d: i32, e: i32, f: i32) {
+            print(a)
+            print(wide.label)
+            print(wide.x)
+            print(wide.y)
+            print(b)
+            print(c)
+            print(d)
+            print(e)
+            print(f)
+        }
+        fn main() {
+            show(f: mark(7), wide: Wide(y: mark(3), label: "label", x: mark(2)),
+                a: mark(1), e: mark(6), c: mark(4), b: mark(9), d: mark(5))
+        }
+    """, 0, b"7\n3\n2\n1\n6\n4\n9\n5\n1\nlabel\n2\n3\n9\n4\n5\n6\n7\n")
+
     _cross_run(
         target, linker, runner, BYTE_BUFFERS, 0, BYTE_BUFFERS_OUTPUT, BYTE_BUFFERS_INPUT
     )
