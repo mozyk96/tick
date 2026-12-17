@@ -262,7 +262,7 @@ independent text value. Invalid UTF-8 or allocation failure yields <code>none</c
 The result can outlive the byte array. Constructed text is reclaimed when
 its last owning value is dropped.
 A byte buffer is a fixed-size, zero-initialized frame region created by
-<code>zero_bytes(N)</code> for <code>1 &lt;= N &lt;= 4096</code>; it cannot be reassigned, copied,
+<code>zero_bytes(N)</code> for positive <code>N</code> within the frame budget. It cannot be reassigned, copied,
 printed or returned. <code>buffer_len(value)</code> returns <code>N</code>. <code>buffer_byte</code> and
 <code>buffer_set</code> bounds-check the index and return an optional or <code>bool</code>
 respectively; <code>write_bytes</code> writes the whole buffer to standard output and
@@ -270,7 +270,7 @@ respectively; <code>write_bytes</code> writes the whole buffer to standard outpu
 on failure and zero at EOF. Read-only and exclusive buffer parameters are
 written <code>u8[N]</code> and <code>mut u8[N]</code>; the length must match exactly at the call
 site and the same buffer cannot be passed to two exclusive parameters.
-<code>file_open(path, create)</code> accepts a <code>u8[N]</code> whose last byte is NUL, opens
+<code>file_open(path, create)</code> accepts a <code>u8[N]</code> of at most 4096 bytes whose last byte is NUL, opens
 the path read-only or creates/truncates it for writing, and returns
 <code>usize?</code>. <code>file_read(fd, buffer)</code> and <code>file_write(fd, buffer)</code> require a
 valid descriptor and return the transferred count as <code>usize?</code>. The four-
@@ -290,8 +290,10 @@ It returns <code>void</code>. A print attempt is not a recoverable I/O operation
 <p><code>T[N]</code> is a non-escaping frame array of scalars or structures. Initialize it
 with <code>let a: T[N] = array_fill(value, N)</code>, or omit the annotation to infer it
 from the value and length. <code>N</code> is a positive integer literal and the frame
-budget for arrays and byte buffers is 4096 bytes per function. The
-initializer is evaluated once and copied to every element. Arrays cannot
+budget for arrays and byte buffers defaults to 64 KiB per function.
+Set <code>limits.frame-bytes</code> in <code>project.tkc</code> to override it. Each individual
+array or buffer must also fit the backend's 524,280-byte region limit.
+The initializer is evaluated once and copied to every element. Arrays cannot
 be reassigned, copied, used as structure fields, or returned. <code>u8[N]</code> also
 supports the existing byte-buffer operations and <code>zero_bytes</code>.</p>
 <p><code>array_get(a, index): T?</code> returns <code>none</code> for an out-of-bounds <code>usize</code>

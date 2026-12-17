@@ -156,7 +156,8 @@ fn lower_and_emit(check_only: bool, settings: Settings, modules: mut loader::Mod
     let mut blocks: ir::IrBlock[] = array_new()
     let mut functions: ir::IrFunction[] = array_new()
     let source_count = array_len(modules)
-    let lowered = lower_program::lower(if settings.small { 32 } else { 64 }, settings.windows, !settings.small && !settings.arm, modules, imports, tokens, nodes, layouts, fields, slots,
+    let lowered = lower_program::lower(if settings.small { 32 } else { 64 }, settings.windows, !settings.small && !settings.arm,
+        settings.limits.frame_bytes, modules, imports, tokens, nodes, layouts, fields, slots,
         contracts, exprs, args, ops, blocks, functions)
     if semantic::has_error(lowered.error) {
         let error = lowered.error else { return Compilation(1, false, 0) }

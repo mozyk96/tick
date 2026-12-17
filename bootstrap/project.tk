@@ -65,7 +65,7 @@ fn profile(container: tkc_parse::Value, key: text, fallback: u8,
 }
 
 fn schema(): text {
-    return "{{ project: {{name: string, version?: string, entry?: string}}, build?: {{target?: string, cpu?: string}}, profiles?: {{debug?: {{optimization?: number}}, release?: {{optimization?: number}}}}, limits?: {{modules?: number, source-bytes?: number, file-bytes?: number, generic-instances?: number}}, dependencies?: any, optimizations?: {{sccp?: bool, const-fold?: bool, math-opt?: bool, dce?: bool, prune-functions?: bool, tail-call?: bool, memory-opt?: bool, fast-div?: bool, simd?: bool, copy-prop?: bool, bounds-opt?: bool, lto?: bool, whole-program?: bool, explain-opt?: bool}} }}"
+    return "{{ project: {{name: string, version?: string, entry?: string}}, build?: {{target?: string, cpu?: string}}, profiles?: {{debug?: {{optimization?: number}}, release?: {{optimization?: number}}}}, limits?: {{modules?: number, source-bytes?: number, file-bytes?: number, generic-instances?: number, frame-bytes?: number}}, dependencies?: any, optimizations?: {{sccp?: bool, const-fold?: bool, math-opt?: bool, dce?: bool, prune-functions?: bool, tail-call?: bool, memory-opt?: bool, fast-div?: bool, simd?: bool, copy-prop?: bool, bounds-opt?: bool, lto?: bool, whole-program?: bool, explain-opt?: bool}} }}"
 }
 
 fn positive_limit(section: tkc_parse::Value, key: text, fallback: usize, values: tkc_parse::Value[],
@@ -157,8 +157,12 @@ fn load(root: text): Input {
     let generic_instances = positive_limit(limits, "generic-instances", defaults.generic_instances, values, members) else {
         return failure("limits.generic-instances must be a positive integer that fits usize")
     }
+    let frame_bytes = positive_limit(limits, "frame-bytes", defaults.frame_bytes, values, members) else {
+        return failure("limits.frame-bytes must be a positive integer")
+    }
+    if frame_bytes > 2147483632 { return failure("limits.frame-bytes exceeds the native frame offset range") }
     return Input(root, true, Settings(entry, cpu, target, debug == 3, release == 3, passes, explain,
-        loader::Limits(modules, source_bytes, file_bytes, generic_instances)), none)
+        loader::Limits(modules, source_bytes, file_bytes, generic_instances, frame_bytes)), none)
 }
 
 pub fn locate_manifest(): text? {

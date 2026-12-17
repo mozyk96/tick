@@ -391,11 +391,12 @@ fn apply_type(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Lexeme[
             let bound = integer_token(m, tokens, node.a) else {
                 return bad_type(report(m.id, node, "E206", "invalid integer literal or magnitude exceeds the compiler's supported range"))
             }
-            let invalid = report(m.id, node, "E223", "array length must be positive and fit the 4096-byte storage limit")
+            let invalid = report(m.id, node, "E223", "array length must be positive and fit 524280 bytes of backend storage")
             if stride == 0 { return bad_type(invalid) }
             let magnitude = bound.magnitude
-            if bound.negative || magnitude == 0 || magnitude > 4096 { return bad_type(invalid) }
-            if magnitude > 4096 / stride { return bad_type(invalid) }
+            let maximum = ir::max_array_bytes()
+            if bound.negative || magnitude == 0 || magnitude > maximum { return bad_type(invalid) }
+            if magnitude > maximum / stride { return bad_type(invalid) }
             len = u32(magnitude)
         }
         let writable = (node.op & 2) != 0

@@ -171,7 +171,7 @@ pub fn expression(ty: Ty, kind: u8, op: u8, mod_id: usize, start: usize, end: us
 
 // Only fixed byte owners can back a Win64 directory search. The hidden
 // word follows the padded region and is never part of the visible extent.
-pub fn search_owner(t: Ty): bool = t.kind == ty_kind_bytes() && t.len >= 600
+pub fn search_owner(t: Ty): bool = t.kind == ty_kind_bytes() && t.len >= 600 && t.len <= 4096
 
 pub fn ty_is_region(t: Ty): bool {
     return t.kind == ty_kind_bytes() || t.kind == ty_kind_byte_ref() || t.kind == ty_kind_array()
@@ -338,6 +338,9 @@ pub fn ty_array_stride(elem: Ty, word: u32): u64 {
     if elem.kind == ty_kind_int() && !elem.signed && elem.bits == 8 { return 1 }
     return u64(ty_words(elem)) * u64(word)
 }
+
+// The largest contiguous region that fits the AMD64 word-count encoding.
+pub fn max_array_bytes(): u64[524280..524280] = 524280
 
 pub fn ty_storage_bytes(t: Ty, word: u32): u32? {
     if word == 0 { return none }

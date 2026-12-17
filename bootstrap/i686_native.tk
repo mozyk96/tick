@@ -423,7 +423,7 @@ fn fill_array(op: ir::IrOp, value: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], 
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], platform: Platform): bool {
     let ty = ir::ty_inner(value.ty) else { return false }
     let stride = ir::ty_array_stride(ty, 4)
-    if stride <= 1 || stride > 4096 || value.ty.len > 4096 { return false }
+    if stride <= 1 || stride > 2147483647 { return false }
     let words = ir::ty_words(ty)
     let size = i32(words) * 4
     let nested = checked_add(depth, size) else { return false }

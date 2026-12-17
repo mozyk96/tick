@@ -339,6 +339,7 @@ def _verify_cross(target, env_prefix):
     if not runner:
         raise AssertionError(f"set {env_prefix}_RUNNER for cross execution")
     _cross_run(target, linker, runner, TEXT_BYTES, 0, TEXT_BYTES_OUTPUT)
+    _cross_run(target, linker, runner, LARGE_FRAME, 0, b"42\n")
     _cross_run(
         target, linker, runner, BYTE_BUFFERS, 0, BYTE_BUFFERS_OUTPUT, BYTE_BUFFERS_INPUT
     )
@@ -395,6 +396,52 @@ def cross_link_and_run_i686_when_configured():
 @test
 def cross_link_and_run_win32_when_configured():
     _verify_cross("i686-pc-windows-gnu", "TICK_TEST_WIN32")
+
+
+LARGE_FRAME = """
+fn end(values: i32[4097]): i32 {
+    let value = array_get(values, 4096) else { return 0 }
+    return value
+}
+fn main(): i32 {
+    let mut bytes = zero_bytes(32760)
+    let numbers: i32[4097] = array_fill(42, 4097)
+    let before = buffer_byte(bytes, 32759) else { return 1 }
+    if before != 0 || !buffer_set(bytes, 32759, 7) { return 2 }
+    let after = buffer_byte(bytes, 32759) else { return 3 }
+    if after != 7 { return 4 }
+    print(end(numbers))
+    return 0
+}
+"""
+
+
+@test
+def fixed_array_frame_budget():
+    for options in [[], ["--release"]]:
+        assert_run(Scratch(LARGE_FRAME).build_binary("large-frame", options), 0, b"42\n")
+
+    project = Scratch("""fn main() {
+        let first = zero_bytes(65536)
+        let second = zero_bytes(8192)
+        print(buffer_len(first))
+        print(buffer_len(second))
+    }""")
+
+    def configure(limit):
+        project.write("project.tkc", 'project: {name: "frame", entry: "main.tk"}\n'
+                      f"limits: {{frame-bytes: {limit}}}\n")
+
+    configure(73728)
+    result = project.run_tick(["run", "--release"])
+    assert result.returncode == 0 and b"65536\n8192\n" in result.stdout, diagnostics(result)[:500]
+    configure(73727)
+    for options in [[], ["--release"]]:
+        result = project.run_tick(["build", *options, "-o", "rejected"])
+        text = diagnostics(result)
+        assert result.returncode == 1 and "error[E223]" in text, text[:500]
+        assert "limits.frame-bytes permits 73727, observed at least 73728" in text, text[:500]
+        assert not (project.path / "rejected").exists()
 
 
 TEXT_BYTES = r"""
@@ -637,8 +684,9 @@ def checked_byte_buffers():
         assert_run(exe, 0, BYTE_BUFFERS_OUTPUT, BYTE_BUFFERS_INPUT)
     for source in [
         "fn main() { let b = zero_bytes(0) }",
-        "fn main() { let b = zero_bytes(4097) }",
-        "fn main() { let a = zero_bytes(4096)\n let b = zero_bytes(1) }",
+        "fn main() { let b = zero_bytes(65537) }",
+        "fn main() { let p = zero_bytes(4097)\nlet fd = file_open(p, false) }",
+        "fn main() { let a = zero_bytes(65536)\n let b = zero_bytes(1) }",
         "fn main() { let b = zero_bytes(8)\n buffer_set(b, 0, 2) }",
         "fn main() { let b = zero_bytes(8)\n let n = read_bytes(b) }",
         "fn main() { let b = zero_bytes(8)\n let a = b }",

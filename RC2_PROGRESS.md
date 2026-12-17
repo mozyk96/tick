@@ -4,8 +4,9 @@ Read `RC2_DESIGN.md` first. This file is the short, always-current checkpoint.
 
 ## Current milestone
 
-M3 — growable compiler storage and configurable limits. **In progress.**
-Loader, lexer, parser, generic storage and TKC limits are complete.
+M3 — growable compiler storage and configurable limits. **Complete.**
+Loader, lexer, parser, generic storage, TKC limits and the fixed-array frame
+budget are complete. Next: M4 canonical syntax parser.
 
 ## Completed changes
 
@@ -114,6 +115,31 @@ Loader, lexer, parser, generic storage and TKC limits are complete.
   with 42 native groups and no failures or skips. Logs are in
   `build/release.esfqzj/` and `build/rc2/m3/tkc-release.log`.
 
+### M3 — fixed-array frame budget
+
+- `limits.frame-bytes` defaults to 65,536 bytes per function and is
+  configurable in `project.tkc` up to the native frame offset range. Storage
+  accounting is checked `usize`, reports `limits.frame-bytes permits N,
+  observed at least M` as `E223`, and rejects overflow and local region size
+  overflow.
+- Individual arrays and buffers may use up to the backend's 524,280-byte
+  region limit instead of 4096 bytes. `zero_bytes` and `array_fill` enforce
+  the limit; `file_open` still accepts buffers of at most 4096 bytes. The
+  Win64 directory search owner is capped at 4096 bytes, and AMD64/AArch64/i686
+  fill loops use checked offsets and the raised region limit.
+- `fixed_array_frame_budget` exercises a 4097-element array and a 32760-byte
+  buffer in debug and release, a passing 73,728-byte project limit, and a
+  rejected 73,727-byte limit that leaves no output artifact. Cross runners
+  also execute the large-frame probe. `checked_byte_buffers` and
+  `verify_native_memory.py` cover the new limits. `docs/SPEC.md` and
+  `docs/SDK.md` and their rendered HTML were updated;
+  `python3 docs/render.py --check` passed.
+- All three seeds reproduced byte for byte and were refreshed (checksums in
+  `bootstrap/seed/SHA256SUMS`). The full release gate passed all eight suites,
+  with 43 native groups and zero failures or skips. Logs are in
+  `build/release.JPPz5w/`, `build/rc2/m3/final-release.log` and
+  `build/rc2/m3/final-cross-seeds.log`.
+
 ### M3 performance baseline (§4.2)
 
 Use the source tree from `7d0a9c0` as the fixed corpus. From its root on
@@ -154,30 +180,27 @@ in `build/rc2/m3/`.
 
 - Full RC.2 language redesign (design §3) is not implemented yet; the compiler
   still accepts only rc.1 syntax.
-- The 4096-byte fixed-array frame budget remains in `bootstrap/lower_body.tk`.
 - No ownership/borrowing (`ref`, `ref mut`), no move analysis, no closures,
   no `async`, no enums/`match`, no `type` aliases, no attributes, no
   `extern "C"`/`export "C"` spelling, no general text interpolation.
 
 ## Remaining tasks (order)
 
-1. M3: replace fixed capacities with growable checked storage; add configurable
-   limits; extend tests.
-2. M4: canonical syntax parser (dual acceptance) + fixtures.
-3. M5: semantic analysis (methods, enums/match, type alias, closures,
+1. M4: canonical syntax parser (dual acceptance) + fixtures.
+2. M5: semantic analysis (methods, enums/match, type alias, closures,
    interpolation), generics redesign.
-4. M6: TSS v2 ownership/borrow/init/cleanup; defer.
-5. M7: Smart Memory + proof-driven check elimination.
-6. M8: remaining features (async, error handling generalizations, attributes,
+3. M6: TSS v2 ownership/borrow/init/cleanup; defer.
+4. M7: Smart Memory + proof-driven check elimination.
+5. M8: remaining features (async, error handling generalizations, attributes,
    FFI spelling).
-7. M9: migrate compiler/stdlib/examples/tests to canonical syntax; refresh seed.
-8. M10: remove legacy syntax acceptance; refresh seed; docs reconciliation.
-9. M11: final verification record.
+6. M9: migrate compiler/stdlib/examples/tests to canonical syntax; refresh seed.
+7. M10: remove legacy syntax acceptance; refresh seed; docs reconciliation.
+8. M11: final verification record.
 
 ## Exact next actionable step
 
-Complete M3 with the configurable fixed-array frame budget and verify large
-frame arrays on all five supported targets (§4.1).
+Begin M4 with the canonical syntax parser accepting both canonical and legacy
+spellings through one dispatch predicate, plus conformance fixtures.
 
 ## Resuming
 

@@ -14,18 +14,27 @@ fn internal(m: loader::Module, node: syntax_expr::Node): diag::Diag? {
     return some(semantic::report(m.id, node, "E_INTERNAL", "invalid function body arena"))
 }
 
-fn check_storage(m: loader::Module, node: syntax_expr::Node, pointer_bits: u8,
+fn check_storage(m: loader::Module, node: syntax_expr::Node, pointer_bits: u8, limit: usize,
     contracts: ir::Contract[], local_start: usize): diag::Diag? {
     let count = checked_sub(array_len(contracts), local_start) else { return internal(m, node) }
-    let mut storage: u64 = 0
+    let mut storage: usize = 0
     for i in 0..count {
         let index = checked_add(local_start, i) else { return internal(m, node) }
         let c = array_get(contracts, index) else { return internal(m, node) }
         let word: u32 = if c.ty.kind == ir::ty_kind_bytes() { 8 } else { u32(pointer_bits) / 8 }
-        let size = ir::ty_storage_bytes(c.ty, word) else { continue }
-        let next = checked_add(storage, u64(size)) else { return some(semantic::report(m.id, node, "E223", "arrays and byte buffers exceed the 4096-byte per-function storage budget")) }
+        let size = ir::ty_storage_bytes(c.ty, word) else {
+            if ir::ty_is_region(c.ty) && c.ty.access == ir::access_local() {
+                return some(semantic::report(m.id, node, "E223", "frame array size overflow"))
+            }
+            continue
+        }
+        let next = checked_add(storage, usize(size)) else {
+            return some(semantic::report(m.id, node, "E223", "limits.frame-bytes count overflow"))
+        }
         storage = next
-        if storage > 4096 { return some(semantic::report(m.id, node, "E223", "arrays and byte buffers exceed the 4096-byte per-function storage budget")) }
+        if storage > limit {
+            return some(semantic::report(m.id, node, "E223", diag::limit_message("limits.frame-bytes", limit, storage)))
+        }
     }
     return none
 }
@@ -198,7 +207,7 @@ fn native_function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8
     return none
 }
 
-pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, windows: bool, amd64: bool,
+pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, windows: bool, amd64: bool, frame_bytes: usize,
     process_args: bool, heap_text: bool, has_validator: bool, validator: usize,
     tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
     declarations: semantic::Declaration[], layouts: mut semantic::Layout[], fields: mut semantic::Field[],
@@ -259,7 +268,7 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, w
         slots, signatures, params, bindings, contracts, exprs, args, ops, blocks)
     if semantic::has_error(lowered.error) { return lowered.error }
     let flow = lowered.flow
-    let budget_error = check_storage(m, decl.node, pointer_bits, contracts, local_start)
+    let budget_error = check_storage(m, decl.node, pointer_bits, frame_bytes, contracts, local_start)
     if semantic::has_error(budget_error) { return budget_error }
     let missing = flow.live && sig.result.ty.kind != ir::ty_kind_void()
     if flow.live {

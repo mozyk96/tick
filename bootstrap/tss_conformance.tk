@@ -27,7 +27,7 @@ fn rejects(test: usize): bool {
     let mut ops: ir::IrOp[] = array_new()
     let mut blocks: ir::IrBlock[] = array_new()
     let mut functions: ir::IrFunction[] = array_new()
-    let lowered = lower_program::lower(64, false, true, modules, imports, tokens, nodes, layouts, fields, slots,
+    let lowered = lower_program::lower(64, false, true, loader::default_limits().frame_bytes, modules, imports, tokens, nodes, layouts, fields, slots,
         contracts, exprs, args, ops, blocks, functions)
     if semantic::has_error(lowered.error) { return false }
     let item = array_get(layouts, 0) else { return false }

@@ -15,9 +15,10 @@ pub struct Limits {
     source_bytes: usize
     file_bytes: usize
     generic_instances: usize
+    frame_bytes: usize
 }
 
-pub fn default_limits(): Limits = Limits(4096, 268435456, 16777216, 65536)
+pub fn default_limits(): Limits = Limits(4096, 268435456, 16777216, 65536, 65536)
 
 pub struct Module {
     id: usize

@@ -417,13 +417,14 @@ fn fill_array(op: ir::IrOp, value: ir::IrExpr, exprs: ir::IrExpr[], args: usize[
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], plan: usize[]): bool {
     let ty = ir::ty_inner(value.ty) else { return false }
     let stride = ir::ty_array_stride(ty, 8)
-    if stride <= 1 || stride > 4096 || value.ty.len > 4096 { return false }
+    if stride <= 1 { return false }
     let words = ir::ty_words(ty)
     let size = acquire_stack(code, words) else { return false }
     if !store_value(value.a, 0, exprs, args, code, refs, passes, report, data, plan) { return false }
     for i in 0..value.ty.len {
-        if i > 4096 { return false }
-        let dest = i32(i) * i32(stride)
+        let offset = checked_mul(u64(i), stride) else { return false }
+        if offset > 2147483647 { return false }
+        let dest = i32(offset)
         if !visit_text(ty, TextPlace(31, 0, false), 1, plan, code, refs) ||
             !region_address(op.local, 9, code) || !copy_words(code, words, 0, 31, dest, 9) { return false }
     }

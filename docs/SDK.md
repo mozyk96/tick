@@ -58,7 +58,7 @@ Set `limits` in `project.tkc` to override the compiler defaults. Each
 setting is optional and takes a positive integer.
 
 ```tkc
-limits: {modules: 4096, source-bytes: 268435456, file-bytes: 16777216, generic-instances: 65536}
+limits: {modules: 4096, source-bytes: 268435456, file-bytes: 16777216, generic-instances: 65536, frame-bytes: 65536}
 ```
 
 `modules` counts the entry and distinct imported modules, including SDK and
@@ -70,6 +70,9 @@ count once. Import depth is capped at 256 edges from the entry. Standalone
 `generic-instances` caps the number of distinct generic specializations
 across the project. Reusing a specialization does not consume another slot.
 `file-bytes` must fit an unsigned 32-bit token offset.
+
+`frame-bytes` caps array and buffer storage charged to each function.
+Borrowed arrays use storage in their caller's frame.
 
 ### Native link inputs
 

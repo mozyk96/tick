@@ -283,7 +283,7 @@ independent text value. Invalid UTF-8 or allocation failure yields `none`.
 The result can outlive the byte array. Constructed text is reclaimed when
 its last owning value is dropped.
 A byte buffer is a fixed-size, zero-initialized frame region created by
-`zero_bytes(N)` for `1 <= N <= 4096`; it cannot be reassigned, copied,
+`zero_bytes(N)` for positive `N` within the frame budget. It cannot be reassigned, copied,
 printed or returned. `buffer_len(value)` returns `N`. `buffer_byte` and
 `buffer_set` bounds-check the index and return an optional or `bool`
 respectively; `write_bytes` writes the whole buffer to standard output and
@@ -291,7 +291,7 @@ respectively; `write_bytes` writes the whole buffer to standard output and
 on failure and zero at EOF. Read-only and exclusive buffer parameters are
 written `u8[N]` and `mut u8[N]`; the length must match exactly at the call
 site and the same buffer cannot be passed to two exclusive parameters.
-`file_open(path, create)` accepts a `u8[N]` whose last byte is NUL, opens
+`file_open(path, create)` accepts a `u8[N]` of at most 4096 bytes whose last byte is NUL, opens
 the path read-only or creates/truncates it for writing, and returns
 `usize?`. `file_read(fd, buffer)` and `file_write(fd, buffer)` require a
 valid descriptor and return the transferred count as `usize?`. The four-
@@ -313,8 +313,10 @@ It returns `void`. A print attempt is not a recoverable I/O operation.
 `T[N]` is a non-escaping frame array of scalars or structures. Initialize it
 with `let a: T[N] = array_fill(value, N)`, or omit the annotation to infer it
 from the value and length. `N` is a positive integer literal and the frame
-budget for arrays and byte buffers is 4096 bytes per function. The
-initializer is evaluated once and copied to every element. Arrays cannot
+budget for arrays and byte buffers defaults to 64 KiB per function.
+Set `limits.frame-bytes` in `project.tkc` to override it. Each individual
+array or buffer must also fit the backend's 524,280-byte region limit.
+The initializer is evaluated once and copied to every element. Arrays cannot
 be reassigned, copied, used as structure fields, or returned. `u8[N]` also
 supports the existing byte-buffer operations and `zero_bytes`.
 
