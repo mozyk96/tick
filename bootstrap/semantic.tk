@@ -149,7 +149,7 @@ pub fn float_type(name: text): ir::Ty? {
 fn builtin(name: text): bool {
     let _ty = integer_type(name, 64) else {
         let _checked = checked_conversion(name, 64) else {
-            return checked_operator(name) != 0 || text_util::text_eq(name, "print") || text_util::text_eq(name, "some") ||
+            return checked_operator(name) != 0 || text_util::text_eq(name, "checked_cast") || text_util::text_eq(name, "print") || text_util::text_eq(name, "some") ||
                 text_util::text_eq(name, "f32") || text_util::text_eq(name, "f64")
         }
         return true

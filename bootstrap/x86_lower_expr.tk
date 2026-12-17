@@ -508,7 +508,7 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
         let source = x86_frame::slot(frame, 8) else { return false }
         if !emit(e.a, source, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
             !x86_code::load(code, 0, 5, source) { return false }
-        if kind == ir::k_checked_convert() { return checked_cast(inner.ty, e.ty, dest, code) }
+        if kind == ir::k_checked_convert() { return emit_checked_cast(inner.ty, e.ty, dest, code) }
         if kind == ir::k_unary() {
             if class != 0 {
                 if !x86_float::unary(code, e.op, class == 2) { return false }
@@ -532,7 +532,7 @@ fn expression(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], loca
     return false
 }
 
-fn checked_cast(source: ir::Ty, ty: ir::Ty, dest: i32, code: mut u8[]): bool {
+fn emit_checked_cast(source: ir::Ty, ty: ir::Ty, dest: i32, code: mut u8[]): bool {
     let target = ir::ty_inner(ty) else { return false }
     let payload = x86_frame::part(dest, 1) else { return false }
     let mut failures: usize[] = array_new()

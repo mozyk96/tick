@@ -252,7 +252,10 @@ Floating literals round to their representation; non-finite literals
 are diagnosed. Floating arithmetic and comparisons follow IEEE scalar
 semantics. On Linux and Windows x86-64, `f32(x)` and `f64(x)` explicitly
 convert integer and floating-point values. A checked integer conversion
-such as `checked_u16(x)` returns an optional value. For floats it accepts
+such as `checked_cast<u16>(x)` returns an optional value. The legacy
+`checked_u16(x)` spelling remains available during RC.2 migration.
+The destination is a built-in integer type (or a generic parameter
+specialized to one). For floating-point operands it accepts
 finite inputs from the destination minimum up to the exclusive power-of-two
 upper bound and truncates toward zero.
 

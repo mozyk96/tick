@@ -3,6 +3,7 @@ use module(lexer)
 // Node indices refer to the caller-owned arena. Leaves (2..5, 144..146)
 // retain the original token index in label. Compound node layouts:
 //  6 Call: a=argument-list head, b=count, c=member token, label=first name, op=has named arguments
+//    op bit 16: explicit type arguments; bit 32: checked_cast destination interned in c.
 //  7 Field: a=base, label=field-name token
 //  8 Unary: a=operand, op=operator token kind
 //  9 Binary: a=left, b=right, op=operator token kind

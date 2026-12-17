@@ -79,7 +79,7 @@ fn collect(m: loader::Module, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[
             let name = loader::token_text(m, tokens, node.label) else { return invalid }
             let left = argument(m, tokens, node.label, false) else { return invalid }
             let right = argument(m, tokens, node.label, true) else { return invalid }
-            if text_util::text_eq(name, "main") || text_util::text_eq(name, "Result") || scalar(name) ||
+            if text_util::text_eq(name, "main") || text_util::text_eq(name, "Result") || text_util::text_eq(name, "checked_cast") || scalar(name) ||
                 scalar(left) || scalar(right) || text_util::text_eq(left, right) ||
                 text_util::text_eq(left, "void") || text_util::text_eq(right, "void") {
                 return fail(m, node, "reserved name or duplicate type parameter")
@@ -225,6 +225,13 @@ fn rewrite(m: loader::Module, at: usize, current: Instance?, limit: usize, impor
     let name = loader::token_text(m, tokens, member) else { return invalid }
     let a = substitute(left, current)
     let b = substitute(right, current)
+    // The typed conversion is an intrinsic, not a generic template job.
+    if n.tag == 6 && member == n.label && text_util::text_eq(name, "checked_cast") {
+        if text_len(b) != 0 || text_util::text_eq(left, a) { return none }
+        let id = intern(m, a, tokens, names) else { return fail(m, n, "generic name storage exhausted") }
+        if !array_set(nodes, at, syntax_expr::Node(6, n.op | 32, n.start, n.end, n.a, n.b, id, n.label)) { return invalid }
+        return none
+    }
     let mut owner = m.id
     if member != n.label {
         let qualifier = loader::token_text(m, tokens, n.label) else { return invalid }

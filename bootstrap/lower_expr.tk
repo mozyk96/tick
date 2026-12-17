@@ -366,6 +366,7 @@ pub fn hint(ctx: ExprContext, id: usize, tokens: lexer::Lexeme[], nodes: syntax_
     }
     if node.tag == 6 {
         let name = loader::token_text(ctx.source, tokens, node.label) else { return none }
+        if checked_cast_call(node, name) { return checked_cast_type(ctx, node, tokens) }
         let pointer = if node.c == node.label { lookup(bindings, ctx.binding, name) } else { none }
         let indirect = pointer_result(pointer, layouts, fields)
         let result = indirect else {
@@ -1024,12 +1025,36 @@ fn indirect_call(ctx: ExprContext, node: syntax_expr::Node, pointer: Binding, la
     return emit_node(ctx, node, exprs, result.ty, ir::k_native_call(), 2, start, total, 0, 0)
 }
 
+fn checked_cast_call(node: syntax_expr::Node, name: text): bool {
+    return (node.op & 16) != 0 && (node.c == node.label || (node.op & 32) != 0) &&
+        text_util::text_eq(name, "checked_cast")
+}
+
+fn checked_cast_type(ctx: ExprContext, node: syntax_expr::Node, tokens: lexer::Lexeme[]): ir::Ty? {
+    if node.b != 1 || (node.op != 16 && node.op != 48) { return none }
+    let mut index = node.c
+    if (node.op & 32) == 0 {
+        index = syntax_expr::advance(syntax_expr::advance(node.label))
+        if loader::mod_token(ctx.source, tokens, syntax_expr::advance(index)).token.kind != 62 { return none }
+    }
+    let name = loader::token_text(ctx.source, tokens, index) else { return none }
+    let ty = semantic::integer_type(name, ctx.pointer_bits) else { return none }
+    return ir::ty_optional(ty)
+}
+
 fn call(ctx: ExprContext, node: syntax_expr::Node, expected: ir::Ty?, tokens: lexer::Lexeme[],
     nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: semantic::Declaration[],
     layouts: semantic::Layout[], fields: semantic::Field[], signatures: semantic::Signature[],
     params: semantic::Parameter[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
-    if (node.op & 16) != 0 { return error(ctx, node, "E_GENERIC", "no generic declaration for this call") }
     let name = loader::token_text(ctx.source, tokens, node.label) else { return oom(ctx, node) }
+    if checked_cast_call(node, name) {
+        let ty = checked_cast_type(ctx, node, tokens) else {
+            return error(ctx, node, "E224", "checked_cast requires one integer type and one positional operand")
+        }
+        return numeric_cast(ctx, node, name, ty, tokens, nodes, imports, declarations, layouts,
+            fields, signatures, params, bindings, exprs, args)
+    }
+    if (node.op & 16) != 0 { return error(ctx, node, "E_GENERIC", "no generic declaration for this call") }
     if node.c == node.label {
         let candidate = lookup(bindings, ctx.binding, name)
         let local = candidate else {

@@ -393,6 +393,24 @@ in `build/rc2/m3/`.
   not establish hosted execution of the optimized AArch64 paths.
 - M7 remains open for further proof-backed placement and ownership optimizations.
 
+### M5/M8 — canonical checked integer conversions
+
+- `checked_cast<T>(value)` lowers to the existing checked conversion IR and
+  returns an optional integer. Concrete built-in integer destinations and
+  substituted generic type parameters work; invalid type/argument arity,
+  named arguments and nonnumeric sources are rejected. Legacy spelling
+  remains during migration. Float destinations and type aliases are not
+  added by this increment; the existing AMD64 backend restriction remains.
+- Reserved the intrinsic name and renamed a private backend helper to keep
+  self-hosting compatible. The focused regression demonstrates debug/release
+  results, a failed narrowing, generic substitution and target diagnostics.
+- Native integration: 55 passed, 0 failed, 4 skipped. Numeric conversions
+  conformance and source package suite passed. Linux strict bootstrap
+  seed == stage1 == stage2; both Linux stages reproduce AArch64 and Win64
+  objects and linked seeds. No hosted cross execution claimed.
+- M8 is now in progress; target CPU predicates, typed variadics, function
+  values, attributes and other system-facing mechanisms are still open.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -437,7 +455,7 @@ semantics, verifier, backend, fixture), rather than adding syntax stubs.
 | M5 | In progress | Typed generic inference incl. nested types, canonical arrays/indexing and methods, field visibility, enums/exhaustive match, general interpolation, closures per §3.11. |
 | M6 | In progress | Owned moves/reinitialization, loans and lifetime/escape checking, partial initialization, defer and exactly-once reverse-order cleanup on all exits. Negative tests for each. |
 | M7 | In progress | Proof-backed placement, copy/allocation elision, storage reuse, cleanup and check elimination; preserve checks without proofs and report real transformations. Broader lifetime optimizations depend on M6. |
-| M8 | Ready for independent increments | Target predicates, typed variadics/callable and ABI validation, attributes/layout controls, typed try/else, async per §3.11; remaining compiler boundary mechanisms and diagnostics. |
+| M8 | In progress | Target predicates, typed variadics/callable and ABI validation, attributes/layout controls, typed try/else, async per §3.11; remaining compiler boundary mechanisms and diagnostics. |
 | M9 | Pending | Migrate compiler, SDK, examples and tests; resolve old inclusive range syntax and stream/intrinsic migration. |
 | M10 | Pending | Remove legacy grammar, update seed/docs, assert old spellings rejected. |
 | M11 | Pending | All §12 acceptance criteria, performance comparison, configured target runners and release gate; no unverified feature claims. |
@@ -483,10 +501,11 @@ semantics, verifier, backend, fixture), rather than adding syntax stubs.
 
 ## Exact next actionable step
 
-M5/M8: implement canonical checked_cast<T> through the existing verified
-numeric conversion IR, then generalize typed generic inference. M7 fixed
-region bounds elimination is implemented for AMD64/AArch64; other M7
-work remains open.
+M5: generalize generic inference to resolved argument types rather than
+extending the literal heuristic. In M8, carry the selected CPU through
+the target predicates and generic inactive-branch selection; implement
+remaining checked conversion targets. M7 fixed-region bounds elimination
+is implemented for AMD64/AArch64; other M7 work remains open.
 Keep legacy_syntax until M9/M10. Hosted cross execution is still unavailable
 in this environment; distinguish cross object verification from execution.
 

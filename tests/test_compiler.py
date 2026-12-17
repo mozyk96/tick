@@ -1048,3 +1048,33 @@ fn main() {
     report, after = compile_object("checked-opt", ["--bounds-opt", "--explain-opt"])
     assert "--bounds-opt (selection): 0 transformations" in report, report
     assert before == after
+
+
+@test
+def rc2_canonical_checked_cast():
+    source = """
+fn narrow<T>(value: i32): T? {
+    return checked_cast<T>(value)
+}
+fn main(): i32 {
+    let a = checked_cast<u8>(255) else { return 1 }
+    let b = narrow<i8>(-128) else { return 2 }
+    let c = checked_cast<i16>(-42.75) else { return 3 }
+    print(a)
+    print(b)
+    print(c)
+    let rejected = checked_cast<u8>(256) else { return 0 }
+    return 4
+}
+"""
+    project = Scratch(source)
+    for name, opts in [("debug", []), ("release", ["--release"])]:
+        assert_run(project.build_binary(name, opts), 0, b"255\n-128\n-42\n")
+    for source in ["let x = checked_cast<bool>(1)",
+                   "let x = checked_cast<u8,i32>(1)",
+                   "let x = checked_cast<u8>(value: 1)",
+                   'let x = checked_cast<u8>("bad")']:
+        expect_error(source, "E224")
+    project.write("main.tk", "let n = checked_cast<u8>(1)\n")
+    result = project.run_tick(["emit-object", "main.tk", "cast-arm.o", "--target", "aarch64-linux-gnu"])
+    assert "error[E_TARGET]" in diagnostics(result), diagnostics(result)
