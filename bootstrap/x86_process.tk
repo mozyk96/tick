@@ -45,7 +45,7 @@ fn cstring(code: mut u8[], relocs: mut elf_object::Reloc[], failures: mut usize[
 }
 
 // Write one byte and advance the command-line buffer cursor in R10.
-fn append_byte(code: mut u8[], value: u8[0..127]): bool {
+fn append_byte(code: mut u8[], value: u8[0..=127]): bool {
     return x86_code::imm(code, 1, u64(value)) && x86_code::store_byte(code, 10, 0, 1) &&
         x86_code::lea(code, 10, 10, 1)
 }

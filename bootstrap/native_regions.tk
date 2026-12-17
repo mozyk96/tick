@@ -27,7 +27,7 @@ pub fn wide_words(ty: ir::Ty): u16 {
     return 0
 }
 
-pub fn storage(ty: ir::Ty, word: u32[4..8]): u32 {
+pub fn storage(ty: ir::Ty, word: u32[4..=8]): u32 {
     if growable(ty) && ty.access == ir::access_local() { return 3 * word }
     if ty.kind == ir::ty_kind_bytes() { return ty.len }
     if ty.kind == ir::ty_kind_array() && ty.access == ir::access_local() {
@@ -46,13 +46,13 @@ pub fn borrowed(ty: ir::Ty): bool {
         (ty.kind == ir::ty_kind_array() && ty.access != ir::access_local() && supported_array(ty))
 }
 
-pub fn end_of_region(depth: i32, ty: ir::Ty, word: u32[4..8], wide: bool): i32? {
+pub fn end_of_region(depth: i32, ty: ir::Ty, word: u32[4..=8], wide: bool): i32? {
     let bytes = if wide && wide_words(ty) != 0 { u32(wide_words(ty)) * word } else { storage(ty, word) }
     if bytes > 2147483632 { return none }
     return checked_add(depth, i32(bytes))
 }
 
-pub fn frame_depth(f: ir::IrFunction, fixed: i32, align: i32, word: u32[4..8], wide: bool, contracts: ir::Contract[]): i32? {
+pub fn frame_depth(f: ir::IrFunction, fixed: i32, align: i32, word: u32[4..=8], wide: bool, contracts: ir::Contract[]): i32? {
     let mut depth = fixed
     for i in 0..f.local_count {
         let index = checked_add(f.local_start, i) else { return none }

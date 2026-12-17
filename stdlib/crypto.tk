@@ -38,7 +38,7 @@ pub fn write_sha512(digest: wide_hash::Digest, destination: mut u8[64]): Result<
 
 fn word(value: u64): u32 = u32(value & 4294967295)
 
-fn rotate(value: u32, shift: u32[1..31]): u32 {
+fn rotate(value: u32, shift: u32[1..=31]): u32 {
     return (value >> shift) | word(u64(value) << u64(32 - shift))
 }
 

@@ -11,10 +11,10 @@ fn emit(value: u8?) {
 fn main() {
     for reg in 0..16 {
         if reg < 0 || reg >= 16 { return }
-        let r: u8[0..15] = u8(reg)
+        let r: u8[0..=15] = u8(reg)
         for rm in 0..16 {
             if rm < 0 || rm >= 16 { return }
-            let m: u8[0..15] = u8(rm)
+            let m: u8[0..=15] = u8(rm)
             emit(x86_fields::rex(false, r, m, false))
             emit(x86_fields::rex(false, r, m, true))
             emit(x86_fields::rex(true, r, m, false))

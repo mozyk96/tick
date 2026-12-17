@@ -1,5 +1,5 @@
 // Pure field encodings. No I/O or dynamic storage.
-pub fn rex(wide: bool, reg: u8[0..15], rm: u8[0..15], force: bool): u8? {
+pub fn rex(wide: bool, reg: u8[0..=15], rm: u8[0..=15], force: bool): u8? {
     let w: u8 = if wide { 8 } else { 0 }
     let prefix: u8 = 64 | w | ((reg & 8) >> 1) | (rm >> 3)
     if prefix == 64 && !force {
@@ -8,17 +8,17 @@ pub fn rex(wide: bool, reg: u8[0..15], rm: u8[0..15], force: bool): u8? {
     return some(prefix)
 }
 
-pub fn modrm(mode: u8[0..3], reg: u8[0..15], rm: u8[0..15]): u8 {
+pub fn modrm(mode: u8[0..=3], reg: u8[0..=15], rm: u8[0..=15]): u8 {
     return (mode << 6) | ((reg & 7) << 3) | (rm & 7)
 }
 
-pub fn address_mode(base: u8[0..15], disp: i32): u8[0..2] {
+pub fn address_mode(base: u8[0..=15], disp: i32): u8[0..=2] {
     if disp == 0 && (base & 7) != 5 { return 0 }
     if disp >= -128 && disp <= 127 { return 1 }
     return 2
 }
 
-pub fn no_index_sib(base: u8[0..15]): u8? {
+pub fn no_index_sib(base: u8[0..=15]): u8? {
     if (base & 7) == 4 { return some(36) }
     return none
 }

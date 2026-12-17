@@ -16,7 +16,7 @@ fn declarations(): bool {
 }
 
 fn function_and_body(): bool {
-    let source = "pub struct Slot {{ key: u32 }}\npub fn work(mut dst: Slot[], count: usize[0..2]): i32 {{\nlet value: i32 = pick() else {{ return 0 }}\nfor item in 0..=count {{\n if item == 0 {{ continue }} else if item == 1 {{ break }}\n}}\nreturn value\n}}\nfn short(): bool = true\n"
+    let source = "pub struct Slot {{ key: u32 }}\npub fn work(mut dst: Slot[], count: usize[0..=2]): i32 {{\nlet value: i32 = pick() else {{ return 0 }}\nfor item in 0..=count {{\n if item == 0 {{ continue }} else if item == 1 {{ break }}\n}}\nreturn value\n}}\nfn short(): bool = true\n"
     let mut tokens: lexer::Lexeme[] = array_new()
     let mut nodes: syntax_expr::Node[] = array_new()
     if !lexer::collect(source, tokens) { return false }

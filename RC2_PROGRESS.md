@@ -345,6 +345,18 @@ in `build/rc2/m3/`.
   reproduced AArch64 and Win64 objects and linked binaries identically.
   No hosted cross execution or full release gate claimed.
 
+### M4 — inclusive range spelling migration
+
+- Converted 130 integer constraint spellings in 38 tracked Tick files
+  under bootstrap and stdlib to explicit inclusive `..=`. Loop ranges
+  were untouched. The rebuilt Linux compiler is byte-identical to the
+  previous strict seed, so no seed refresh is needed.
+- Native integration: 52 passed, 0 failed, 4 skipped. Linux bootstrap
+  suite passed after migration. Legacy inclusive `..` type constraints
+  still work until M9/M10; fully switching them to exclusive semantics
+  requires migrating the remaining tests/docs and external source
+  compatibility policy.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -391,8 +403,7 @@ in `build/rc2/m3/`.
 
 ## Exact next actionable step
 
-Continue remaining M4/M5 parser and semantic work. Start with exclusive range
-migration, type-argument inference and
+Continue remaining M4/M5 parser and semantic work. Continue type-argument inference and
 specialization, methods, enum/match and interpolation. Preserve existing
 alias contracts and package interfaces. For M6,
 implement explicit ownership state, move/reinitialization and scoped

@@ -365,7 +365,7 @@ pub fn ty_array_stride(elem: Ty, word: u32): u64 {
 }
 
 // The largest contiguous region that fits the AMD64 word-count encoding.
-pub fn max_array_bytes(): u64[524280..524280] = 524280
+pub fn max_array_bytes(): u64[524280..=524280] = 524280
 
 pub fn ty_storage_bytes(t: Ty, word: u32): u32? {
     if word == 0 { return none }

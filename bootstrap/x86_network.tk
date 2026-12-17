@@ -126,8 +126,8 @@ pub fn transfer(write: bool, windows: bool, code: mut u8[], relocs: mut elf_obje
 
 pub fn datagram(buf: ir::Buffer, place: i32, write: bool, windows: bool, frame: mut x86_frame::Frame[],
     code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
-    let address: u8[0..15] = if windows { 11 } else { 8 }
-    let length: u8[0..15] = if windows { 0 } else { 9 }
+    let address: u8[0..=15] = if windows { 11 } else { 8 }
+    let length: u8[0..=15] = if windows { 0 } else { 9 }
     if !x86_array::address(code, address, place, buf.indirect) ||
         !x86_code::lea(code, address, address, 4064) { return false }
     if write {
@@ -168,7 +168,7 @@ pub fn timeout(buf: ir::Buffer, place: i32, receive: bool, windows: bool, frame:
     if buf.len != 24 { return false }
     let descriptor = x86_frame::a0(windows)
     let option = x86_frame::a2(windows)
-    let value: u8[0..15] = if windows { 9 } else { 10 }
+    let value: u8[0..=15] = if windows { 9 } else { 10 }
     let name: u64 = if windows { if receive { 4102 } else { 4101 } } else { if receive { 20 } else { 21 } }
     if !x86_array::address(code, value, place, buf.indirect) ||
         !x86_code::load(code, descriptor, value, 0) || !x86_code::lea(code, value, value, 8) ||

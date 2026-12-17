@@ -2,7 +2,7 @@
 // predicates. ASCII is handled directly; non-ASCII tables are sorted ranges.
 use module(lexer_unicode_data)
 
-fn decode(table: text, start: usize[0..16384]): u32 {
+fn decode(table: text, start: usize[0..=16384]): u32 {
     let mut number: u32 = 0
     let count: usize = 6
     for i in 0..count {

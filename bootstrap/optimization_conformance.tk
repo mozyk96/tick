@@ -1,4 +1,4 @@
-fn read(i: usize[0..3]): i32 {
+fn read(i: usize[0..=3]): i32 {
     let mut a: i32[4] = array_fill(7, 4)
     if !array_set(a, i, 19) || array_set(a, 4, 0) { return -1 }
     let n = array_get(a, i) else { return -2 }
@@ -32,9 +32,9 @@ fn uncertain(flag: bool): bool {
     return true
 }
 
-fn loop_join(limit: usize[0..7]): bool {
+fn loop_join(limit: usize[0..=7]): bool {
     let mut a: i32[4] = array_fill(0, 4)
-    let mut i: usize[0..7] = 0
+    let mut i: usize[0..=7] = 0
     while i < limit {
         if array_set(a, i, 1) != (i < 4) { return false }
         i = i + 1

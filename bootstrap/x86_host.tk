@@ -17,7 +17,7 @@ fn from_signed(code: mut u8[], dest: i32): bool {
     return optional_result(code, 8, dest)
 }
 
-fn optional_result(code: mut u8[], error_cc: u8[0..15], dest: i32): bool {
+fn optional_result(code: mut u8[], error_cc: u8[0..=15], dest: i32): bool {
     let payload = x86_frame::part(dest, 1) else { return false }
     let failed = x86_code::jump(code, some(error_cc)) else { return false }
     if !x86_code::store(code, 5, payload, 0) || !x86_code::imm(code, 0, 1) { return false }

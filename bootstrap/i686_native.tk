@@ -41,7 +41,7 @@ fn instruction(code: mut u8[], opcode: u8, modrm: u8): bool {
     return array_push(code, opcode) && array_push(code, modrm)
 }
 
-fn frame_word(code: mut u8[], opcode: u8, reg: u8[0..7], offset: i32): bool {
+fn frame_word(code: mut u8[], opcode: u8, reg: u8[0..=7], offset: i32): bool {
     return instruction(code, opcode, x86_fields::modrm(2, reg, 5)) &&
         object_bytes::le(code, x86_code::signed32(offset), 4)
 }
@@ -216,7 +216,7 @@ fn argument_words(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[]): i32? {
     return some(words)
 }
 
-fn stack_word(code: mut u8[], opcode: u8, reg: u8[0..7], offset: i32): bool {
+fn stack_word(code: mut u8[], opcode: u8, reg: u8[0..=7], offset: i32): bool {
     return instruction(code, opcode, x86_fields::modrm(2, reg, 4)) && array_push(code, 36) &&
         object_bytes::le(code, x86_code::signed32(offset), 4)
 }
@@ -372,7 +372,7 @@ fn text_byte(e: ir::IrExpr, depth: i32, exprs: ir::IrExpr[], args: usize[], code
         instruction(code, 49, 210) && x86_code::patch_jump(code, done, array_len(code))
 }
 
-fn region_address(local: usize, reg: u8[0..7], code: mut u8[]): bool {
+fn region_address(local: usize, reg: u8[0..=7], code: mut u8[]): bool {
     let offset = local_slot(local) else { return false }
     return frame_word(code, 139, reg, offset)
 }
@@ -688,7 +688,7 @@ fn copy_pointer_to_stack(code: mut u8[], words: u16, start: i32, dest: i32): boo
     return true
 }
 
-fn pointer_word(code: mut u8[], opcode: u8, reg: u8[0..7], base: u8[0..3], offset: i32): bool {
+fn pointer_word(code: mut u8[], opcode: u8, reg: u8[0..=7], base: u8[0..=3], offset: i32): bool {
     return instruction(code, opcode, x86_fields::modrm(2, reg, base)) &&
         object_bytes::le(code, x86_code::signed32(offset), 4)
 }

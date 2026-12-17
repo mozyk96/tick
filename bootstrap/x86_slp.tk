@@ -4,7 +4,7 @@ use module(slp)
 use module(x86_code)
 use module(x86_integer)
 
-pub fn load_leaf(e: ir::IrExpr, reg: u8[0..15], locals: i32[], code: mut u8[]): bool {
+pub fn load_leaf(e: ir::IrExpr, reg: u8[0..=15], locals: i32[], code: mut u8[]): bool {
     if e.kind == ir::k_int() || e.kind == ir::k_bool() || e.kind == ir::k_float() {
         return x86_code::imm(code, reg, e.uval)
     }

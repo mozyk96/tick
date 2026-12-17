@@ -135,7 +135,7 @@ fn scalar_at(source: text, pos: usize): u32? {
     return some((u32(first & 7) << 18) | (pair << 6) | u32(fourth & 63))
 }
 
-fn scalar_width(scalar: u32): usize[1..4] {
+fn scalar_width(scalar: u32): usize[1..=4] {
     if scalar < 128 { return 1 }
     if scalar < 2048 { return 2 }
     if scalar < 65536 { return 3 }

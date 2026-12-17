@@ -21,7 +21,7 @@ pub struct Pass {
     amd64_only: bool
 }
 
-pub fn count(): usize[1..16] = 13
+pub fn count(): usize[1..=16] = 13
 pub fn report_size(): usize = 16
 
 fn technology(i: usize): Pass {

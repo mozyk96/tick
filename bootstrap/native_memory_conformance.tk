@@ -58,7 +58,7 @@ fn heap(): bool {
     return false
 }
 
-fn small(i: usize[0..3]): bool = i == 2
+fn small(i: usize[0..=3]): bool = i == 2
 
 fn copied(input: usize): bool {
     let copy = input

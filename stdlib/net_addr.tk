@@ -35,7 +35,7 @@ fn family(ip: Ip): u8 {
     return if target.os == windows { 23 } else { 10 }
 }
 
-fn network_byte(word: u64, width: usize[4..8], index: usize): u8 {
+fn network_byte(word: u64, width: usize[4..=8], index: usize): u8 {
     let distance = checked_sub(width - 1, index) else { return 0 }
     if distance > 7 { return 0 }
     return u8((word >> (u64(distance) * 8)) & 255)

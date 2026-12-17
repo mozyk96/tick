@@ -11,7 +11,7 @@ pub fn call(code: mut u8[], relocs: mut elf_object::Reloc[], name: text): bool {
 }
 
 pub fn address(code: mut u8[], data: mut u8[], relocs: mut elf_object::Reloc[],
-    reg: u8[0..15], value: text): bool {
+    reg: u8[0..=15], value: text): bool {
     let offset = array_len(data)
     if !object_bytes::append_text(data, value) { return false }
     let field = x86_code::rip(code, reg, false) else { return false }
@@ -25,7 +25,7 @@ pub fn fwrite_stdout(code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
         x86_code::load(code, 1, 1, 0) && call(code, relocs, "fwrite")
 }
 
-fn integer(code: mut u8[], signed: bool, value: i32, scratch: i32, bytes: u8[0..15]): bool {
+fn integer(code: mut u8[], signed: bool, value: i32, scratch: i32, bytes: u8[0..=15]): bool {
     if !x86_code::load(code, 0, 5, value) { return false }
     if signed {
         if !x86_code::mov(code, 8, 0) || !x86_code::alu(code, 133, 0, 0) { return false }
@@ -75,7 +75,7 @@ fn float(ty: ir::Ty, value: i32, scratch: i32, windows: bool, code: mut u8[], da
     return x86_code::lea(code, print_register(windows), 5, scratch)
 }
 
-pub fn print_register(windows: bool): u8[0..15] = if windows { 9 } else { 7 }
+pub fn print_register(windows: bool): u8[0..=15] = if windows { 9 } else { 7 }
 
 pub fn write_stdout(code: mut u8[], relocs: mut elf_object::Reloc[], windows: bool): bool {
     if !windows { return fwrite_stdout(code, relocs) }

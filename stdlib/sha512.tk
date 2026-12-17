@@ -48,7 +48,7 @@ fn sum(a: u64, b: u64): u64 {
     return ((high & 0xffffffff) << 32) | (low & 0xffffffff)
 }
 
-fn rotate(value: u64, shift: u64[1..63]): u64 {
+fn rotate(value: u64, shift: u64[1..=63]): u64 {
     let left = 64 - shift
     let mask = 0xffffffffffffffff >> left
     let high = checked_mul(value & mask, u64(1) << left) else { return 0 }

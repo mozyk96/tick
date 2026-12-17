@@ -64,7 +64,7 @@ fn main(): i32 {
     if !check("probe.tk", "fn divide(x: i32): i32 {{ return 1 / x }}\nfn main() {{}}", "E303") { return 8 }
     if !check("probe.tk", "fn divide(x: i32): i32 {{\n if x <= 0 {{ return 0 }}\n return 1 / x\n}}\nfn main() {{}}", "") { return 9 }
     if !check("probe.tk", "fn inc(x: u64): u64 {{ return x + 1 }}\nfn main() {{}}", "E305") { return 10 }
-    if !check("probe.tk", "fn bounded(x: u8[0..10]): u8 {{ return x }}\nfn main() {{ print(bounded(11)) }}", "E305") { return 11 }
+    if !check("probe.tk", "fn bounded(x: u8[0..=10]): u8 {{ return x }}\nfn main() {{ print(bounded(11)) }}", "E305") { return 11 }
     if !check("probe.tk", "fn main() {{\n for i in 254..=255 {{ print(i) }}\n let max: u64 = 18446744073709551615\n let x = checked_add(max, 1) else {{ return }}\n print(x)\n}}", "") { return 12 }
     if !check("probe.tk", "fn helper(): text? {{ return arg_at(0) }}\nfn main() {{\n let x = helper() else {{ return }}\n print(x)\n}}", "") { return 13 }
     if !check("probe.tk", "fn main() {{\n let x = arg_count()\n print(x)\n}}", "") { return 14 }
@@ -72,7 +72,7 @@ fn main(): i32 {
     if !check("probe.tk", "fn main() {{\n let x: u8 = 255\n for i in x..=x {{ print(i) }}\n}}", "") { return 16 }
     if !check("probe.tk", "fn main() {{\n let max: u64 = 18446744073709551615\n let shift: u64 = 1\n print(max << shift)\n}}", "E305") { return 17 }
     if !check("probe.tk", "fn main() {{\n let min: i64 = -9223372036854775808\n print(min / -1)\n}}", "E303") { return 18 }
-    if !check("probe.tk", "fn main() {{\n let signed: i8 = -127\n let bits: u8 = 1\n let shifted: i8[-64..-64] = signed >> i8(bits)\n print(shifted)\n}}", "") { return 19 }
+    if !check("probe.tk", "fn main() {{\n let signed: i8 = -127\n let bits: u8 = 1\n let shifted: i8[-64..=-64] = signed >> i8(bits)\n print(shifted)\n}}", "") { return 19 }
     print("frontend conformance passed")
     return 0
 }

@@ -159,7 +159,7 @@ fn indent(out: mut u8[], depth: usize): bool {
     return true
 }
 
-fn hex(code: u8[0..15]): u8 {
+fn hex(code: u8[0..=15]): u8 {
     return if code < 10 { code + 48 } else { code + 87 }
 }
 

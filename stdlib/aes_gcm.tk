@@ -31,7 +31,7 @@ fn gf_byte(a: u8, b: u8): u8 {
     return product
 }
 
-fn rot(value: u8, shift: u8[1..4]): u8 {
+fn rot(value: u8, shift: u8[1..=4]): u8 {
     let left = checked_mul(value & (u8(255) >> shift), u8(1) << shift) else { return 0 }
     return left | (value >> (8 - shift))
 }
@@ -50,7 +50,7 @@ fn sub(value: u8): u8 {
     return inverse ^ rot(inverse, 1) ^ rot(inverse, 2) ^ rot(inverse, 3) ^ rot(inverse, 4) ^ 0x63
 }
 
-fn get_byte(word: u32, row: u32[0..3]): u8 {
+fn get_byte(word: u32, row: u32[0..=3]): u8 {
     return u8((word >> ((3 - row) * 8)) & 255)
 }
 

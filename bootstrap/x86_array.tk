@@ -7,7 +7,7 @@ use module(x86_frame)
 use module(x86_runtime)
 use module(x86_text)
 
-pub fn address(code: mut u8[], reg: u8[0..15], place: i32, indirect: bool): bool {
+pub fn address(code: mut u8[], reg: u8[0..=15], place: i32, indirect: bool): bool {
     if indirect { return x86_code::load(code, reg, 5, place) }
     return x86_code::lea(code, reg, 5, place)
 }
@@ -42,7 +42,7 @@ fn element_address(proven: bool, buf: ir::Buffer, place: i32, element: ir::Ty, c
     return some(outside)
 }
 
-fn store_element(code: mut u8[], reg: u8[0..15], source: i32, ty: ir::Ty): bool {
+fn store_element(code: mut u8[], reg: u8[0..=15], source: i32, ty: ir::Ty): bool {
     if ir::ty_array_stride(ty, 8) == 1 {
         return x86_code::load(code, 0, 5, source) && x86_code::store_byte(code, reg, 0, 0)
     }

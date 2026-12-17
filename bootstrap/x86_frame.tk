@@ -69,9 +69,9 @@ pub fn patch_frame(code: mut u8[], header: usize, size: i32): bool {
     return object_bytes::patch(code, header, x86_code::signed32(size), 4)
 }
 
-pub fn a0(windows: bool): u8[0..15] = if windows { 1 } else { 7 }
-pub fn a1(windows: bool): u8[0..15] = if windows { 2 } else { 6 }
-pub fn a2(windows: bool): u8[0..15] = if windows { 8 } else { 2 }
+pub fn a0(windows: bool): u8[0..=15] = if windows { 1 } else { 7 }
+pub fn a1(windows: bool): u8[0..=15] = if windows { 2 } else { 6 }
+pub fn a2(windows: bool): u8[0..=15] = if windows { 8 } else { 2 }
 
 pub fn hidden(ty: ir::Ty, windows: bool): bool {
     return part_count(ty) > (if windows { 1 } else { 2 })
@@ -99,7 +99,7 @@ pub fn value_slot(frame: mut Frame[], ty: ir::Ty): i32? {
 
 // Call only for independent staged values, outside live ABI register
 // placement. Transfer full pairs and finish an odd tail without overread.
-pub fn copy_words(code: mut u8[], from: u8[0..15], source: i32, to: u8[0..15], dest: i32, count: u16): bool {
+pub fn copy_words(code: mut u8[], from: u8[0..=15], source: i32, to: u8[0..=15], dest: i32, count: u16): bool {
     let mut i: u16 = 0
     while i < count {
         let a = part(source, i) else { return false }
@@ -131,7 +131,7 @@ pub fn clear(code: mut u8[], dest: i32, count: u16): bool {
     return true
 }
 
-pub fn argument_register(index: usize): u8[0..15] {
+pub fn argument_register(index: usize): u8[0..=15] {
     if index == 0 { return 7 }
     if index == 1 { return 6 }
     if index == 2 { return 2 }
@@ -142,7 +142,7 @@ pub fn argument_register(index: usize): u8[0..15] {
 
 pub fn adjust_stack(code: mut u8[], amount: i32, subtract: bool): bool {
     if amount == 0 { return true }
-    let group: u8[0..7] = if subtract { 5 } else { 0 }
+    let group: u8[0..=7] = if subtract { 5 } else { 0 }
     return x86_code::group(code, 129, 4, group) &&
         object_bytes::le(code, x86_code::signed32(amount), 4)
 }
@@ -160,7 +160,7 @@ pub struct Argument {
     displacement: i32
 }
 
-pub fn windows_argument_register(index: usize): u8[0..15] {
+pub fn windows_argument_register(index: usize): u8[0..=15] {
     return if index == 0 { 1 } else if index == 1 { 2 } else if index == 2 { 8 } else { 9 }
 }
 

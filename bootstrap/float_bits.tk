@@ -2,7 +2,7 @@
 // arithmetic. A discarded nonzero digit participates in tie breaking.
 use module(lexer)
 
-fn scale(limbs: mut u32[], factor: u64[2..10], addend: u64[0..9]): bool {
+fn scale(limbs: mut u32[], factor: u64[2..=10], addend: u64[0..=9]): bool {
     let mut carry = addend
     for i in 0..array_len(limbs) {
         let limb = array_get(limbs, i) else { return false }

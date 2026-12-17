@@ -58,7 +58,7 @@ pub fn advance(index: usize): usize {
     return next
 }
 
-pub fn nesting_limit(): u16[256..256] = 256
+pub fn nesting_limit(): u16[256..=256] = 256
 
 pub fn skip_newlines(tokens: lexer::Lexeme[], start: usize): usize {
     let mut pos = start

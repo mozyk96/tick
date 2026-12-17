@@ -92,13 +92,13 @@ pub fn binary(code: mut u8[], op: u8, double: bool, avx: bool): bool {
     }
 
     let reverse = op == ir::bin_lt() || op == ir::bin_le()
-    let lhs: u8[0..15] = if reverse { 1 } else { 0 }
-    let rhs: u8[0..15] = if reverse { 0 } else { 1 }
+    let lhs: u8[0..=15] = if reverse { 1 } else { 0 }
+    let rhs: u8[0..=15] = if reverse { 0 } else { 1 }
     if !x86_code::fp_cmp(code, lhs, rhs, double) { return false }
     if op == ir::bin_eq() || op == ir::bin_ne() {
         let equal = op == ir::bin_eq()
-        let zf: u8[0..15] = if equal { 4 } else { 5 }
-        let pf: u8[0..15] = if equal { 11 } else { 10 }
+        let zf: u8[0..=15] = if equal { 4 } else { 5 }
+        let pf: u8[0..=15] = if equal { 11 } else { 10 }
         let alu: u8 = if equal { 33 } else { 9 }
         return x86_code::set(code, zf, 0) && x86_code::set(code, pf, 1) && x86_code::alu(code, alu, 0, 1)
     }

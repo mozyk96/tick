@@ -31,7 +31,7 @@ pub fn sleep_millis(input: i32, dest: i32, windows: bool, frame: mut x86_frame::
 }
 
 pub fn semaphore(input: i32, windows: bool, code: mut u8[], relocs: mut elf_object::Reloc[]): bool {
-    let count: u8[0..15] = if windows { 2 } else { 7 }
+    let count: u8[0..=15] = if windows { 2 } else { 7 }
     if !x86_code::load(code, count, 5, input) || !x86_code::imm(code, 0, 2147483647) ||
         !x86_code::alu(code, 57, count, 0) { return false }
     let invalid = x86_code::jump(code, some(u8(7))) else { return false }
@@ -58,7 +58,7 @@ pub fn semaphore_use(op: u8, input: i32, dest: i32, windows: bool, frame: mut x8
             if !x86_code::imm(code, 2, 1) || !x86_code::imm(code, 8, 0) ||
                 !x86_runtime::call(code, relocs, "ReleaseSemaphore") { return false }
         } else if !x86_runtime::call(code, relocs, "CloseHandle") { return false }
-        let success: u8[0..15] = if op == 5 { 4 } else { 5 }
+        let success: u8[0..=15] = if op == 5 { 4 } else { 5 }
         return x86_code::norm(code, 0, 32, false) && x86_code::alu(code, 133, 0, 0) &&
             x86_code::set(code, success, 0) && x86_code::store(code, 5, dest, 0)
     }
