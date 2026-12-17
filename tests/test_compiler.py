@@ -684,6 +684,56 @@ print(0xA_B)
 
 
 @test
+def rc2_generic_literal_inference():
+    project = Scratch("""
+use project.helpers
+fn identity<T>(value: T): T { return value }
+fn choose<A, B>(first: A, second: B): B { return second }
+fn select<T>(a: T, b: T): T { return b }
+struct Box<T> { value: T }
+export "C" fn other(value: i32): i32 { return 99 }
+fn shadow(): i32 {
+    let identity = other
+    return identity(1)
+}
+fn main() {
+    print(identity(12))
+    print(identity(-3))
+    print(identity(true))
+    print(identity("Tick"))
+    print(choose(second: "right", first: 42))
+    print(select(1, 2))
+    let item = Box(value: 7)
+    print(item.value)
+    print(helpers.identity(8))
+    print(shadow())
+}
+""")
+    project.write("helpers.tk", "public fn identity<T>(value: T): T { return value }")
+    expected = b"12\n-3\ntrue\nTick\nright\n2\n7\n8\n99\n"
+    for name, options in [("debug", ()), ("release", ("--release",))]:
+        assert_run(project.build_binary(name, options), 0, expected)
+    for source in [
+        'fn f<T>(a: T, b: T): T { return a }\nprint(f(1, true))',
+        'fn f<T>(): i32 { return 1 }\nprint(f())',
+        'fn f<T>(a: T): T { return a }\nlet x = 4\nprint(f(x))',
+    ]:
+        expect_error(source, "E_GENERIC")
+    project.write("main.tk", "use project.helpers\nprint(helpers.hidden(1))")
+    project.write("helpers.tk", "fn hidden<T>(value: T): T { return value }")
+    reject(project, "E_MODULE_PRIVATE", "main.tk:2:")
+    project.write("main.tk", "fn id<T>(x: T): T { return x }\nprint(id(3))\nprint(id<i32>(7))\n")
+    project.write("project.tkc", 'project: {name: "generic-inference", entry: "main.tk"}\n'
+                  'limits: {generic-instances: 1}\n')
+    result = project.run_tick(["run"])
+    assert result.returncode == 0 and b"3\n7\n" in result.stdout, diagnostics(result)
+    for target in ["x86_64-pc-windows-gnu", "aarch64-linux-gnu",
+                   "i686-linux-gnu", "i686-pc-windows-gnu"]:
+        result = project.run_tick(["emit-object", "main.tk", target+".o", "--target", target])
+        assert result.returncode == 0, diagnostics(result)
+
+
+@test
 def generic_storage_and_instance_budget():
     names = [f"generic{i}" for i in range(512)] + ["g" * 4100]
     functions = "".join(f"fn {name}<T>(x: T): T = x\n" for name in names)

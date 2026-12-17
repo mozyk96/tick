@@ -4,17 +4,11 @@ Read `RC2_DESIGN.md` first. This file is the short, always-current checkpoint.
 
 ## Current milestone
 
-M4 — canonical syntax parser (dual acceptance). **In progress.**
-M3 completed at `1c20486`. The first M4 increment implements canonical
-binding, visibility, logical operators and namespace imports. The next
-checkpoint also implements part of M5 (type aliases and contracts) and
-M6 (scoped array loans and ownership IR checks). Array literals and
-package alias support are implemented, followed by array type aliases and
-call-scoped loans of aliased regions. Named constructors and source-order
-argument evaluation are implemented, including reordered tail-call
-optimization. Explicit C ABI declarations, dotted print templates, and
-canonical brace/Unicode scalar escapes also work. M4, M5 and M6 remain
-incomplete; see remaining tasks.
+M1–M3 are complete (M3: `1c20486`). **M4–M6 are in progress, not complete.**
+M7 and M8 can advance on independent work packages while the remaining
+language and ownership dependencies are implemented. See the execution
+plan below for the order and completion gates. Passing an increment's tests
+is not equivalent to completing a milestone.
 
 ## Completed changes
 
@@ -367,6 +361,22 @@ in `build/rc2/m3/`.
 - All 19 IR mutations passed in debug and release; the compiler-phase
   verification suite passed. No compiler binary changes.
 
+### M5 — first generic argument inference increment
+
+- Infer a generic type parameter from an unambiguous scalar literal passed
+  to a simple parameter or structure field of that type. Positional and
+  named calls, two type parameters and direct imported generic declarations
+  share the existing specialization cache. Default integer/float types are
+  i32/f64. Conflicting evidence or insufficient evidence produces E_GENERIC;
+  explicit type arguments remain available. Conservative shadow detection
+  preserves ordinary function-pointer resolution. Nested type inference,
+  identifier/expression inference and full typed resolution remain open.
+- 53 native test groups passed, 0 failed, 4 skipped (hosted cross runners
+  unavailable). New fixture passes debug/release and emits all four cross
+  objects; source package suite, Linux bootstrap suite and strict Linux seed
+  fixed point passed. Both Linux stages reproduced AArch64 and Win64 cross
+  objects and linked binaries. No full cross-host release gate claimed.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -398,28 +408,71 @@ in `build/rc2/m3/`.
   no `async`, no enums/`match`, no attributes, no general text
   interpolation.
 
-## Remaining tasks (order)
+## Execution plan and milestone gates
 
-1. M4: canonical syntax parser (dual acceptance) + fixtures.
-2. M5: semantic analysis (methods, enums/match, type alias, closures,
-   interpolation), generics redesign.
-3. M6: TSS v2 ownership/borrow/init/cleanup; defer.
-4. M7: Smart Memory + proof-driven check elimination.
-5. M8: remaining features (async, error handling generalizations, attributes,
-   FFI spelling).
-6. M9: migrate compiler/stdlib/examples/tests to canonical syntax; refresh seed.
-7. M10: remove legacy syntax acceptance; refresh seed; docs reconciliation.
-8. M11: final verification record.
+The design remains normative; this is an implementation schedule, not a
+reduction in scope. Keep the active work package end-to-end (parser, lowering,
+semantics, verifier, backend, fixture), rather than adding syntax stubs.
+
+| Milestone | Status | Completion gate (in addition to the design) |
+| --- | --- | --- |
+| M1–M3 | Complete | Recorded baseline, native bootstrap, resource limits. |
+| M4 | In progress | Canonical grammar and legacy compatibility fixtures for §3, including the parser pieces of M5/M6/M8. A syntax-only stub is not a finished feature. |
+| M5 | In progress | Typed generic inference incl. nested types, canonical arrays/indexing and methods, field visibility, enums/exhaustive match, general interpolation, closures per §3.11. |
+| M6 | In progress | Owned moves/reinitialization, loans and lifetime/escape checking, partial initialization, defer and exactly-once reverse-order cleanup on all exits. Negative tests for each. |
+| M7 | Ready for independent increments | Proof-backed placement, copy/allocation elision, storage reuse, cleanup and check elimination; preserve checks without proofs and report real transformations. Broader lifetime optimizations depend on M6. |
+| M8 | Ready for independent increments | Target predicates, typed variadics/callable and ABI validation, attributes/layout controls, typed try/else, async per §3.11; remaining compiler boundary mechanisms and diagnostics. |
+| M9 | Pending | Migrate compiler, SDK, examples and tests; resolve old inclusive range syntax and stream/intrinsic migration. |
+| M10 | Pending | Remove legacy grammar, update seed/docs, assert old spellings rejected. |
+| M11 | Pending | All §12 acceptance criteria, performance comparison, configured target runners and release gate; no unverified feature claims. |
+
+### Ordered work packages
+
+1. Complete the current M5 literal-inference checkpoint.
+2. Advance M7 independently: extend existing fixed-region bounds proof to
+   AArch64 instruction selection; retain checked paths for dynamic, borrowed
+   and uncertain accesses. Then return to the semantic dependency chain.
+3. M5: typed inference and nested specialization; use resolved types rather
+   than growing the literal heuristic. Finish canonical sequence/indexing
+   operations and checked conversions.
+4. M5/M6: record receivers, visibility, enum representation and exhaustive
+   match; general text interpolation; then ownership IR with explicit moves,
+   reinitialization, scoped borrows, escape and cleanup/defer. Implement and
+   test each vertical slice before starting the next.
+5. M7: finish placement, move elision, storage reuse and redundant cleanup
+   once ownership facts are available. M8 independent target/ABI/attribute
+   work may proceed while M6-dependent async/closures wait for lifetime facts.
+6. M9, M10, M11 in order. Do not mark a milestone complete until its gate
+   holds; do not restart already passing work merely to create more reports.
+
+### Verification cadence
+
+- For a behavior change, first a focused regression demonstrating the missing
+  behavior, then implement and run that regression. If green, move on to the
+  next related change. Run relevant debug/release or negative tests when the
+  feature affects semantics or safety. Do not repeat unchanged scenarios.
+- Group related changes into coherent checkpoints. Run native integration and
+  the affected subsystem suites once against the checkpoint. Refresh seeds
+  and verify reproducibility once for each published compiler-changing
+  checkpoint; tests/docs-only changes need no seed rebuild. Never publish a
+  tree that cannot bootstrap. Run cross object emission for changed backends,
+  not every individual code edit; no hosted-execution claim without a runner.
+- At milestone boundaries run the relevant broader acceptance gate. Full
+  release suites, cross-host execution and performance comparisons are
+  required at M11 and earlier when a change crosses their safety boundary.
+  A failure blocks the affected checkpoint: fix or record a precise blocker.
+- Keep local incremental changes and update this checkpoint after meaningful
+  progress; publish verified batches to GitHub. No progress percentages
+  inferred from test counts.
 
 ## Exact next actionable step
 
-Continue remaining M4/M5 parser and semantic work. Continue type-argument inference and
-specialization, methods, enum/match and interpolation. Preserve existing
-alias contracts and package interfaces. For M6,
-implement explicit ownership state, move/reinitialization and scoped
-reference lifetimes without weakening existing TSS checks. Keep the
-legacy_syntax gate until M9/M10. Run cross target-hosted seed execution and
-the full release gate when configured runners are available.
+M7 AArch64 fixed-region bounds-check elimination: use the verified TSS
+certificate, keep runtime checks where the proof is absent, and verify
+actual emitted instructions and optimization counts. M5 follow-up moves
+general inference to resolved argument types. Do not claim either complete.
+Keep legacy_syntax until M9/M10. Hosted cross execution is still unavailable
+in this environment; distinguish cross object verification from execution.
 
 ## Resuming
 

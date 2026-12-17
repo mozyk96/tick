@@ -246,7 +246,118 @@ fn rewrite(m: loader::Module, at: usize, current: Instance?, limit: usize, impor
     return none
 }
 
-fn body(m: loader::Module, skipped: target::Span[], first: usize, end: usize, current: Instance?, limit: usize, imports: loader::ImportEdge[],
+// The pre-layout pass has no semantic binding types yet. Infer only from
+// unambiguous scalar literals; ordinary type checking still validates every
+// argument against the resulting concrete signature.
+fn literal_type(m: loader::Module, nodes: syntax_expr::Node[], id: usize): text? {
+    let node = loader::mod_node(m, nodes, id) else { return none }
+    if node.tag == 3 { return some("i32") }
+    if node.tag == 4 { return some("f64") }
+    if node.tag == 5 { return some("text") }
+    if node.tag == 144 || node.tag == 145 { return some("bool") }
+    if node.tag == 8 && node.op == 45 {
+        let operand = loader::mod_node(m, nodes, node.a) else { return none }
+        if operand.tag == 3 { return some("i32") }
+        if operand.tag == 4 { return some("f64") }
+    }
+    return none
+}
+
+fn shadowed(m: loader::Module, name: text, first: usize, end: usize,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[]): bool {
+    // Conservatively leave possibly shadowed calls to ordinary resolution.
+    for i in first..end {
+        let item = array_get(nodes, i) else { return true }
+        if (item.tag == 21 || item.tag == 22 || item.tag == 26 || item.tag == 32 || item.tag == 44) &&
+            lexer::spelling(m.source, loader::mod_token(m, tokens, item.label), name) { return true }
+    }
+    // Top-level statements are lowered together in the implicit main.
+    let root = loader::mod_node(m, nodes, m.prog_node) else { return true }
+    let mut next = root.a
+    while next != 0 {
+        let link = loader::mod_node(m, nodes, next) else { return true }
+        let item = loader::mod_node(m, nodes, link.a) else { return true }
+        if (item.tag == 21 || item.tag == 22 || ((item.tag == 42 || item.tag == 43 || item.tag == 45) && (item.op & 16) == 0)) &&
+            lexer::spelling(m.source, loader::mod_token(m, tokens, item.label), name) { return true }
+        next = link.b
+    }
+    return false
+}
+
+fn infer_call(m: loader::Module, at: usize, first: usize, end: usize, limit: usize,
+    modules: loader::Module[], imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[],
+    nodes: mut syntax_expr::Node[], definitions: Template[], jobs: mut Instance[], names: mut Name[]): diag::Diag? {
+    let n = array_get(nodes, at) else { return some(diag::make(m.id, "E_GENERIC", 0, 0, "missing call syntax")) }
+    let invalid = fail(m, n, "cannot infer generic arguments; use explicit type arguments")
+    let name = loader::token_text(m, tokens, n.c) else { return invalid }
+    let mut owner = m.id
+    if n.label != n.c {
+        let qualifier = loader::token_text(m, tokens, n.label) else { return invalid }
+        let target = loader::find_import(imports, m.id, qualifier) else { return none }
+        if semantic::next_path_token(m, tokens, semantic::next_path_token(m, tokens, n.label)) != n.c { return none }
+        owner = target
+    }
+    let mut selected: Template? = none
+    for i in 0..array_len(definitions) {
+        let def = array_get(definitions, i) else { return invalid }
+        if def.owner == owner && text_util::text_eq(def.name, name) { selected = some(def) }
+    }
+    let def = selected else { return none }
+    if owner == m.id && n.label == n.c && shadowed(m, name, first, end, tokens, nodes) { return none }
+    let source = array_get(modules, owner) else { return invalid }
+    let decl = loader::mod_node(source, nodes, def.last) else { return invalid }
+    if owner != m.id && (decl.op & 1) == 0 {
+        return some(semantic::report(m.id, n, "E_MODULE_PRIVATE", "generic declaration is private"))
+    }
+    let mut left = ""
+    let mut right = ""
+    let mut arg = n.a
+    let mut positional = decl.a
+    while arg != 0 {
+        let link = loader::mod_node(m, nodes, arg) else { return invalid }
+        let mut param = positional
+        if link.op != 0 {
+            let label = loader::token_text(m, tokens, link.label) else { return invalid }
+            param = decl.a
+            while param != 0 {
+                let step = loader::mod_node(source, nodes, param) else { return invalid }
+                let field = loader::mod_node(source, nodes, step.a) else { return invalid }
+                if lexer::spelling(source.source, loader::mod_token(source, tokens, field.label), label) { break }
+                param = step.b
+            }
+        }
+        if param == 0 { return invalid }
+        let step = loader::mod_node(source, nodes, param) else { return invalid }
+        if link.op == 0 { positional = step.b }
+        let field = loader::mod_node(source, nodes, step.a) else { return invalid }
+        let ty = type_arg(source, tokens, nodes, field.a)
+        let actual = literal_type(m, nodes, link.a)
+        let parameter = ty else {
+            arg = link.b
+            continue
+        }
+        let evidence = actual else {
+            arg = link.b
+            continue
+        }
+        if text_util::text_eq(parameter, def.left) {
+            if text_len(left) != 0 && !text_util::text_eq(left, evidence) { return fail(m, n, "conflicting inferred types") }
+            left = evidence
+        } else if text_util::text_eq(parameter, def.right) {
+            if text_len(right) != 0 && !text_util::text_eq(right, evidence) { return fail(m, n, "conflicting inferred types") }
+            right = evidence
+        }
+        arg = link.b
+    }
+    if text_len(left) == 0 || (text_len(def.right) != 0 && text_len(right) == 0) { return invalid }
+    let key = request(owner, name, left, right, limit, definitions, jobs) else error message { return fail(m, n, message) }
+    let id = intern(m, key, tokens, names) else { return invalid }
+    let label = if n.label == n.c { id } else { n.label }
+    if !array_set(nodes, at, syntax_expr::Node(n.tag, n.op, n.start, n.end, n.a, n.b, id, label)) { return invalid }
+    return none
+}
+
+fn body(m: loader::Module, skipped: target::Span[], first: usize, end: usize, current: Instance?, limit: usize, modules: loader::Module[], imports: loader::ImportEdge[],
     tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[], definitions: Template[],
     jobs: mut Instance[], names: mut Name[]): diag::Diag? {
     let invalid = some(diag::make(m.id, "E_GENERIC", 0, 0, "invalid generic body"))
@@ -255,7 +366,7 @@ fn body(m: loader::Module, skipped: target::Span[], first: usize, end: usize, cu
     while cursor > first {
         cursor = cursor - 1
         let n = array_get(nodes, cursor) else { return invalid }
-        if n.tag == 12 || (n.tag == 6 && (n.op & 16) != 0) {
+        if n.tag == 12 || n.tag == 6 {
             let mut inactive = false
             for i in 0..array_len(skipped) {
                 let span = array_get(skipped, i) else { return invalid }
@@ -265,7 +376,9 @@ fn body(m: loader::Module, skipped: target::Span[], first: usize, end: usize, cu
                 }
             }
             if inactive { continue }
-            let error = rewrite(m, cursor, current, limit, imports, tokens, nodes, definitions, jobs, names)
+            let error = if n.tag == 6 && (n.op & 16) == 0 {
+                infer_call(m, cursor, first, end, limit, modules, imports, tokens, nodes, definitions, jobs, names)
+            } else { rewrite(m, cursor, current, limit, imports, tokens, nodes, definitions, jobs, names) }
             if semantic::has_error(error) { return error }
         }
     }
@@ -296,7 +409,7 @@ pub fn expand(windows: bool, small: bool, arm: bool, limit: usize, modules: mut 
             let n = loader::mod_node(m, nodes, link.a) else { return invalid }
             let end = checked_add(m.node_start, next) else { return invalid }
             if (n.tag != 42 && n.tag != 43) || (n.op & 16) == 0 {
-                let error = body(m, skipped, first, end, none, limit, imports, tokens, nodes, definitions, jobs, names)
+                let error = body(m, skipped, first, end, none, limit, modules, imports, tokens, nodes, definitions, jobs, names)
                 if semantic::has_error(error) { return error }
             }
             let after = checked_add(end, usize(1)) else { return invalid }
@@ -318,7 +431,7 @@ pub fn expand(windows: bool, small: bool, arm: bool, limit: usize, modules: mut 
             let n = rebase(original, delta) else { return invalid }
             if !array_push(nodes, n) { return invalid }
         }
-        let error = body(m, skipped, first, array_len(nodes), some(job), limit, imports, tokens, nodes, definitions, jobs, names)
+        let error = body(m, skipped, first, array_len(nodes), some(job), limit, modules, imports, tokens, nodes, definitions, jobs, names)
         if semantic::has_error(error) { return error }
         let original = loader::mod_node(m, nodes, def.last) else { return invalid }
         let n = rebase(original, delta) else { return invalid }
