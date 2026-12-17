@@ -171,18 +171,7 @@ fn hex_quad(source: text, start: usize): Quad? {
 }
 
 pub fn utf8(buf: mut u8[], code: u32): bool {
-    if code <= 127 { return array_push(buf, u8(code)) }
-    if code <= 2047 {
-        return array_push(buf, 192 | u8(code >> 6)) && array_push(buf, 128 | u8(code & 63))
-    }
-    if code >= 55296 && code <= 57343 { return false }
-    if code <= 65535 {
-        return array_push(buf, 224 | u8(code >> 12)) && array_push(buf, 128 | u8((code >> 6) & 63)) &&
-            array_push(buf, 128 | u8(code & 63))
-    }
-    if code > 1114111 { return false }
-    return array_push(buf, 240 | u8(code >> 18)) && array_push(buf, 128 | u8((code >> 12) & 63)) &&
-        array_push(buf, 128 | u8((code >> 6) & 63)) && array_push(buf, 128 | u8(code & 63))
+    return text_util::bytes_push_scalar(buf, code)
 }
 
 fn unicode_escape(source: text, first: usize, buf: mut u8[]): usize? {

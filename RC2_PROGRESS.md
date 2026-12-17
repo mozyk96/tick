@@ -12,7 +12,8 @@ M6 (scoped array loans and ownership IR checks). Array literals and
 package alias support are implemented, followed by array type aliases and
 call-scoped loans of aliased regions. Named constructors and source-order
 argument evaluation are implemented, including reordered tail-call
-optimization. Explicit C ABI declaration spelling also works. M4, M5 and M6 remain
+optimization. Explicit C ABI declarations, dotted print templates, and
+canonical brace/Unicode scalar escapes also work. M4, M5 and M6 remain
 incomplete; see remaining tasks.
 
 ## Completed changes
@@ -330,6 +331,20 @@ in `build/rc2/m3/`.
   suite and strict Linux seed == stage1 == stage2 passed. AArch64 and
   Win64 cross objects and linked seed binaries reproduced exactly.
 
+### M4/M5 — canonical brace and Unicode scalar escapes
+
+- Text literal validation and lowering share one escape decoder. Escaped
+  braces are literal; braced Unicode escapes accept one to six hex digits
+  and reject surrogates, values above U+10FFFF and malformed escapes.
+  The UTF-8 scalar encoder is shared with TKC. Legacy @ spellings remain
+  during migration.
+- Native integration: 52 passed, 0 failed, 4 skipped (unconfigured hosted
+  cross runners). Debug/release output, invalid escapes, and all four
+  cross object targets covered. Source package suite and Linux bootstrap
+  suite passed; Linux seed == stage1 == stage2. Both Linux compiler stages
+  reproduced AArch64 and Win64 objects and linked binaries identically.
+  No hosted cross execution or full release gate claimed.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -376,8 +391,7 @@ in `build/rc2/m3/`.
 
 ## Exact next actionable step
 
-Continue remaining M4/M5 parser and semantic work. Start with canonical
-canonical escaped braces and Unicode scalar escapes, exclusive range
+Continue remaining M4/M5 parser and semantic work. Start with exclusive range
 migration, type-argument inference and
 specialization, methods, enum/match and interpolation. Preserve existing
 alias contracts and package interfaces. For M6,

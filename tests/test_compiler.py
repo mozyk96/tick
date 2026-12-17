@@ -305,6 +305,29 @@ fn main() {
 
 
 @test
+def rc2_unicode_scalar_escapes():
+    project = Scratch(r"""
+fn main() {
+    let value = "\{\}\u{41}\u{E9}\u{1F600}\u{0}\u{10FFFF}"
+    print(value)
+    let name = "Tick"
+    print("\{literal\} \u{7B}{name}\u{7D}")
+}
+""")
+    expected = "{}Aé😀\0\U0010ffff\n{literal} {Tick}\n".encode()
+    for name, options in [("debug", ()), ("release", ("--release",))]:
+        assert_run(project.build_binary(name, options), 0, expected)
+    for escape in [r"\u{}", r"\u{D800}", r"\u{DFFF}", r"\u{110000}",
+                   r"\u{0000000}", r"\u{G}", r"\u{1", r"\u41", r"\q"]:
+        expect_error('let value = "' + escape + '"', "E_SYNTAX")
+    for target in ["x86_64-pc-windows-gnu", "aarch64-linux-gnu",
+                   "i686-linux-gnu", "i686-pc-windows-gnu"]:
+        result = project.run_tick(["emit-object", "main.tk", target+".o", "--target", target])
+        if result.returncode != 0:
+            raise AssertionError(f"{target}: {diagnostics(result)}")
+
+
+@test
 def rc2_transparent_type_aliases_and_contracts():
     project = Scratch("""
 use project.types

@@ -233,9 +233,8 @@ fn text_part(source: text, first: usize, end: usize): TextPart? {
             pos = next
         } else if byte == 92 {
             let decoded = lexer::text_scalar(source, start) else { return none }
-            if decoded > 127 { return none }
-            if !array_push(bytes, u8(decoded)) { return none }
-            let escaped = checked_add(pos, 1) else { return none }
+            if !text_util::bytes_push_scalar(bytes, decoded) { return none }
+            let escaped = lexer::text_scalar_end(source, start) else { return none }
             pos = escaped
         } else {
             if !array_push(bytes, byte) { return none }

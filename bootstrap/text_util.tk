@@ -173,3 +173,18 @@ pub fn path_join(dir: text, file: text): text? {
     if path_separator(last) { return text_cat(dir, file) }
     return text_cat3(dir, "/", file)
 }
+
+pub fn bytes_push_scalar(buf: mut u8[], code: u32): bool {
+    if code <= 127 { return array_push(buf, u8(code)) }
+    if code <= 2047 {
+        return array_push(buf, 192 | u8(code >> 6)) && array_push(buf, 128 | u8(code & 63))
+    }
+    if code >= 55296 && code <= 57343 { return false }
+    if code <= 65535 {
+        return array_push(buf, 224 | u8(code >> 12)) && array_push(buf, 128 | u8((code >> 6) & 63)) &&
+            array_push(buf, 128 | u8(code & 63))
+    }
+    if code > 1114111 { return false }
+    return array_push(buf, 240 | u8(code >> 18)) && array_push(buf, 128 | u8((code >> 12) & 63)) &&
+        array_push(buf, 128 | u8((code >> 6) & 63)) && array_push(buf, 128 | u8(code & 63))
+}

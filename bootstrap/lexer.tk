@@ -246,8 +246,55 @@ fn unescape(escaped: u32): u32? {
     if escaped == 114 { return some(13) }
     if escaped == 116 { return some(9) }
     if escaped == 48 { return some(0) }
-    if escaped == 92 || escaped == 34 { return some(escaped) }
+    if escaped == 92 || escaped == 34 || escaped == 123 || escaped == 125 { return some(escaped) }
     return none
+}
+
+struct DecodedEscape {
+    value: u32
+    end: usize
+}
+
+fn hexadecimal(byte: u8): u32? {
+    if byte >= 48 && byte <= 57 { return some(u32(byte - 48)) }
+    if byte >= 65 && byte <= 70 { return some(u32(byte - 65) + 10) }
+    if byte >= 97 && byte <= 102 { return some(u32(byte - 97) + 10) }
+    return none
+}
+
+// first points at the u in a braced Unicode escape. Limit to six hex
+// digits, and reject non-scalars before making the decoded value available.
+fn unicode_escape(source: text, first: usize): DecodedEscape? {
+    let open = checked_add(first, 1) else { return none }
+    let brace = text_byte(source, open) else { return none }
+    if brace != 123 { return none }
+    let initial = checked_add(open, 1) else { return none }
+    let mut pos = initial
+    let mut digits: usize = 0
+    let mut value: u32 = 0
+    loop {
+        let byte = text_byte(source, pos) else { return none }
+        let next = checked_add(pos, 1) else { return none }
+        if byte == 125 {
+            if digits == 0 || value > 1114111 || (value >= 55296 && value <= 57343) { return none }
+            return some(DecodedEscape(value, next))
+        }
+        if digits >= 6 { return none }
+        let digit = hexadecimal(byte) else { return none }
+        let scaled = checked_mul(value, u32(16)) else { return none }
+        let added = checked_add(scaled, digit) else { return none }
+        value = added
+        digits += 1
+        pos = next
+    }
+}
+
+fn decoded_escape(source: text, first: usize): DecodedEscape? {
+    let escaped = scalar_at(source, first) else { return none }
+    if escaped == 117 { return unicode_escape(source, first) }
+    let value = unescape(escaped) else { return none }
+    let end = checked_add(first, scalar_width(escaped)) else { return none }
+    return some(DecodedEscape(value, end))
 }
 
 // Read a decoded scalar from inside a validated literal's source span.
@@ -256,16 +303,16 @@ pub fn text_scalar(source: text, pos: usize): u32? {
     let scalar = scalar_at(source, pos) else { return none }
     if scalar != 92 { return some(scalar) }
     let next = checked_add(pos, 1) else { return none }
-    let escaped = scalar_at(source, next) else { return none }
-    return unescape(escaped)
+    let escaped = decoded_escape(source, next) else { return none }
+    return some(escaped.value)
 }
 
 pub fn text_scalar_end(source: text, pos: usize): usize? {
     let scalar = scalar_at(source, pos) else { return none }
     if scalar != 92 { return checked_add(pos, scalar_width(scalar)) }
     let next = checked_add(pos, 1) else { return none }
-    let escaped = scalar_at(source, next) else { return none }
-    return checked_add(next, scalar_width(escaped))
+    let escaped = decoded_escape(source, next) else { return none }
+    return some(escaped.end)
 }
 
 fn quoted_text(source: text, first: usize): Token {
@@ -279,8 +326,8 @@ fn quoted_text(source: text, first: usize): Token {
         if byte == 92 {
             let escaped = scalar_at(source, pos) else { return step_at(pos, 228) }
             let end = checked_add(pos, scalar_width(escaped)) else { return step_at(pos, 231) }
-            pos = end
-            let _decoded = unescape(escaped) else { return step_at(pos, 228) }
+            let decoded = decoded_escape(source, pos) else { return step_at(end, 228) }
+            pos = decoded.end
         }
     }
     return step_at(pos, 227)
