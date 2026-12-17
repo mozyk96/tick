@@ -207,6 +207,7 @@ fn syntax_diag(mod_id: usize, parsed: syntax_expr::Parsed): diag::Diag {
     if code == 49 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a module import path") }
     if code == 50 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a colon before the type") }
     if code == 51 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expression-bodied functions require a result type") }
+    if code == 56 { return diag::make(mod_id, "E_FFI", parsed.start, parsed.end, "only the C ABI is supported for foreign declarations") }
     if code == 55 { return diag::make(mod_id, "E_BORROW", parsed.start, parsed.end, "ref and ref mut currently require an array parameter; escaping loans are unsupported") }
     if code == 54 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected = after type alias name") }
     if code == 53 { return diag::make(mod_id, "E_GENERIC", parsed.start, parsed.end, "C ABI declarations require concrete types") }

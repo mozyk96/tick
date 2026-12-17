@@ -364,6 +364,22 @@ def _verify_cross(target, env_prefix):
                 a: mark(1), e: mark(6), c: mark(4), b: mark(9), d: mark(5))
         }
     """, 0, b"7\n3\n2\n1\n6\n4\n9\n5\n1\nlabel\n2\n3\n9\n4\n5\n6\n7\n")
+    _cross_run(target, linker, runner, r"""
+        fn mark(value: i32): i32 {
+            print(value)
+            return value
+        }
+        fn step(n: i32[1..10]): i32[0..9] {
+            print(n)
+            return n - 1
+        }
+        fn repeat(n: i32[0..10], value: i32): i32 {
+            if n == 0 { return value }
+            return repeat(value: mark(value), n: step(n))
+        }
+        fn main() { print(repeat(3, 7)) }
+    """, 0, b"7\n3\n7\n2\n7\n1\n7\n")
+
 
     _cross_run(
         target, linker, runner, BYTE_BUFFERS, 0, BYTE_BUFFERS_OUTPUT, BYTE_BUFFERS_INPUT

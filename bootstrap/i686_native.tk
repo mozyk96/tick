@@ -1105,7 +1105,7 @@ fn function(id: usize, f: ir::IrFunction, platform: Platform, contracts: ir::Con
         } else if b.term == ir::term_return() {
             if f.ret.kind != ir::ty_kind_void() {
                 let value = array_get(exprs, b.term_expr) else { return false }
-                if (passes & 32) != 0 && value.kind == ir::k_call() && value.d == 0 && value.c == id && value.b == f.param_count &&
+                if (passes & 32) != 0 && value.kind == ir::k_call() && value.c == id && value.b == f.param_count &&
                     native_regions::tail_eligible(value, args, exprs) {
                     if !arguments(value, locals_size, true, none, false, exprs, args, code, refs, passes, report, data, platform) ||
                         !branch(code, fixups, none, f.block_start) || !opt_fold::increment(report, 5) { return false }

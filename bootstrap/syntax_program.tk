@@ -252,13 +252,21 @@ fn item(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], p
         syntax_expr::token_at(tokens, syntax_expr::advance(start)).token.kind == 2 {
         return record(tokens, nodes, start, first.start, visibility)
     }
-    if keyword.token.kind == 2 && lexer::spelling(source, keyword, "extern") &&
-        syntax_expr::token_at(tokens, syntax_expr::advance(start)).token.kind == 128 {
-        return function(source, tokens, nodes, syntax_expr::advance(start), first.start, visibility | 2)
-    }
-    if keyword.token.kind == 2 && lexer::spelling(source, keyword, "export") &&
-        syntax_expr::token_at(tokens, syntax_expr::advance(start)).token.kind == 128 {
-        return function(source, tokens, nodes, syntax_expr::advance(start), first.start, visibility | 4)
+    if keyword.token.kind == 2 {
+        let external = lexer::spelling(source, keyword, "extern")
+        let exported = lexer::spelling(source, keyword, "export")
+        if external || exported {
+            let next = syntax_expr::advance(start)
+            let abi = syntax_expr::token_at(tokens, next)
+            let flags: u8 = visibility | (if external { 2 } else { 4 })
+            if abi.token.kind == 5 {
+                if !lexer::spelling(source, abi, "\"C\"") { return syntax_expr::diagnostic(56, abi) }
+                return function(source, tokens, nodes, syntax_expr::advance(next), first.start, flags)
+            }
+            if lexer::legacy_syntax() && abi.token.kind == 128 {
+                return function(source, tokens, nodes, next, first.start, flags)
+            }
+        }
     }
     if visibility != 0 || keyword.token.kind == 128 {
         return function(source, tokens, nodes, start, first.start, visibility)

@@ -196,7 +196,6 @@ fn reusable(f: ir::IrFunction, contracts: ir::Contract[], heap: bool, layouts: s
 }
 
 fn tail_eligible(call: ir::IrExpr, args: usize[], exprs: ir::IrExpr[]): bool {
-    if call.d != 0 { return false }
     for i in 0..call.b {
         let index = checked_add(call.a, i) else { return false }
         let id = array_get(args, index) else { return false }
@@ -210,13 +209,22 @@ fn tail_call(call: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], locals: i32[]
     layouts: semantic::Layout[], slots: u16[], frame: mut x86_frame::Frame[],
     code: mut u8[], data: mut u8[], relocs: mut elf_object::Reloc[]): bool {
     let mut staged: TailArgument[] = array_new()
-    for i in 0..call.b {
+    if call.d != 0 {
+        for i in 0..call.b {
+            if !array_push(staged, TailArgument(0, 0)) { return false }
+        }
+    }
+    for step in 0..call.b {
+        let i = ir::argument_position(call, step, args) else { return false }
         let index = checked_add(call.a, i) else { return false }
         let id = array_get(args, index) else { return false }
         let e = array_get(exprs, id) else { return false }
         let place = x86_frame::value_slot(frame, e.ty) else { return false }
-        if !x86_lower_expr::emit(id, place, exprs, args, locals, layouts, slots, frame, code, data, relocs) ||
-            !array_push(staged, TailArgument(place, x86_frame::part_count(e.ty))) { return false }
+        if !x86_lower_expr::emit(id, place, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
+        let argument = TailArgument(place, x86_frame::part_count(e.ty))
+        if call.d == 0 {
+            if !array_push(staged, argument) { return false }
+        } else if !array_set(staged, i, argument) { return false }
     }
     for i in 0..call.b {
         let arg = array_get(staged, i) else { return false }

@@ -267,7 +267,8 @@ fn tail_arguments(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u
     if count > 134217710 { return false }
     let area = i32(count) * 16
     if !a64_code::reserve(code, area) { return false }
-    for i in 0..count {
+    for step in 0..count {
+        let i = ir::argument_position(e, step, args) else { return false }
         if i > 134217710 { return false }
         let index = checked_add(e.a, i) else { return false }
         let id = array_get(args, index) else { return false }
@@ -1329,7 +1330,7 @@ fn function(id: usize, f: ir::IrFunction, contracts: ir::Contract[], blocks: ir:
         } else if b.term == ir::term_return() {
             if f.ret.kind != ir::ty_kind_void() {
                 let value = array_get(exprs, b.term_expr) else { return false }
-                if (passes & 32) != 0 && value.kind == ir::k_call() && value.d == 0 && value.c == id && value.b == f.param_count &&
+                if (passes & 32) != 0 && value.kind == ir::k_call() && value.c == id && value.b == f.param_count &&
                     native_regions::tail_eligible(value, args, exprs) {
                     if !tail_arguments(value, exprs, args, code, refs, passes, report, data, plan) ||
                         !branch(code, fixups, none, f.block_start) || !opt_fold::increment(report, 5) { return false }

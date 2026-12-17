@@ -213,6 +213,71 @@ fn main() {
 
 
 @test
+def rc2_named_tail_call_order():
+    project = Scratch("""
+fn mark(value: i32): i32 {
+    print(value)
+    return value
+}
+fn step(n: i32[1..10]): i32[0..9] {
+    print(n)
+    return n - 1
+}
+fn repeat(n: i32[0..10], value: i32): i32 {
+    if n == 0 { return value }
+    return repeat(value: mark(value), n: step(n))
+}
+fn main() {
+    print(repeat(3, 7))
+}
+""")
+    result = project.build("tail", ["--tail-call", "--explain-opt"])
+    report = diagnostics(result)
+    if "--tail-call (selection): 1 transformations" not in report:
+        raise AssertionError(f"missing named tail-call optimization: {report}")
+    assert_run(project.path / "tail", 0, b"7\n3\n7\n2\n7\n1\n7\n")
+    for target in ["x86_64-pc-windows-gnu", "aarch64-linux-gnu",
+                   "i686-linux-gnu", "i686-pc-windows-gnu"]:
+        result = project.run_tick(["emit-object", "main.tk", target+".o", "--target", target])
+        if result.returncode != 0:
+            raise AssertionError(f"{target}: {diagnostics(result)}")
+
+
+
+@test
+def rc2_explicit_c_abi_declarations():
+    project = Scratch("""
+extern "C" fn abs(value: i32): i32
+export "C" fn square(value: i32[-100..100]): i32 {
+    return 1
+}
+fn main() { print(abs(-7)) }
+""")
+    # Exported range contracts must still be rejected at the trust boundary.
+    reject(project, "E_FFI", "main.tk:3:")
+    project.write("main.tk", """
+extern "C" fn abs(value: i32): i32
+export "C" fn identity(value: i32): i32 {
+    return value
+}
+fn main() {
+    print(abs(-7))
+    print(identity(9))
+}
+""")
+    for name, options in [("debug", ()), ("release", ("--release",))]:
+        assert_run(project.build_binary(name, options), 0, b"7\n9\n")
+    for source, code in [
+        ('extern "Rust" fn f()', "E_FFI"),
+        ('export "system" fn f() {}', "E_FFI"),
+        ('extern "C" fn f<T>(value: T)', "E_GENERIC"),
+        ('extern "C" fn f(value: text)', "E_FFI"),
+        ('export "C" fn f(): i32[] {}', "E223"),
+    ]:
+        expect_error(source, code)
+
+
+@test
 def rc2_transparent_type_aliases_and_contracts():
     project = Scratch("""
 use project.types

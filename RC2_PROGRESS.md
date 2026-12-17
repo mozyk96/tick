@@ -11,7 +11,8 @@ checkpoint also implements part of M5 (type aliases and contracts) and
 M6 (scoped array loans and ownership IR checks). Array literals and
 package alias support are implemented, followed by array type aliases and
 call-scoped loans of aliased regions. Named constructors and source-order
-argument evaluation are implemented. M4, M5 and M6 remain
+argument evaluation are implemented, including reordered tail-call
+optimization. Explicit C ABI declaration spelling also works. M4, M5 and M6 remain
 incomplete; see remaining tasks.
 
 ## Completed changes
@@ -296,6 +297,27 @@ in `build/rc2/m3/`.
   The i686 static linker succeeded, but this host cannot run i686 executables
   (Exec format error); no hosted cross execution or full release gate claimed.
 
+### M4/M5 — reordered tail calls and explicit C ABI syntax
+
+- Tail-recursive calls with reordered named arguments now stage values in
+  source order and update the callee parameters in physical order before
+  reusing the frame. Applies to AMD64, AArch64 and i686, with the existing
+  eligibility/lifetime restrictions retained.
+- Canonical extern "C" fn and export "C" fn use the same semantic ABI checks
+  as the legacy forms (still gated by legacy_syntax). Unsupported ABI
+  strings report E_FFI, generic FFI remains invalid. C function pointer
+  spelling is unchanged; safe Tick function values are still pending.
+- Native integration: 50 passed, 0 failed, 4 skipped. Reordered tail
+  recursion verified by output and optimization report; all four cross
+  targets emitted and linked the optimized tail-call fixture, each
+  reporting one transformation. No cross runtime claimed. Source package
+  and Linux bootstrap suites passed. Linux strict seed == stage1 == stage2; both Linux
+  stages reproduced AArch64 and Win64 cross objects and seed binaries.
+- A Zig Windows linker with debug output left program.pdb in the temporary
+  link directory, causing rmdir to fail after a successful link. The
+  pinned stripped linker (-g0 -s) avoids the sidecar. Handling arbitrary
+  linker sidecars remains a separate toolchain issue.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -324,8 +346,8 @@ in `build/rc2/m3/`.
   pending for this increment.
 - Array parameter loans and basic transparent aliases are implemented; no general
   ownership/borrow value tracking, no full move analysis, no closures,
-  no `async`, no enums/`match`, no attributes, no
-  `extern "C"`/`export "C"` spelling, no general text interpolation.
+  no `async`, no enums/`match`, no attributes, no general text
+  interpolation.
 
 ## Remaining tasks (order)
 
@@ -343,8 +365,7 @@ in `build/rc2/m3/`.
 ## Exact next actionable step
 
 Continue remaining M4/M5 parser and semantic work. Start with canonical
-restoring tail-call optimization for reordered arguments, exclusive range
-migration, type-argument inference and
+exclusive range migration, type-argument inference and
 specialization, methods, enum/match and interpolation. Preserve existing
 alias contracts and package interfaces. For M6,
 implement explicit ownership state, move/reinitialization and scoped
