@@ -1,6 +1,7 @@
 // Assemble the frontend arenas and run mandatory range verification before
 // handing a program to the backend.
 use module(diag)
+use module(const_eval)
 use module(ir)
 use module(tss)
 use module(lexer)
@@ -39,22 +40,27 @@ fn runtime_flags(source: text, token: lexer::Lexeme): u8 {
 
 // Default expressions are closed and effect-free. Lower and verify them
 // once in the declaration's module, including defaults that are never used.
-fn constant_default(ctx: lower_expr::ExprContext, id: usize, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[]): bool {
+fn constant_default(ctx: lower_expr::ExprContext, id: usize, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], bindings: lower_expr::Binding[]): bool {
     let node = loader::mod_node(ctx.source, nodes, id) else { return false }
     if node.tag == 3 || node.tag == 4 || node.tag == 5 || (node.tag >= 144 && node.tag <= 146) {
         return true
     }
+    if node.tag == 2 {
+        let name = loader::token_text(ctx.source, tokens, node.label) else { return false }
+        let binding = lower_expr::lookup(bindings, ctx.binding, name) else { return false }
+        return binding.constant == 3
+    }
     if node.tag == 10 {
         let selected = target::condition(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, node.a, tokens, nodes)
         if selected == 1 || selected == 2 {
-            return constant_default(ctx, if selected == 2 { node.b } else { node.c }, tokens, nodes)
+            return constant_default(ctx, if selected == 2 { node.b } else { node.c }, tokens, nodes, bindings)
         }
-        return constant_default(ctx, node.a, tokens, nodes) &&
-            constant_default(ctx, node.b, tokens, nodes) && constant_default(ctx, node.c, tokens, nodes)
+        return constant_default(ctx, node.a, tokens, nodes, bindings) &&
+            constant_default(ctx, node.b, tokens, nodes, bindings) && constant_default(ctx, node.c, tokens, nodes, bindings)
     }
-    if node.tag == 8 { return constant_default(ctx, node.a, tokens, nodes) }
+    if node.tag == 8 { return constant_default(ctx, node.a, tokens, nodes, bindings) }
     if node.tag == 9 {
-        return constant_default(ctx, node.a, tokens, nodes) && constant_default(ctx, node.b, tokens, nodes)
+        return constant_default(ctx, node.a, tokens, nodes, bindings) && constant_default(ctx, node.b, tokens, nodes, bindings)
     }
     return false
 }
@@ -63,9 +69,8 @@ fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text,
     modules: loader::Module[], imports: loader::ImportEdge[], tokens: lexer::Lexeme[],
     nodes: syntax_expr::Node[], declarations: semantic::Declaration[], layouts: semantic::Layout[],
     fields: semantic::Field[], signatures: semantic::Signature[], params: mut semantic::Parameter[],
-    exprs: mut ir::IrExpr[], args: mut usize[]): diag::Diag? {
+    bindings: lower_expr::Binding[], heads: usize[], exprs: mut ir::IrExpr[], args: mut usize[]): diag::Diag? {
     let invalid = diag::make(0, "E_INTERNAL", 0, 0, "invalid default argument arena")
-    let bindings: lower_expr::Binding[] = array_new()
     let state: range_state::Value[] = array_new()
     let contracts: ir::Contract[] = array_new()
     let functions: ir::IrFunction[] = array_new()
@@ -75,13 +80,14 @@ fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text,
     for i in 0..array_len(signatures) {
         let sig = array_get(signatures, i) else { return some(invalid) }
         let m = array_get(modules, sig.declaration.mod_id) else { return some(invalid) }
-        let ctx = lower_expr::ExprContext(m, 0, pointer_bits, windows, amd64, cpu_name, false, 0, 0, false, 0)
+        let head = array_get(heads, m.id) else { return some(invalid) }
+        let ctx = lower_expr::ExprContext(m, head, pointer_bits, windows, amd64, cpu_name, false, 0, 0, false, 0)
         for j in 0..sig.count {
             let index = checked_add(sig.start, j) else { return some(invalid) }
             let param = array_get(params, index) else { return some(invalid) }
             if param.default_node == 0 { continue }
             let node = loader::mod_node(m, nodes, param.default_node) else { return some(invalid) }
-            if !constant_default(ctx, param.default_node, tokens, nodes) {
+            if !constant_default(ctx, param.default_node, tokens, nodes, bindings) {
                 return some(semantic::report(m.id, node, "E224", "default argument must be a constant expression"))
             }
             let value = lower_expr::expression(ctx, param.default_node, some(param.contract.ty), tokens,
@@ -140,8 +146,19 @@ pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, frame
     let declared = semantic::declarations(modules, imports, tokens, nodes, pointer_bits,
         declarations, layouts, fields, slots, signatures, params)
     if semantic::has_error(declared) { return failed(declared) }
+    let mut bindings: lower_expr::Binding[] = array_new()
+    let mut heads: usize[] = array_new()
+    for i in 0..array_len(modules) {
+        let m = array_get(modules, i) else { return internal() }
+        let body = loader::mod_node(m, nodes, m.prog_node) else { return internal() }
+        let ctx = lower_expr::ExprContext(m, 0, pointer_bits, windows, amd64, cpu_name, false, 0, 0, false, 0)
+        let prepared = const_eval::prepare(ctx, body, 0, tokens, nodes, imports, declarations,
+            layouts, fields, slots, signatures, params, bindings, exprs, args)
+        if semantic::has_error(prepared.error) { return failed(prepared.error) }
+        if !array_push(heads, prepared.head) { return internal() }
+    }
     let defaults = lower_defaults(pointer_bits, windows, amd64, cpu_name, modules, imports, tokens, nodes,
-        declarations, layouts, fields, signatures, params, exprs, args)
+        declarations, layouts, fields, signatures, params, bindings, heads, exprs, args)
     if semantic::has_error(defaults) { return failed(defaults) }
     let mut validator: usize = 0
     if heap_text {
@@ -170,11 +187,24 @@ pub fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, frame
         if m.id == 0 && (text_util::text_eq(decl.name, "main") || text_util::text_eq(decl.name, "$entry")) {
             entry = some(i)
         }
-        let mut bindings: lower_expr::Binding[] = array_new()
+        let mut module_head: usize = 0
+        if m.id < array_len(heads) {
+            let head = array_get(heads, m.id) else { return internal() }
+            module_head = head
+        }
+        let mut local_bindings: lower_expr::Binding[] = array_new()
+        let mut cursor = module_head
+        while cursor != 0 {
+            let index = checked_sub(cursor, 1) else { return internal() }
+            let constant = array_get(bindings, index) else { return internal() }
+            if !array_push(local_bindings, lower_expr::Binding(constant.name, constant.local,
+                array_len(local_bindings), false, constant.contract, 0, 3)) { return internal() }
+            cursor = constant.previous
+        }
         let user = !heap_text || i != validator
-        let error = lower_body::function(m, sig, pointer_bits, windows, amd64, cpu_name, frame_bytes, process_args && user, heap_text, heap_text,
+        let error = lower_body::function(m, sig, pointer_bits, windows, amd64, cpu_name, array_len(local_bindings), frame_bytes, process_args && user, heap_text, heap_text,
             validator, tokens, nodes, imports, declarations, layouts, fields, slots, signatures,
-            params, bindings, contracts, exprs, args, ops, blocks, functions)
+            params, local_bindings, contracts, exprs, args, ops, blocks, functions)
         if semantic::has_error(error) { return failed(error) }
     }
     let start = entry else { return internal() }

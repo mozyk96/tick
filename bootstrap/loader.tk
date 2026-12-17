@@ -267,7 +267,7 @@ pub fn library_source(modules: Module[], tokens: lexer::Lexeme[], nodes: syntax_
             let name = token_text(m, tokens, item.label) else { return false }
             if text_util::text_eq(name, "main") { return false }
             if (item.op & 4) != 0 { found_export = true }
-        } else if item.tag != 41 && item.tag != 43 && item.tag != 45 { return false }
+        } else if item.tag != 41 && item.tag != 43 && item.tag != 45 && item.tag != 22 { return false }
         next = link.b
     }
     return found_export
@@ -476,7 +476,7 @@ fn load_module_recursive(
                 if text_util::text_eq(fname, "main") {
                     return some(diag::make(mod_id, "E_MODULE_BODY", item.start, item.end, "only the entry file can declare `main`"))
                 }
-            } else if item.tag != 43 && item.tag != 45 {
+            } else if item.tag != 43 && item.tag != 45 && item.tag != 22 {
                 return some(diag::make(mod_id, "E_MODULE_BODY", item.start, item.end, "imported modules cannot contain executable top-level statements"))
             }
         }

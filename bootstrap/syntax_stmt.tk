@@ -10,7 +10,7 @@ use module(syntax_type)
 // (a=expression); 29 assign (label=name, op=token, a=expression);
 // 30 break; 31 continue; 32 typed fallback (a=block, label=error name).
 // The program parser reserves arena index zero.
-// Errors 32..37: binding name, assignment, nonliteral const, loop `in`,
+// Errors 32..37: binding name, assignment, reserved, loop `in`,
 // loop range separator, statement separator.
 
 pub fn end_statement(kind: u8): bool {
@@ -44,20 +44,6 @@ pub fn block(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node
     }
 }
 
-fn literal(kind: u8): bool {
-    return (kind >= 3 && kind <= 5) || (kind >= 144 && kind <= 146)
-}
-
-fn const_literal(nodes: syntax_expr::Node[], id: usize): bool {
-    let value = array_get(nodes, id) else { return false }
-    if literal(value.tag) { return true }
-    if value.tag == 8 && value.op == 45 {
-        let child = array_get(nodes, value.a) else { return false }
-        return child.tag == 3 || child.tag == 4
-    }
-    return false
-}
-
 fn binding(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize, depth: u16): syntax_expr::Parsed {
     let keyword = syntax_expr::token_at(tokens, first)
     let limit = syntax_expr::nesting_limit()
@@ -86,9 +72,6 @@ fn binding(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[]
     if sign.token.kind != 61 && !annotated_assignment { return syntax_expr::diagnostic(33, sign) }
     let value = syntax_expr::parse(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos)), depth + 1, false)
     if value.error != 0 { return value }
-    if constant && !const_literal(nodes, value.node) {
-        return syntax_expr::Parsed(0, 0, 0, 34, value.start, value.end)
-    }
     let kind: u8 = if constant { 22 } else { 21 }
     let otherwise = syntax_expr::skip_newlines(tokens, value.next)
     if !constant && syntax_expr::token_at(tokens, otherwise).token.kind == 137 {

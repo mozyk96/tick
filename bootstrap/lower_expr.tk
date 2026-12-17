@@ -16,6 +16,7 @@ pub struct Binding {
     mutable: bool
     contract: ir::Contract
     stream_module: usize
+    constant: u8
 }
 
 pub struct ExprContext {
@@ -42,15 +43,20 @@ pub struct Result {
     error: diag::Diag?
 }
 
-pub fn lookup(bindings: Binding[], head: usize, name: text): Binding? {
+pub fn lookup_index(bindings: Binding[], head: usize, name: text): usize? {
     let mut cursor = head
     while cursor != 0 {
         let index = checked_sub(cursor, 1) else { return none }
         let binding = array_get(bindings, index) else { return none }
-        if text_util::text_eq(binding.name, name) { return some(binding) }
+        if text_util::text_eq(binding.name, name) { return some(index) }
         cursor = binding.previous
     }
     return none
+}
+
+pub fn lookup(bindings: Binding[], head: usize, name: text): Binding? {
+    let index = lookup_index(bindings, head, name) else { return none }
+    return array_get(bindings, index)
 }
 
 pub fn failed(error: diag::Diag): Result {
@@ -170,6 +176,11 @@ fn name_value(ctx: ExprContext, node: syntax_expr::Node, bindings: Binding[],
     exprs: mut ir::IrExpr[], name: text): Result {
     let binding = lookup(bindings, ctx.binding, name) else {
         return error(ctx, node, "E218", semantic::named_message("unknown name `", name, "`"))
+    }
+    if binding.constant != 0 {
+        if binding.constant != 3 { return error(ctx, node, "E_CONST", "unresolved constant") }
+        let value = array_get(exprs, binding.local) else { return oom(ctx, node) }
+        return emit(exprs, value)
     }
     if ir::ty_is_region(binding.contract.ty) {
         return error(ctx, node, "E223", "arrays and buffers cannot be copied or returned. Pass the binding to a borrowing parameter")

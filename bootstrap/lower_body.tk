@@ -1,6 +1,7 @@
 // Function-body lowering. Arenas belong to the caller and must be discarded
 // if a diagnostic is returned.
 use module(diag)
+use module(const_eval)
 use module(ir)
 use module(lexer)
 use module(loader)
@@ -97,7 +98,7 @@ fn cleanup(m: loader::Module, node: syntax_expr::Node, searches: bool, heap_text
         let index = checked_sub(cursor, 1) else { return internal(m, node) }
         let binding = array_get(bindings, index) else { return internal(m, node) }
         cursor = binding.previous
-        if !owns(binding.contract.ty, searches, heap_text, layouts) { continue }
+        if binding.constant != 0 || !owns(binding.contract.ty, searches, heap_text, layouts) { continue }
         let error = drop_local(m, node, binding.contract.ty, binding.local, exprs, ops)
         if semantic::has_error(error) { return error }
     }
@@ -110,7 +111,7 @@ fn has_owned(searches: bool, heap_text: bool, layouts: semantic::Layout[],
     while cursor != 0 {
         let index = checked_sub(cursor, 1) else { return false }
         let binding = array_get(bindings, index) else { return false }
-        if owns(binding.contract.ty, searches, heap_text, layouts) { return true }
+        if binding.constant == 0 && owns(binding.contract.ty, searches, heap_text, layouts) { return true }
         cursor = binding.previous
     }
     return false
@@ -207,7 +208,7 @@ fn native_function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8
     return none
 }
 
-pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, frame_bytes: usize,
+pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, module_head: usize, frame_bytes: usize,
     process_args: bool, heap_text: bool, has_validator: bool, validator: usize,
     tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
     declarations: semantic::Declaration[], layouts: mut semantic::Layout[], fields: mut semantic::Field[],
@@ -231,14 +232,14 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, w
     let local_start = array_len(contracts)
     let block_start = array_len(blocks)
     let op_start = array_len(ops)
-    let mut head: usize = 0
+    let mut head = module_head
     for i in 0..sig.count {
         let index = checked_add(sig.start, i) else { return internal(m, decl.node) }
         let param = array_get(params, index) else { return internal(m, decl.node) }
         let local = checked_sub(array_len(contracts), local_start) else { return internal(m, decl.node) }
         let ty = param.contract.ty
         let writable = (ty.kind == ir::ty_kind_byte_ref() || ty.kind == ir::ty_kind_array()) && ty.access == ir::access_write()
-        if !array_push(contracts, param.contract) || !array_push(bindings, lower_expr::Binding(param.name, local, head, writable, param.contract, 0)) {
+        if !array_push(contracts, param.contract) || !array_push(bindings, lower_expr::Binding(param.name, local, head, writable, param.contract, 0, 0)) {
             return some(semantic::allocation(m.id, decl.node))
         }
         head = array_len(bindings)
@@ -263,7 +264,7 @@ pub fn function(m: loader::Module, sig: semantic::Signature, pointer_bits: u8, w
             return some(semantic::allocation(m.id, decl.node))
         }
     }
-    let lowered = statements(ctx, body, sig.result.ty, local_start, 0, sig.result.ty.kind == ir::ty_kind_void(), heap_text,
+    let lowered = statements(ctx, body, sig.result.ty, local_start, if body.tag == 40 { 0 } else { module_head }, sig.result.ty.kind == ir::ty_kind_void(), heap_text,
         Flow(entry, op_start, true), none, tokens, nodes, imports, declarations, layouts, fields,
         slots, signatures, params, bindings, contracts, exprs, args, ops, blocks)
     if semantic::has_error(lowered.error) { return lowered.error }
@@ -365,6 +366,12 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
     let mut link = body.a
     let chained = body.tag == 20 || body.tag == 40
     let count = if chained { body.b } else { 1 }
+    if body.tag != 40 {
+        let constants = const_eval::prepare(base, body, scope, tokens, nodes, imports, declarations,
+            layouts, fields, slots, signatures, params, bindings, exprs, args)
+        if semantic::has_error(constants.error) { return failed(constants.error) }
+        head = constants.head
+    }
     for _i in 0..count {
         let mut stmt = body
         if chained {
@@ -373,13 +380,13 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
             stmt = child
             link = item.b
         }
-        if body.tag == 40 && stmt.tag >= 40 { continue }
+        if stmt.tag == 22 || (body.tag == 40 && stmt.tag >= 40) { continue }
         if !flow.live {
             return failed(some(semantic::report(m.id, stmt, "E208", "unreachable statement after control transfer")))
         }
         let ctx = lower_expr::ExprContext(m, head, base.pointer_bits, base.windows, base.amd64, base.cpu_name, base.process_args,
             base.argc, base.argv, base.has_validator, base.validator)
-        if stmt.tag == 21 || stmt.tag == 22 {
+        if stmt.tag == 21 {
             let mut annotation: ir::Ty? = none
             let mut contract = ir::contract_from_ty(ir::ty_void())
             if stmt.a != 0 {
@@ -481,7 +488,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                     if semantic::has_error(error_value.error) { return failed(error_value.error) }
                     let local = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
                     let cause = ir::contract_from_ty(arm.ty)
-                    if !array_push(contracts, cause) || !array_push(bindings, lower_expr::Binding(name, local, head, false, cause, 0)) ||
+                    if !array_push(contracts, cause) || !array_push(bindings, lower_expr::Binding(name, local, head, false, cause, 0, 0)) ||
                         !array_push(ops, ir::IrOp(ir::op_set(), local, error_value.value.id)) {
                         return failed(some(semantic::allocation(m.id, stmt)))
                     }
@@ -509,7 +516,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                         if duplicate_in_scope(bindings, head, scope, name) {
                             return failed(some(semantic::report(m.id, stmt, "E207", "duplicate stream binding")))
                         }
-                        if !array_push(bindings, lower_expr::Binding(name, owner, head, true, contract, stream_module)) {
+                        if !array_push(bindings, lower_expr::Binding(name, owner, head, true, contract, stream_module, 0)) {
                             return failed(some(semantic::allocation(m.id, stmt)))
                         }
                         head = array_len(bindings)
@@ -535,7 +542,7 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                 return failed(some(semantic::report(m.id, stmt, "E207", semantic::named_message("duplicate local `", name, "` in the same scope"))))
             }
             let local = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
-            if !array_push(contracts, contract) || !array_push(bindings, lower_expr::Binding(name, local, head, (stmt.op & 1) != 0, contract, 0)) || !array_push(ops, ir::IrOp(ir::op_set(), local, initial.id)) {
+            if !array_push(contracts, contract) || !array_push(bindings, lower_expr::Binding(name, local, head, (stmt.op & 1) != 0, contract, 0, 0)) || !array_push(ops, ir::IrOp(ir::op_set(), local, initial.id)) {
                 return failed(some(semantic::allocation(m.id, stmt)))
             }
             head = array_len(bindings)
@@ -758,7 +765,7 @@ fn range_loop(ctx: lower_expr::ExprContext, stmt: syntax_expr::Node, ret: ir::Ty
     let limit = checked_add(index, 1) else { return failed(internal(m, stmt)) }
     let contract = ir::contract_from_ty(ty)
     if !array_push(contracts, contract) || !array_push(contracts, contract) ||
-        !array_push(bindings, lower_expr::Binding(name, index, ctx.binding, false, contract, 0)) ||
+        !array_push(bindings, lower_expr::Binding(name, index, ctx.binding, false, contract, 0, 0)) ||
         !array_push(ops, ir::IrOp(ir::op_set(), index, start.value.id)) ||
         !array_push(ops, ir::IrOp(ir::op_set(), limit, end.value.id)) {
         return failed(some(semantic::allocation(m.id, stmt)))

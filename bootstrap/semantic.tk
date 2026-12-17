@@ -1020,7 +1020,7 @@ fn complete_entry(modules: loader::Module[], nodes: syntax_expr::Node[], symbols
         while next != 0 {
             let link = loader::mod_node(m, nodes, next) else { return some(internal) }
             let statement = loader::mod_node(m, nodes, link.a) else { return some(internal) }
-            if statement.tag < 40 {
+            if statement.tag < 40 && statement.tag != 22 {
                 return some(report(0, statement, "E201", "top-level code cannot coexist with explicit main"))
             }
             next = link.b

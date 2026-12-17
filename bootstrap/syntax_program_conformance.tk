@@ -62,7 +62,7 @@ fn main(): i32 {
     if !declarations() { return 1 }
     if !function_and_body() { return 2 }
     if !fails("fn main() {{", 6) { return 3 }
-    if !fails("const value = call()", 34) { return 4 }
+    if !fails("const value = 1 + 2", 0) { return 4 }
     if !fails("fn f() = 1", 51) { return 5 }
     if !fails("for i in 0 {{}}", 36) { return 6 }
     if !fails("let x = 1 2", 37) { return 7 }

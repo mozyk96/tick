@@ -1,0 +1,183 @@
+// Resolve lexical constant dependencies before lowering ordinary statements.
+// A constant occupies no runtime local; the binding holds a verified literal IR.
+use module(diag)
+use module(ir)
+use module(lexer)
+use module(loader)
+use module(lower_expr)
+use module(opt_fold)
+use module(range_int)
+use module(semantic)
+use module(syntax_expr)
+use module(target)
+
+pub struct Result {
+    head: usize
+    error: diag::Diag?
+}
+
+fn failure(m: loader::Module, node: syntax_expr::Node, message: text): diag::Diag? {
+    return some(semantic::report(m.id, node, "E_CONST", message))
+}
+
+fn allocation(m: loader::Module, node: syntax_expr::Node): diag::Diag? {
+    return some(semantic::allocation(m.id, node))
+}
+
+fn context(base: lower_expr::ExprContext, head: usize): lower_expr::ExprContext {
+    return lower_expr::ExprContext(base.source, head, base.pointer_bits, base.windows, base.amd64,
+        base.cpu_name, base.process_args, base.argc, base.argv, base.has_validator, base.validator)
+}
+
+fn dependencies(ctx: lower_expr::ExprContext, id: usize, depth: usize,
+    pending: syntax_expr::Node[], tokens: lexer::Lexeme[], nodes: syntax_expr::Node[],
+    imports: loader::ImportEdge[], declarations: semantic::Declaration[], layouts: mut semantic::Layout[],
+    fields: mut semantic::Field[], slots: mut u16[], signatures: semantic::Signature[],
+    params: semantic::Parameter[], bindings: mut lower_expr::Binding[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): diag::Diag? {
+    let m = ctx.source
+    let node = loader::mod_node(m, nodes, id) else { return some(diag::make(m.id, "E_INTERNAL", 0, 0, "invalid constant expression")) }
+    if depth > 256 { return failure(m, node, "constant dependency nesting limit exceeded") }
+    if (node.tag >= 3 && node.tag <= 5) || (node.tag >= 144 && node.tag <= 146) { return none }
+    if node.tag == 2 {
+        let name = loader::token_text(m, tokens, node.label) else { return allocation(m, node) }
+        let binding = lower_expr::lookup_index(bindings, ctx.binding, name) else { return failure(m, node, "constant references a nonconstant or unknown name") }
+        return resolve(ctx, binding, depth, pending, tokens, nodes, imports, declarations, layouts,
+            fields, slots, signatures, params, bindings, exprs, args)
+    }
+    if node.tag == 8 || node.tag == 9 {
+        let selected = target::evaluate(m, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, node, tokens, nodes)
+        if selected == 1 || selected == 2 { return none }
+        if selected == 3 { return failure(m, node, "invalid compile-time target condition") }
+    }
+    if node.tag == 10 {
+        let selected = target::condition(m, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, node.a, tokens, nodes)
+        if selected == 1 || selected == 2 {
+            return dependencies(ctx, if selected == 2 { node.b } else { node.c }, depth + 1,
+                pending, tokens, nodes, imports, declarations, layouts, fields, slots, signatures,
+                params, bindings, exprs, args)
+        }
+    }
+    if node.tag != 8 && node.tag != 9 && node.tag != 10 {
+        return failure(m, node, "constant expression must be closed and evaluable at compile time")
+    }
+    let first = dependencies(ctx, node.a, depth + 1, pending, tokens, nodes, imports, declarations,
+        layouts, fields, slots, signatures, params, bindings, exprs, args)
+    if semantic::has_error(first) || node.tag == 8 { return first }
+    let second = dependencies(ctx, node.b, depth + 1, pending, tokens, nodes, imports, declarations,
+        layouts, fields, slots, signatures, params, bindings, exprs, args)
+    if semantic::has_error(second) || node.tag == 9 { return second }
+    return dependencies(ctx, node.c, depth + 1, pending, tokens, nodes, imports, declarations,
+        layouts, fields, slots, signatures, params, bindings, exprs, args)
+}
+
+fn resolve(ctx: lower_expr::ExprContext, index: usize, depth: usize,
+    pending: syntax_expr::Node[], tokens: lexer::Lexeme[], nodes: syntax_expr::Node[],
+    imports: loader::ImportEdge[], declarations: semantic::Declaration[], layouts: mut semantic::Layout[],
+    fields: mut semantic::Field[], slots: mut u16[], signatures: semantic::Signature[],
+    params: semantic::Parameter[], bindings: mut lower_expr::Binding[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): diag::Diag? {
+    let m = ctx.source
+    let binding = array_get(bindings, index) else { return some(diag::make(m.id, "E_INTERNAL", 0, 0, "invalid constant binding")) }
+    if binding.constant == 3 { return none }
+    if binding.constant == 0 { return some(diag::make(m.id, "E_CONST", 0, 0, "constant references a runtime binding")) }
+    let node = array_get(pending, binding.local) else { return some(diag::make(m.id, "E_INTERNAL", 0, 0, "invalid pending constant")) }
+    if binding.constant == 2 { return failure(m, node, "cycle in constant dependencies") }
+    if depth > 256 { return failure(m, node, "constant dependency nesting limit exceeded") }
+    if !array_set(bindings, index, lower_expr::Binding(binding.name, binding.local, binding.previous, false, binding.contract, 0, 2)) { return allocation(m, node) }
+    let deps = dependencies(ctx, node.b, depth + 1, pending, tokens, nodes, imports, declarations,
+        layouts, fields, slots, signatures, params, bindings, exprs, args)
+    if semantic::has_error(deps) { return deps }
+    let mut contract = ir::contract_from_ty(ir::ty_void())
+    let mut expected: ir::Ty? = none
+    if node.a != 0 {
+        let annotation = loader::mod_node(m, nodes, node.a) else { return allocation(m, node) }
+        let typed = semantic::resolve_type(m, annotation, tokens, nodes, imports, declarations,
+            layouts, fields, slots, ctx.pointer_bits, semantic::type_local())
+        if semantic::has_error(typed.error) { return typed.error }
+        contract = typed.contract
+        expected = some(contract.ty)
+    }
+    let value = lower_expr::expression(ctx, node.b, expected, tokens, nodes, imports, declarations,
+        layouts, fields, signatures, params, bindings, exprs, args)
+    if semantic::has_error(value.error) { return value.error }
+    if node.a == 0 { contract = ir::contract_from_ty(value.value.ty) }
+    let facts: opt_fold::Constant[] = array_new()
+    let mut report: usize[] = array_new()
+    if !array_push(report, 0) { return allocation(m, node) }
+    let folded = opt_fold::rewrite(value.value.id, opt_fold::Options(true, false, 0),
+        facts, exprs, args, report) else { return failure(m, node, "constant expression could not be evaluated") }
+    let literal = array_get(exprs, folded) else { return allocation(m, node) }
+    let kind = literal.kind
+    if kind != ir::k_int() && kind != ir::k_bool() && kind != ir::k_float() && kind != ir::k_text() && kind != ir::k_none() {
+        return failure(m, node, "constant expression is not evaluable or overflows its type")
+    }
+    if contract.range.has_range && (kind != ir::k_int() ||
+        !ir::interval_contains(contract.range, range_int::literal(literal))) {
+        return failure(m, node, "constant violates its declared numeric range")
+    }
+    if !array_set(bindings, index, lower_expr::Binding(binding.name, folded, binding.previous, false, contract, 0, 3)) {
+        return allocation(m, node)
+    }
+    return none
+}
+
+pub fn prepare(base: lower_expr::ExprContext, body: syntax_expr::Node, scope: usize,
+    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], imports: loader::ImportEdge[],
+    declarations: semantic::Declaration[], layouts: mut semantic::Layout[], fields: mut semantic::Field[],
+    slots: mut u16[], signatures: semantic::Signature[], params: semantic::Parameter[],
+    bindings: mut lower_expr::Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    let m = base.source
+    let mut pending: syntax_expr::Node[] = array_new()
+    let mut indices: usize[] = array_new()
+    let mut head = base.binding
+    let mut link = body.a
+    let chained = body.tag == 20 || body.tag == 40
+    let count = if chained { body.b } else { 1 }
+    for _i in 0..count {
+        let mut node = body
+        if chained {
+            let item = loader::mod_node(m, nodes, link) else { return Result(head, allocation(m, body)) }
+            let child = loader::mod_node(m, nodes, item.a) else { return Result(head, allocation(m, body)) }
+            node = child
+            link = item.b
+        }
+        if node.tag != 22 { continue }
+        let name = loader::token_text(m, tokens, node.label) else { return Result(head, allocation(m, node)) }
+        if body.tag == 40 && semantic::has_symbol(semantic::find_symbol(declarations, m.id, name)) {
+            return Result(head, some(semantic::report(m.id, node, "E207", "constant conflicts with a module declaration")))
+        }
+        let existing = lower_expr::lookup_index(bindings, head, name)
+        let prior = existing else {
+            let _new = array_len(bindings)
+            // Lookup returns an arena index, not a linked-list head.
+            if !array_push(indices, _new) || !array_push(bindings, lower_expr::Binding(name, array_len(pending),
+                head, false, ir::contract_from_ty(ir::ty_void()), 0, 1)) || !array_push(pending, node) {
+                return Result(head, allocation(m, node))
+            }
+            head = array_len(bindings)
+            continue
+        }
+        // Determine whether the existing binding is in this lexical scope.
+        let mut cursor = head
+        while cursor != scope {
+            let index = checked_sub(cursor, 1) else { return Result(head, allocation(m, node)) }
+            if index == prior { return Result(head, some(semantic::report(m.id, node, "E207", "duplicate local constant in the same scope"))) }
+            let item = array_get(bindings, index) else { return Result(head, allocation(m, node)) }
+            cursor = item.previous
+        }
+        if !array_push(indices, array_len(bindings)) || !array_push(bindings, lower_expr::Binding(name, array_len(pending),
+            head, false, ir::contract_from_ty(ir::ty_void()), 0, 1)) || !array_push(pending, node) {
+            return Result(head, allocation(m, node))
+        }
+        head = array_len(bindings)
+    }
+    let ctx = context(base, head)
+    for i in 0..array_len(indices) {
+        let index = array_get(indices, i) else { return Result(head, allocation(m, body)) }
+        let error = resolve(ctx, index, 0, pending, tokens, nodes, imports, declarations, layouts,
+            fields, slots, signatures, params, bindings, exprs, args)
+        if semantic::has_error(error) { return Result(head, error) }
+    }
+    return Result(head, none)
+}

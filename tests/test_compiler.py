@@ -660,8 +660,8 @@ def parser_spans_newlines_and_limits():
         "const mut n = 1", "let x = o?", "let x = o else err { return }", "let none = 1",
     ]:
         expect_error(source)
-    for expr in ["n", "1 + 2", "f()", "!true", "--1", "if true { 1 } else { 0 }"]:
-        expect_error("const n = " + expr, "E_SYNTAX")
+    for expr in ["n", "f()"]:
+        expect_error("const n = " + expr, "E_CONST")
     expect_error("const n = 1\nn = 2", "E210")
     for source in [
         "(" * 512 + "1" + ")" * 512, "loop {" * 512 + "}" * 512,
@@ -1107,3 +1107,47 @@ fn main() {
         assert_run(project.path / name, 0, output)
     expect_error('if target.cpu == "unknown-cpu" { print(1) }', "E_TARGET")
     expect_error('if target.cpu < "generic" { print(1) }', "E_TARGET")
+
+
+@test
+def rc2_compile_time_constants():
+    project = Scratch("""
+const total = block * 2
+const block = 4096
+const label = "Tick"
+const flag = total == 8192 and not false
+fn sum(): i32 {
+    const result = next + base
+    const next = 5
+    const base = 10
+    if true {
+        const base = 2
+        print(base)
+    }
+    return result
+}
+print(total)
+print(label)
+print(flag)
+print(sum())
+""")
+    for name, opts in [("debug", []), ("release", ["--release"])]:
+        assert_run(project.build_binary(name, opts), 0, b"8192\nTick\ntrue\n2\n15\n")
+    for source in ["const a = b\nconst b = a", "const a = a",
+                   "let x = 1\nconst a = x", "const a = 1 / 0",
+                   "const a: u8 = 255 + 1", "const a: u8[0..=5] = 6",
+                   "fn f(): i32 { return 1 }\nconst a = f()"]:
+        expect_error(source, "E_CONST")
+    expect_error("const a = 1\nconst a = 2", "E207")
+    expect_error("const a = 1\na = 2", "E210")
+    module = Scratch("""
+use project.values
+const limit = 12
+fn result(n: i32 = limit): i32 { return n }
+fn main() {
+    print(result())
+    print(values.answer())
+}
+""")
+    module.write("values.tk", "const next = factor * 2\nconst factor = 21\npublic fn answer(): i32 { return next }\n")
+    assert_run(module.build_binary("module"), 0, b"12\n42\n")

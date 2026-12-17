@@ -33,7 +33,7 @@ type       := [name "::"] name [type_params] ["[" integer? "]" | "?"]
             | scalar "[" signed-integer ".." signed-integer "]"
 block      := "{" (stmt separated by NL+)? "}"
 stmt       := "let" ["mut"] name [":" type] "=" expr ["else" block]
-            | "const" name [":" type] "=" literal
+            | "const" name [":" type] "=" expr
             | name ("=" | compound-assignment) expr
             | "return" [expr]
             | "if" expr block ["else" (block | if-stmt)]
@@ -50,8 +50,13 @@ argument   := [name ":"] expr
 
 Bindings are lexical and initialized at declaration. Only `let mut`
 permits assignment. It is an error to redeclare a name in the same scope;
-an inner scope may shadow it. Parameters are immutable. A literal `const`
-is a lexical immutable binding, not a separate exported compile-time item.
+an inner scope may shadow it. Parameters are immutable. A `const` is an immutable compile-time binding. Constants in the same
+lexical scope may refer to one another regardless of declaration order;
+cycles, runtime dependencies, overflow and unsupported constant operations
+are errors. Module constants are visible in that module, including function
+default expressions. They do not allocate runtime locals. Public qualified
+constants are not yet supported. Integer/bool expressions and scalar
+literals are supported; floating arithmetic is not yet evaluated here.
 Functions are resolved independently of declaration order. An expression body
 returns its value; a block for a non-void result must return a value on
 every reachable exit. A `void` function may fall through, use bare

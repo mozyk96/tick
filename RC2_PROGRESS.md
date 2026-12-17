@@ -429,6 +429,27 @@ in `build/rc2/m3/`.
   AArch64 and Win64 cross-emitted objects and linked seeds reproduced.
   Hosted cross runtime and whole release gate remain pending.
 
+### M4 — compile-time constant dependencies
+
+- Constants are now resolved before executable statements within their
+  lexical scope, with a dependency DFS, cycle checks and a bounded nesting
+  diagnostic. The compiler folds verified literal IR and does not reserve a
+  runtime local for a constant. Integer/boolean operators, scalar literals,
+  constant conditionals and references to later constants work; runtime
+  dependencies, calls that cannot be evaluated, overflow and range violations
+  report E_CONST.
+- Module-private constants can be used inside module functions and constant
+  parameter defaults; imported modules can have private constants. An
+  explicit main can coexist with module constants. Local shadowing and
+  immutability are preserved. Public/qualified constant references and
+  general floating-point constant evaluation remain separate work.
+- Native integration: 57 passed, 0 failed, 4 skipped. Native strict seed ==
+  stage1 == stage2; AArch64 and Win64 cross objects and linked seeds reproduce
+  exactly. Hosted cross execution is not claimed. The source package,
+  frontend, syntax and TSS probes were exercised during this increment.
+- M4 remains active; finish remaining canonical syntax work before moving
+  to M5. No milestone completion is claimed for this increment.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -519,11 +540,11 @@ semantics, verifier, backend, fixture), rather than adding syntax stubs.
 
 ## Exact next actionable step
 
-M5: generalize generic inference to resolved argument types rather than
-extending the literal heuristic. M8 independent work: checked conversion
-target coverage and typed callable/variadic ABI support. Target CPU
-predicates are implemented. M7 fixed-region bounds elimination is
-implemented for AMD64/AArch64; other M7 work remains open.
+M4: finish constant visibility and remaining canonical declaration and
+expression grammar (including default parameters and optional expression
+fallback). Then close M5, M6, M7 and M8 in milestone order, using the
+completion gates. Do not restart completed increments or mark partial
+features complete.
 Keep legacy_syntax until M9/M10. Hosted cross execution is still unavailable
 in this environment; distinguish cross object verification from execution.
 
