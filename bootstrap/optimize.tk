@@ -46,10 +46,11 @@ fn technology(i: usize): Pass {
     return Pass("", 0, "", "", 0, false)
 }
 
-pub fn compatible(selected: u16, amd64: bool): bool {
+pub fn compatible(selected: u16, amd64: bool, arm: bool): bool {
     if amd64 { return true }
     for i in 0..count() {
         let pass = technology(i)
+        if i == 9 && arm { continue }
         if pass.amd64_only && (selected & (u16(1) << u16(i))) != 0 {
             let name = pass.name
             print("error: --{name} requires AMD64")

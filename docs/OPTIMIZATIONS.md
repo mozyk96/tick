@@ -29,7 +29,7 @@ passes (`--const-fold --math-opt --dce --prune-functions`).
 | `--fast-div` | Select high-half multiply/shift for ordinary unsigned constant division and remainder when the rounded-up reciprocal proof succeeds. Otherwise retain scalar division. No changes to signed or checked division. |
 | `--simd` | Two adjacent independent integer products with local/literal operands. Pack i32/u32 using SSE4.1 on x86-64 or Advanced SIMD on AArch64; pack i64/u64 using AVX-512F/DQ/VL on x86-64. Unmatched sites stay scalar. No floating reassociation or loop vectorization. |
 | `--copy-prop` | Forward integer and boolean local copies inside a block. Writing a source invalidates dependent copies. |
-| `--bounds-opt` | Use [TSS v1](SAFETY.md) to remove proven fixed local access branches on AMD64. Other accesses retain checked behavior. |
+| `--bounds-opt` | Use [TSS v1](SAFETY.md) to remove proven fixed local access branches on AMD64 and AArch64. Other accesses retain checked behavior. |
 | `--lto` | On AMD64, merge available [portable package IR](SDK.md#native-library-packages) with source units. Inline scalar returns and fold binary operations with constant arguments. |
 | `--whole-program` | Meet literal arguments across direct calls to private functions, propagate agreements into entry blocks, then prune from the ABI roots. Works independently of LTO. |
 

@@ -377,6 +377,22 @@ in `build/rc2/m3/`.
   fixed point passed. Both Linux stages reproduced AArch64 and Win64 cross
   objects and linked binaries. No full cross-host release gate claimed.
 
+### M7 — AArch64 fixed-region bounds elimination
+
+- AArch64 now consumes the same verified fixed-region certificate as AMD64.
+  Scalar, packed byte and wide aggregate reads/writes omit the conditional
+  bounds branch only for direct, nonempty fixed regions marked proven.
+  Wide writes still release the replaced managed element and stack staging.
+- The regression inspects emitted AArch64 ELF instructions: six actual
+  conditional branches disappear with six reported transformations.
+  Unknown indices, dynamic and borrowed regions, and out-of-bounds accesses
+  retain identical code and report zero transformations.
+- Native integration: 54 passed, 0 failed, 4 skipped (hosted cross runners
+  unavailable). Linux seed == stage1 == stage2; Linux stages reproduce
+  AArch64 and Win64 objects and stripped linked seed binaries. This does
+  not establish hosted execution of the optimized AArch64 paths.
+- M7 remains open for further proof-backed placement and ownership optimizations.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -420,7 +436,7 @@ semantics, verifier, backend, fixture), rather than adding syntax stubs.
 | M4 | In progress | Canonical grammar and legacy compatibility fixtures for §3, including the parser pieces of M5/M6/M8. A syntax-only stub is not a finished feature. |
 | M5 | In progress | Typed generic inference incl. nested types, canonical arrays/indexing and methods, field visibility, enums/exhaustive match, general interpolation, closures per §3.11. |
 | M6 | In progress | Owned moves/reinitialization, loans and lifetime/escape checking, partial initialization, defer and exactly-once reverse-order cleanup on all exits. Negative tests for each. |
-| M7 | Ready for independent increments | Proof-backed placement, copy/allocation elision, storage reuse, cleanup and check elimination; preserve checks without proofs and report real transformations. Broader lifetime optimizations depend on M6. |
+| M7 | In progress | Proof-backed placement, copy/allocation elision, storage reuse, cleanup and check elimination; preserve checks without proofs and report real transformations. Broader lifetime optimizations depend on M6. |
 | M8 | Ready for independent increments | Target predicates, typed variadics/callable and ABI validation, attributes/layout controls, typed try/else, async per §3.11; remaining compiler boundary mechanisms and diagnostics. |
 | M9 | Pending | Migrate compiler, SDK, examples and tests; resolve old inclusive range syntax and stream/intrinsic migration. |
 | M10 | Pending | Remove legacy grammar, update seed/docs, assert old spellings rejected. |
@@ -467,10 +483,10 @@ semantics, verifier, backend, fixture), rather than adding syntax stubs.
 
 ## Exact next actionable step
 
-M7 AArch64 fixed-region bounds-check elimination: use the verified TSS
-certificate, keep runtime checks where the proof is absent, and verify
-actual emitted instructions and optimization counts. M5 follow-up moves
-general inference to resolved argument types. Do not claim either complete.
+M5/M8: implement canonical checked_cast<T> through the existing verified
+numeric conversion IR, then generalize typed generic inference. M7 fixed
+region bounds elimination is implemented for AMD64/AArch64; other M7
+work remains open.
 Keep legacy_syntax until M9/M10. Hosted cross execution is still unavailable
 in this environment; distinguish cross object verification from execution.
 

@@ -54,7 +54,7 @@ exclusive mode. Cleanup kills the fact. Joins require definite initialization
 and matching modes. Lowering enforces mutable access and disjoint exclusive
 arguments. Array parameters borrow descriptors only for the call.
 
-An AMD64 certificate requires a direct fixed region, a matching owner
+An AMD64 or AArch64 certificate requires a direct fixed region, a matching owner
 contract, an initialized element range and permitted access. The frame
 base is word aligned and slots occupy whole words. Byte operations require
 alignment one. Other strides must be multiples of eight. Length and the

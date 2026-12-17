@@ -649,7 +649,7 @@ fn command(name: text, count: usize): i32 {
     let dependencies = if located.manifest { located.root } else { package_root(located.root) }
     let settings = Settings(passes | located.settings.passes, explain || located.settings.explain,
         cpu, windows, small, arm, dependencies, false, located.settings.limits)
-    if !optimize::compatible(settings.passes, !small && !arm) { return 1 }
+    if !optimize::compatible(settings.passes, !small && !arm, arm) { return 1 }
     if check {
         let status = compile_only(source, "", true, settings)
         if status == 0 { print("checked {source}") }

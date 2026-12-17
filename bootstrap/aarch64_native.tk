@@ -396,17 +396,29 @@ fn index_address(code: mut u8[], stride: u64, index: u8): bool {
     return a64_code::imm(code, 10, stride) && a64_code::rrr(code, 2600470528, 9, index, 10)
 }
 
+// TSS has verified a direct, initialized fixed-region access.
+fn proven_region(e: ir::IrExpr, passes: u16): bool {
+    return (passes & 512) != 0 && e.d == 1 && !e.buf.indirect && e.buf.len != 0
+}
+
 fn array_get_wide(e: ir::IrExpr, dest: i32, exprs: ir::IrExpr[], args: usize[], code: mut u8[],
     refs: mut elf_object::Reloc[], passes: u16, report: mut usize[], data: mut u8[], plan: usize[]): bool {
     let ty = ir::ty_inner(e.ty) else { return false }
     let stride = ir::ty_array_stride(ty, 8)
     if !native_regions::array_element(ty) || stride <= 8 ||
         !expression(e.a, exprs, args, code, refs, passes, report, data, plan) ||
-        !array_address(e.buf, code) || !a64_code::compare(code, 0, 4) { return false }
-    let absent = a64_code::jump(code, some(u8(2))) else { return false }
+        !array_address(e.buf, code) { return false }
+    let proven = proven_region(e, passes)
+    let mut absent: usize = 0
+    if !proven {
+        if !a64_code::compare(code, 0, 4) { return false }
+        let jump = a64_code::jump(code, some(u8(2))) else { return false }
+        absent = jump
+    }
     let payload = checked_add(dest, 8) else { return false }
     if !index_address(code, stride, 0) || !copy_words(code, ir::ty_words(ty), 0, 9, payload, 31) ||
         !visit_text(ty, TextPlace(31, payload, false), 1, plan, code, refs) || !a64_code::imm(code, 0, 1) || !a64_code::memory(code, false, 0, 31, dest) { return false }
+    if proven { return opt_fold::increment(report, 9) }
     let done = a64_code::jump(code, none) else { return false }
     return a64_code::patch(code, absent, array_len(code)) && zero_wide(ir::ty_words(e.ty), dest, code) &&
         a64_code::patch(code, done, array_len(code))
@@ -421,13 +433,20 @@ fn assign_element(e: ir::IrExpr, ty: ir::Ty, exprs: ir::IrExpr[], args: usize[],
         !a64_code::memory(code, false, 0, 31, 0) ||
         !store_value(e.b, 16, exprs, args, code, refs, passes, report, data, plan) ||
         !a64_code::memory(code, true, 3, 31, 0) ||
-        !array_address(e.buf, code) || !a64_code::compare(code, 3, 4) { return false }
-    let absent = a64_code::jump(code, some(u8(2))) else { return false }
+        !array_address(e.buf, code) { return false }
+    let proven = proven_region(e, passes)
+    let mut absent: usize = 0
+    if !proven {
+        if !a64_code::compare(code, 3, 4) { return false }
+        let jump = a64_code::jump(code, some(u8(2))) else { return false }
+        absent = jump
+    }
     if !index_address(code, ir::ty_array_stride(ty, 8), 3) ||
         !a64_code::memory(code, false, 9, 31, 8) ||
         !visit_text(ty, TextPlace(31, 8, true), 2, plan, code, refs) ||
         !a64_code::memory(code, true, 9, 31, 8) || !copy_words(code, words, 16, 31, 0, 9) ||
         !a64_code::imm(code, 0, 1) { return false }
+    if proven { return opt_fold::increment(report, 9) && a64_code::address(code, 31, 31, area) }
     let done = a64_code::jump(code, none) else { return false }
     return a64_code::patch(code, absent, array_len(code)) &&
         visit_text(ty, TextPlace(31, 16, false), 2, plan, code, refs) && a64_code::mov(code, 0, 31) &&
@@ -510,11 +529,18 @@ fn region_read(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[]
     let ty = ir::ty_inner(e.ty) else { return false }
     if !native_regions::array_element(ty) || ir::ty_words(ty) != 1 { return false }
     if !expression(e.a, exprs, args, code, refs, passes, report, data, plan) ||
-        !array_address(e.buf, code) || !a64_code::compare(code, 0, 4) { return false }
-    let absent = a64_code::jump(code, some(u8(2))) else { return false }
+        !array_address(e.buf, code) { return false }
+    let proven = proven_region(e, passes)
+    let mut absent: usize = 0
+    if !proven {
+        if !a64_code::compare(code, 0, 4) { return false }
+        let jump = a64_code::jump(code, some(u8(2))) else { return false }
+        absent = jump
+    }
     let packed = ir::ty_array_stride(ty, 8) == 1
     if !a64_code::word(code, if packed { 945842241 } else { 4167071809 }) ||
         !a64_code::imm(code, 0, 1) { return false }
+    if proven { return opt_fold::increment(report, 9) }
     let done = a64_code::jump(code, none) else { return false }
     return a64_code::patch(code, absent, array_len(code)) && a64_code::mov(code, 0, 31) &&
         a64_code::mov(code, 1, 31) && a64_code::patch(code, done, array_len(code))
@@ -529,10 +555,16 @@ fn region_write(e: ir::IrExpr, exprs: ir::IrExpr[], args: usize[], code: mut u8[
     }
     if !expression(e.a, exprs, args, code, refs, passes, report, data, plan) ||
         !a64_code::word(code, 4162785248) || !expression(e.b, exprs, args, code, refs, passes, report, data, plan) ||
-        !a64_code::word(code, 4165011427) || !array_address(e.buf, code) ||
-        !a64_code::compare(code, 3, 4) { return false }
-    let absent = a64_code::jump(code, some(u8(2))) else { return false }
+        !a64_code::word(code, 4165011427) || !array_address(e.buf, code) { return false }
+    let proven = proven_region(e, passes)
+    let mut absent: usize = 0
+    if !proven {
+        if !a64_code::compare(code, 3, 4) { return false }
+        let jump = a64_code::jump(code, some(u8(2))) else { return false }
+        absent = jump
+    }
     if !array_store(code, value.ty) || !a64_code::imm(code, 0, 1) { return false }
+    if proven { return opt_fold::increment(report, 9) }
     let done = a64_code::jump(code, none) else { return false }
     return a64_code::patch(code, absent, array_len(code)) && a64_code::mov(code, 0, 31) &&
         a64_code::patch(code, done, array_len(code))

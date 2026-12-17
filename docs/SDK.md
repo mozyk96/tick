@@ -587,7 +587,7 @@ commit and uses the installed container for subsequent builds.
 | `--backend native` | Explicitly select the native backend, the only available backend. |
 | `--release` or `--profile debug\|release` | Select a named profile. `debug` is the default. |
 | `--sccp`, `--const-fold`, `--math-opt`, `--dce`, `--prune-functions`, `--tail-call`, `--memory-opt`, `--fast-div`, `--simd` | Independently enable an [implemented optimization](OPTIMIZATIONS.md). |
-| `--bounds-opt`, `--copy-prop`, `--lto`, `--whole-program` | Select individual self-hosted passes. Bounds elimination and LTO require AMD64. |
+| `--bounds-opt`, `--copy-prop`, `--lto`, `--whole-program` | Select individual self-hosted passes. Bounds elimination supports AMD64 and AArch64; LTO requires AMD64. |
 | `--explain-opt` | Report pass order, transformations and skips. The self-hosted compiler prints this report to stdout. |
 
 The legacy `--opt 0|3` spelling and `profiles.*.optimization` remain accepted

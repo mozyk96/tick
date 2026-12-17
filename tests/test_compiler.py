@@ -968,3 +968,83 @@ name = "Tick"''')
     result = project.run_tick(["check"])
     assert result.returncode == 0, diagnostics(result)[:200]
     parse("[" + "{}," * 8000 + "]", "[{a?:int,b?:int,c?:int,d?:int,e?:int,f?:int,g?:int,h?:int}]", "TKC_LIMIT")
+
+
+@test
+def rc2_aarch64_proven_region_bounds():
+    import struct
+
+    project = Scratch("""
+struct Pair {
+    x: i32
+    y: i32
+}
+fn main(): i32 {
+    let mut ints: i32[2] = array_fill(1, 2)
+    let mut bytes: u8[2] = array_fill(2, 2)
+    let mut pairs: Pair[2] = array_fill(Pair(1, 2), 2)
+    let ignored1 = array_set(ints, 1, 5)
+    let ignored2 = array_set(bytes, 1, 6)
+    let ignored3 = array_set(pairs, 1, Pair(7, 8))
+    let a = array_get(ints, 1) else { return 1 }
+    let b = array_get(bytes, 1) else { return 2 }
+    let c = array_get(pairs, 1) else { return 3 }
+    print(a)
+    print(b)
+    print(c.x)
+    return 0
+}
+""")
+    # Capture the actual object produced by build; no target execution is claimed.
+    linker = project.write("capture.py", """#!/usr/bin/env python3
+import shutil, sys
+args = sys.argv[1:]
+shutil.copyfile(next(a for a in args if a.endswith('.o')), args[args.index('-o') + 1])
+""")
+    linker.chmod(0o755)
+    def compile_object(name, opts):
+        result = project.build(name, ["--target", "aarch64-linux-gnu", *opts],
+                               env={"TICK_LINKER": str(linker)})
+        data = (project.path / name).read_bytes()
+        assert data[:6] == b"\x7fELF\x02\x01"
+        shoff = struct.unpack_from("<Q", data, 40)[0]
+        size, count, names = struct.unpack_from("<HHH", data, 58)
+        def section(i):
+            return struct.unpack_from("<IIQQQQIIQQ", data, shoff + size*i)
+        strings = section(names)
+        for i in range(count):
+            sh = section(i)
+            start = strings[4] + sh[0]
+            if data[start:data.index(b"\0", start)] == b".text":
+                return diagnostics(result), data[sh[4]:sh[4]+sh[5]]
+        raise AssertionError("missing .text")
+    def branches(code):
+        return sum(w & 0xff000010 == 0x54000000 for (w,) in struct.iter_unpack("<I", code))
+    _, before = compile_object("baseline", [])
+    report, after = compile_object("optimized", ["--bounds-opt", "--explain-opt"])
+    assert "--bounds-opt (selection): 6 transformations" in report, report
+    assert branches(before) - branches(after) == 6
+    project.write("main.tk", """
+fn borrowed(a: i32[2], index: usize): i32 {
+    let value = array_get(a, index) else { return 0 }
+    return value
+}
+fn unknown(index: usize): i32 {
+    let a: i32[2] = array_fill(1, 2)
+    let mut dynamic: i32[] = array_new()
+    let ignored4 = array_push(dynamic, 1)
+    let ignored5 = array_get(dynamic, 0)
+    let ignored6 = array_get(a, 9)
+    let value = array_get(a, index) else { return 0 }
+    return value
+}
+fn main() {
+    let a: i32[2] = array_fill(1, 2)
+    print(borrowed(a, 0))
+    print(unknown(0))
+}
+""")
+    _, before = compile_object("checked", [])
+    report, after = compile_object("checked-opt", ["--bounds-opt", "--explain-opt"])
+    assert "--bounds-opt (selection): 0 transformations" in report, report
+    assert before == after
