@@ -278,6 +278,33 @@ fn main() {
 
 
 @test
+def rc2_print_interpolation_field_paths():
+    project = Scratch("""
+struct Point { x: i32 }
+struct Item { point: Point
+ label: text }
+fn main() {
+    let item = Item(Point(42), "Tick")
+    print("{{{item.label}}}: {item.point.x}")
+}
+""")
+    for name, options in [("debug", ()), ("release", ("--release",))]:
+        assert_run(project.build_binary(name, options), 0, b"{Tick}: 42\n")
+    for target in ["x86_64-pc-windows-gnu", "aarch64-linux-gnu",
+                   "i686-linux-gnu", "i686-pc-windows-gnu"]:
+        result = project.run_tick(["emit-object", "main.tk", target+".o", "--target", target])
+        if result.returncode != 0:
+            raise AssertionError(f"{target}: {diagnostics(result)}")
+
+    for source, code in [
+        ('let a = 1\nprint("{a..x}")', "E220"),
+        ('let a = 1\nprint("{a.}")', "E220"),
+        ('let a = 1\nprint("{a.x}")', "E225"),
+    ]:
+        expect_error(source, code)
+
+
+@test
 def rc2_transparent_type_aliases_and_contracts():
     project = Scratch("""
 use project.types

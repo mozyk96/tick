@@ -247,17 +247,25 @@ fn text_part(source: text, first: usize, end: usize): TextPart? {
 
 fn text_name(source: text, first: usize, end: usize): TextPart? {
     let mut pos = first
+    let mut segment = first
     while pos < end {
         let b = text_byte(source, pos) else { return none }
         if b == 125 {
-            if pos == first { return none }
+            if pos == segment { return none }
             let name = text_util::text_slice(source, first, pos) else { return none }
             let next = checked_add(pos, 1) else { return none }
             return some(TextPart(next, name, true))
         }
+        if b == 46 {
+            if pos == segment { return none }
+            let next = checked_add(pos, 1) else { return none }
+            pos = next
+            segment = next
+            continue
+        }
         if b == 92 { return none }
         let scalar = lexer::text_scalar(source, pos) else { return none }
-        let valid = if pos == first { lexer_unicode::ident_start(scalar) } else { lexer_unicode::ident_continue(scalar) }
+        let valid = if pos == segment { lexer_unicode::ident_start(scalar) } else { lexer_unicode::ident_continue(scalar) }
         if !valid { return none }
         let next = lexer::text_scalar_end(source, pos) else { return none }
         pos = next
@@ -266,7 +274,7 @@ fn text_name(source: text, first: usize, end: usize): TextPart? {
 }
 
 fn template_error(ctx: ExprContext, node: syntax_expr::Node): Result {
-    return error(ctx, node, "E220", "expected `{{name}}` or doubled literal braces `{{{{` and `}}}}`")
+    return error(ctx, node, "E220", "expected `{{name}}` or dotted field path or doubled literal braces `{{{{` and `}}}}`")
 }
 
 fn lower_text(ctx: ExprContext, node: syntax_expr::Node, tokens: lexer::Lexeme[],
@@ -1064,8 +1072,45 @@ fn printable(ty: ir::Ty): bool {
     return numeric(ty) || ty.kind == ir::ty_kind_text() || ty.kind == ir::ty_kind_bool()
 }
 
+// Names inside a literal have no lexer tokens of their own. Resolve each
+// UTF-8 identifier using the same local and field rules as ordinary IR.
+fn template_value(ctx: ExprContext, node: syntax_expr::Node, path: text,
+    bindings: Binding[], layouts: semantic::Layout[], fields: semantic::Field[], exprs: mut ir::IrExpr[]): Result {
+    let length = text_len(path)
+    let mut pos: usize = 0
+    let mut first: usize = 0
+    let mut value = Result(Value(0, ir::ty_void()), none)
+    loop {
+        let mut delimiter = pos == length
+        if !delimiter {
+            let byte = text_byte(path, pos) else { return oom(ctx, node) }
+            delimiter = byte == 46
+        }
+        if delimiter {
+            let name = text_util::text_slice(path, first, pos) else { return oom(ctx, node) }
+            if first == 0 {
+                value = name_value(ctx, node, bindings, exprs, name)
+            } else {
+                let field = semantic::find_field(value.value.ty, name, layouts, fields) else {
+                    return error(ctx, node, "E225", semantic::named_message("no field `", name, "` on this type"))
+                }
+                value = emit_node(ctx, node, exprs, field.ty, ir::k_field(), 0, value.value.id, usize(field.offset), 0, 0)
+            }
+            if semantic::has_error(value.error) { return value }
+            if pos == length { return value }
+            let next = checked_add(pos, 1) else { return oom(ctx, node) }
+            first = next
+            pos = next
+        } else {
+            let next = checked_add(pos, 1) else { return oom(ctx, node) }
+            pos = next
+        }
+    }
+}
+
 fn print_template(ctx: ExprContext, node: syntax_expr::Node, arg: syntax_expr::Node,
-    tokens: lexer::Lexeme[], bindings: Binding[], exprs: mut ir::IrExpr[], args: mut usize[]): Result {
+    tokens: lexer::Lexeme[], bindings: Binding[], layouts: semantic::Layout[], fields: semantic::Field[],
+    exprs: mut ir::IrExpr[], args: mut usize[]): Result {
     let token = loader::mod_token(ctx.source, tokens, arg.label)
     let first = checked_add(token.start, 1) else { return oom(ctx, node) }
     let end = checked_sub(lexer::token_end(token.token), 1) else { return oom(ctx, node) }
@@ -1075,7 +1120,7 @@ fn print_template(ctx: ExprContext, node: syntax_expr::Node, arg: syntax_expr::N
     while pos < end {
         let part = text_part(ctx.source.source, pos, end) else { return template_error(ctx, arg) }
         let value = if part.name {
-            name_value(ctx, arg, bindings, exprs, part.value)
+            template_value(ctx, arg, part.value, bindings, layouts, fields, exprs)
         } else {
             emit_text(ctx, arg, exprs, part.value)
         }
@@ -1167,7 +1212,7 @@ fn remaining_builtin(ctx: ExprContext, node: syntax_expr::Node, name: text, expe
             let first = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
             if print_call {
                 let arg = child(ctx.source, nodes, first.a) else { return oom(ctx, node) }
-                if arg.tag == 5 { return print_template(ctx, node, arg, tokens, bindings, exprs, args) }
+                if arg.tag == 5 { return print_template(ctx, node, arg, tokens, bindings, layouts, fields, exprs, args) }
             }
             let current = expression(ctx, first.a, payload_type(expected), tokens, nodes, imports, declarations,
                 layouts, fields, signatures, params, bindings, exprs, args)

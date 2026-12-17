@@ -318,6 +318,18 @@ in `build/rc2/m3/`.
   pinned stripped linker (-g0 -s) avoids the sidecar. Handling arbitrary
   linker sidecars remains a separate toolchain issue.
 
+### M4/M5 — dotted field interpolation
+
+- Print templates accept local names and nested dotted field paths, using
+  existing field lookup and typed IR instead of a separate evaluator.
+  Malformed paths and unknown fields are rejected. Doubled literal braces
+  remain supported. This is the print-specific prerequisite; arbitrary
+  text-valued interpolation remains pending.
+- Native integration: 51 passed, 0 failed, 4 skipped. Debug/release
+  outputs and all four cross object targets covered. Source package
+  suite and strict Linux seed == stage1 == stage2 passed. AArch64 and
+  Win64 cross objects and linked seed binaries reproduced exactly.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -365,7 +377,8 @@ in `build/rc2/m3/`.
 ## Exact next actionable step
 
 Continue remaining M4/M5 parser and semantic work. Start with canonical
-exclusive range migration, type-argument inference and
+canonical escaped braces and Unicode scalar escapes, exclusive range
+migration, type-argument inference and
 specialization, methods, enum/match and interpolation. Preserve existing
 alias contracts and package interfaces. For M6,
 implement explicit ownership state, move/reinitialization and scoped
