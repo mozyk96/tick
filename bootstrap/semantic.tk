@@ -34,12 +34,13 @@ pub struct Field {
 }
 
 pub struct Layout {
-    // 0 pending, 1 resolving, 2 structure, 3 Result, 4 function signature.
+    // 0 pending, 1 resolving, 2 structure, 3 Result, 4 function signature, 5 resolved alias.
     state: u8
     meta: ir::RecordMeta
     field_start: usize
     field_count: usize
     native: NativeLayout
+    alias_contract: ir::Contract
 }
 
 pub struct NativeLayout {
@@ -69,6 +70,8 @@ pub fn type_local(): u8 = 0
 pub fn type_parameter(): u8 = 1
 pub fn type_result_context(): u8 = 2
 pub fn type_field(): u8 = 3
+
+fn no_alias(): ir::Contract = ir::contract_from_ty(ir::ty_void())
 
 fn no_native_layout(): NativeLayout = NativeLayout(0, 0, 0, 0)
 
@@ -200,7 +203,8 @@ fn find_in(declarations: Declaration[], tag: u8, mod_id: usize, name: text): Dec
 
 pub fn find_symbol(declarations: Declaration[], mod_id: usize, name: text): Declaration? {
     let function = find_in(declarations, 42, mod_id, name) else {
-        return find_in(declarations, 43, mod_id, name)
+        let record = find_in(declarations, 43, mod_id, name) else { return find_in(declarations, 45, mod_id, name) }
+        return some(record)
     }
     return some(function)
 }
@@ -424,6 +428,12 @@ fn apply_type(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Lexeme[
     return checked_type(ty)
 }
 
+fn constrained(contract: ir::Contract): bool {
+    let bounds = ir::ty_bounds(contract.ty)
+    return contract.range.has_range && (!bounds.has_range || ir::int_less(bounds.lo, contract.range.lo) ||
+        ir::int_less(contract.range.hi, bounds.hi))
+}
+
 fn type_result(m: loader::Module, node: syntax_expr::Node, symbol: Declaration?,
     tokens: lexer::Lexeme[], layouts: Layout[], pointer_bits: u8, context: u8): TypeResult {
     let decl = symbol else {
@@ -439,6 +449,19 @@ fn type_result(m: loader::Module, node: syntax_expr::Node, symbol: Declaration?,
             return bad_type(report(m.id, node, "E_TARGET_TYPE", named_message("type `", name, "` is not implemented on i686")))
         }
         return apply_type(m, node, tokens, base, pointer_bits, context)
+    }
+    if decl.node.tag == 45 {
+        let layout = array_get(layouts, decl.id) else { return bad_type(allocation(m.id, node)) }
+        if layout.state != 5 { return bad_type(report(m.id, node, "E_TYPE_ALIAS", "unresolved type alias")) }
+        let contract = layout.alias_contract
+        if context == type_field() && constrained(contract) {
+            return bad_type(report(m.id, node, "E_TYPE_ALIAS", "range alias cannot be used where contracts are not preserved"))
+        }
+        if node.op == 0 { return TypeResult(contract, none) }
+        if constrained(contract) || ir::ty_is_region(contract.ty) || contract.ty.kind == ir::ty_kind_bytes() {
+            return bad_type(report(m.id, node, "E_TYPE_ALIAS", "cannot wrap an alias whose contract would be lost"))
+        }
+        return apply_type(m, node, tokens, contract.ty, pointer_bits, context)
     }
     if decl.node.tag != 43 {
         if node.label != node.c { return bad_type(report(m.id, node, "E225", "qualified name is not a structure")) }
@@ -492,7 +515,7 @@ fn result_type(m: loader::Module, node: syntax_expr::Node, success: ir::Ty, fail
         if !array_push(slots, offset) { return bad_type(oom) }
     }
     let meta = ir::RecordMeta(id, words, slot_start, array_len(text_slots))
-    if !array_push(layouts, Layout(3, meta, field_start, 3, no_native_layout())) { return bad_type(oom) }
+    if !array_push(layouts, Layout(3, meta, field_start, 3, no_native_layout(), no_alias())) { return bad_type(oom) }
     return checked_type(ir::ty_record(id, words))
 }
 
@@ -516,6 +539,9 @@ pub fn resolve_type(m: loader::Module, node: syntax_expr::Node, tokens: lexer::L
         if has_error(ok.error) { return ok }
         let err = resolve_type(m, failure, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_field())
         if has_error(err.error) { return err }
+        if constrained(ok.contract) || constrained(err.contract) {
+            return bad_type(report(m.id, node, "E_RESULT", "Result payloads cannot carry range contracts"))
+        }
         let result = result_type(m, node, ok.contract.ty, err.contract.ty, layouts, fields, slots)
         if has_error(result.error) { return result }
         return apply_type(m, node, tokens, result.contract.ty, pointer_bits, context)
@@ -556,7 +582,7 @@ fn function_pointer(types: ir::Ty[], layouts: mut Layout[], fields: mut Field[])
         if !array_push(fields, Field("", ty, 0)) { return none }
     }
     let id = array_len(layouts)
-    if !array_push(layouts, Layout(4, ir::RecordMeta(id, 1, 0, 0), start, array_len(types), no_native_layout())) { return none }
+    if !array_push(layouts, Layout(4, ir::RecordMeta(id, 1, 0, 0), start, array_len(types), no_native_layout(), no_alias())) { return none }
     return some(ir::ty_function(id))
 }
 
@@ -575,6 +601,7 @@ fn resolve_pointer(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Le
         let typed = resolve_type(m, item, tokens, nodes, imports, declarations, layouts, fields, slots,
             pointer_bits, type_result_context())
         if has_error(typed.error) { return typed }
+        if constrained(typed.contract) { return bad_type(invalid) }
         result = typed.contract.ty
         if result.kind != ir::ty_kind_void() && !native_value(result, layouts) { return bad_type(invalid) }
     }
@@ -588,7 +615,7 @@ fn resolve_pointer(m: loader::Module, node: syntax_expr::Node, tokens: lexer::Le
         let typed = resolve_type(m, item, tokens, nodes, imports, declarations, layouts, fields, slots,
             pointer_bits, type_parameter())
         if has_error(typed.error) { return typed }
-        if !native_value(typed.contract.ty, layouts) { return bad_type(invalid) }
+        if constrained(typed.contract) || !native_value(typed.contract.ty, layouts) { return bad_type(invalid) }
         if !array_push(types, typed.contract.ty) { return bad_type(oom) }
         next = link.b
     }
@@ -601,8 +628,8 @@ fn collect_declarations(modules: loader::Module[], tokens: lexer::Lexeme[], node
     let mut function_id: usize = 0
     // Structures and functions share the namespace. Enter structures first,
     // so a collision between the two is reported at the function declaration.
-    for pass in 0..2 {
-        let tag: u8 = if pass == 0 { 43 } else { 42 }
+    for pass in 0..3 {
+        let tag: u8 = if pass == 0 { 45 } else if pass == 1 { 43 } else { 42 }
         for i in 0..array_len(modules) {
             let m = array_get(modules, i) else { return some(diag::make(i, "E_INTERNAL", 0, 0, "missing module")) }
             let program = loader::mod_node(m, nodes, m.prog_node) else {
@@ -616,12 +643,12 @@ fn collect_declarations(modules: loader::Module[], tokens: lexer::Lexeme[], node
                 if node.tag != tag || (node.op & 16) != 0 { continue }
                 let name = loader::token_text(m, tokens, node.label) else { return some(allocation(i, node)) }
                 let used = has_symbol(find_symbol(declarations, i, name))
-                if tag == 43 {
-                    if used || reserved_record(name) {
-                        return some(report(i, node, "E225", named_message("duplicate or reserved structure `", name, "`")))
+                if tag == 43 || tag == 45 {
+                    if used || reserved_record(name) || (tag == 45 && text_util::text_eq(name, "Result")) {
+                        return some(report(i, node, "E225", named_message(if tag == 45 { "duplicate or reserved type alias `" } else { "duplicate or reserved structure `" }, name, "`")))
                     }
                     let id = array_len(layouts)
-                    if !array_push(layouts, Layout(0, ir::RecordMeta(id, 0, 0, 0), 0, 0, no_native_layout())) ||
+                    if !array_push(layouts, Layout(0, ir::RecordMeta(id, 0, 0, 0), 0, 0, no_native_layout(), no_alias())) ||
                         !array_push(declarations, Declaration(id, i, node, name)) {
                         return some(allocation(i, node))
                     }
@@ -756,9 +783,36 @@ fn layout_dependency(m: loader::Module, node: syntax_expr::Node, depth: usize,
     let resolved = resolve(m, node, node.c, tokens, imports, declarations)
     if has_error(resolved.error) { return resolved.error }
     let child = resolved.declaration else { return none }
+    if child.node.tag == 45 {
+        return layout_alias(child, nested, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
+    }
     if child.node.tag != 43 { return none }
     return layout_record(child, nested, modules, tokens, nodes, imports, declarations,
         layouts, fields, slots, pointer_bits)
+}
+
+fn layout_alias(decl: Declaration, depth: usize, modules: loader::Module[], tokens: lexer::Lexeme[],
+    nodes: syntax_expr::Node[], imports: loader::ImportEdge[], declarations: Declaration[],
+    layouts: mut Layout[], fields: mut Field[], slots: mut u16[], pointer_bits: u8): diag::Diag? {
+    let node = decl.node
+    let oom = allocation(decl.mod_id, node)
+    let layout = array_get(layouts, decl.id) else { return some(oom) }
+    if layout.state == 5 { return none }
+    if layout.state == 1 || depth >= 64 {
+        return some(report(decl.mod_id, node, "E_TYPE_ALIAS", "cyclic or excessively deep type alias"))
+    }
+    let m = array_get(modules, decl.mod_id) else { return some(oom) }
+    let target = loader::mod_node(m, nodes, node.a) else { return some(oom) }
+    if (target.op & 12) != 0 {
+        return some(report(m.id, target, "E_TYPE_ALIAS", "array aliases are not supported until sequence types are unified"))
+    }
+    if !array_set(layouts, decl.id, Layout(1, layout.meta, 0, 0, no_native_layout(), no_alias())) { return some(oom) }
+    let error = layout_dependency(m, target, depth, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
+    if has_error(error) { return error }
+    let typed = resolve_type(m, target, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_local())
+    if has_error(typed.error) { return typed.error }
+    if !array_set(layouts, decl.id, Layout(5, layout.meta, 0, 0, no_native_layout(), typed.contract)) { return some(oom) }
+    return none
 }
 
 fn layout_record(decl: Declaration, depth: usize, modules: loader::Module[], tokens: lexer::Lexeme[],
@@ -773,7 +827,7 @@ fn layout_record(decl: Declaration, depth: usize, modules: loader::Module[], tok
     let too_large = report(mod_id, node, "E225", "structure layout exceeds the bootstrap size limit")
     if depth >= 64 || node.b > 128 { return some(too_large) }
     let m = array_get(modules, mod_id) else { return some(oom) }
-    if !array_set(layouts, decl.id, Layout(1, layout.meta, 0, 0, no_native_layout())) { return some(oom) }
+    if !array_set(layouts, decl.id, Layout(1, layout.meta, 0, 0, no_native_layout(), no_alias())) { return some(oom) }
 
     // Child records finish first. Local staging keeps each record's own
     // fields and text slots contiguous in the flattened IR arenas.
@@ -826,7 +880,7 @@ fn layout_record(decl: Declaration, depth: usize, modules: loader::Module[], tok
     }
     let meta = ir::RecordMeta(decl.id, words, slot_start, slot_count)
     let native = native_record(record_fields, layouts, slots) else { return some(oom) }
-    if !array_set(layouts, decl.id, Layout(2, meta, field_start, field_count, native)) { return some(oom) }
+    if !array_set(layouts, decl.id, Layout(2, meta, field_start, field_count, native, no_alias())) { return some(oom) }
     return none
 }
 
@@ -888,7 +942,7 @@ pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Le
         if native && !native_value(typed.contract.ty, layouts) {
             return some(report(m.id, parameter, "E_FFI", "native ABI parameters require C ABI scalar or structure types"))
         }
-        if exported && (type_node.op & 16) != 0 {
+        if exported && ((type_node.op & 16) != 0 || constrained(typed.contract)) {
             return some(report(m.id, parameter, "E_FFI", "exported parameters cannot assume range contracts"))
         }
         for i in start..array_len(params) {
@@ -909,6 +963,7 @@ pub fn signature(decl: Declaration, modules: loader::Module[], tokens: lexer::Le
         result = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_result_context())
     }
     if has_error(result.error) { return result.error }
+    if external && constrained(result.contract) { return some(report(m.id, node, "E_FFI", "external results cannot carry a range contract")) }
     if native && result.contract.ty.kind != ir::ty_kind_void() && !native_value(result.contract.ty, layouts) {
         return some(report(m.id, node, "E_FFI", "native ABI results require C ABI scalar, structure or void types"))
     }
@@ -969,7 +1024,10 @@ pub fn declarations(modules: loader::Module[], imports: loader::ImportEdge[], to
     if has_error(err) { return err }
     for i in 0..array_len(symbols) {
         let symbol = array_get(symbols, i) else { return some(diag::make(0, "E_INTERNAL", 0, 0, "missing declaration")) }
-        if symbol.node.tag == 43 {
+        if symbol.node.tag == 45 {
+            let err = layout_alias(symbol, 0, modules, tokens, nodes, imports, symbols, layouts, fields, slots, pointer_bits)
+            if has_error(err) { return err }
+        } else if symbol.node.tag == 43 {
             let err = layout_record(symbol, 0, modules, tokens, nodes, imports, symbols, layouts, fields, slots, pointer_bits)
             if has_error(err) { return err }
         } else {

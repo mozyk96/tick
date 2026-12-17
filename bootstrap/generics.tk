@@ -51,7 +51,7 @@ fn concrete(m: loader::Module, name: text, tokens: lexer::Lexeme[], nodes: synta
     while next != 0 {
         let link = loader::mod_node(m, nodes, next) else { return false }
         let item = loader::mod_node(m, nodes, link.a) else { return false }
-        if item.tag == 43 && (item.op & 16) == 0 &&
+        if (item.tag == 43 || item.tag == 45) && (item.op & 16) == 0 &&
             lexer::spelling(m.source, loader::mod_token(m, tokens, item.label), name) { return true }
         next = link.b
     }

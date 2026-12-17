@@ -445,6 +445,7 @@ fn direct_call_hint(ctx: ExprContext, node: syntax_expr::Node, name: text, token
             let layout = array_get(layouts, symbol.id) else { return none }
             return some(ir::ty_record(symbol.id, layout.meta.words))
         }
+        if symbol.node.tag != 42 { return none }
         let sig = array_get(signatures, symbol.id) else { return none }
         return some(sig.result.ty)
 }
@@ -789,6 +790,7 @@ pub fn call_arguments(ctx: ExprContext, node: syntax_expr::Node, symbol: semanti
     declarations: semantic::Declaration[], layouts: semantic::Layout[], fields: semantic::Field[],
     signatures: semantic::Signature[], params: semantic::Parameter[], bindings: Binding[],
     exprs: mut ir::IrExpr[], args: mut usize[], stream_slot: usize?, method: bool): Result {
+    if symbol.node.tag == 45 { return error(ctx, node, "E_TYPE_ALIAS", "type aliases are not callable") }
     let record = symbol.node.tag == 43
     let variadic = !record && (symbol.node.op & 8) != 0
     let mut first: usize = 0

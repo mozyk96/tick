@@ -6,8 +6,10 @@ Read `RC2_DESIGN.md` first. This file is the short, always-current checkpoint.
 
 M4 — canonical syntax parser (dual acceptance). **In progress.**
 M3 completed at `1c20486`. The first M4 increment implements canonical
-binding, visibility, logical operators and namespace imports. Remaining syntax
-and semantic work must not be treated as implemented.
+binding, visibility, logical operators and namespace imports. The next
+checkpoint also implements part of M5 (type aliases and contracts) and
+M6 (scoped array loans and ownership IR checks). M4, M5 and M6 remain
+incomplete; see remaining tasks.
 
 ## Completed changes
 
@@ -194,6 +196,44 @@ in `build/rc2/m3/`.
   are under `build/rc2/m4/`; they are intentionally not tracked.
 - No release tag was created and the compiler version remains rc.1.
 
+### M4/M5/M6 — transparent aliases, scoped array loans, ownership IR
+
+- Added declaration tag 45 for `type Name = T` and `public type`. Aliases
+  resolve forward and across imports, preserve the underlying scalar/record/
+  optional/Result representation and numeric range contracts, detect cycles,
+  and share the declaration namespace with functions and structures.
+- Added explicit inclusive range spelling `T[lo..=hi]`. Legacy
+  `T[lo..hi]` is still inclusive until migration; exclusive type ranges
+  must not silently change the meaning of legacy compiler/SDK source.
+- Range aliases retain their contract at bindings, parameters and results.
+  Reject constrained aliases at fields, Result payloads, FFI trust boundaries
+  and wrappers that cannot retain the contract. Array aliases, alias
+  constructor calls and source-package/interface aliases are not implemented
+  in this increment. No claim of complete M5 or full generic inference.
+- Added `ref T[N]`, `ref mut T[N]`, `ref T[]`, `ref mut T[]` in
+  parameter position. These use the existing call-scoped shared/exclusive
+  region loans; scalar/record reference values, escaping loans and general
+  ownership/move analysis remain unsupported. Legacy array parameters
+  keep their behavior during migration.
+- TSS strict replay now verifies that standalone cleanup and terminal
+  ownership transfer refer to genuinely owned locals. Lowering emits an
+  ordinary local read for a copyable return temporary after cleanup, rather
+  than classifying the temporary as a move. Added a corrupted-IR regression
+  for scalar terminal move. Existing ownership merge and cleanup checks stay
+  active. This is a foundation increment, not the complete TSS v2.
+- Native suite: 43 passed, 0 failed, 4 skipped (Wine/QEMU unavailable).
+  Lexer, lowering and TSS corruption probes passed. Source package suite
+  passed, as did the Linux bootstrap suite. Linux strict seed == stage1 == stage2 passed with Zig 0.17.1;
+  both Linux compilers emitted equal cross objects and equal stripped
+  Linux/AArch64 and Windows/x86-64 seed binaries (SOURCE_DATE_EPOCH=1).
+  Target-hosted cross execution and all-target release gate remain pending.
+- Fixed corpus, cloud x86-64 Linux, same compiler source revision:
+  compiler 3.84 s / 110960 KiB, optimization fixture 0.03 s / 7676 KiB,
+  TKC fixture 0.69 s / 30540 KiB (single uncached emit-object run,
+  measured using wait4). Do not compare timings across different hosts
+  as a performance claim.
+- No release tag; compiler version remains rc.1.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -220,8 +260,9 @@ in `build/rc2/m3/`.
   canonical spellings work alongside rc.1 syntax; the compiler itself has
   not been migrated. Cross-host seed execution and the full release gate are
   pending for this increment.
-- No ownership/borrowing (`ref`, `ref mut`), no move analysis, no closures,
-  no `async`, no enums/`match`, no `type` aliases, no attributes, no
+- Array parameter loans and basic transparent aliases are implemented; no general
+  ownership/borrow value tracking, no full move analysis, no closures,
+  no `async`, no enums/`match`, no attributes, no
   `extern "C"`/`export "C"` spelling, no general text interpolation.
 
 ## Remaining tasks (order)
@@ -239,12 +280,15 @@ in `build/rc2/m3/`.
 
 ## Exact next actionable step
 
-Continue M4 from the first canonical syntax increment. Verify the refreshed
-Win64/AArch64 seeds on configured runners and run the full release gate when
-available. Next implement the remaining canonical parser forms in small
-rebuildable increments (start with type aliases and array/sequence syntax);
-keep unsupported semantics explicitly rejected until their implementation.
-Use the existing legacy_syntax gate; do not remove old spellings before M9/M10.
+Continue remaining M4/M5 parser and semantic work. Start with canonical
+array/sequence expressions and types, then named structure constructors,
+type-argument inference/specialization, methods, enum/match, interpolation
+and evaluation order. Preserve the existing alias contracts. Add aliases
+to source package/interface validation in a tested increment. For M6,
+implement explicit ownership state, move/reinitialization and scoped
+reference lifetimes without weakening existing TSS checks. Keep the
+legacy_syntax gate until M9/M10. Run cross target-hosted seed execution and
+the full release gate when configured runners are available.
 
 ## Resuming
 

@@ -278,7 +278,7 @@ pub fn verify(layouts: semantic::Layout[], fields: semantic::Field[], slots: u16
         let invalid = diag::make(0, "E302", 0, 0, "TSS: invalid record layout, managed slots or native alignment")
         let layout = array_get(layouts, i) else { return some(invalid) }
         if layout.meta.id != i { return some(invalid) }
-        if layout.state == 4 { continue }
+        if layout.state == 4 || layout.state == 5 { continue }
         if !partition(layout, layouts, fields, slots) || !native(layout, slots) { return some(invalid) }
     }
     for i in 0..array_len(exprs) {

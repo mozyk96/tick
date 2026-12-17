@@ -207,6 +207,8 @@ fn syntax_diag(mod_id: usize, parsed: syntax_expr::Parsed): diag::Diag {
     if code == 49 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a module import path") }
     if code == 50 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a colon before the type") }
     if code == 51 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expression-bodied functions require a result type") }
+    if code == 55 { return diag::make(mod_id, "E_BORROW", parsed.start, parsed.end, "ref and ref mut currently require an array parameter; escaping loans are unsupported") }
+    if code == 54 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected = after type alias name") }
     if code == 53 { return diag::make(mod_id, "E_GENERIC", parsed.start, parsed.end, "C ABI declarations require concrete types") }
     if code == 52 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "ellipsis requires an extern function with fixed parameters") }
     if code == 230 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "comment nesting limit is 256, observed at least 257") }
@@ -264,7 +266,7 @@ pub fn library_source(modules: Module[], tokens: lexer::Lexeme[], nodes: syntax_
             let name = token_text(m, tokens, item.label) else { return false }
             if text_util::text_eq(name, "main") { return false }
             if (item.op & 4) != 0 { found_export = true }
-        } else if item.tag != 41 && item.tag != 43 { return false }
+        } else if item.tag != 41 && item.tag != 43 && item.tag != 45 { return false }
         next = link.b
     }
     return found_export
@@ -473,7 +475,7 @@ fn load_module_recursive(
                 if text_util::text_eq(fname, "main") {
                     return some(diag::make(mod_id, "E_MODULE_BODY", item.start, item.end, "only the entry file can declare `main`"))
                 }
-            } else if item.tag != 43 {
+            } else if item.tag != 43 && item.tag != 45 {
                 return some(diag::make(mod_id, "E_MODULE_BODY", item.start, item.end, "imported modules cannot contain executable top-level statements"))
             }
         }

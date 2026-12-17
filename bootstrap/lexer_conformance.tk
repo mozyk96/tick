@@ -37,7 +37,7 @@ fn words(): bool {
         lexeme("true", 0, 144, 4) && lexeme("false", 0, 145, 5) &&
         lexeme("none", 0, 146, 4) && lexeme("match", 0, 147, 5) &&
         lexeme("mod", 0, 147, 3) && lexeme("import", 0, 147, 6) &&
-        lexeme("move", 0, 147, 4) && lexeme("ref", 0, 147, 3) &&
+        lexeme("move", 0, 147, 4) && lexeme("reference", 0, 2, 9) && lexeme("ref", 0, 149, 3) &&
         lexeme("false_é²", 0, 2, 10) && lexeme("𐐀_z", 0, 2, 6) &&
         lexeme("²abc", 0, 224, 2) && lexeme("🦀", 0, 224, 4) &&
         lexeme("é", 1, 231, 1) && lexeme("é", 3, 231, 0)

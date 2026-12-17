@@ -91,6 +91,11 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
     let mut flags: u8 = 0
     let mut pos = first
     let start = syntax_expr::token_at(tokens, first).start
+    let loan = syntax_expr::token_at(tokens, pos).token.kind == 149
+    if loan {
+        if !parameter || prefix_mut { return type_error(55, syntax_expr::token_at(tokens, pos)) }
+        pos = syntax_expr::advance(pos)
+    }
     if parameter && syntax_expr::token_at(tokens, pos).token.kind == 134 {
         flags = 2
         pos = syntax_expr::advance(pos)
@@ -101,7 +106,7 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
     if token.token.kind != 2 { return type_error(16, token) }
     let mut end = lexer::token_end(token.token)
     pos = syntax_expr::advance(pos)
-    if flags == 0 && syntax_expr::token_at(tokens, pos).token.kind == 128 {
+    if !loan && flags == 0 && syntax_expr::token_at(tokens, pos).token.kind == 128 {
         return function_type(tokens, nodes, name, pos, depth)
     }
     let mut member = name
@@ -161,7 +166,7 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
             if separator.token.kind == 93 {
                 flags = flags | 8
             } else {
-                if separator.token.kind != 161 { return type_error(18, separator) }
+                if separator.token.kind != 161 && separator.token.kind != 162 { return type_error(18, separator) }
                 flags = flags | 16
                 let upper_start = syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos))
                 let last = numeric(tokens, upper_start)
@@ -175,6 +180,9 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
         }
         end = lexer::token_end(syntax_expr::token_at(tokens, pos).token)
         pos = syntax_expr::advance(pos)
+    }
+    if loan && (flags & 12) == 0 {
+        return TypeParse(syntax_expr::Parsed(0, 0, 0, 55, start, end), 0)
     }
     if (flags & 2) != 0 && (flags & 12) == 0 {
         return TypeParse(syntax_expr::Parsed(0, 0, 0, 20, start, end), 0)

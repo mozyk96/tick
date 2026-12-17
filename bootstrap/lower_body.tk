@@ -601,7 +601,8 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                     !array_push(ops, ir::IrOp(ir::op_set(), temporary, term_expr)) {
                     return failed(some(semantic::allocation(m.id, stmt)))
                 }
-                let moved = lower_expr::emit(exprs, ir::expression(ret, ir::k_move_local(), 0,
+                let transfer = if owns(ret, base.windows && base.amd64, heap_text, layouts) { ir::k_move_local() } else { ir::k_local() }
+                let moved = lower_expr::emit(exprs, ir::expression(ret, transfer, 0,
                     m.id, stmt.start, stmt.end, temporary, 0, 0, 0, ""))
                 if semantic::has_error(moved.error) { return failed(moved.error) }
                 term_expr = moved.value.id

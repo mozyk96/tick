@@ -198,11 +198,11 @@ fn ident_kind(source: text, start: usize, stop: usize): u8 {
     if matches(source, start, stop, "false") { return 145 }
     if matches(source, start, stop, "none") { return 146 }
     if matches(source, start, stop, "match") || matches(source, start, stop, "mod") ||
-        matches(source, start, stop, "import") || matches(source, start, stop, "move") ||
-        matches(source, start, stop, "ref") {
+        matches(source, start, stop, "import") || matches(source, start, stop, "move") {
         return 147
     }
     if matches(source, start, stop, "elif") { return 148 }
+    if matches(source, start, stop, "ref") { return 149 }
     return 2
 }
 

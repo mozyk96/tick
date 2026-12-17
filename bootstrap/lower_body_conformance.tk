@@ -97,7 +97,8 @@ fn check(source: text, expected_error: text, heap_text: bool): bool {
         if last.kind != ir::op_eval() || dropped.kind != expected_kind || dropped.a != 2 { return false }
         if !void_cleanup_test {
             let moved = array_get(exprs, block.term_expr) else { return false }
-            if moved.kind != ir::k_move_local() || moved.a != 3 { return false }
+            let transfer = if lower_body::owns(fun.ret, false, heap_text, layouts) { ir::k_move_local() } else { ir::k_local() }
+            if moved.kind != transfer || moved.a != 3 { return false }
         }
         return true
     }

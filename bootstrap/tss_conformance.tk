@@ -46,7 +46,27 @@ fn rejects(test: usize): bool {
             have_int = true
         }
     }
-    if test == 11 {
+    if test == 13 {
+        // A copyable scalar returned by value cannot acquire an ownership
+        // transfer obligation merely by changing the terminal IR opcode.
+        let mut changed = false
+        for i in 0..array_len(functions) {
+            let f = array_get(functions, i) else { return false }
+            if !text_util::text_eq(f.name, "one") { continue }
+            for j in 0..f.block_count {
+                let at = checked_add(f.block_start, j) else { return false }
+                let block = array_get(blocks, at) else { return false }
+                if block.term != ir::term_return() { continue }
+                let e = array_get(exprs, block.term_expr) else { return false }
+                if e.kind != ir::k_local() { continue }
+                changed = array_set(exprs, block.term_expr,
+                    ir::expression(e.ty, ir::k_move_local(), e.op, e.mod_id, e.start, e.end, e.a, e.b, e.c, e.uval, e.text_val))
+                if changed { break }
+            }
+            if changed { break }
+        }
+        if !changed { return false }
+    } else if test == 11 {
         let mut done = false
         for i in 0..array_len(layouts) {
             let layout = array_get(layouts, i) else { return false }
@@ -119,7 +139,7 @@ fn rejects(test: usize): bool {
 
 fn main(): i32 {
     let mut failures: i32 = 0
-    for i in usize(0)..usize(13) {
+    for i in usize(0)..usize(14) {
         if !rejects(i) {
             print("mutation {i} failed")
             failures = 1

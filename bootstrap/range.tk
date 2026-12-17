@@ -24,7 +24,7 @@ fn budget(f: ir::IrFunction): diag::Diag? {
 
 fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
     exprs: ir::IrExpr[], args: usize[], contracts: ir::Contract[], functions: ir::IrFunction[],
-    working: mut range_state::Value[], fuel: mut usize[], findings: mut tss::Finding[]): range_eval::Result {
+    working: mut range_state::Value[], fuel: mut usize[], findings: mut tss::Finding[], owned: bool[]): range_eval::Result {
     let scope = range_eval::Scope(f.local_start, f.argv, f.exported)
     let fallback = range_eval::Result(range_state::other(), none)
     let internal = range_eval::Result(range_state::uninit(), invalid(f))
@@ -39,6 +39,12 @@ fn apply(f: ir::IrFunction, block: ir::IrBlock, strict: bool, ops: ir::IrOp[],
             let region_drop = effect.kind == ir::k_array_drop() || effect.kind == ir::k_search_drop()
             if region_drop || effect.kind == ir::k_drop_local() {
                 let local = if region_drop { effect.buf.local } else { effect.a }
+                if strict {
+                    let obligation = array_get(owned, local) else { return internal }
+                    if !obligation {
+                        return range_eval::error(effect.mod_id, effect.start, effect.end, "E302", "TSS: cleanup requires an owned local, not a copy or loan")
+                    }
+                }
                 if !array_set(working, local, range_state::uninit()) { return internal }
             }
             continue
@@ -172,7 +178,7 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
         if !range_state::copy(states, start, f.local_count, work) { return budget(f) }
         let index = checked_add(f.block_start, id) else { return invalid(f) }
         let block = array_get(blocks, index) else { return invalid(f) }
-        let result = apply(f, block, false, ops, exprs, args, contracts, functions, work, fuel, findings)
+        let result = apply(f, block, false, ops, exprs, args, contracts, functions, work, fuel, findings, owned)
         if semantic::has_error(result.error) { return result.error }
 
         let branch = block.term == ir::term_branch()
@@ -229,7 +235,7 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
         if block.term == ir::term_unreachable() && f.has_missing_return && f.missing_return == index {
             return range_eval::error(f.mod_id, f.start, f.end, "E301", "a reachable path does not return a value").error
         }
-        let result = apply(f, block, true, ops, exprs, args, contracts, functions, work, fuel, findings)
+        let result = apply(f, block, true, ops, exprs, args, contracts, functions, work, fuel, findings, owned)
         if semantic::has_error(result.error) { return result.error }
         if block.term == ir::term_return() {
             // Only a terminal move can carry an outstanding ownership
@@ -239,7 +245,13 @@ fn verify_function(f: ir::IrFunction, functions: ir::IrFunction[], contracts: ir
             if f.ret.kind != ir::ty_kind_void() {
                 let value = array_get(exprs, block.term_expr) else { return invalid(f) }
                 if !tss::same_type(value.ty, f.ret) || ir::ty_is_region(value.ty) { return invalid(f) }
-                if value.kind == ir::k_move_local() { moved = value.a }
+                if value.kind == ir::k_move_local() {
+                    let obligation = array_get(owned, value.a) else { return invalid(f) }
+                    if !obligation {
+                        return some(diag::make(value.mod_id, "E302", value.start, value.end, "TSS: a terminal move requires an owned local"))
+                    }
+                    moved = value.a
+                }
             }
             for local in 0..f.local_count {
                 let obligated = array_get(owned, local) else { return invalid(f) }

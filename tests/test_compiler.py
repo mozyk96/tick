@@ -96,6 +96,89 @@ print(math.min_i64(3, 8))
 
 
 @test
+def rc2_transparent_type_aliases_and_contracts():
+    project = Scratch("""
+use project.types
+type Forward = Percent
+type Percent = types.Percent
+type Number = i32
+struct Point { x: Number }
+type AliasPoint = Point
+fn identity(value: Forward): Percent { return value }
+fn generic<T>(value: T): T { return value }
+fn main(): i32 {
+    let x: Forward = 90
+    let p: AliasPoint = Point(42)
+    print(identity(x))
+    print(p.x)
+    print(generic<Number>(13))
+    let maybe: Number? = some(7)
+    let v = maybe else { return 1 }
+    print(v)
+    return 0
+}
+""")
+    project.write("types.tk", "public type Percent = u8[0..=100]\ntype Private = i32\n")
+    for name, options in [("debug", ()), ("release", ("--release",))]:
+        assert_run(project.build_binary(name, options), 0, b"90\n42\n13\n7\n")
+    project.write("main.tk", "use project.types\nlet x: types.Private = 1\n")
+    reject(project, "E_MODULE_PRIVATE", "main.tk:2:")
+    for source, code in [
+        ("type A = B\ntype B = A", "E_TYPE_ALIAS"),
+        ("type A = A", "E_TYPE_ALIAS"),
+        ("type A = Missing", "E204"),
+        ("type A = i32\nfn A() {}", "E202"),
+        ("type A = i32\nA(1)", "E_TYPE_ALIAS"),
+        ("type A = u8[0..=100]\nlet value: A = 101", "E305"),
+        ("type A = u8[0..=100]\nfn f(x: A) {}\nf(101)", "E305"),
+        ("type A = u8[0..=100]\nfn f(): A { return 101 }\nprint(f())", "E305"),
+        ("type A = u8[0..=100]\nstruct X { value: A }", "E_TYPE_ALIAS"),
+        ("type A = u8[0..=100]\nlet x: A? = none", "E_TYPE_ALIAS"),
+        ("type A = u8[0..=100]\nexport fn f(x: A) {}", "E_FFI"),
+        ("type A = u8[0..=100]\nextern fn f(): A", "E_FFI"),
+        ("type A = i32[]", "E_TYPE_ALIAS"),
+        ("type A i32", "E_SYNTAX"),
+    ]:
+        expect_error(source, code)
+
+
+@test
+def rc2_scoped_array_borrows():
+    project = Scratch("""
+fn read(a: ref i32[2], b: ref i32[2]): i32 {
+    let x = array_get(a, 0) else { return 0 }
+    let y = array_get(b, 1) else { return 0 }
+    let sum = checked_add(x, y) else { return 0 }
+    return sum
+}
+fn put(a: ref mut i32[], b: ref i32[2]): bool {
+    let x = array_get(b, 0) else { return false }
+    return array_push(a, x)
+}
+fn main(): i32 {
+    let fixed = array_fill(4, 2)
+    mut values: i32[] = array_new()
+    print(read(fixed, fixed))
+    if not put(values, fixed) { return 1 }
+    let item = array_get(values, 0) else { return 2 }
+    print(item)
+    return 0
+}
+""")
+    for name, options in [("debug", ()), ("release", ("--release",))]:
+        assert_run(project.build_binary(name, options), 0, b"8\n4\n")
+    for source, code in [
+        ("fn f(a: ref mut i32[], b: ref i32[]) {}\nmut x: i32[] = array_new()\nf(x, x)", "E223"),
+        ("fn f(a: ref mut i32[2]) {}\nlet x = array_fill(1, 2)\nf(x)", "E210"),
+        ("fn f(a: ref i32[]) { array_push(a, 3) }", "E210"),
+        ("fn f(a: ref i32) {}", "E_BORROW"),
+        ("fn f(): ref i32[] {}", "E_BORROW"),
+        ("let a: ref i32[] = array_new()", "E_BORROW"),
+    ]:
+        expect_error(source, code)
+
+
+@test
 def module_aliases_visibility_and_diamond_imports():
     project = Scratch()
     project.write("outer.tk", """pub use module(inner) as nested
