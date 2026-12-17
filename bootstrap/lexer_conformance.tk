@@ -23,6 +23,10 @@ fn trivia(): bool {
 
 fn words(): bool {
     return lexeme("fn ", 0, 128, 2) && lexeme("pub fn", 0, 129, 3) &&
+        lexeme("public", 0, 129, 6) && lexeme("and", 0, 168, 3) &&
+        lexeme("or", 0, 169, 2) && lexeme("not", 0, 33, 3) &&
+        lexeme("publicity", 0, 2, 9) && lexeme("android", 0, 2, 7) &&
+        lexeme("orange", 0, 2, 6) && lexeme("notice", 0, 2, 6) &&
         lexeme("use module", 0, 130, 3) && lexeme("use module", 4, 131, 10) &&
         lexeme("let mut", 0, 132, 3) && lexeme("let mut", 4, 134, 7) &&
         lexeme("const", 0, 133, 5) && lexeme("return", 0, 135, 6) &&

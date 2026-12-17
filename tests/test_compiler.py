@@ -19,6 +19,83 @@ def reject(project, code, location):
 
 
 @test
+def rc2_canonical_binding_visibility_and_logic():
+    project = Scratch("""
+use module(api)
+fn mark(): bool {
+    print(99)
+    return true
+}
+fn result(a: bool, b: bool): i32 {
+    mut value: i32 = 0
+    if a and not b {
+        value = 1
+    } elif a or b {
+        value = 2
+    } else {
+        value = 3
+    }
+    return value
+}
+mut count: i32 = 5
+count += 1
+print(count)
+print(api.leaf.value())
+print(result(true, false))
+print(result(false, true))
+print(result(false, false))
+print(true or mark())
+print(false and mark())
+print(not false and false or true)
+print(if false { 0 } elif true { 7 } else { 8 })
+print(7 & 3)
+print(1 != 2)
+""")
+    project.write("api.tk", "public use module(leaf)\n")
+    project.write("leaf.tk", "public fn value(): i32 { return 42 }\n")
+    output = b"6\n42\n1\n2\n3\ntrue\nfalse\ntrue\n7\n3\ntrue\n"
+    for args, suffix in [((), "debug"), (("--release",), "release")]:
+        assert_run(project.build_binary("canonical-" + suffix, args), 0, output)
+    for source in ["mut mut x = 1", "const mut x = 1", "let and = 1",
+                   "let public = 1", "let x = true and", "print(not)"]:
+        expect_error(source, "E_SYNTAX")
+    expect_error("let x = 1\nx = 2", "E210")
+
+
+@test
+def rc2_canonical_import_paths_and_qualified_types():
+    project = Scratch("""
+use project.facade as facade
+use std.math
+use std.net.http as http
+use project.nested.model as model
+fn identity<T>(value: T): T { return value }
+let item: model.Point = model.Point(7)
+print(item.x)
+print(facade.inner.value())
+print(identity <i32> (6))
+print(math.min_i64(3, 8))
+""")
+    project.write("facade.tk", "public use project.nested.inner\n")
+    project.write("nested/model.tk", "public struct Point { x: i32 }\n")
+    project.write("nested/inner.tk", "public fn value(): i32 { return 9 }\n")
+    assert_run(project.build_binary("canonical-imports"), 0, b"7\n9\n6\n3\n")
+    project.write("main.tk", "use project.math\n")
+    reject(project, "E_MODULE_IO", "main.tk:1:")
+    project.write("main.tk", "use std\n")
+    reject(project, "E_SYNTAX", "main.tk:1:")
+    project.write("main.tk", "use project.nested.\n")
+    reject(project, "E_SYNTAX", "main.tk:1:")
+    project.write("main.tk", "use project.nested.model\nuse project.nested.model\n")
+    reject(project, "E_MODULE_DUPLICATE", "main.tk:2:")
+    external = Scratch()
+    external.write("outside.tk", "public fn answer(): i32 { return 1 }\n")
+    (project.path / "linked").symlink_to(external.path, target_is_directory=True)
+    project.write("main.tk", "use project.linked.outside\n")
+    reject(project, "E_MODULE_IO", "main.tk:1:")
+
+
+@test
 def module_aliases_visibility_and_diamond_imports():
     project = Scratch()
     project.write("outer.tk", """pub use module(inner) as nested

@@ -299,9 +299,9 @@ fn namespace_call(m: loader::Module, node: syntax_expr::Node, target: usize, mem
     declarations: Declaration[]): SymbolResult {
     let found = find_symbol(declarations, target, member)
     let symbol = found else { return missing_namespace_call(m, node, member) }
-    if symbol.node.tag != 42 { return missing_namespace_call(m, node, member) }
+    if symbol.node.tag != 42 && (node.label == node.c || symbol.node.tag != 43) { return missing_namespace_call(m, node, member) }
     if (symbol.node.op & 1) == 0 {
-        let message = named_message("function `", member, "` is private")
+        let message = named_message(if symbol.node.tag == 43 { "structure `" } else { "function `" }, member, "` is private")
         return SymbolResult(none, some(report(m.id, node, "E_MODULE_PRIVATE", message)))
     }
     return SymbolResult(some(symbol), none)

@@ -4,9 +4,10 @@ Read `RC2_DESIGN.md` first. This file is the short, always-current checkpoint.
 
 ## Current milestone
 
-M3 — growable compiler storage and configurable limits. **Complete.**
-Loader, lexer, parser, generic storage, TKC limits and the fixed-array frame
-budget are complete. Next: M4 canonical syntax parser.
+M4 — canonical syntax parser (dual acceptance). **In progress.**
+M3 completed at `1c20486`. The first M4 increment implements canonical
+binding, visibility, logical operators and namespace imports. Remaining syntax
+and semantic work must not be treated as implemented.
 
 ## Completed changes
 
@@ -156,6 +157,43 @@ in `build/rc2/m3/`.
 | `optimization_conformance.tk` | 0.09 s / 10384 KiB | 0.10 s / 10464 KiB | 0.10 s / 10432 KiB | 0.10 s / 10344 KiB |
 | `tkc_conformance.tk` | 0.65 s / 29180 KiB | 0.54 s / 28860 KiB | 0.53 s / 28856 KiB | 0.53 s / 28800 KiB |
 
+### M4 — canonical spellings and import paths (first increment)
+
+- `public`, declaration-level standalone `mut`, `and`, `or`, `not` and
+  `elif` use the same tokens or AST nodes as their rc.1 equivalents.
+  The lexer owns the temporary `legacy_syntax()` gate; legacy visibility,
+  logical operators, loop spelling, qualified names, imports, short functions,
+  and declaration-level `let mut` remain usable during migration.
+  Canonical colon-separated named arguments already worked in the M3 compiler.
+- `use project.name` and nested project paths resolve from the entry source
+  directory, without SDK fallback; directory and file symlinks are rejected
+  under the stable-tree assumption. `use std.net.http` resolves to the
+  existing SDK's flat `net_http.tk` filename during migration.
+  Bare package imports resolve through the existing dependency lockfile.
+  Aliases and re-exports share the existing import resolution.
+- Dotted qualified structure names and constructors work. Simple one/two
+  parameter generic calls no longer require adjacency around the opening
+  angle bracket; nested/inferred generic calls remain pending.
+- Added `rc2_canonical_binding_visibility_and_logic` and
+  `rc2_canonical_import_paths_and_qualified_types` integration groups and
+  lexer conformance cases. Extended the source package suite for canonical
+  bare imports and rejection of explicit project imports in packages.
+- The Linux x86-64 seed was rebuilt with the checksum-verified official Zig
+  0.17.1 toolchain and refreshed. Strict `bootstrap/bootstrap.sh` passed:
+  seed == stage1 == stage2. The Linux bootstrap suite passed, including
+  deterministic compiler objects, SDK probes and local package checks.
+- The Win64 and AArch64 seeds were refreshed from two independently rebuilt
+  Linux compilers. For each target, cross-emitted objects and Zig-linked
+  binaries matched byte for byte (PE timestamp pinned with
+  `SOURCE_DATE_EPOCH=1`). **Target-hosted execution is still unverified**:
+  Wine and QEMU are unavailable in the cloud environment. Run both
+  `verify_cross_seed.sh` target checks on a configured host.
+- Native suite: 41 passed, 0 failed, 4 skipped (cross runners unavailable).
+  Source package suite and Linux bootstrap suite passed separately. The eight
+  suite all-target release gate has not been rerun for M4. Raw local logs
+  are under `build/rc2/m4/`; they are intentionally not tracked.
+- No release tag was created and the compiler version remains rc.1.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -178,8 +216,10 @@ in `build/rc2/m3/`.
 
 ## Known bugs, limitations and blockers
 
-- Full RC.2 language redesign (design §3) is not implemented yet; the compiler
-  still accepts only rc.1 syntax.
+- Full RC.2 language redesign (design §3) is not implemented yet. The first
+  canonical spellings work alongside rc.1 syntax; the compiler itself has
+  not been migrated. Cross-host seed execution and the full release gate are
+  pending for this increment.
 - No ownership/borrowing (`ref`, `ref mut`), no move analysis, no closures,
   no `async`, no enums/`match`, no `type` aliases, no attributes, no
   `extern "C"`/`export "C"` spelling, no general text interpolation.
@@ -199,8 +239,12 @@ in `build/rc2/m3/`.
 
 ## Exact next actionable step
 
-Begin M4 with the canonical syntax parser accepting both canonical and legacy
-spellings through one dispatch predicate, plus conformance fixtures.
+Continue M4 from the first canonical syntax increment. Verify the refreshed
+Win64/AArch64 seeds on configured runners and run the full release gate when
+available. Next implement the remaining canonical parser forms in small
+rebuildable increments (start with type aliases and array/sequence syntax);
+keep unsupported semantics explicitly rejected until their implementation.
+Use the existing legacy_syntax gate; do not remove old spellings before M9/M10.
 
 ## Resuming
 

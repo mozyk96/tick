@@ -135,6 +135,48 @@ fn valid_module_name(name: text): bool {
     return true
 }
 
+// Canonical SDK namespaces map to the existing flat SDK filenames during
+// migration. Project paths are relative to the entry source directory.
+fn import_name(m: Module, tokens: lexer::Lexeme[], node: syntax_expr::Node): text? {
+    if node.c == 0 { return token_text(m, tokens, node.label) }
+    let mut path = ""
+    let mut pos = node.c
+    loop {
+        let component = token_text(m, tokens, pos) else { return none }
+        if !valid_module_name(component) { return none }
+        let joined = if text_len(path) == 0 { some(component) } else {
+            text_util::text_cat3(path, if node.op == 3 { "/" } else { "_" }, component)
+        }
+        let value = joined else { return none }
+        path = value
+        if pos == node.label { return some(path) }
+        let next = checked_add(pos, 2) else { return none }
+        if next > node.label { return none }
+        pos = next
+    }
+}
+
+// Reject directory symlinks on explicit project imports, under the same
+// stable-project-tree assumption as manifest entry validation.
+fn project_module_path(root: text, file_name: text): text? {
+    let mut actual = root
+    let mut start: usize = 0
+    let size = text_len(file_name)
+    for i in 0..size {
+        let byte = text_byte(file_name, i) else { return none }
+        if byte != 47 { continue }
+        let component = text_util::text_slice(file_name, start, i) else { return none }
+        let joined = text_util::path_join(actual, component) else { return none }
+        if host_io::path_test("-L", joined) || !host_io::path_test("-d", joined) { return none }
+        actual = joined
+        start = syntax_expr::advance(i)
+    }
+    let name = text_util::text_slice(file_name, start, size) else { return none }
+    let path = text_util::path_join(actual, name) else { return none }
+    if host_io::path_test("-L", path) { return none }
+    return some(path)
+}
+
 fn syntax_diag(mod_id: usize, parsed: syntax_expr::Parsed): diag::Diag {
     let code = parsed.error
     if code == 1 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an expression") }
@@ -162,7 +204,7 @@ fn syntax_diag(mod_id: usize, parsed: syntax_expr::Parsed): diag::Diag {
     if code == 36 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a loop range separator") }
     if code == 37 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a newline or end of block") }
     if code == 48 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a declaration") }
-    if code == 49 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected module or lib after use") }
+    if code == 49 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a module import path") }
     if code == 50 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a colon before the type") }
     if code == 51 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expression-bodied functions require a result type") }
     if code == 53 { return diag::make(mod_id, "E_GENERIC", parsed.start, parsed.end, "C ABI declarations require concrete types") }
@@ -408,7 +450,7 @@ fn load_module_recursive(
         let link = mod_node(m, nodes, link_id) else { break }
         let item = mod_node(m, nodes, link.a) else { break }
         if item.tag == 41 {
-            let iname = token_text(m, tokens, item.label) else {
+            let iname = import_name(m, tokens, item) else {
                 return some(diag::make(mod_id, "E_MODULE_NAME", item.start, item.end, "invalid module name"))
             }
             let qualifier = token_text(m, tokens, if item.a == 0 { item.label } else { item.a }) else {
@@ -458,7 +500,7 @@ fn load_module_recursive(
         let iname = declaration.name
         let istart = declaration.start
         let iend = declaration.end
-        if !valid_module_name(iname) {
+        if declaration.kind != 3 && !valid_module_name(iname) {
             return some(diag::make(mod_id, "E_MODULE_NAME", istart, iend, "a module name must be a single identifier"))
         }
         if declaration.kind == 2 {
@@ -470,19 +512,21 @@ fn load_module_recursive(
         let file_name = text_util::text_cat(iname, ".tk") else {
             return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
         }
-        let local_path = text_util::path_join(dir, file_name) else {
+        let entry = array_get(modules, 0) else {
+            return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing entry module"))
+        }
+        let local_path = if declaration.kind == 3 {
+            project_module_path(text_util::path_dir(entry.path), file_name)
+        } else { text_util::path_join(dir, file_name) } else {
             return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
         }
-        if !sdk && declaration.kind == 0 {
-            let entry = array_get(modules, 0) else {
-                return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing entry module"))
-            }
-            if text_util::text_eq(text_util::path_base(entry.path), file_name) {
+        if declaration.kind == 3 || (!sdk && declaration.kind == 0) {
+            if text_util::text_eq(entry.path, local_path) || (declaration.kind == 0 && text_util::text_eq(text_util::path_base(entry.path), file_name)) {
                 return some(diag::make(mod_id, "E_MODULE_CYCLE", istart, iend, "module import cycle"))
             }
         }
         let mut dep_path = local_path
-        let mut dep_sdk = sdk
+        let mut dep_sdk = sdk && declaration.kind != 3
         // A local module needs no existence probes when there is no SDK
         // fallback. Only fall back on absence, never on a failed read or link.
         let spent = array_get(used, 0) else { return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing source budget")) }

@@ -151,12 +151,12 @@ fn expression(tokens: lexer::Lexeme[], nodes: mut Node[], start: usize, minimum:
     }
 }
 
-// Explicit type arguments contain one or two simple type names. Require
-// adjacency on calls to leave spaced comparison expressions alone.
+// The existing simple type arguments no longer depend on adjacency. Calls
+// additionally require a closing angle followed by an opening parenthesis.
 pub fn angles(tokens: lexer::Lexeme[], member: usize): usize {
     let start = advance(member)
     let open = token_at(tokens, start)
-    if open.token.kind != 60 || open.start != lexer::token_end(token_at(tokens, member).token) { return start }
+    if open.token.kind != 60 { return start }
     let first = advance(start)
     if token_at(tokens, first).token.kind != 2 { return start }
     let mut close = advance(first)
@@ -299,7 +299,7 @@ fn conditional(tokens: lexer::Lexeme[], nodes: mut Node[], first: usize, depth: 
     let branch = token_at(tokens, otherwise)
     if branch.token.kind != 137 && branch.token.kind != 148 { return diagnostic(7, branch) }
     let last = if branch.token.kind == 148 { otherwise } else { skip_newlines(tokens, advance(otherwise)) }
-    let no = if branch.token.kind == 148 || token_at(tokens, last).token.kind == 136 {
+    let no = if branch.token.kind == 148 || (lexer::legacy_syntax() && token_at(tokens, last).token.kind == 136) {
         conditional(tokens, nodes, last, depth + 1)
     } else {
         value_block(tokens, nodes, last, depth)

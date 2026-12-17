@@ -58,3 +58,24 @@ cd other
 "$c" add ../base.tkl
 "$c" add ../top.tkl
 cmp tick.lock ../expected
+# Canonical package imports use the lockfile namespace directly.
+cd ..
+cat > canonical.tk <<'TK'
+use base as helper
+public fn answer(): i32 {
+    return helper.identity<i32>(42)
+}
+TK
+"$c" pack canonical 1.0.0 canonical.tk canonical.tkl --source
+"$c" new canonical-app
+cd canonical-app
+"$c" add ../base.tkl
+"$c" add ../canonical.tkl
+cat > src/main.tk <<'TK'
+use canonical
+fn main(): i32 { return if canonical.answer() == 42 { 0 } else { 1 } }
+TK
+"$c" run --release
+cd ..
+printf 'use project.local\npublic fn f() {}\n' > invalid-project-import.tk
+if "$c" pack invalid 1.0.0 invalid-project-import.tk invalid.tkl --source; then exit 1; fi

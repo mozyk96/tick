@@ -105,7 +105,7 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
         return function_type(tokens, nodes, name, pos, depth)
     }
     let mut member = name
-    if syntax_expr::token_at(tokens, pos).token.kind == 160 {
+    if syntax_expr::token_at(tokens, pos).token.kind == 46 || syntax_expr::token_at(tokens, pos).token.kind == 160 {
         member = syntax_expr::advance(pos)
         let named = syntax_expr::token_at(tokens, member)
         if named.token.kind != 2 { return type_error(16, named) }

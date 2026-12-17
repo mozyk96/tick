@@ -169,9 +169,17 @@ pub fn spelling(source: text, token: Lexeme, word: text): bool {
     return matches(source, token.start, token_end(token.token), word)
 }
 
+// The staged migration keeps the rc.1 seed and compiler sources usable.
+// Removing legacy acceptance after the canonical source migration uses this gate.
+pub fn legacy_syntax(): bool { return true }
+
 fn ident_kind(source: text, start: usize, stop: usize): u8 {
     if matches(source, start, stop, "fn") { return 128 }
-    if matches(source, start, stop, "pub") { return 129 }
+    if matches(source, start, stop, "public") { return 129 }
+    if matches(source, start, stop, "pub") { return if legacy_syntax() { u8(129) } else { u8(147) } }
+    if matches(source, start, stop, "and") { return 168 }
+    if matches(source, start, stop, "or") { return 169 }
+    if matches(source, start, stop, "not") { return 33 }
     if matches(source, start, stop, "use") { return 130 }
     if matches(source, start, stop, "module") { return 131 }
     if matches(source, start, stop, "let") { return 132 }
@@ -183,7 +191,7 @@ fn ident_kind(source: text, start: usize, stop: usize): u8 {
     if matches(source, start, stop, "while") { return 138 }
     if matches(source, start, stop, "for") { return 139 }
     if matches(source, start, stop, "in") { return 140 }
-    if matches(source, start, stop, "loop") { return 141 }
+    if matches(source, start, stop, "loop") { return if legacy_syntax() { u8(141) } else { u8(147) } }
     if matches(source, start, stop, "break") { return 142 }
     if matches(source, start, stop, "continue") { return 143 }
     if matches(source, start, stop, "true") { return 144 }
@@ -353,7 +361,10 @@ pub fn next(source: text, start: usize): Token {
         ch == 93 || ch == 44 || ch == 63 || ch == 126 {
         return step_at(pos, ch)
     }
-    if ch == 58 { return operator_pair(source, pos, 58, 58, 160) }
+    if ch == 58 {
+        if !legacy_syntax() && pos < length && at(source, pos, 58) { return step_at(pos + 1, 224) }
+        return operator_pair(source, pos, 58, 58, 160)
+    }
     if ch == 46 && pos < length && at(source, pos, 46) {
         let after = pos + 1
         if after < length && at(source, after, 61) { return step_at(after + 1, 162) }
@@ -371,11 +382,15 @@ pub fn next(source: text, start: usize): Token {
     if ch == 37 { return operator(source, pos, ch, 180) }
     if ch == 94 { return operator(source, pos, ch, 184) }
     if ch == 38 {
-        if pos < length && at(source, pos, 38) { return step_at(pos + 1, 168) }
+        if pos < length && at(source, pos, 38) {
+            return step_at(pos + 1, if legacy_syntax() { 168 } else { 224 })
+        }
         return operator(source, pos, ch, 182)
     }
     if ch == 124 {
-        if pos < length && at(source, pos, 124) { return step_at(pos + 1, 169) }
+        if pos < length && at(source, pos, 124) {
+            return step_at(pos + 1, if legacy_syntax() { 169 } else { 224 })
+        }
         return operator(source, pos, ch, 183)
     }
     if ch == 60 {
@@ -391,7 +406,10 @@ pub fn next(source: text, start: usize): Token {
         return operator(source, pos, ch, 167)
     }
     if ch == 61 { return operator(source, pos, ch, 164) }
-    if ch == 33 { return operator(source, pos, ch, 165) }
+    if ch == 33 {
+        if !legacy_syntax() && !(pos < length && at(source, pos, 61)) { return step_at(pos, 224) }
+        return operator(source, pos, ch, 165)
+    }
     return step_at(scalar_end, 224)
 }
 

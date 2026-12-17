@@ -22,7 +22,7 @@ pub fn valid(source: text): bool {
         let item = array_get(nodes, link.a) else { return false }
         next = link.b
         if item.tag == 41 {
-            if item.op == 0 { return false }
+            if item.op == 0 || item.op == 3 { return false }
             continue
         }
         if item.tag != 42 && item.tag != 43 { return false }
