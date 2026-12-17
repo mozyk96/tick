@@ -434,9 +434,29 @@ fn constrained(contract: ir::Contract): bool {
         ir::int_less(contract.range.hi, bounds.hi))
 }
 
+fn alias_region(m: loader::Module, node: syntax_expr::Node, ty: ir::Ty, context: u8): TypeResult {
+    if context == type_field() || context == type_result_context() {
+        return bad_type(report(m.id, node, "E223", "arrays cannot be structure fields or function results"))
+    }
+    if node.op != 0 && node.op != 64 && node.op != 66 {
+        return bad_type(report(m.id, node, "E_TYPE_ALIAS", "cannot wrap an array alias"))
+    }
+    if context != type_parameter() {
+        if node.op != 0 { return bad_type(report(m.id, node, "E_BORROW", "escaping loans are unsupported")) }
+        return checked_type(ty)
+    }
+    let writable = (node.op & 2) != 0
+    if ty.kind == ir::ty_kind_bytes() { return checked_type(ir::ty_byte_ref(ty.len, writable)) }
+    let inner = ir::ty_inner(ty) else { return bad_type(allocation(m.id, node)) }
+    let access = if writable { ir::access_write() } else { ir::access_read() }
+    let borrowed = ir::ty_array(inner, ty.len, access) else { return bad_type(allocation(m.id, node)) }
+    return checked_type(borrowed)
+}
+
 fn type_result(m: loader::Module, node: syntax_expr::Node, symbol: Declaration?,
     tokens: lexer::Lexeme[], layouts: Layout[], pointer_bits: u8, context: u8): TypeResult {
     let decl = symbol else {
+        if (node.op & 64) != 0 { return bad_type(report(m.id, node, "E_BORROW", "ref requires an array parameter")) }
         let name = loader::token_text(m, tokens, node.label) else { return bad_type(allocation(m.id, node)) }
         if node.label != node.c {
             return bad_type(report(m.id, node, "E225", "qualified name is not a structure"))
@@ -454,6 +474,8 @@ fn type_result(m: loader::Module, node: syntax_expr::Node, symbol: Declaration?,
         let layout = array_get(layouts, decl.id) else { return bad_type(allocation(m.id, node)) }
         if layout.state != 5 { return bad_type(report(m.id, node, "E_TYPE_ALIAS", "unresolved type alias")) }
         let contract = layout.alias_contract
+        if ir::ty_is_region(contract.ty) { return alias_region(m, node, contract.ty, context) }
+        if (node.op & 64) != 0 { return bad_type(report(m.id, node, "E_BORROW", "ref requires an array parameter")) }
         if context == type_field() && constrained(contract) {
             return bad_type(report(m.id, node, "E_TYPE_ALIAS", "range alias cannot be used where contracts are not preserved"))
         }
@@ -463,6 +485,7 @@ fn type_result(m: loader::Module, node: syntax_expr::Node, symbol: Declaration?,
         }
         return apply_type(m, node, tokens, contract.ty, pointer_bits, context)
     }
+    if (node.op & 64) != 0 { return bad_type(report(m.id, node, "E_BORROW", "ref requires an array parameter")) }
     if decl.node.tag != 43 {
         if node.label != node.c { return bad_type(report(m.id, node, "E225", "qualified name is not a structure")) }
         return type_result(m, node, none, tokens, layouts, pointer_bits, context)
@@ -526,6 +549,7 @@ pub fn resolve_type(m: loader::Module, node: syntax_expr::Node, tokens: lexer::L
         return resolve_pointer(m, node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
     }
     if (node.op & 32) != 0 {
+        if (node.op & 64) != 0 { return bad_type(report(m.id, node, "E_BORROW", "ref requires an array parameter")) }
         let generic = loader::mod_node(m, nodes, node.c) else { return bad_type(allocation(m.id, node)) }
         if generic.b == 0 || generic.c != generic.label || !lexer::spelling(m.source, loader::mod_token(m, tokens, node.label), "Result") {
             return bad_type(report(m.id, node, "E_GENERIC", "unknown generic type or missing Result argument"))
@@ -803,9 +827,6 @@ fn layout_alias(decl: Declaration, depth: usize, modules: loader::Module[], toke
     }
     let m = array_get(modules, decl.mod_id) else { return some(oom) }
     let target = loader::mod_node(m, nodes, node.a) else { return some(oom) }
-    if (target.op & 12) != 0 {
-        return some(report(m.id, target, "E_TYPE_ALIAS", "array aliases are not supported until sequence types are unified"))
-    }
     if !array_set(layouts, decl.id, Layout(1, layout.meta, 0, 0, no_native_layout(), no_alias())) { return some(oom) }
     let error = layout_dependency(m, target, depth, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
     if has_error(error) { return error }

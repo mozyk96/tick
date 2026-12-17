@@ -9,7 +9,8 @@ M3 completed at `1c20486`. The first M4 increment implements canonical
 binding, visibility, logical operators and namespace imports. The next
 checkpoint also implements part of M5 (type aliases and contracts) and
 M6 (scoped array loans and ownership IR checks). Array literals and
-package alias support are now implemented as a third increment. M4, M5 and M6 remain
+package alias support are implemented, followed by array type aliases and
+call-scoped loans of aliased regions. M4, M5 and M6 remain
 incomplete; see remaining tasks.
 
 ## Completed changes
@@ -258,6 +259,21 @@ in `build/rc2/m3/`.
   and Win64. Cross-target hosted execution and the full release gate
   remain pending because Wine/QEMU and release dependencies are absent.
 
+### M4/M5/M6 — array type aliases
+
+- Transparent aliases can name fixed byte buffers, fixed general arrays and
+  dynamic arrays, including chained and imported aliases. Parameter context
+  converts the underlying owner to a shared or exclusive call-scoped region
+  loan (ref Alias / ref mut Alias). Local context retains owner storage.
+- Region aliases still cannot wrap other array types, escape through results,
+  become record fields or cross the native ABI. Explicit loans of non-region
+  aliases diagnose E_BORROW. Existing mutability and conflicting-loan checks
+  apply to alias uses without special exemptions.
+- Native integration: 45 passed, 0 failed, 4 skipped; source-package suite
+  passed. Linux strict bootstrap seed == stage1 == stage2; two Linux stages
+  reproduced AArch64 and Win64 objects and binaries. The full hosted
+  cross-target release gate remains pending.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -305,8 +321,7 @@ in `build/rc2/m3/`.
 ## Exact next actionable step
 
 Continue remaining M4/M5 parser and semantic work. Start with canonical
-array aliases in local and parameter contexts, exclusive range migration,
-named structure constructors/evaluation order, type-argument inference and
+exclusive range migration, named structure constructors/evaluation order, type-argument inference and
 specialization, methods, enum/match and interpolation. Preserve existing
 alias contracts and package interfaces. For M6,
 implement explicit ownership state, move/reinitialization and scoped

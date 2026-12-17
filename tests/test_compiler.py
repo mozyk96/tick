@@ -136,8 +136,54 @@ fn main(): i32 {
         ("type A = u8[0..=100]\nlet x: A? = none", "E_TYPE_ALIAS"),
         ("type A = u8[0..=100]\nexport fn f(x: A) {}", "E_FFI"),
         ("type A = u8[0..=100]\nextern fn f(): A", "E_FFI"),
-        ("type A = i32[]", "E_TYPE_ALIAS"),
+        ("type A = i32[]\nstruct S { values: A }", "E223"),
+        ("type A = i32[]\nfn f(): A {}", "E223"),
+        ("type A = i32[]\nlet v: A? = none", "E_TYPE_ALIAS"),
+        ("type A = i32\nfn f(v: ref A) {}", "E_BORROW"),
         ("type A i32", "E_SYNTAX"),
+    ]:
+        expect_error(source, code)
+
+
+@test
+def rc2_array_type_aliases():
+    project = Scratch("""
+use project.types
+type Fixed = types.Fixed
+type Dynamic = types.Dynamic
+type Bytes = u8[2]
+fn read(a: ref Fixed, b: Bytes): i32 {
+    let x = array_get(a, 0) else { return 0 }
+    let y = array_get(b, 1) else { return 0 }
+    let z = checked_add(x, i32(y)) else { return 0 }
+    return z
+}
+fn push(a: ref mut Dynamic, b: ref Fixed): bool {
+    let x = array_get(b, 1) else { return false }
+    return array_push(a, x)
+}
+fn main(): i32 {
+    let a: Fixed = [10, 20]
+    let b: Bytes = [u8(1), u8(2)]
+    mut c: Dynamic = []
+    print(read(a, b))
+    if not push(c, a) { return 1 }
+    let v = array_get(c, 0) else { return 2 }
+    print(v)
+    return 0
+}
+""")
+    project.write("types.tk", "public type Fixed = i32[2]\npublic type Dynamic = i32[]\n")
+    for name, options in [("debug", ()), ("release", ("--release",))]:
+        assert_run(project.build_binary(name, options), 0, b"12\n20\n")
+    for source, code in [
+        ("type A = i32[]\nfn f(a: ref A) { array_push(a, 1) }", "E210"),
+        ("type A = i32[]\nfn f(a: ref mut A, b: ref A) {}\nmut x: A = []\nf(x, x)", "E223"),
+        ("type A = u8[2]\nfn f(a: ref mut A) {}\nlet x: A = [u8(1), u8(2)]\nf(x)", "E210"),
+        ("type A = i32[]\nfn f(a: ref A?) {}", "E_TYPE_ALIAS"),
+        ("type A = i32[]\ntype B = A[2]", "E_TYPE_ALIAS"),
+        ("type A = i32[]\nfn f(): Result<A, i32> {}", "E223"),
+        ("type A = i32[]\nextern fn f(a: A)", "E_FFI"),
     ]:
         expect_error(source, code)
 

@@ -4,6 +4,7 @@ use module(syntax_expr)
 // Type node (tag 12): label/c = first/member name token (equal if local),
 // a/b = bound tokens (including any sign), op flags = optional 1,
 // mutable array 2, growable array 4, fixed array 8, numeric range 16.
+// Flag 64 carries an explicit loan on a named type for semantic resolution.
 // Flag 32 makes c point to a generic node (tag 13, a=success, b=error,
 // c=member name).
 // Errors 16..20: type name, numeric bound, range separator, closing bracket,
@@ -182,9 +183,9 @@ fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: u
         pos = syntax_expr::advance(pos)
     }
     if loan && (flags & 12) == 0 {
-        return TypeParse(syntax_expr::Parsed(0, 0, 0, 55, start, end), 0)
+        flags = flags | 64
     }
-    if (flags & 2) != 0 && (flags & 12) == 0 {
+    if (flags & 2) != 0 && (flags & 76) == 0 {
         return TypeParse(syntax_expr::Parsed(0, 0, 0, 20, start, end), 0)
     }
     let suffix = syntax_expr::token_at(tokens, pos)
