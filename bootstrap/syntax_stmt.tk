@@ -90,6 +90,12 @@ fn binding(source: text, tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[]
             return syntax_expr::append(nodes, syntax_expr::Node(kind, flags, keyword.start, body.end,
                 annotation, value.node, fallback.node, name), body.next, 0)
         }
+        if marker.token.kind != 123 {
+            let fallback = syntax_expr::parse(tokens, nodes, next, depth + 1, false)
+            if fallback.error != 0 { return fallback }
+            return syntax_expr::append(nodes, syntax_expr::Node(kind, flags | 4, keyword.start, fallback.end,
+                annotation, value.node, fallback.node, name), fallback.next, 0)
+        }
         let fallback = block(source, tokens, nodes, next, depth)
         if fallback.error != 0 { return fallback }
         return syntax_expr::append(nodes, syntax_expr::Node(kind, flags, keyword.start, fallback.end,

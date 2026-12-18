@@ -479,6 +479,43 @@ fn statements(base: lower_expr::ExprContext, body: syntax_expr::Node, ret: ir::T
                 let end = array_len(ops)
                 if !finish(blocks, flow, end, ir::term_branch(), test.value.id, yes, no) { return failed(internal(m, stmt)) }
                 let mut fallback = loader::mod_node(m, nodes, stmt.c) else { return failed(internal(m, stmt)) }
+                if (stmt.op & 4) != 0 {
+                    // The optional is stored once above. The two edges initialize
+                    // the same binding, with the fallback evaluated only on absence.
+                    if stmt.a == 0 { contract = ir::contract_from_ty(payload) }
+                    let name = loader::token_text(m, tokens, stmt.label) else { return failed(internal(m, stmt)) }
+                    if duplicate_in_scope(bindings, head, scope, name) {
+                        return failed(some(semantic::report(m.id, stmt, "E207", "duplicate local binding")))
+                    }
+                    let local = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
+                    if !array_push(contracts, contract) { return failed(internal(m, stmt)) }
+                    let join = reserve(blocks, false) else { return failed(internal(m, stmt)) }
+                    let absent = lower_expr::expression(ctx, stmt.c, some(payload), tokens, nodes, imports, declarations,
+                        layouts, fields, signatures, params, bindings, exprs, args)
+                    if semantic::has_error(absent.error) { return failed(absent.error) }
+                    if !array_push(ops, ir::IrOp(ir::op_set(), local, absent.value.id)) { return failed(internal(m, stmt)) }
+                    if managed(value.value.ty, heap_text, layouts) {
+                        let dropped = drop_local(m, stmt, value.value.ty, temporary, exprs, ops)
+                        if semantic::has_error(dropped) { return failed(dropped) }
+                    }
+                    if !finish(blocks, Flow(no, end, true), array_len(ops), ir::term_jump(), 0, join, 0) { return failed(internal(m, stmt)) }
+                    let success_start = array_len(ops)
+                    let extracted = lower_expr::emit(exprs, ir::expression(payload, ir::k_payload(), 0, m.id,
+                        stmt.start, stmt.end, local_expr.value.id, 0, 0, 0, ""))
+                    if semantic::has_error(extracted.error) { return failed(extracted.error) }
+                    if !array_push(ops, ir::IrOp(ir::op_set(), local, extracted.value.id)) { return failed(internal(m, stmt)) }
+                    if managed(value.value.ty, heap_text, layouts) {
+                        let dropped = drop_local(m, stmt, value.value.ty, temporary, exprs, ops)
+                        if semantic::has_error(dropped) { return failed(dropped) }
+                    }
+                    if !finish(blocks, Flow(yes, success_start, true), array_len(ops), ir::term_jump(), 0, join, 0) ||
+                        !array_push(bindings, lower_expr::Binding(name, local, head, (stmt.op & 1) != 0, contract, 0, 0)) {
+                        return failed(internal(m, stmt))
+                    }
+                    head = array_len(bindings)
+                    flow = Flow(join, array_len(ops), true)
+                    continue
+                }
                 let mut fallback_ctx = ctx
                 if typed {
                     let arm = semantic::result_arm(value.value.ty, true, layouts, fields) else { return failed(internal(m, stmt)) }

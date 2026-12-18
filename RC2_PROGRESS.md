@@ -462,6 +462,17 @@ in `build/rc2/m3/`.
 - Next: defaults referencing earlier parameters and lazy optional expression
   fallback. General floating arithmetic in constants remains unsupported.
 
+### M4 — optional binding expression fallback
+
+- `let value = optional else expression` lowers to a single optional
+  evaluation, a presence branch, and initialization on both edges. The
+  fallback is lazy; payload and fallback types and numeric ranges are checked.
+  Existing control-transfer block fallback is unchanged.
+- Focused regression covers debug/release, evaluation order, invalid types,
+  and dynamically allocated text. Native groups: 59 passed, 0 failed, 4 skipped.
+  Linux seed == stage1 == stage2; both cross object and executable pairs match.
+- Next: default expressions referencing earlier parameters in the callee.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -552,8 +563,8 @@ semantics, verifier, backend, fixture), rather than adding syntax stubs.
 
 ## Exact next actionable step
 
-M4: finish default expressions referencing earlier parameters, lazy optional
-expression fallback, and remaining canonical declaration/expression grammar. Then close M5, M6, M7 and M8 in milestone order, using the
+M4: finish default expressions referencing earlier parameters and remaining
+canonical declaration/expression grammar (including general optional fallback). Then close M5, M6, M7 and M8 in milestone order, using the
 completion gates. Do not restart completed increments or mark partial
 features complete.
 Keep legacy_syntax until M9/M10. Hosted cross execution is still unavailable

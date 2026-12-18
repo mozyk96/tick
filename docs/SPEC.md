@@ -424,10 +424,12 @@ fn report(divisor: u8) {
 }
 ```
 
-`let ... else` unwraps the initializer on success. A fallback must transfer
-control out of the binding site with `return`, `break`, or `continue`; it
-cannot see the new binding. Standalone optional expression statements are
-rejected.
+`let ... else` unwraps the initializer on success. A block fallback must transfer
+control out of the binding site with `return`, `break`, or `continue`.
+An expression fallback (for example `let name = maybe_name() else "Guest"`)
+initializes the binding with the fallback only when the initializer is absent.
+The initializer is evaluated once, and neither fallback can see the new binding.
+Standalone optional expression statements are rejected.
 
 ### Typed errors
 

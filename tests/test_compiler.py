@@ -1171,3 +1171,41 @@ fn main() {
     project.write("inner.tk", "const value = 40\n")
     result = project.run_tick(["check", "main.tk"])
     assert "E_MODULE_PRIVATE" in diagnostics(result), diagnostics(result)
+
+
+@test
+def rc2_optional_binding_expression_fallback():
+    project = Scratch("""
+fn maybe(flag: bool): i32? {
+    print(1)
+    if flag { return some(7) }
+    return none
+}
+fn fallback(): i32 {
+    print(2)
+    return 9
+}
+let left: i32 = maybe(true) else fallback()
+let right = maybe(false) else fallback()
+print(left)
+print(right)
+""")
+    for name, opts in [("debug", []), ("release", ["--release"])]:
+        assert_run(project.build_binary(name, opts), 0, b"1\n1\n2\n7\n9\n")
+    expect_error('let value = 4 else 5', "E221")
+    expect_error('let value = some(4) else "wrong"', "E215")
+
+    managed = Scratch("""
+fn make(byte: u8): text? {
+    let mut bytes: u8[] = array_new()
+    if not array_push(bytes, 195) or not array_push(bytes, byte) { return none }
+    return text_from_utf8(bytes)
+}
+fn word(byte: u8): text {
+    let result = make(byte) else "invalid"
+    return result
+}
+print(word(169))
+print(word(0))
+""")
+    assert_run(managed.build_binary("managed", ["--release"]), 0, "é\ninvalid\n".encode())

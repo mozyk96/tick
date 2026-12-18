@@ -430,10 +430,12 @@ minimum operand paired with <code>-1</code>.</p>
     print(value)
 }
 </code></pre>
-<p><code>let ... else</code> unwraps the initializer on success. A fallback must transfer
-control out of the binding site with <code>return</code>, <code>break</code>, or <code>continue</code>; it
-cannot see the new binding. Standalone optional expression statements are
-rejected.</p>
+<p><code>let ... else</code> unwraps the initializer on success. A block fallback must transfer
+control out of the binding site with <code>return</code>, <code>break</code>, or <code>continue</code>.
+An expression fallback (for example <code>let name = maybe_name() else &quot;Guest&quot;</code>)
+initializes the binding with the fallback only when the initializer is absent.
+The initializer is evaluated once, and neither fallback can see the new binding.
+Standalone optional expression statements are rejected.</p>
 <h3 id="typed-errors">Typed errors</h3>
 <p>A function returning <code>Result&lt;T, E&gt;</code> returns <code>T</code> for success and uses
 <code>return error(value)</code> with an <code>E</code> value for failure. It can also return
