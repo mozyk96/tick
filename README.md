@@ -2,7 +2,7 @@
 
 **A native, self-hosted systems programming language.**
 
-[Get the Linux SDK](https://github.com/mozyk96/tick/tree/linux-x86_64) · [Installation](INSTALL.md) · [Language guide](docs/SPEC.md) · [SDK](docs/SDK.md) · [Examples](examples) · [Contributing](CONTRIBUTING.md)
+[Website](https://mozyk96.github.io/tick/) · [Discussions](https://github.com/mozyk96/tick/discussions) · [Get the Linux SDK](https://github.com/mozyk96/tick/tree/linux-x86_64) · [Installation](INSTALL.md) · [Language guide](docs/SPEC.md) · [SDK](docs/SDK.md) · [Examples](examples) · [Contributing](CONTRIBUTING.md)
 
 ```text
 fn main() {
