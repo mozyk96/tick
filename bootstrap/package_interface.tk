@@ -1,2 +1,0 @@
-public type Answer = i32
-public extern "C" fn package_answer(): Answer

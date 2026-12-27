@@ -1,0 +1,22 @@
+name: Publish verified Linux x86-64 SDK 1.1.0
+on:
+  push:
+    branches: [linux-x86_64]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'mozyk96/tick'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify expected archive and publish once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          echo 'af9153ddfe19fd54f969233850be42928ad6614afa883a498e4d784f140fc3fe  Tick-1.1.0-Linux-x86_64.tar.gz' | sha256sum -c -
+          sha256sum -c SHA256SUMS
+          gh release create v1.1.0 Tick-1.1.0-Linux-x86_64.tar.gz SHA256SUMS --repo mozyk96/tick --target c02d0032a327affdfb62503379e6656f375f9352 --title 'Tick 1.1.0 for Linux x86-64' --notes-file README.md
