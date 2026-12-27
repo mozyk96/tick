@@ -1,4 +1,4 @@
-# Tick 1.0.0 standard library
+# Tick 1.1.0 standard library
 
 Use the [SDK guide](SDK.md) for error codes, limits, platform support and resource lifetimes. Set `TICK_STDLIB` to the absolute path of `stdlib`. Each section names its canonical `use std.name` import. A public `call` also accepts the import qualifier as its function name. Qualified record types use `.`. The signatures below omit implementation bodies.
 
@@ -1002,6 +1002,8 @@ public fn timestamp(utc: Utc): Result<i64, Error>
 public fn utc(seconds: i64): Result<Utc, Error>
 public fn parse_utc(value: text): Result<i64, Error>
 public fn format_utc(seconds: i64): Result<text, Error>
+public fn frame_delta(previous_ms: u64, now_ms: u64, limit_ms: u64): u64
+public fn next_frame(deadline_ms: u64, now_ms: u64, period_ms: u64): u64?
 ```
 
 ## collections
@@ -1212,6 +1214,8 @@ public fn count(value: u32): u32
 public fn rotate_left(value: u32, distance: u32): u32
 public fn rotate_right(value: u32, distance: u32): u32
 public fn reverse_bytes(value: u32): u32
+public fn extract(value: u32, start: u32, width: u32): u32?
+public fn insert(value: u32, field: u32, start: u32, width: u32): u32?
 ```
 
 ## bits_wide

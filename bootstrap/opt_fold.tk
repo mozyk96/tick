@@ -80,6 +80,14 @@ public fn increment(report: ref mut usize[], pass: usize): bool {
 
 fn math(e: ir.IrExpr, original: usize, lhs: ir.IrExpr, rhs: ir.IrExpr,
     exprs: ref mut ir.IrExpr[], report: ref mut usize[]): usize? {
+    // Drop only the literal, keeping the right operand and all its effects.
+    if lhs.kind == ir.k_int() and rhs.ty.kind == ir.ty_kind_int() {
+        if (lhs.uval == 0 and (e.op == ir.bin_add() or e.op == ir.bin_bit_or() or e.op == ir.bin_bit_xor())) or
+            (lhs.uval == 1 and e.op == ir.bin_mul()) {
+            if not increment(report,2) { return none }
+            return some(e.b)
+        }
+    }
     if lhs.ty.kind != ir.ty_kind_int() or rhs.kind != ir.k_int() { return some(original) }
     let n = range_int.literal(rhs)
     if n.negative { return some(original) }

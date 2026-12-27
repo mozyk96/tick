@@ -34,9 +34,9 @@ source, license and provenance before accepting a PR. Dependencies must be
 installed explicitly, and native objects should be treated as executable code.
 The registry server/repository is not yet published.
 
-## Check for updates (development branch)
+## Check for updates
 
-Build from the verified Linux 1.0.0 seed with
+Build from the verified Linux 1.1.0 seed with
 `sh bootstrap/bootstrap.sh --dev -o build/tick-dev`. This mode requires
 identical stage 1 and stage 2 binaries. The default release check additionally
 requires equality with the seed.
@@ -48,3 +48,22 @@ versions without leading zeros, prerelease labels or build metadata.
 A newer version is informational and may be incompatible. The check does
 not download archives, verify their contents, or modify any files.
 Exit status is zero on a successful check, even if updates are available.
+
+## Upgrade a locked library on Linux
+
+```sh
+tick outdated ./index.txt
+tick update ./index.txt demo 1.1.0
+tick test
+```
+
+Choose one exact newer X.Y.Z version at a time. The repository must match
+the original source. The compiler checks the old cache digest, the lock,
+the new Git commit and SHA-256, and the package name and version. Local
+archives cannot be silently replaced by a registry package.
+Keep project.tkc and tick.lock in version control. Avoid concurrent edits.
+The updater stages the archive and metadata and restores the original files
+if a rename fails. The three renames are not one crash-atomic operation.
+After interruption, inspect .tick-deps/.update for old.tkl and old.tkc
+before removing the working directory. A project on a filesystem without
+hard links cannot use this update path.

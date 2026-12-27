@@ -1,0 +1,53 @@
+#!/bin/bash
+# The native compiler finds this helper next to its running ELF.
+set -euo pipefail
+export LC_ALL=C
+die() { printf '%s\n' "$*" >&2; exit 1; }
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+bin="$root/current/bin"
+manifest="$root/current/setup.manifest"
+[[ -f "$root/.tick-setup" && -f "$manifest" && "$0" -ef "$bin/tick-update" ]] || die "Unmanaged installation"
+if [[ $# == 1 && $1 == --rollback ]]; then
+    exec "$bin/tick-setup" rollback --prefix "$root"
+fi
+current=$(sed -n 3p "$manifest")
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+base=https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64
+fetch() {
+    curl -q --fail --silent --show-error --proto '=https' --max-time 120 --max-filesize 134217728 "$base/$1" -o "$2"
+}
+archive="$work/setup.tar.gz"
+version_ok() { [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; }
+newer() { version_ok "$1" && [[ $1 != "$current" ]] && [[ $(printf '%s\n' "$current" "$1" | sort -V | tail -1) == "$1" ]]; }
+version_ok "$current" || die "Invalid installed version"
+if [[ $# == 3 && $1 == --archive ]]; then
+    cp -- "$2" "$archive"
+    sha=$3
+    latest=
+elif [[ $# == 0 || ( $# == 1 && $1 == --check ) ]]; then
+    fetch channel.txt "$work/channel"
+    read -r latest sha < "$work/channel"
+    version_ok "$latest" && [[ $sha =~ ^[0-9a-f]{64}$ ]] || die "Invalid release metadata"
+    echo "Installed $current, available $latest"
+    if [[ ${1:-} == --check ]] || ! newer "$latest"; then exit 0; fi
+    fetch "Tick-$latest-Linux-x86_64.tar.gz" "$archive"
+else
+    die "Usage: tick --update [--check | --rollback | --archive FILE SHA256]"
+fi
+[[ $sha =~ ^[0-9a-f]{64}$ ]] || die "Invalid SHA-256"
+printf '%s  %s\n' "$sha" "$archive" | sha256sum --check --status - || die "Archive checksum mismatch"
+tar --no-same-owner -xzf "$archive" -C "$work"
+setup="$work/Tick-Setup"
+version=$(sed -n 3p "$setup/payload/setup.manifest")
+newer "$version" || die "Expected a newer SDK"
+[[ -z $latest || $version == "$latest" ]] || die "Unexpected SDK version"
+opts=()
+for component in graphics examples docs; do
+    if ! grep -q "^$component|" "$manifest"; then opts+=("--no-$component"); fi
+done
+"$setup/tick-setup" install --prefix "$root" --source "$setup/payload" "${opts[@]}"
+if ! "$bin/tick-setup" verify --prefix "$root" || [[ $("$bin/tick" --version) != "tick $version" ]]; then
+    "$setup/tick-setup" rollback --prefix "$root"
+    die "Post-install verification failed"
+fi

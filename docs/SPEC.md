@@ -750,3 +750,11 @@ obligations; a dynamic sum that cannot be proven safe requires explicit
 cannot be passed directly to C or carry native layout attributes. There is
 no automatic dimensional algebra or conversion-factor system, and
 compile-time constants of record type are not supported.
+
+## Tick 1.1 compile-time layout checks
+
+`native_bits<T>()` is the target C ABI size in bits including padding.
+It accepts the same types as `native_size<T>()`.
+`let _ = static_assert(native_bits<u32>() == 32)` requires a foldable
+boolean. Success yields true. A false value fails compilation with
+E_STATIC_ASSERT and an unresolved runtime condition with E_STATIC_CONST.

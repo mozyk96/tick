@@ -134,12 +134,33 @@ fn add_locked(root: text, cache: text, scratch: text, input: text, origin: text,
     if source_package.compressed(bytes) {
         mut expanded: u8[] = array_new()
         return source_package.unpack(scratch, bytes, expanded) and
-            install(root, cache, scratch, expanded, origin, pin)
+            install(root, cache, scratch, expanded, origin, pin, false)
     }
-    return install(root, cache, scratch, bytes, origin, pin)
+    return install(root, cache, scratch, bytes, origin, pin, false)
 }
 
-fn install(root: text, cache: text, scratch: text, archive: ref u8[], origin: text, pin: text): bool {
+fn replace_field(meta: tkc_parse.Value,key: text,value: text,values: ref mut tkc_parse.Value[],members: ref tkc_parse.Member[]): bool {
+    let id = tkc_parse.find(meta,key,members) else { return false }
+    return array_set(values,id,tkc_parse.Value(tkc_parse.string_kind(),value,"",0,0))
+}
+
+// Keep original inodes until all three atomic replacements succeed.
+fn publish_update(scratch: text,destination: text,manifest: text,lockfile: text,
+    new_manifest: text,new_lock: text,archive: ref u8[]): bool {
+    let old = text_util.path_join(scratch,"old.tkl") else { return false }
+    let saved = text_util.path_join(scratch,"old.tkc") else { return false }
+    let staged = text_util.path_join(scratch,"new.tkl") else { return false }
+    if not host_io.write_new_file(staged,archive) or not host_io.link_new(destination,old) or
+        not host_io.link_new(manifest,saved) or not host_io.replace_file(staged,destination) { return false }
+    let changed = host_io.replace_file(new_manifest,manifest)
+    if changed and host_io.replace_file(new_lock,lockfile) { return true }
+    let restored = host_io.replace_file(old,destination)
+    let reverted = not changed or host_io.replace_file(saved,manifest)
+    if not restored or not reverted { print("error: restore original files from .tick-deps/.update") }
+    return false
+}
+
+fn install(root: text, cache: text, scratch: text, archive: ref u8[], origin: text, pin: text, updating: bool): bool {
     mut objects: tkl.Object[] = array_new()
     let header = tkl.decode(archive, objects) else { return false }
     if tkl.source_archive(archive) {
@@ -165,7 +186,21 @@ fn install(root: text, cache: text, scratch: text, archive: ref u8[], origin: te
     let deps = array_get(values, deps_id) else { return false }
     if deps.kind != tkc_parse.object_kind() or deps.count > 64 { return false }
     let resolved_pin = if text_len(pin) == 0 { header.version } else { pin }
-    if optional_field(deps, header.name, members) {
+    if updating {
+        mut locked: tkl.Dependency[] = array_new()
+        if not dependencies(root,locked) { return false }
+        let id = tkc_parse.find(deps,header.name,members) else { return false }
+        let meta = values.get(id) else { return false }
+        let old = string_field(meta,"version",values,members) else { return false }
+        let repo = string_field(meta,"source",values,members) else { return false }
+        let checksum = string_field(meta,"sha256",values,members) else { return false }
+        mut prior: u8[] = array_new()
+        if not text_util.text_eq(repo,origin) or not stable_version(old) or not stable_version(header.version) or
+            not newer_version(header.version,old) or not tkl.read_path(destination,prior) or
+            not digest.matches(prior,checksum) { return false }
+        if not replace_field(meta,"version",header.version,values,members) or
+            not replace_field(meta,"pin",pin,values,members) or not replace_field(meta,"sha256",hash,values,members) { return false }
+    } elif optional_field(deps, header.name, members) {
         let previous_id = tkc_parse.find(deps, header.name, members) else { return false }
         let previous = array_get(values, previous_id) else { return false }
         let old_version = string_field(previous, "version", values, members) else { return false }
@@ -190,6 +225,7 @@ fn install(root: text, cache: text, scratch: text, archive: ref u8[], origin: te
     if not tkc.serialize_unresolved(parsed.value, values, members, manifest_data) or
         not tkc.serialize_unresolved(deps_id, values, members, lock_data) or
         not host_io.write_file(new_manifest, manifest_data) or not host_io.write_file(new_lock, lock_data) { return false }
+    if updating { return publish_update(scratch,destination,manifest,lockfile,new_manifest,new_lock,archive) }
     let cached = if host_io.path_test("-e", destination) { matching_file(destination, archive) }
         else { host_io.write_new_file(destination, archive) }
     if not cached { return false }
@@ -409,7 +445,7 @@ public fn registry_read(path: text,entries: ref mut RegistryEntry[]): bool {
     return start == text_len(content)
 }
 
-fn install_registry(root: text,cache: text,scratch: text,entry: RegistryEntry): bool {
+fn install_registry(root: text,cache: text,scratch: text,entry: RegistryEntry,updating: bool): bool {
     let remote = github(entry.source) else { return false }
     if not commit_id(remote.pin) { return false }
     let directory = text_util.path_join(scratch,"repo") else { return false }
@@ -430,10 +466,10 @@ fn install_registry(root: text,cache: text,scratch: text,entry: RegistryEntry): 
     mut objects: tkl.Object[] = array_new()
     let header = tkl.decode(data,objects) else { return false }
     if not text_util.text_eq(header.name,entry.name) or not text_util.text_eq(header.version,entry.version) { return false }
-    return install(root,cache,scratch,data,remote.url,pin)
+    return install(root,cache,scratch,data,remote.url,pin,updating)
 }
 
-public fn registry_add(path: text,name: text,version: text): bool {
+public fn registry_add(path: text,name: text,version: text,updating: bool): bool {
     mut entries: RegistryEntry[] = array_new()
     if not registry_read(path,entries) { return false }
     for i in usize(0)..array_len(entries) {
@@ -444,7 +480,15 @@ public fn registry_add(path: text,name: text,version: text): bool {
         if host_io.path_test("-L",cache) or not host_io.mkdir_p(cache) { return false }
         let scratch = text_util.path_join(cache,".update") else { return false }
         if not host_io.create_directory(scratch) { return false }
-        let installed = install_registry(root,cache,scratch,item)
+        let installed = install_registry(root,cache,scratch,item,updating)
+        if updating and not installed {
+            let backup = text_util.path_join(scratch,"old.tkl") else { return false }
+            let saved = text_util.path_join(scratch,"old.tkc") else { return false }
+            let dest = package_path(cache,name) else { return false }
+            let manifest = text_util.path_join(root,"project.tkc") else { return false }
+            if (host_io.path_test("-e",backup) and not host_io.same_file(backup,dest)) or
+                (host_io.path_test("-e",saved) and not host_io.same_file(saved,manifest)) { return false }
+        }
         return remove_tree(scratch,0) and installed
     }
     return false

@@ -1,3 +1,4 @@
+use project.opt_fold
 use project.diag
 use project.float_bits
 use project.ir
@@ -1487,7 +1488,7 @@ fn indirect_call(ctx: ExprContext, node: syntax_expr.Node, pointer: Binding, lay
 }
 
 public fn native_query(node: syntax_expr.Node, name: text): bool {
-    return (node.op & 16) != 0 and (node.label == node.c or (node.op & 32) != 0) and (text_util.text_eq(name, "native_size") or text_util.text_eq(name, "native_align") or text_util.text_eq(name, "native_offset"))
+    return (node.op & 16) != 0 and (node.label == node.c or (node.op & 32) != 0) and (text_util.text_eq(name, "native_bits") or text_util.text_eq(name, "native_size") or text_util.text_eq(name, "native_align") or text_util.text_eq(name, "native_offset"))
 }
 
 struct NativePath {
@@ -1563,6 +1564,9 @@ fn native_measure(ctx: ExprContext, node: syntax_expr.Node, name: text, tokens: 
         let layout = semantic.native_layout(ty, layouts) else { return error(ctx, node, "E_FFI", "type has no C ABI layout") }
         size = layout.size
         align = layout.alignment
+    }
+    if text_util.text_eq(name,"native_bits") {
+        return emit_node(ctx,node,exprs,ir.ty_usize(ctx.pointer_bits),ir.k_int(),0,0,0,0,u64(size) * 8)
     }
     let value = if text_util.text_eq(name, "native_align") { align } else { size }
     return emit_node(ctx, node, exprs, ir.ty_usize(ctx.pointer_bits), ir.k_int(), 0, 0, 0, 0, u64(value))
@@ -1861,6 +1865,22 @@ fn builtin(ctx: ExprContext, node: syntax_expr.Node, name: text, expected: ir.Ty
     signatures: ref semantic.Signature[], params: ref semantic.Parameter[], bindings: ref Binding[],
     exprs: ref mut ir.IrExpr[], args: ref mut usize[]): Result {
     if node.op != 0 { return error(ctx, node, "E224", "named arguments require a declared function") }
+    if text_util.text_eq(name,"static_assert") {
+        if node.b != 1 { return arity(ctx,node,name,1) }
+        let item = child(ctx.source,nodes,node.a) else { return oom(ctx,node) }
+        let condition = expression(ctx,item.a,some(ir.ty_bool()),tokens,nodes,imports,declarations,
+            layouts,fields,signatures,params,bindings,exprs,args)
+        if semantic.has_error(condition.error) { return condition }
+        let facts: opt_fold.Constant[] = array_new()
+        mut report: usize[] = array_new()
+        if not report.push(0) { return oom(ctx,node) }
+        let id = opt_fold.rewrite(condition.value.id,opt_fold.Options(true,false,0),facts,exprs,args,report)
+            else { return error(ctx,node,"E_STATIC_CONST","static_assert needs a compile-time boolean") }
+        let literal = exprs.get(id) else { return oom(ctx,node) }
+        if literal.kind != ir.k_bool() { return error(ctx,node,"E_STATIC_CONST","static_assert needs a compile-time boolean") }
+        if literal.uval == 0 { return error(ctx,node,"E_STATIC_ASSERT","compile-time assertion failed") }
+        return Result(Value(id,ir.ty_bool()),none)
+    }
     let checked = semantic.checked_operator(name)
     if checked != 0 {
         if node.b != 2 { return arity(ctx, node, name, 2) }

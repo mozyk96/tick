@@ -1,6 +1,6 @@
-# Tick Setup 1.0
+# Tick Setup 1.1
 
-Tick Setup installs Tick 1.0.0 without changing the language version. Its
+Tick Setup installs Tick 1.1.0 and recognizes managed 1.0.0 installations. Its
 installation policy lives in Tick (installer/backend.tk). A narrow native
 filesystem bridge supplies file-kind and executable permission operations.
 
@@ -33,7 +33,7 @@ sh packaging/install.sh --archive Tick-Setup-Linux-x86_64.tar.gz --sha256 PUBLIS
 ```
 
 Release downloads and their checksums are listed at
-https://github.com/mozyk96/tick/releases/tag/v1.0.0. Shell integrations use managed
+https://github.com/mozyk96/tick/tree/linux-x86_64. Shell integrations use managed
 launchers in ~/.local/bin and a managed PATH entry for bash, zsh, fish or a
 POSIX profile. Log out or open a new shell if necessary. Use --no-path to
 skip all PATH changes.
@@ -98,3 +98,34 @@ Windows linking and execution must still be verified on the target.
 Linux installed Glide uses its bundled runner/checker rather than writing
 build artifacts into the managed installation. `glide build OUTPUT` uses a
 temporary adapter build and writes the requested executable outside the SDK.
+
+## Linux updates and completions
+
+For the first upgrade from 1.0.0, install 1.1.0 at the same prefix with
+the same component choices. Close applications using the SDK first.
+From a managed 1.1 installation run:
+
+```sh
+tick --update --check
+tick --update
+tick --update --rollback
+```
+
+Updates use Bash, curl, GNU coreutils, tar and gzip. The GitHub
+linux-x86_64 branch supplies channel.txt and the versioned archive via HTTPS.
+SHA-256 protects against corruption, not compromise of the publisher.
+To pin a digest obtained independently, run
+`tick --update --archive FILE SHA256`. The updater preserves installed
+component groups and refuses a same-version install or downgrade.
+Setup retains one previous generation. When rolling back to 1.0, use the
+1.1 Setup executable for further recovery because 1.0 cannot parse the 1.1
+manifest. Keep the extracted installer until you have verified the upgrade.
+
+To enable completions, source the output of `tick completions bash` or
+`tick completions zsh` in the corresponding shell after completion setup.
+For Fish use:
+
+```fish
+mkdir -p ~/.config/fish/completions
+tick completions fish > ~/.config/fish/completions/tick.fish
+```

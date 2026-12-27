@@ -165,7 +165,7 @@ public fn float_type(name: text): ir.Ty? {
 fn builtin(name: text): bool {
     let _ty = integer_type(name, 64) else {
         let _checked = checked_conversion(name, 64) else {
-            return checked_operator(name) != 0 or text_util.text_eq(name, "checked_cast") or text_util.text_eq(name, "native_size") or text_util.text_eq(name, "native_align") or text_util.text_eq(name, "native_offset") or text_util.text_eq(name, "char") or text_util.text_eq(name, "print") or text_util.text_eq(name, "some") or
+            return checked_operator(name) != 0 or text_util.text_eq(name, "checked_cast") or text_util.text_eq(name, "native_bits") or text_util.text_eq(name, "native_size") or text_util.text_eq(name, "native_align") or text_util.text_eq(name, "native_offset") or text_util.text_eq(name, "char") or text_util.text_eq(name, "print") or text_util.text_eq(name, "some") or
                 text_util.text_eq(name, "f32") or text_util.text_eq(name, "f64")
         }
         return true

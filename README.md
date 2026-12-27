@@ -1,4 +1,4 @@
-# Tick 1.0.0
+# Tick 1.1.0
 
 Tick is a native, self-hosted systems programming language built around
 checked arithmetic, explicit resource ownership, UTF-8 text and direct
@@ -20,7 +20,7 @@ small platform adapters bridge operating-system and graphics APIs.
 - **Setup:** native Glide installation UI and a shared verified CLI backend.
 
 **Tick 1.0.0 establishes the stable 1.x API baseline.**
-Download the verified Linux package and checksums from [GitHub Releases](https://github.com/mozyk96/tick/releases/tag/v1.0.0).
+See [1.1.0 changes](RELEASE_1.1.0.md) and [Linux downloads](https://github.com/mozyk96/tick/tree/linux-x86_64).
 Linux x86-64 is the verified reference host. Physical Vulkan, native
 Windows DirectX and additional hosted architectures require separate runtime
 verification. Read [known limits](KNOWN_ISSUES.md) and the

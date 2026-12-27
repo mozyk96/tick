@@ -136,7 +136,7 @@ fn collect(m: loader.Module, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.
             let name = loader.token_text(m, tokens, node.label) else { return invalid }
             let left = loader.token_text(m, tokens, skip_type_lines(m, tokens, syntax_expr.advance(syntax_expr.advance(node.label)))) else { return invalid }
             let right = parameter_tail(m, tokens, node.label) else { return fail(m, node, "invalid or duplicate generic parameters") }
-            if text_util.text_eq(name, "main") or text_util.text_eq(name, "Result") or text_util.text_eq(name, "checked_cast") or text_util.text_eq(name, "native_size") or text_util.text_eq(name, "native_align") or text_util.text_eq(name, "native_offset") or scalar(name) or
+            if text_util.text_eq(name, "main") or text_util.text_eq(name, "Result") or text_util.text_eq(name, "checked_cast") or text_util.text_eq(name, "native_bits") or text_util.text_eq(name, "native_size") or text_util.text_eq(name, "native_align") or text_util.text_eq(name, "native_offset") or scalar(name) or
                 scalar(left) or text_util.text_eq(left, "void") {
                 return fail(m, node, "reserved name or duplicate type parameter")
             }
@@ -437,7 +437,7 @@ fn rewrite(m: loader.Module, at: usize, current: Instance?, limit: usize, import
     let name = loader.token_text(m, tokens, member) else { return invalid }
     mut a = substitute(left, current)
     mut b = right
-    if n.tag == 6 and member == n.label and (text_util.text_eq(name, "native_size") or text_util.text_eq(name, "native_align") or text_util.text_eq(name, "native_offset")) {
+    if n.tag == 6 and member == n.label and (text_util.text_eq(name, "native_bits") or text_util.text_eq(name, "native_size") or text_util.text_eq(name, "native_align") or text_util.text_eq(name, "native_offset")) {
         if text_len(b) != 0 or not concrete_argument(m, a, tokens, nodes, jobs) { return fail(m, n, "native layout query needs one concrete local type") }
         let id = intern(m, a, tokens, names) else { return invalid }
         if not array_set(nodes, at, syntax_expr.Node(6, n.op | 32, n.start, n.end, n.a, n.b, id, n.label)) { return invalid }

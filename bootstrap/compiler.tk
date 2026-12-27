@@ -497,6 +497,10 @@ fn help() {
     print("  emit-library-object <source> <object> [--target <triple>]")
     print("                                      Compile exported functions into a native library object")
     print("  add <library.tkl|GitHub URL[@pin]>   Add a library to project.tkc and tick.lock")
+    print("  --update [--check | --rollback]     Update or restore a managed Linux SDK")
+    print("  --update --archive FILE SHA256      Use a verified local SDK archive")
+    print("  completions <bash|fish|zsh>         Print shell completions")
+    print("  update <index> <name> <version>     Upgrade one locked registry library")
     print("  outdated <index>                    Check for newer stable libraries offline")
     print("  registry check <index>              Validate a local registry index")
     print("  registry add <index> <name> <version>   Install a commit- and digest-pinned library")
@@ -1068,6 +1072,35 @@ fn pack_command(count: usize): i32 {
     return 0
 }
 
+fn sdk_update(count: usize): i32 {
+    if not text_util.text_eq(host_io.host_target(),"x86_64-unknown-linux-gnu") { return 2 }
+    mut args: text[] = array_new()
+    if not args.push("-c") or not args.push("exe=$(/usr/bin/readlink -f /proc/$PPID/exe) || exit 1; exec \"$(/usr/bin/dirname -- \"$exe\")/tick-update\" \"$@\"") or
+        not args.push("tick") { return 1 }
+    for i in usize(1)..count {
+        let value = arg_at(i) else { return 2 }
+        if not args.push(value) { return 1 }
+    }
+    let status = process_run("/bin/sh",args) else { return 1 }
+    if status != 0 { print("error: SDK update failed. Run from a managed Tick installation.")
+        return 1 }
+    return 0
+}
+
+fn completions(shell: text): i32 {
+    let words = "init new build run check test fmt clean doctor pack add registry outdated update completions version help --update --version --help"
+    if text_util.text_eq(shell,"fish") {
+        print("complete -c tick -n '__fish_use_subcommand' -a '{words}'")
+        print("complete -c tick -n '__fish_seen_subcommand_from registry' -a 'add check'")
+    } elif text_util.text_eq(shell,"bash") {
+        print("complete -o default -W '{words}' tick")
+    } elif text_util.text_eq(shell,"zsh") {
+        print("compdef '_arguments \"1:command:({words})\" \"*:file:_files\"' tick")
+    } else { print("error: choose bash, fish or zsh")
+        return 2 }
+    return 0
+}
+
 fn main(): i32 {
     let count = arg_count()
     if count == 0 {
@@ -1077,7 +1110,7 @@ fn main(): i32 {
     let name = arg_at(0) else { return 2 }
     if text_util.text_eq(name, "--version") or text_util.text_eq(name, "-V") or text_util.text_eq(name, "version") {
         if count != 1 { return usage() }
-        print("tick 1.0.0")
+        print("tick 1.1.0")
         return 0
     }
     if text_util.text_eq(name, "--help") or text_util.text_eq(name, "-h") or text_util.text_eq(name, "help") {
@@ -1099,6 +1132,23 @@ fn main(): i32 {
     if text_util.text_eq(name, "init") or text_util.text_eq(name, "new") { return scaffold(name, count) }
     if text_util.text_eq(name, "fmt") { return format_config(count) }
     if text_util.text_eq(name, "pack") { return pack_command(count) }
+    if text_util.text_eq(name,"--update") { return sdk_update(count) }
+    if text_util.text_eq(name,"completions") and count == 2 {
+        let shell = arg_at(1) else { return usage() }
+        return completions(shell)
+    }
+    if text_util.text_eq(name,"update") {
+        if count != 4 { print("usage: tick update <index> <name> <version>")
+            return 2 }
+        let index = arg_at(1) else { return usage() }
+        let library = arg_at(2) else { return usage() }
+        let version = arg_at(3) else { return usage() }
+        if not packages.registry_add(index,library,version,true) {
+            print("error: check the lock, repository, digest and target version (must be newer)")
+            return 1 }
+        print("updated {library} to {version}")
+        return 0
+    }
     if text_util.text_eq(name,"outdated") {
         if count != 2 { return usage() }
         let index = arg_at(1) else { return usage() }
@@ -1117,7 +1167,7 @@ fn main(): i32 {
         if text_util.text_eq(operation,"add") and count == 5 {
             let library_name = arg_at(3) else { return usage() }
             let version = arg_at(4) else { return usage() }
-            if not packages.registry_add(index,library_name,version) { print("error: registry install failed")
+            if not packages.registry_add(index,library_name,version,false) { print("error: registry install failed")
                 return 1 }
             print("added {library_name} {version}")
             return 0

@@ -41,5 +41,19 @@ for v in 0.99.99 2.0.0-rc.1 01.99.0 1.10.0 1.9.99 1.10.11 1.10.2 1.10.11+build; 
 done
 "$c" outdated ../versions | grep -Fx 'demo 1.0.0 -> 1.10.11'
 sha256sum -c ../before
+rm "$work/lib/library.tkl"
+"$c" pack demo 1.1.0 "$work/lib/module.tk" "$work/lib/library.tkl" --source
+git -C "$work/lib" -c user.name=Test -c user.email=test@example.invalid commit -qam upgrade
+newpin=$(git -C "$work/lib" rev-parse HEAD)
+newsha=$(sha256sum "$work/lib/library.tkl" | cut -d' ' -f1)
+printf 'demo|1.1.0|https://github.com/testing/demo@%s|%s|MIT\n' "$newpin" "$newsha" >> ../index
+sed "s/$newsha/$sha/" ../index > ../broken
+if "$c" update ../broken demo 1.1.0; then exit 1; fi
+sha256sum -c ../before
+"$c" update ../index demo 1.1.0
+grep -F "$newpin" tick.lock
+"$c" run --release
+if "$c" update ../index demo 1.0.0; then exit 1; fi
+grep -F "$newpin" tick.lock
 echo invalid >> tick.lock
 if "$c" outdated ../versions; then exit 1; fi

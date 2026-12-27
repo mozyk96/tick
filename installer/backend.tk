@@ -20,7 +20,7 @@ public struct Entry {
     public path: text
 }
 
-public fn version(): text { return "1.0.0" }
+public fn version(): text { return "1.1.0" }
 public fn all_components(): Options { return Options(true,true,true) }
 public fn kind(path: text): u32 {
     let mut buf = zero_bytes(4096)
@@ -157,14 +157,14 @@ fn same_path(a: text, b: text): bool {
     return true
 }
 
-fn parse_manifest(source: text, entries: ref mut Entry[]): bool {
+fn parse_manifest(source: text, entries: ref mut Entry[], installed: bool): bool {
     let mut lines: text[] = []
     let _ = strings.split(source,"\n",lines) else error cause { return false }
     if lines.len() < 3 or lines.len() > 10000 { return false }
     if not strings.equal(lines.get(0) else "", "TICK-SETUP-1") { return false }
     let target_name = if target.os == windows { "windows-x86_64" } else { "linux-x86_64" }
     if not strings.equal(lines.get(1) else "",target_name) { return false }
-    if not strings.equal(lines.get(2) else "",version()) { return false }
+    if not strings.equal(lines.get(2) else "",version()) and not (installed and strings.equal(lines.get(2) else "","1.0.0")) { return false }
     let mut required = false
     for i in usize(3)..lines.len() {
         let line = lines.get(i) else { return false }
@@ -250,11 +250,11 @@ fn root_ready(root: text): bool {
     return marker_valid(root)
 }
 
-fn get_entries(root: text, entries: ref mut Entry[]): bool {
+fn get_entries(root: text, entries: ref mut Entry[], installed: bool = true): bool {
     let path = manifest_path(root) else { return false }
     if kind(path) != 1 { return false }
     let source = file(path,4194304) else error cause { return false }
-    return parse_manifest(source,entries)
+    return parse_manifest(source,entries,installed)
 }
 
 fn verify_entries(root: text, entries: ref Entry[], options: Options): bool {
@@ -280,7 +280,7 @@ fn installed_manifest(stage: text, entries: ref Entry[], options: Options): bool
     let path = manifest_path(stage) else { return false }
     let target_name = if target.os == windows { "windows-x86_64" } else { "linux-x86_64" }
     let header = strings.concat("TICK-SETUP-1\n",target_name) else { return false }
-    let text1 = strings.concat(header,"\n1.0.0\n") else { return false }
+    let text1 = strings.concat(header,"\n1.1.0\n") else { return false }
     let _ = file.write(path,text1) else error cause { return false }
     for i in usize(0)..entries.len() {
         let e = entries.get(i) else { return false }
@@ -402,7 +402,7 @@ public fn install(source: text, prefix: text, options: Options, repair: bool = f
         return 2 }
     let mut entries: Entry[] = []
     print("Checking package integrity...")
-    if not get_entries(payload,entries) or not verify_entries(payload,entries,options) { return 3 }
+    if not get_entries(payload,entries,false) or not verify_entries(payload,entries,options) { return 3 }
     if not root_ready(root) { print("Refusing an unmanaged or unavailable installation directory")
         return 4 }
     if not lock(root) { print("Another setup is active or an interrupted lock remains")
@@ -434,7 +434,7 @@ public fn install(source: text, prefix: text, options: Options, repair: bool = f
         return 7
     }
     if damaged and not erase_generation(swap,true) { return 7 }
-    print("Tick 1.0.0 installed.")
+    print("Tick 1.1.0 installed.")
     return 0
 }
 

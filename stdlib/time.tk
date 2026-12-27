@@ -178,3 +178,18 @@ public fn format_utc(seconds: i64): Result<text, Error> {
     let value = text_from_utf8(output) else { return error(Error(4)) }
     return value
 }
+
+// Bound the animation step after suspend or a stalled render loop.
+public fn frame_delta(previous_ms: u64, now_ms: u64, limit_ms: u64): u64 {
+    let elapsed = checked_sub(now_ms,previous_ms) else { return 0 }
+    return if elapsed > limit_ms { limit_ms } else { elapsed }
+}
+
+// Skip missed deadlines without drifting from the original frame phase.
+public fn next_frame(deadline_ms: u64, now_ms: u64, period_ms: u64): u64? {
+    if period_ms == 0 { return none }
+    if deadline_ms > now_ms { return some(deadline_ms) }
+    let elapsed = checked_sub(now_ms,deadline_ms) else { return none }
+    let wait = checked_sub(period_ms,elapsed % period_ms) else { return none }
+    return checked_add(now_ms,wait)
+}
