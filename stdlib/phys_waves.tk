@@ -1,0 +1,44 @@
+// SI units; angles in radians. Invalid or non-finite inputs/results return none.
+use std.math
+
+public fn frequency(period: f64): f64? {
+    if not math.finite_f64(period) or period <= 0.0 { return none }
+    let value = 1.0/period
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn speed(frequency: f64, wavelength: f64): f64? {
+    if not math.finite_f64(frequency) or not math.finite_f64(wavelength) or frequency < 0.0 or wavelength < 0.0 { return none }
+    let value = frequency*wavelength
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn wavelength(speed: f64, frequency: f64): f64? {
+    if not math.finite_f64(speed) or not math.finite_f64(frequency) or speed < 0.0 or frequency <= 0.0 { return none }
+    let value = speed/frequency
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn photon_energy(frequency: f64): f64? {
+    if not math.finite_f64(frequency) or frequency < 0.0 { return none }
+    let value = 6.62607015e-34*frequency
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn refractive_index(speed: f64): f64? {
+    if not math.finite_f64(speed) or speed <= 0.0 { return none }
+    let value = 299792458.0/speed
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn lens_image_distance(focal_length: f64, object_distance: f64): f64? {
+    if not math.finite_f64(focal_length) or not math.finite_f64(object_distance) or focal_length == 0.0 or object_distance == 0.0 or focal_length == object_distance { return none }
+    let value = 1.0/(1.0/focal_length-1.0/object_distance)
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}

@@ -1,0 +1,37 @@
+// SI units; angles in radians. Invalid or non-finite inputs/results return none.
+use std.math
+
+public fn ideal_gas_pressure(moles: f64, temperature: f64, volume: f64): f64? {
+    if not math.finite_f64(moles) or not math.finite_f64(temperature) or not math.finite_f64(volume) or moles < 0.0 or temperature < 0.0 or volume <= 0.0 { return none }
+    let value = moles*8.31446261815324*temperature/volume
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn heat(mass: f64, specific_heat: f64, delta_temperature: f64): f64? {
+    if not math.finite_f64(mass) or not math.finite_f64(specific_heat) or not math.finite_f64(delta_temperature) or mass < 0.0 or specific_heat < 0.0 { return none }
+    let value = mass*specific_heat*delta_temperature
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn linear_expansion(length: f64, coefficient: f64, delta_temperature: f64): f64? {
+    if not math.finite_f64(length) or not math.finite_f64(coefficient) or not math.finite_f64(delta_temperature) or length < 0.0 { return none }
+    let value = length*coefficient*delta_temperature
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn heat_flow(conductivity: f64, area: f64, delta_temperature: f64, thickness: f64): f64? {
+    if not math.finite_f64(conductivity) or not math.finite_f64(area) or not math.finite_f64(delta_temperature) or not math.finite_f64(thickness) or conductivity < 0.0 or area < 0.0 or thickness <= 0.0 { return none }
+    let value = conductivity*area*delta_temperature/thickness
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn carnot_efficiency(cold: f64, hot: f64): f64? {
+    if not math.finite_f64(cold) or not math.finite_f64(hot) or cold < 0.0 or hot <= 0.0 or cold > hot { return none }
+    let value = 1.0-cold/hot
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}

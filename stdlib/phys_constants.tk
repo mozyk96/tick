@@ -1,0 +1,9 @@
+// Exact SI defining constants and CODATA/standard reference values.
+public fn light_speed(): f64 { return 299792458.0 }
+public fn planck(): f64 { return 6.62607015e-34 }
+public fn boltzmann(): f64 { return 1.380649e-23 }
+public fn elementary_charge(): f64 { return 1.602176634e-19 }
+public fn avogadro(): f64 { return 6.02214076e23 }
+public fn gas_constant(): f64 { return 8.31446261815324 }
+public fn gravitational_constant(): f64 { return 6.67430e-11 }
+public fn standard_gravity(): f64 { return 9.80665 }

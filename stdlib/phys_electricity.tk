@@ -1,0 +1,58 @@
+// SI units; angles in radians. Invalid or non-finite inputs/results return none.
+use std.math
+
+public fn voltage(current: f64, resistance: f64): f64? {
+    if not math.finite_f64(current) or not math.finite_f64(resistance) or resistance < 0.0 { return none }
+    let value = current*resistance
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn current(voltage: f64, resistance: f64): f64? {
+    if not math.finite_f64(voltage) or not math.finite_f64(resistance) or resistance <= 0.0 { return none }
+    let value = voltage/resistance
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn resistance(voltage: f64, current: f64): f64? {
+    if not math.finite_f64(voltage) or not math.finite_f64(current) or current == 0.0 or voltage/current < 0.0 { return none }
+    let value = voltage/current
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn power(voltage: f64, current: f64): f64? {
+    if not math.finite_f64(voltage) or not math.finite_f64(current) { return none }
+    let value = voltage*current
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn capacitor_energy(capacitance: f64, voltage: f64): f64? {
+    if not math.finite_f64(capacitance) or not math.finite_f64(voltage) or capacitance < 0.0 { return none }
+    let value = 0.5*capacitance*voltage*voltage
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn coulomb_force(charge_a: f64, charge_b: f64, distance: f64): f64? {
+    if not math.finite_f64(charge_a) or not math.finite_f64(charge_b) or not math.finite_f64(distance) or distance <= 0.0 { return none }
+    let value = 8.987551792261171e9*charge_a/distance*charge_b/distance
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn electric_field(charge: f64, distance: f64): f64? {
+    if not math.finite_f64(charge) or not math.finite_f64(distance) or distance <= 0.0 { return none }
+    let value = 8.987551792261171e9*charge/distance/distance
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn magnetic_flux(field: f64, area: f64, angle: f64): f64? {
+    if not math.finite_f64(field) or not math.finite_f64(area) or not math.finite_f64(angle) or area < 0.0 { return none }
+    let value = field*area*math.cos(angle)
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}

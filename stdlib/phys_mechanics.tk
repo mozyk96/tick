@@ -1,0 +1,93 @@
+// SI units; angles in radians. Invalid or non-finite inputs/results return none.
+use std.math
+
+public fn gravitational_energy(mass: f64, gravity: f64, height: f64): f64? {
+    if not math.finite_f64(mass) or not math.finite_f64(gravity) or not math.finite_f64(height) or mass < 0.0 or gravity < 0.0 { return none }
+    let value = mass*gravity*height
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn work(force: f64, distance: f64, angle: f64): f64? {
+    if not math.finite_f64(force) or not math.finite_f64(distance) or not math.finite_f64(angle) or force < 0.0 or distance < 0.0 { return none }
+    let value = force*distance*math.cos(angle)
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn power(work: f64, seconds: f64): f64? {
+    if not math.finite_f64(work) or not math.finite_f64(seconds) or seconds <= 0.0 { return none }
+    let value = work/seconds
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn density(mass: f64, volume: f64): f64? {
+    if not math.finite_f64(mass) or not math.finite_f64(volume) or mass < 0.0 or volume <= 0.0 { return none }
+    let value = mass/volume
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn pressure(force: f64, area: f64): f64? {
+    if not math.finite_f64(force) or not math.finite_f64(area) or force < 0.0 or area <= 0.0 { return none }
+    let value = force/area
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn gravity_force(mass_a: f64, mass_b: f64, distance: f64): f64? {
+    if not math.finite_f64(mass_a) or not math.finite_f64(mass_b) or not math.finite_f64(distance) or mass_a < 0.0 or mass_b < 0.0 or distance <= 0.0 { return none }
+    let value = 6.67430e-11*mass_a/distance*mass_b/distance
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn centripetal_acceleration(speed: f64, radius: f64): f64? {
+    if not math.finite_f64(speed) or not math.finite_f64(radius) or speed < 0.0 or radius <= 0.0 { return none }
+    let value = speed*speed/radius
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn spring_force(stiffness: f64, displacement: f64): f64? {
+    if not math.finite_f64(stiffness) or not math.finite_f64(displacement) or stiffness < 0.0 { return none }
+    let value = -stiffness*displacement
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn spring_energy(stiffness: f64, displacement: f64): f64? {
+    if not math.finite_f64(stiffness) or not math.finite_f64(displacement) or stiffness < 0.0 { return none }
+    let value = 0.5*stiffness*displacement*displacement
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn pendulum_period(length: f64, gravity: f64): f64? {
+    if not math.finite_f64(length) or not math.finite_f64(gravity) or length <= 0.0 or gravity <= 0.0 { return none }
+    let value = 2.0*math.pi()*math.sqrt(length/gravity)
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn oscillator_period(mass: f64, stiffness: f64): f64? {
+    if not math.finite_f64(mass) or not math.finite_f64(stiffness) or mass <= 0.0 or stiffness <= 0.0 { return none }
+    let value = 2.0*math.pi()*math.sqrt(mass/stiffness)
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn angular_momentum(inertia: f64, angular_velocity: f64): f64? {
+    if not math.finite_f64(inertia) or not math.finite_f64(angular_velocity) or inertia < 0.0 { return none }
+    let value = inertia*angular_velocity
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn torque(force: f64, arm: f64, angle: f64): f64? {
+    if not math.finite_f64(force) or not math.finite_f64(arm) or not math.finite_f64(angle) or force < 0.0 or arm < 0.0 { return none }
+    let value = force*arm*math.sin(angle)
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}

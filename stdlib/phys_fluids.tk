@@ -1,0 +1,30 @@
+// SI units; angles in radians. Invalid or non-finite inputs/results return none.
+use std.math
+
+public fn hydrostatic_pressure(density: f64, gravity: f64, depth: f64): f64? {
+    if not math.finite_f64(density) or not math.finite_f64(gravity) or not math.finite_f64(depth) or density < 0.0 or gravity < 0.0 or depth < 0.0 { return none }
+    let value = density*gravity*depth
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn buoyancy(density: f64, gravity: f64, volume: f64): f64? {
+    if not math.finite_f64(density) or not math.finite_f64(gravity) or not math.finite_f64(volume) or density < 0.0 or gravity < 0.0 or volume < 0.0 { return none }
+    let value = density*gravity*volume
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn flow_rate(area: f64, velocity: f64): f64? {
+    if not math.finite_f64(area) or not math.finite_f64(velocity) or area < 0.0 { return none }
+    let value = area*velocity
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn dynamic_pressure(density: f64, speed: f64): f64? {
+    if not math.finite_f64(density) or not math.finite_f64(speed) or density < 0.0 or speed < 0.0 { return none }
+    let value = 0.5*density*speed*speed
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}

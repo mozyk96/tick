@@ -1,0 +1,89 @@
+use std.math
+use std.phys.mechanics
+use std.phys.thermo
+use std.phys.electricity
+use std.phys.waves
+use std.phys.fluids
+use std.phys.constants
+fn main(): i32 {
+    let v1 = mechanics.gravitational_energy(2.0,10.0,3.0) else { return 1 }
+    if not math.approximately(v1,60.0,0.0,0.00000001) { return 1 }
+    let v2 = mechanics.work(10.0,2.0,0.0) else { return 2 }
+    if not math.approximately(v2,20.0,0.0,0.00000001) { return 2 }
+    let v3 = mechanics.power(100.0,5.0) else { return 3 }
+    if not math.approximately(v3,20.0,0.0,0.00000001) { return 3 }
+    let v4 = mechanics.density(10.0,2.0) else { return 4 }
+    if not math.approximately(v4,5.0,0.0,0.00000001) { return 4 }
+    let v5 = mechanics.pressure(100.0,2.0) else { return 5 }
+    if not math.approximately(v5,50.0,0.0,0.00000001) { return 5 }
+    let v6 = mechanics.gravity_force(1.0,1.0,1.0) else { return 6 }
+    if not math.approximately(v6,6.6743e-11,0.0,0.00000001) { return 6 }
+    let v7 = mechanics.centripetal_acceleration(6.0,3.0) else { return 7 }
+    if not math.approximately(v7,12.0,0.0,0.00000001) { return 7 }
+    let v8 = mechanics.spring_force(10.0,2.0) else { return 8 }
+    if not math.approximately(v8,-20.0,0.0,0.00000001) { return 8 }
+    let v9 = mechanics.spring_energy(10.0,2.0) else { return 9 }
+    if not math.approximately(v9,20.0,0.0,0.00000001) { return 9 }
+    let v10 = mechanics.pendulum_period(10.0,10.0) else { return 10 }
+    if not math.approximately(v10,6.283185307179586,0.0,0.00000001) { return 10 }
+    let v11 = mechanics.oscillator_period(2.0,2.0) else { return 11 }
+    if not math.approximately(v11,6.283185307179586,0.0,0.00000001) { return 11 }
+    let v12 = mechanics.angular_momentum(2.0,3.0) else { return 12 }
+    if not math.approximately(v12,6.0,0.0,0.00000001) { return 12 }
+    let v13 = mechanics.torque(10.0,2.0,1.5707963267948966) else { return 13 }
+    if not math.approximately(v13,20.0,0.0,0.00000001) { return 13 }
+    let v14 = thermo.ideal_gas_pressure(1.0,300.0,1.0) else { return 14 }
+    if not math.approximately(v14,2494.338785445972,0.0,0.00000001) { return 14 }
+    let v15 = thermo.heat(2.0,4200.0,10.0) else { return 15 }
+    if not math.approximately(v15,84000.0,0.0,0.00000001) { return 15 }
+    let v16 = thermo.linear_expansion(2.0,0.001,10.0) else { return 16 }
+    if not math.approximately(v16,0.02,0.0,0.00000001) { return 16 }
+    let v17 = thermo.heat_flow(2.0,3.0,10.0,0.5) else { return 17 }
+    if not math.approximately(v17,120.0,0.0,0.00000001) { return 17 }
+    let v18 = thermo.carnot_efficiency(300.0,600.0) else { return 18 }
+    if not math.approximately(v18,0.5,0.0,0.00000001) { return 18 }
+    let v19 = electricity.voltage(2.0,5.0) else { return 19 }
+    if not math.approximately(v19,10.0,0.0,0.00000001) { return 19 }
+    let v20 = electricity.current(10.0,5.0) else { return 20 }
+    if not math.approximately(v20,2.0,0.0,0.00000001) { return 20 }
+    let v21 = electricity.resistance(10.0,2.0) else { return 21 }
+    if not math.approximately(v21,5.0,0.0,0.00000001) { return 21 }
+    let v22 = electricity.power(10.0,2.0) else { return 22 }
+    if not math.approximately(v22,20.0,0.0,0.00000001) { return 22 }
+    let v23 = electricity.capacitor_energy(2.0,3.0) else { return 23 }
+    if not math.approximately(v23,9.0,0.0,0.00000001) { return 23 }
+    let v24 = electricity.coulomb_force(0.000001,-0.000001,1.0) else { return 24 }
+    if not math.approximately(v24,-0.008987551792261171,0.0,0.00000001) { return 24 }
+    let v25 = electricity.electric_field(0.000001,1.0) else { return 25 }
+    if not math.approximately(v25,8987.55179226117,0.0,0.00000001) { return 25 }
+    let v26 = electricity.magnetic_flux(2.0,3.0,0.0) else { return 26 }
+    if not math.approximately(v26,6.0,0.0,0.00000001) { return 26 }
+    let v27 = waves.frequency(0.5) else { return 27 }
+    if not math.approximately(v27,2.0,0.0,0.00000001) { return 27 }
+    let v28 = waves.speed(10.0,2.0) else { return 28 }
+    if not math.approximately(v28,20.0,0.0,0.00000001) { return 28 }
+    let v29 = waves.wavelength(20.0,10.0) else { return 29 }
+    if not math.approximately(v29,2.0,0.0,0.00000001) { return 29 }
+    let v30 = waves.photon_energy(1.0e14) else { return 30 }
+    if not math.approximately(v30,6.62607015e-20,0.0,0.00000001) { return 30 }
+    let v31 = waves.refractive_index(149896229.0) else { return 31 }
+    if not math.approximately(v31,2.0,0.0,0.00000001) { return 31 }
+    let v32 = waves.lens_image_distance(2.0,4.0) else { return 32 }
+    if not math.approximately(v32,4.0,0.0,0.00000001) { return 32 }
+    let v33 = fluids.hydrostatic_pressure(1000.0,10.0,2.0) else { return 33 }
+    if not math.approximately(v33,20000.0,0.0,0.00000001) { return 33 }
+    let v34 = fluids.buoyancy(1000.0,10.0,2.0) else { return 34 }
+    if not math.approximately(v34,20000.0,0.0,0.00000001) { return 34 }
+    let v35 = fluids.flow_rate(2.0,3.0) else { return 35 }
+    if not math.approximately(v35,6.0,0.0,0.00000001) { return 35 }
+    let v36 = fluids.dynamic_pressure(2.0,3.0) else { return 36 }
+    if not math.approximately(v36,9.0,0.0,0.00000001) { return 36 }
+    if constants.light_speed() != 299792458.0 { return 80 }
+    if mechanics.density(1.0,0.0) != none { return 81 }
+    if thermo.carnot_efficiency(500.0,300.0) != none { return 82 }
+    if electricity.current(1.0,0.0) != none { return 83 }
+    if waves.lens_image_distance(2.0,2.0) != none { return 84 }
+    if fluids.hydrostatic_pressure(1.0,1.0,-1.0) != none { return 85 }
+    if mechanics.power(1.0e308,1.0e-308) != none { return 86 }
+    return 0
+}
