@@ -10,6 +10,7 @@ The current distribution targets glibc 2.34 or newer on x86-64. No sudo or
 distribution package manager is required for installation. Native application
 builds still require a working system linker/driver (cc); the graphics component
 requires Wayland, EGL/GLES, Vulkan loader, Cairo and Pango system libraries.
+Glide 2.0 SVG icons require librsvg. Use `glide --version` to identify the installed graphics bundle.
 Musl-only distributions and other CPU architectures need separate native builds.
 
 After extracting the CLI distribution, run one command:

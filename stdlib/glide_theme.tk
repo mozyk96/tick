@@ -37,3 +37,29 @@ public fn named(name: text): Palette? {
 public fn style(palette: Palette): glide.Style {
     return glide.Style(palette.panel,palette.text_color,palette.hover,palette.pressed,8,6)
 }
+
+public struct Theme {
+    public colors: Palette
+    public family: text
+    public body_size: usize
+    public spacing: usize
+    public reduced_motion: bool
+    public transparency: bool
+}
+
+public fn desktop(colors: Palette,reduced_motion: bool = false,transparency: bool = true): Theme {
+    return Theme(colors,"Comfortaa",15,12,reduced_motion,transparency)
+}
+
+public fn apply(widget: glide.Widget,settings: Theme): glide.Widget {
+    let mut styled = widget
+    styled.visual.font_family = settings.family
+    styled.visual.font_size = settings.body_size
+    if settings.reduced_motion { styled.visual.fade_ms = 0 }
+    if not settings.transparency and (strings.equal(styled.visual.effect,"glass") or strings.equal(styled.visual.effect,"liquid-glass") or strings.equal(styled.visual.effect,"blur")) {
+        styled.visual.background = some(settings.colors.panel)
+        styled.visual.effect = ""
+        styled.visual.opacity = 255
+    }
+    return styled
+}

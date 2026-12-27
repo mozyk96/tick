@@ -1418,7 +1418,7 @@ internal name/version before adding it to the existing locked dependency
 cache. There is no automatic network access during builds or dependency
 solver. The registry repository itself has not been published.
 
-## Glide 2 development preview • edge panels
+## Glide 2.0 edge panels
 
 Use one `std.glide.motion.Reveal` per surface. Initialize with
 `motion.reveal(true)` and retain the result of each update.
@@ -1435,3 +1435,53 @@ signed offset in the compositor before clipping. For a left dock use negative
 horizontal travel. For a top bar use negative vertical travel. Include the
 gap in the travel distance. Reduced motion keeps the delay and skips sliding.
 The controller owns no Wayland surfaces or event listeners.
+
+## Glide 2.0 for Tick 1.1 on Linux x86-64
+
+Run `glide demo` for an interactive dock preview or `glide demo dock.ppm`
+to render an offscreen frame. The example only changes local state. Use Tab,
+Space or Enter to change the selected edge, transparency and appearance.
+Escape closes the window. Install librsvg, a C compiler and the graphics
+component. Comfortaa is optional. Pango falls back to installed fonts.
+
+### Components and style
+
+Use `theme.desktop(theme.lumios())` to create a theme. Override family,
+body_size, spacing, colors, reduced_motion and transparency on a mutable
+copy. Apply it to a widget with `theme.apply`. Reduced motion removes fades.
+Pass the same flag to advance_reveal for edge slides. Disabling transparency
+turns blur, glass and liquid glass into solid panels. `effects.frosted`
+adds a tinted blur. Use `widgets.choice` for a selected option and
+`widgets.toggle` for a focusable switch row. Reserve ID zero for decoration.
+Recreate controls from your model on change. Keep focus and pointer state
+between frames. See examples/glide2.tk.
+
+### Responsive layout and icons
+
+`layout.adaptive(bounds,count,index,minimum,gap,limit)` fits as many columns
+as possible, down to one. Zero limit means unlimited. A GLD Grid accepts
+`min-column-width` in pixels, which overrides fixed columns. A short final
+row retains the earlier column widths.
+
+```
+Grid {
+  min-column-width: 96
+  gap: 8
+  Svg { source: $icon; color: #5fbfaf; width: 32; height: 32 }
+  Text { text: "Library" }
+}
+```
+
+Use trusted inline SVG text, including a viewBox, in source. Omit color
+to keep the original colors. The same feature is exposed as widgets.icon
+and gpu.svg. A tint uses the alpha channel as a mask. The Linux OpenGL
+renderer loads librsvg at runtime. It caches rasterizations by source
+and pixel size per window. Limits are 64 KiB and 512 by 512 pixels per
+icon. Use a bounded cell. With an invalid SVG, missing librsvg or an
+unsupported backend, rendering returns false. GLD check validates layout
+and bindings only. The SVG path currently requires OpenGL.
+
+```sh
+glide check examples/glide2.gld --bind count 0
+glide run examples/glide2.gld --backend opengl --software --bind count 0
+```

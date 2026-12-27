@@ -1,4 +1,4 @@
-// A strict subset of Glide 1.0 .gld: Row/Column, Text, Button and named actions.
+// Glide 2 declarative documents.
 use std.glide
 use std.glide.theme as theme
 use std.tlgp
@@ -101,6 +101,7 @@ struct Node {
     public grow: usize
     public align: u8
     public justify: u8
+    public min_column: usize
     public columns: usize
     public scroll_start: usize
     public row_height: usize
@@ -131,6 +132,7 @@ fn kind(name: text): u8? {
     if eq(name,"Progress") { return some(u8(8)) }
     if eq(name,"Checkbox") { return some(u8(9)) }
     if eq(name,"Slider") { return some(u8(10)) }
+    if eq(name,"Svg") { return some(u8(15)) }
     if eq(name,"Grid") { return some(u8(11)) }
     if eq(name,"Stack") { return some(u8(12)) }
     if eq(name,"Input") { return some(u8(13)) }
@@ -235,6 +237,12 @@ fn property(node: Node, key: text, value: Token, bindings: ref Binding[]): Node?
     let text_value = resolve(value,bindings) else { return none }
     let resolved = Token(value.kind,text_value,value.next)
     if eq(key,"text") and (node.kind == 0 or node.kind == 1 or node.kind == 9 or node.kind == 13) { next.label = text_value }
+    elif eq(key,"source") and node.kind == 15 { next.label = text_value }
+    elif eq(key,"min-column-width") and node.kind == 11 {
+        let n = integer(resolved) else { return none }
+        if n == 0 { return none }
+        next.min_column = n
+    }
     elif eq(key,"on-click") and node.kind == 1 and value.kind == 2 { next.action = text_value }
     elif eq(key,"on-change") and (node.kind == 9 or node.kind == 10 or node.kind == 13) and value.kind == 2 { next.action = text_value }
     elif eq(key,"bind") and (node.kind == 9 or node.kind == 10 or node.kind == 13 or node.kind == 14) and value.kind == 2 { next.binding = text_value }
@@ -396,7 +404,7 @@ fn parse_node(source: text, start: usize, depth: usize, bindings: ref Binding[],
         style.foreground = some(palette.text_color)
         style.radius = palette.radius
         height = 36 }
-    let mut node = Node(node_kind,"","","","",true,true,padding,gap,width,height,1,0,0,2,0,36,0,true,style,0,0,0)
+    let mut node = Node(node_kind,"","","","",true,true,padding,gap,width,height,1,0,0,0,2,0,36,0,true,style,0,0,0)
     if not nodes.push(node) { return none }
     let mut pos = open.next
     let mut seen: text[] = array_new()
@@ -404,6 +412,7 @@ fn parse_node(source: text, start: usize, depth: usize, bindings: ref Binding[],
         if not array_set(failure,0,pos) { return none }
         let name = token(source,pos) else { return none }
         if name.kind == 125 {
+            if node.kind == 15 and (text_len(node.label) == 0 or text_len(node.label) > 65536) { return none }
             if (node.kind == 13 or node.kind == 14) and text_len(node.binding) == 0 { return none }
             if text_len(node.binding) != 0 {
                 let bound = binding_value(bindings,node.binding) else { return none }
@@ -462,7 +471,7 @@ fn append_widget(node: Node, bounds: tlgp.Rect, widgets: ref mut glide.Widget[],
         }
     }
     let id = checked_add(widgets.len(),usize(1)) else { return false }
-    let widget_kind = if node.kind == 0 { if node.text_align == 1 { u8(7) } elif node.text_align == 2 { u8(8) } else { u8(0) } } elif node.kind == 1 { u8(1) } elif node.kind == 7 { u8(3) } elif node.kind == 8 { u8(4) } elif node.kind == 9 { u8(5) } elif node.kind == 10 { u8(6) } elif node.kind == 13 { u8(9) } else { u8(2) }
+    let widget_kind = if node.kind == 15 { u8(11) } elif node.kind == 0 { if node.text_align == 1 { u8(7) } elif node.text_align == 2 { u8(8) } else { u8(0) } } elif node.kind == 1 { u8(1) } elif node.kind == 7 { u8(3) } elif node.kind == 8 { u8(4) } elif node.kind == 9 { u8(5) } elif node.kind == 10 { u8(6) } elif node.kind == 13 { u8(9) } else { u8(2) }
     if not widgets.push(glide.Widget(id,bounds,node.label,widget_kind,(node.kind == 1 or node.kind == 9 or node.kind == 10 or node.kind == 13) and node.enabled,node.name,node.binding,node.visual,node.progress)) { return false }
     if (node.kind == 1 or node.kind == 9 or node.kind == 10 or node.kind == 13) and text_len(node.action) != 0 { return actions.push(Action(id,node.action)) }
     return true
@@ -549,7 +558,14 @@ fn layout(nodes: ref Node[], index: usize, bounds: tlgp.Rect, widgets: ref mut g
     if visible == 0 { return true }
     if node.kind == 11 or node.kind == 12 {
         let area = tlgp.Rect(origin_x,origin_y,inner_w,inner_h)
-        let columns = if node.kind == 11 { node.columns } else { usize(1) }
+        let mut columns = if node.kind == 11 { node.columns } else { usize(1) }
+        if node.min_column != 0 {
+            let available = checked_add(inner_w,node.gap) else { return false }
+            let stride = checked_add(node.min_column,node.gap) else { return false }
+            if stride == 0 { return false }
+            let fit = available/stride
+            columns = if fit == 0 { usize(1) } elif fit > visible { visible } else { fit }
+        }
         if columns == 0 { return false }
         let excess = checked_sub(columns,usize(1)) else { return false }
         let total = checked_add(visible,excess) else { return false }

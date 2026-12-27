@@ -13,7 +13,7 @@ small platform adapters bridge operating-system and graphics APIs.
 - **TLGP:** portable raster graphics and native GPU-backed 2D windows,
   Unicode text, shader effects, liquid glass, indexed 3D meshes with CPU or
   native OpenGL depth testing; Vulkan/DirectX mesh paths await runtime validation.
-- **Glide:** native Tick UI on TLGP: GLD layouts, buttons, controls, bindings,
+- **Glide 2.0:** native Tick UI on TLGP: GLD layouts, buttons, controls, bindings,
   hot reload, physical interaction motion, keyframes, keyboard navigation, editable Unicode fields, system clipboard and virtual scroll lists.
 - **Packages:** versioned .tkl sources/native objects, reproducible pins and
   digests, GitHub installation, and an append-only community index format.
@@ -30,6 +30,8 @@ Start with the [SDK guide](docs/SDK.md), [API reference](docs/API.md),
 [language specification](docs/SPEC.md), [installation guide](INSTALL.md),
 and [registry guide](registry/README.md). Offline HTML is generated from the
 current Markdown references.
+
+Run `bin/glide demo` to try the [Glide 2.0 dock controls](docs/SDK.md#glide-20-for-tick-11-on-linux-x86-64). The demo uses Linux OpenGL and librsvg.
 
 ## Build and use
 

@@ -42,3 +42,11 @@ public fn liquid_glass(widget: glide.Widget,tint: tlgp.Color,blur: usize = 8): g
     result.visual.background = some(tint)
     return result
 }
+
+public fn frosted(widget: glide.Widget,tint: tlgp.Color,blur: usize = 8): glide.Widget {
+    let mut result = widget
+    result.visual.background = some(tint)
+    result.visual.effect = "blur"
+    result.visual.parameter = blur
+    return result
+}

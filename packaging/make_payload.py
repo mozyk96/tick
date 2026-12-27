@@ -41,7 +41,7 @@ tree("native/system","core")
 tree("docs","docs",("__pycache__",))
 for name in ("README.md","VERSION","RELEASE_1.1.0.md","KNOWN_ISSUES.md","INSTALL.md","PROJECT_LAYOUT.md"):
     put(root/name,"docs/"+name,"docs")
-required_examples = {"window.gld","aurora.glsl","aurora.hlsl","glide_check.tk","glide_wayland.tk","glide.tk"}
+required_examples = {"glide2.tk","glide2.gld","window.gld","aurora.glsl","aurora.hlsl","glide_check.tk","glide_wayland.tk","glide.tk"}
 for f in sorted((root/"examples").rglob("*")):
     if f.is_file():
         name = f.relative_to(root).as_posix()

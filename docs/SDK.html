@@ -1290,7 +1290,7 @@ tick registry add /path/to/index.txt name 1.0.0
 internal name/version before adding it to the existing locked dependency
 cache. There is no automatic network access during builds or dependency
 solver. The registry repository itself has not been published.</p>
-<h2 id="glide-2-development-preview--edge-panels">Glide 2 development preview • edge panels</h2>
+<h2 id="glide-20-edge-panels">Glide 2.0 edge panels</h2>
 <p>Use one <code>std.glide.motion.Reveal</code> per surface. Initialize with
 <code>motion.reveal(true)</code> and retain the result of each update.</p>
 <pre><code class="language-tick">let next = motion.advance_reveal(dock,seconds,auto_hide,engaged,reduced_motion,0.45) else { return none }
@@ -1303,4 +1303,43 @@ signed offset in the compositor before clipping. For a left dock use negative
 horizontal travel. For a top bar use negative vertical travel. Include the
 gap in the travel distance. Reduced motion keeps the delay and skips sliding.
 The controller owns no Wayland surfaces or event listeners.</p>
+<h2 id="glide-20-for-tick-11-on-linux-x86-64">Glide 2.0 for Tick 1.1 on Linux x86-64</h2>
+<p>Run <code>glide demo</code> for an interactive dock preview or <code>glide demo dock.ppm</code>
+to render an offscreen frame. The example only changes local state. Use Tab,
+Space or Enter to change the selected edge, transparency and appearance.
+Escape closes the window. Install librsvg, a C compiler and the graphics
+component. Comfortaa is optional. Pango falls back to installed fonts.</p>
+<h3 id="components-and-style">Components and style</h3>
+<p>Use <code>theme.desktop(theme.lumios())</code> to create a theme. Override family,
+body_size, spacing, colors, reduced_motion and transparency on a mutable
+copy. Apply it to a widget with <code>theme.apply</code>. Reduced motion removes fades.
+Pass the same flag to advance_reveal for edge slides. Disabling transparency
+turns blur, glass and liquid glass into solid panels. <code>effects.frosted</code>
+adds a tinted blur. Use <code>widgets.choice</code> for a selected option and
+<code>widgets.toggle</code> for a focusable switch row. Reserve ID zero for decoration.
+Recreate controls from your model on change. Keep focus and pointer state
+between frames. See examples/glide2.tk.</p>
+<h3 id="responsive-layout-and-icons">Responsive layout and icons</h3>
+<p><code>layout.adaptive(bounds,count,index,minimum,gap,limit)</code> fits as many columns
+as possible, down to one. Zero limit means unlimited. A GLD Grid accepts
+<code>min-column-width</code> in pixels, which overrides fixed columns. A short final
+row retains the earlier column widths.</p>
+<pre><code>Grid {
+  min-column-width: 96
+  gap: 8
+  Svg { source: $icon; color: #5fbfaf; width: 32; height: 32 }
+  Text { text: &quot;Library&quot; }
+}
+</code></pre>
+<p>Use trusted inline SVG text, including a viewBox, in source. Omit color
+to keep the original colors. The same feature is exposed as widgets.icon
+and gpu.svg. A tint uses the alpha channel as a mask. The Linux OpenGL
+renderer loads librsvg at runtime. It caches rasterizations by source
+and pixel size per window. Limits are 64 KiB and 512 by 512 pixels per
+icon. Use a bounded cell. With an invalid SVG, missing librsvg or an
+unsupported backend, rendering returns false. GLD check validates layout
+and bindings only. The SVG path currently requires OpenGL.</p>
+<pre><code class="language-sh">glide check examples/glide2.gld --bind count 0
+glide run examples/glide2.gld --backend opengl --software --bind count 0
+</code></pre>
 </main></body></html>

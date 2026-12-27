@@ -1438,6 +1438,7 @@ public fn mesh_supported(window: Window): bool
 public fn clip_triangle(window: Window,a: ClipVertex,b: ClipVertex,c: ClipVertex,color: tlgp.Color): bool
 public fn clipboard_write(window: Window,value: text): bool
 public fn clipboard_read(window: Window): text?
+public fn svg(window: Window,bounds: tlgp.Rect,source: text,tint: tlgp.Color? = none): bool
 ```
 
 ## glide_runner
@@ -1488,6 +1489,16 @@ public fn light(): Palette
 public fn lumios(): Palette
 public fn named(name: text): Palette?
 public fn style(palette: Palette): glide.Style
+public struct Theme {
+    public colors: Palette
+    public family: text
+    public body_size: usize
+    public spacing: usize
+    public reduced_motion: bool
+    public transparency: bool
+}
+public fn desktop(colors: Palette,reduced_motion: bool = false,transparency: bool = true): Theme
+public fn apply(widget: glide.Widget,settings: Theme): glide.Widget
 ```
 
 ## glide_layout
@@ -1501,6 +1512,7 @@ use std.tlgp
 public fn row(bounds: tlgp.Rect, count: usize, index: usize, padding: usize = 0, gap: usize = 0): tlgp.Rect?
 public fn column(bounds: tlgp.Rect, count: usize, index: usize, padding: usize = 0, gap: usize = 0): tlgp.Rect?
 public fn grid(bounds: tlgp.Rect, rows: usize, columns: usize, index: usize, padding: usize = 0, gap: usize = 0): tlgp.Rect?
+public fn adaptive(bounds: tlgp.Rect,count: usize,index: usize,minimum: usize,gap: usize = 0,limit: usize = 0): tlgp.Rect?
 ```
 
 ## glide_navigation
@@ -1533,6 +1545,7 @@ public fn gradient(widget: glide.Widget, end: tlgp.Color, angle: usize = 90): gl
 public fn glass(widget: glide.Widget, blur: usize = 6): glide.Widget
 public fn custom(widget: glide.Widget, name: text, parameter: usize = 0): glide.Widget
 public fn liquid_glass(widget: glide.Widget,tint: tlgp.Color,blur: usize = 8): glide.Widget
+public fn frosted(widget: glide.Widget,tint: tlgp.Color,blur: usize = 8): glide.Widget
 ```
 
 ## glide_dialogs
@@ -1567,6 +1580,9 @@ public fn heading(id: usize, bounds: tlgp.Rect, label: text, palette: theme.Pale
 public fn card(id: usize, bounds: tlgp.Rect, palette: theme.Palette): glide.Widget
 public fn checkbox(id: usize, bounds: tlgp.Rect, label: text, checked: bool, palette: theme.Palette): glide.Widget
 public fn slider(id: usize, bounds: tlgp.Rect, value: u8, palette: theme.Palette): glide.Widget?
+public fn toggle(out: ref mut glide.Widget[],id: usize,bounds: tlgp.Rect,label: text,on: bool,settings: theme.Theme): bool
+public fn choice(id: usize,bounds: tlgp.Rect,label: text,selected: bool,settings: theme.Theme): glide.Widget
+public fn icon(id: usize,bounds: tlgp.Rect,source: text,tint: tlgp.Color? = none): glide.Widget
 ```
 
 ## glide_gpu
