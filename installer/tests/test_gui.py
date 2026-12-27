@@ -12,7 +12,7 @@ for width, height in [(720, 560), (640, 560)]:
         payload.mkdir()
         prefix = d / "installed"
         files = {"bin/tick": b"compiler fixture", "stdlib/sys.tk": b"SDK fixture"}
-        records = ["TICK-SETUP-1", "linux-x86_64", "1.1.0"]
+        records = ["TICK-SETUP-1", "linux-x86_64", "1.1.1"]
         for name, data in files.items():
             dest = payload / name
             dest.parent.mkdir(parents=True, exist_ok=True)

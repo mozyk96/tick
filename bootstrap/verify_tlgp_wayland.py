@@ -42,7 +42,7 @@ def fixture_run(server, executable, args, width, height, keyboard=False, tab=Fal
 
 with tempfile.TemporaryDirectory(prefix="tick-tlgp-") as tmp:
     work = Path(tmp)
-    for name in ("tlgp_gpu", "glide_gpu", "glide_controls", "glide_kit", "glide_editor_gpu", "tlgp_mesh"):
+    for name in ("tlgp_gpu", "glide2", "glide_gpu", "glide_controls", "glide_kit", "glide_editor_gpu", "tlgp_mesh"):
         executable = work / name
         compile_tick(f"bootstrap/stdlib_{name}_conformance.tk", executable)
         run([executable], env={**os.environ, "LIBGL_ALWAYS_SOFTWARE": "1"})
@@ -61,6 +61,10 @@ with tempfile.TemporaryDirectory(prefix="tick-tlgp-") as tmp:
     demo = work / "demo"
     compile_tick("examples/glide_wayland.tk", demo)
     fixture_run(server, demo, ["examples/window.gld", "examples/aurora.glsl", "--software"], 800, 520)
+    fixture_run(server, demo, ["examples/glide2.gld", "", "--software", "aurora", "0", "count", "0"], 800, 520)
+    dock = work / "dock"
+    compile_tick("examples/glide2.tk", dock)
+    fixture_run(server, dock, [], 480, 462)
     field = work / "input.gld"
     field.write_text('Column { Input { bind: "name"; on-change: "name-changed" } }')
     fixture_run(server, demo, [field, "", "--software", "aurora", "0", "name", ""], 800, 520, keyboard=True, tab=True)

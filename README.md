@@ -1,4 +1,4 @@
-# Tick 1.1.0
+# Tick 1.1.1
 
 Tick is a native, self-hosted systems programming language built around
 checked arithmetic, explicit resource ownership, UTF-8 text and direct
@@ -13,14 +13,14 @@ small platform adapters bridge operating-system and graphics APIs.
 - **TLGP:** portable raster graphics and native GPU-backed 2D windows,
   Unicode text, shader effects, liquid glass, indexed 3D meshes with CPU or
   native OpenGL depth testing; Vulkan/DirectX mesh paths await runtime validation.
-- **Glide:** native Tick UI on TLGP: GLD layouts, buttons, controls, bindings,
+- **Glide 2.0:** native Tick UI on TLGP: GLD layouts, buttons, controls, bindings,
   hot reload, physical interaction motion, keyframes, keyboard navigation, editable Unicode fields, system clipboard and virtual scroll lists.
 - **Packages:** versioned .tkl sources/native objects, reproducible pins and
   digests, GitHub installation, and an append-only community index format.
 - **Setup:** native Glide installation UI and a shared verified CLI backend.
 
 **Tick 1.0.0 establishes the stable 1.x API baseline.**
-See [1.1.0 changes](RELEASE_1.1.0.md) and [Linux downloads](https://github.com/mozyk96/tick/tree/linux-x86_64).
+See [1.1.1 changes](RELEASE_1.1.1.md) and [1.1.0 changes](RELEASE_1.1.0.md) and [Linux downloads](https://github.com/mozyk96/tick/tree/linux-x86_64).
 Linux x86-64 is the verified reference host. Physical Vulkan, native
 Windows DirectX and additional hosted architectures require separate runtime
 verification. Read [known limits](KNOWN_ISSUES.md) and the
@@ -30,6 +30,8 @@ Start with the [SDK guide](docs/SDK.md), [API reference](docs/API.md),
 [language specification](docs/SPEC.md), [installation guide](INSTALL.md),
 and [registry guide](registry/README.md). Offline HTML is generated from the
 current Markdown references.
+
+Run `bin/glide demo` to try the [Glide 2.0 dock controls](docs/SDK.md#glide-20-for-tick-11-on-linux-x86-64). The demo uses Linux OpenGL and librsvg.
 
 ## Build and use
 
@@ -145,3 +147,16 @@ launch to select the API. DX10 is not supported. No Vulkan ICD or Windows toolch
 the current development host: Vulkan shader compilation and Windows COFF output
 were checked, but actual Vulkan rendering and Windows adapter compilation
 and execution remain unverified.
+
+### Tick 1.1.1 / Glide 2.0
+
+```sh
+tick --update
+tick libraries
+tick update glide
+tick update --all
+tick outdated
+glide --version
+```
+
+See [release notes](RELEASE_1.1.1.md) for independent SDK library updates and rollback.

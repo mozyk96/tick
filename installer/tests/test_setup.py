@@ -10,7 +10,7 @@ class Setup(unittest.TestCase):
     def tearDown(self): self.temp.cleanup()
     def package(self, data=b"tick-v1", bad=False):
         files = {"bin/tick": ("core", data), "docs/manual.md": ("docs", b"manual"),"stdlib/sys.tk":("core",b"stdlib")}
-        rows = ["TICK-SETUP-1", "linux-x86_64", "1.1.0"]
+        rows = ["TICK-SETUP-1", "linux-x86_64", "1.1.1"]
         for name,(group,content) in files.items():
             p = self.payload / name
             p.parent.mkdir(parents=True,exist_ok=True)

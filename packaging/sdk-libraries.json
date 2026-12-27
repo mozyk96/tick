@@ -1,0 +1,6 @@
+{
+  "glide": {"version": "2.0.0", "requires": {"tlgp": "1.1.0", "phys": "^1.0.0", "math": "^1.0.0"}},
+  "tlgp": {"version": "1.1.0", "requires": {"math": "^1.0.0"}},
+  "phys": {"version": "1.0.0", "requires": {"math": "^1.0.0"}},
+  "math": {"version": "1.0.0", "requires": {}}
+}

@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Manage versioned SDK libraries without replacing the Tick compiler."""
+import ctypes
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+NAMES = ("glide", "tlgp", "phys", "math")
+META = "registry/sdk-libraries.json"
+BASE = "https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64"
+LIMIT = 64 * 1024 * 1024
+VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+def version(v):
+    require(isinstance(v, str) and VERSION.fullmatch(v), "Invalid semantic version")
+    return tuple(map(int, v.split(".")))
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+def owned(name, path):
+    if not isinstance(path, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", path):
+        return False
+    if any(p in (".", "..") or p.endswith(".") for p in path.split("/")):
+        return False
+    if re.fullmatch(r"stdlib/" + name + r"(?:_[a-z0-9_]+)?\.tk", path):
+        return True
+    if name == "tlgp":
+        return path.startswith("native/tlgp/") or path == "bootstrap/build_tlgp_wayland.sh"
+    if name == "glide":
+        return path in ("bin/glide", "bin/glide-check", "bin/glide-native", "bin/glide-demo",
+                        "examples/glide2.tk", "examples/glide2.gld", "examples/window.gld",
+                        "examples/aurora.glsl", "examples/aurora.hlsl", "examples/glide_check.tk",
+                        "examples/glide_wayland.tk", "examples/glide.tk")
+    return False
+
+def validate_info(info):
+    require(isinstance(info, dict) and set(info) == {"version", "requires"}, "Invalid library metadata")
+    version(info["version"])
+    require(isinstance(info["requires"], dict), "Invalid library dependencies")
+    for name, v in info["requires"].items():
+        require(name in NAMES, "Unknown dependency")
+        require(isinstance(v,str), "Invalid dependency version")
+        version(v.removeprefix("^"))
+
+def check_deps(infos):
+    require(set(infos) == set(NAMES), "Incomplete library metadata")
+    for name, info in infos.items():
+        validate_info(info)
+        for dep, v in info["requires"].items():
+            installed = version(infos[dep]["version"])
+            minimum = version(v.removeprefix("^"))
+            compatible = installed >= minimum and installed[0] == minimum[0] if v.startswith("^") else installed == minimum
+            require(compatible, f"{name} requires {dep} {v}; use tick update --all for coordinated upgrades")
+
+def encode_package(name, info, files):
+    buffer = io.BytesIO()
+    meta = json.dumps({"name":name, "info":info, "files":{p:[group,digest(data)] for p,(group,data) in files.items()}}, sort_keys=True).encode()
+    with tarfile.open(fileobj=buffer,mode="w:gz") as tar:
+        for p, data in [("package.json",meta)] + [(p,data) for p,(_,data) in sorted(files.items())]:
+            item = tarfile.TarInfo(p)
+            item.size = len(data)
+            tar.addfile(item,io.BytesIO(data))
+    return buffer.getvalue()
+
+def decode_package(data, name, expected=None):
+    require(len(data) <= LIMIT, "Library archive too large")
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(data),mode="r:gz") as tar:
+        total = 0
+        for item in tar:
+            require(item.isfile() and item.name not in files and (item.name == "package.json" or owned(name,item.name)), "Invalid library archive path")
+            total += item.size
+            require(total <= LIMIT and len(files) < 1000, "Library archive exceeds limits")
+            files[item.name] = tar.extractfile(item).read()
+    meta = json.loads(files.pop("package.json"))
+    require(meta["name"] == name, "Wrong library")
+    info = meta["info"]
+    validate_info(info)
+    require(expected is None or info == expected, "Unexpected library version or dependencies")
+    require(set(meta["files"]) == set(files) and f"stdlib/{name}.tk" in files, "Incomplete library archive")
+    result = {}
+    for p, data in files.items():
+        group, sha = meta["files"][p]
+        require(group == ("core" if p.startswith("stdlib/") else "graphics") and digest(data) == sha, "Library file checksum or component mismatch")
+        result[p] = (group,data)
+    return info,result
+
+def fetch(name, dest):
+    subprocess.run(["curl","-q","--fail","--silent","--show-error","--proto","=https","--max-time","120","--max-filesize",str(LIMIT),f"{BASE}/{name}","-o",str(dest)],check=True)
+    require(dest.stat().st_size <= LIMIT, "Download exceeds limits")
+    return dest.read_bytes()
+
+def read_current(current):
+    manifest = (current/"setup.manifest").read_text().splitlines()
+    require(manifest[:3] == ["TICK-SETUP-1","linux-x86_64","1.1.1"], "Unsupported SDK generation")
+    rows = {}
+    for row in manifest[3:]:
+        group, sha, name = row.split("|")
+        require(name not in rows and DIGEST.fullmatch(sha), "Invalid SDK manifest")
+        rows[name] = (group,sha)
+    actual = set()
+    for p in current.rglob("*"):
+        require(not p.is_symlink() and (p.is_file() or p.is_dir()), "Unmanaged SDK entry")
+        if p.is_file(): actual.add(p.relative_to(current).as_posix())
+    require(actual == set(rows)|{"setup.manifest"}, "Untracked SDK files; keep personal files outside the SDK")
+    for name,(group,sha) in rows.items():
+        require(group in ("core","docs","examples","graphics") and digest((current/name).read_bytes()) == sha, f"SDK integrity check failed: {name}")
+    infos = json.loads((current/META).read_text())
+    check_deps(infos)
+    return rows,infos
+
+def exchange(a,b):
+    libc = ctypes.CDLL(None,use_errno=True)
+    fn = libc.renameat2
+    fn.argtypes = [ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint]
+    fn.restype = ctypes.c_int
+    if fn(-100,os.fsencode(a),-100,os.fsencode(b),2):
+        err = ctypes.get_errno()
+        raise OSError(err,os.strerror(err))
+
+def apply(root,current,rows,infos,changes,proposed):
+    check_deps(proposed)
+    graphics = any(g == "graphics" for g,_ in rows.values())
+    with tempfile.TemporaryDirectory(prefix=".library-stage-",dir=root) as tmp:
+        stage = Path(tmp)/"generation"
+        shutil.copytree(current,stage)
+        def put(p,group,data):
+            dest = stage/p
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            dest.write_bytes(data)
+            if p.startswith("bin/") or p.endswith(".sh"): dest.chmod(0o755)
+            rows[p] = (group,digest(data))
+        for name,(info,newfiles) in changes.items():
+            oldfiles = {p:(group,(current/p).read_bytes()) for p,(group,_) in rows.items() if owned(name,p)}
+            backup = f"registry/sdk-rollback/{name}.tar.gz"
+            put(backup,"core",encode_package(name,infos[name],oldfiles))
+            for p in oldfiles:
+                (stage/p).unlink()
+                del rows[p]
+            for p,(group,data) in newfiles.items():
+                if group == "core" or graphics: put(p,group,data)
+        put(META,"core",(json.dumps(proposed,sort_keys=True,indent=2)+"\n").encode())
+        (stage/"setup.manifest").write_text("TICK-SETUP-1\nlinux-x86_64\n1.1.1\n"+"".join(f"{g}|{h}|{p}\n" for p,(g,h) in sorted(rows.items())))
+        for p in sorted(stage.rglob("*"),key=lambda p:len(p.parts),reverse=True):
+            if p.is_dir() and not any(p.iterdir()): p.rmdir()
+        for p,(_,sha) in rows.items():
+            require(digest((stage/p).read_bytes()) == sha,"Staging verification failed")
+        exchange(stage,current)
+        try:
+            subprocess.run([str(current/"bin/tick-setup"),"verify","--prefix",str(root)],check=True,stdout=subprocess.DEVNULL)
+        except BaseException:
+            exchange(stage,current)
+            raise
+
+def main():
+    current = Path(__file__).resolve().parent.parent
+    root = current.parent
+    require(current.name == "current" and (root/".tick-setup").read_text() == "Tick Setup 1\n", "Unmanaged installation")
+    args = sys.argv[1:]
+    require(len(args) in (1,2), "Usage: tick libraries | outdated | update NAME|--all | rollback NAME")
+    command = args[0]
+    lock = root/".setup-lock"
+    lock.mkdir(mode=0o700)
+    try:
+        require(not (root/"stage").exists() and not (root/"swap").exists(), "Interrupted SDK installation")
+        rows,infos = read_current(current)
+        if args == ["libraries"]:
+            for name in NAMES: print(f"{name} {infos[name]['version']}")
+            return
+        require(command == "outdated" and len(args)==1 or command in ("update","rollback") and len(args)==2, "Invalid library command")
+        if command == "rollback":
+            name = args[1]
+            require(name in NAMES, "Unknown library")
+            backup = f"registry/sdk-rollback/{name}.tar.gz"
+            require(backup in rows, f"No previous {name} version")
+            info,files = decode_package((current/backup).read_bytes(),name)
+            proposed = dict(infos); proposed[name] = info
+            apply(root,current,rows,infos,{name:(info,files)},proposed)
+            print(f"{name} restored to {info['version']}")
+            return
+        with tempfile.TemporaryDirectory(prefix="tick-libraries-") as tmp:
+            dest = Path(tmp)/"download"
+            index = json.loads(fetch("libraries-1.1.1.json",dest))
+            require(index["sdk"] == "1.1.1" and set(index["libraries"]) == set(NAMES), "Incompatible library channel")
+            latest = {}
+            for name, entry in index["libraries"].items():
+                info = entry["info"]; validate_info(info)
+                require(DIGEST.fullmatch(entry["sha256"]), "Invalid library digest")
+                latest[name] = info
+            if command == "outdated":
+                for name in NAMES:
+                    print(f"{name}: installed {infos[name]['version']}, available {latest[name]['version']}")
+                return
+            require(args[1] in (*NAMES,"--all"), "Unknown SDK library")
+            selected = set(NAMES if args[1]=="--all" else [args[1]])
+            proposed = dict(infos)
+            changes = {}
+            for name in sorted(selected):
+                old,new = infos[name],latest[name]
+                if version(new["version"]) > version(old["version"]): proposed[name] = new
+                else: print(f"{name}: installed {old['version']}, available {new['version']}")
+            check_deps(proposed)
+            for name in sorted(selected):
+                if proposed[name] == infos[name]: continue
+                entry = index["libraries"][name]
+                data = fetch(f"{name}-{proposed[name]['version']}-sdk-1.1.1.tar.gz",dest)
+                require(digest(data) == entry["sha256"], "Library archive checksum mismatch")
+                changes[name] = decode_package(data,name,proposed[name])
+            if changes:
+                apply(root,current,rows,infos,changes,proposed)
+                for name in changes: print(f"{name} updated to {proposed[name]['version']}")
+    finally:
+        lock.rmdir()
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, tarfile.TarError, subprocess.CalledProcessError) as exc:
+        print(f"error: {exc}",file=sys.stderr)
+        sys.exit(1)

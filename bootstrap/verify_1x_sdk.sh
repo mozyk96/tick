@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 export TICK="$(realpath "${1:-bin/tick}")" TICK_STDLIB="$PWD/stdlib"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-for name in math_vectors formulas math_formula phys phys_world phys_rigid2 phys_rigid3 glide_motion glide_animation glide_grid glide_focus glide_input glide_textfield glide_scroll tlgp_scene zip; do
+for name in math_vectors formulas math_formula phys phys_world phys_rigid2 phys_rigid3 glide_motion glide_reveal glide_animation glide_grid glide_focus glide_input glide_textfield glide_scroll tlgp_scene zip; do
     "$TICK" build "bootstrap/stdlib_${name}_conformance.tk" --release -o "$work/$name"
     "$work/$name"
 done

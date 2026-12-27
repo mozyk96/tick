@@ -29,7 +29,7 @@ typedef struct {
   void *decoration_manager,*decoration;
   void *data_manager,*data_device,*data_source,*data_offer,*pending_offer; int offer_mime,pending_mime; char *clipboard; size_t clipboard_len;
   EGLDisplay ed; EGLContext ec; EGLSurface es;
-  GLuint builtin,text_program,mesh_program,scene,custom[MAX_SHADERS]; int scene_w,scene_h; TextCache text_cache[TEXT_CACHE]; uint64_t text_clock; char family[256]; uint32_t shader_ids[MAX_SHADERS],next_shader;
+  GLuint builtin,svg_program,text_program,mesh_program,scene,custom[MAX_SHADERS]; int scene_w,scene_h; TextCache text_cache[TEXT_CACHE]; uint64_t text_clock; char family[256]; uint32_t shader_ids[MAX_SHADERS],next_shader;
   char *source; size_t used; char log[4096];
   Event events[EVENTS],last; unsigned first,count;
   int accelerated,text_align,text_valign,depth; GLfloat mesh_vertices[12]; unsigned mesh_mask; void *key_state; float parameters[8]; VkState *vk;
@@ -226,7 +226,7 @@ static int active(Window*w){
 }
 static void cleanup(Window*w){
   vk_cleanup(w);
-  if(active(w)){if(w->builtin)glDeleteProgram(w->builtin);if(w->text_program)glDeleteProgram(w->text_program);if(w->mesh_program)glDeleteProgram(w->mesh_program);for(int i=0;i<TEXT_CACHE;i++)if(w->text_cache[i].texture)glDeleteTextures(1,&w->text_cache[i].texture);for(int i=0;i<MAX_SHADERS;i++)if(w->custom[i])glDeleteProgram(w->custom[i]);if(w->scene)glDeleteTextures(1,&w->scene);}
+  if(active(w)){if(w->svg_program)glDeleteProgram(w->svg_program);if(w->builtin)glDeleteProgram(w->builtin);if(w->text_program)glDeleteProgram(w->text_program);if(w->mesh_program)glDeleteProgram(w->mesh_program);for(int i=0;i<TEXT_CACHE;i++)if(w->text_cache[i].texture)glDeleteTextures(1,&w->text_cache[i].texture);for(int i=0;i<MAX_SHADERS;i++)if(w->custom[i])glDeleteProgram(w->custom[i]);if(w->scene)glDeleteTextures(1,&w->scene);}
   for(int i=0;i<TEXT_CACHE;i++)free(w->text_cache[i].text);
   if(w->ed){if(current_context==w){eglMakeCurrent(w->ed,NULL,NULL,NULL);current_context=NULL;}if(w->es)eglDestroySurface(w->ed,w->es);if(w->ec)eglDestroyContext(w->ed,w->ec);int shared=0;for(int i=0;i<MAX_WINDOWS;i++)if(&windows[i]!=w&&windows[i].id&&windows[i].ed==w->ed)shared=1;if(!shared)eglTerminate(w->ed);}
   if(w->egl_window)wl_egl_window_destroy(w->egl_window);
@@ -519,3 +519,79 @@ uint32_t tlgp_native_text_box(uint32_t id,uint32_t x,uint32_t y,uint32_t width,u
   w->text_align=0;w->text_valign=0;return ok;
 }
 uint32_t tlgp_native_text_right(uint32_t id,uint32_t x,uint32_t y,uint32_t width,uint32_t height,uint32_t size,uint32_t rgba){Window*w=get(id);if(!w)return 0;w->text_align=2;uint32_t ok=tlgp_native_text(id,x,y,width,height,size,rgba);w->text_align=0;return ok;}
+
+// Trusted inline SVG. No base URI is supplied for resolving adjacent files.
+// The existing per-window LRU owns the textures. Size -1 distinguishes icons.
+typedef struct { double x,y,width,height; } SvgViewport;
+static TextCache *svg_texture(Window *w,int width,int height){
+  TextCache *slot=NULL;
+  for(int i=0;i<TEXT_CACHE;i++){
+    TextCache *c=&w->text_cache[i];
+    if(c->texture && c->size==-1 && c->w==width && c->h==height && !strcmp(c->text,w->source)){
+      c->used=++w->text_clock;
+      return c;
+    }
+    if(!slot || c->used<slot->used)slot=c;
+  }
+  static void *lib;
+  if(!lib)lib=dlopen("librsvg-2.so.2",RTLD_LOCAL|RTLD_NOW);
+  if(!lib)return NULL;
+  void *(*load)(const unsigned char*,size_t,void*)=dlsym(lib,"rsvg_handle_new_from_data");
+  int (*render)(void*,cairo_t*,const SvgViewport*,void*)=dlsym(lib,"rsvg_handle_render_document");
+  if(!load || !render)return NULL;
+  void *doc=load((const unsigned char*)w->source,w->used,NULL);
+  if(!doc)return NULL;
+  cairo_surface_t *s=cairo_image_surface_create(0,width,height);
+  cairo_t *cr=cairo_create(s);
+  SvgViewport viewport={0,0,width,height};
+  int ok=render(doc,cr,&viewport,NULL) && !cairo_status(cr) && !cairo_surface_status(s);
+  g_object_unref(doc);
+  cairo_destroy(cr);
+  cairo_surface_flush(s);
+  char *key=ok?strdup(w->source):NULL;
+  if(!key){cairo_surface_destroy(s);return NULL;}
+  GLuint tex=0;
+  glGenTextures(1,&tex);
+  glBindTexture(GL_TEXTURE_2D,tex);
+  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+  glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,cairo_image_surface_get_data(s));
+  cairo_surface_destroy(s);
+  if(glGetError()){glDeleteTextures(1,&tex);free(key);return NULL;}
+  if(slot->texture)glDeleteTextures(1,&slot->texture);
+  free(slot->text);
+  *slot=(TextCache){.texture=tex,.text=key,.w=width,.h=height,.size=-1,.used=++w->text_clock};
+  return slot;
+}
+
+uint32_t tlgp_native_svg(uint32_t id,uint32_t x,uint32_t y,uint32_t width,uint32_t height,uint32_t tint,uint32_t symbolic){
+  Window *w=get(id);
+  if(!w||w->vk||!active(w)||!w->source||!w->used||!width||!height||
+     width>512||height>512||x>MAX_SIZE||y>MAX_SIZE)return 0;
+  glActiveTexture(GL_TEXTURE0);
+  TextCache *c=svg_texture(w,width,height);
+  if(!c)return 0;
+  if(!w->svg_program)w->svg_program=program(w,
+    "precision mediump float; varying vec2 uv; uniform sampler2D icon; uniform vec4 color; uniform int mask;"
+    "void main(){vec4 p=texture2D(icon,uv).bgra;gl_FragColor=mask==1?vec4(color.rgb,1.)*color.a*p.a:p;}");
+  GLuint p=w->svg_program;
+  if(!p)return 0;
+  glViewport(0,0,w->width,w->height);
+  glUseProgram(p);
+  glBindTexture(GL_TEXTURE_2D,c->texture);
+  glUniform1i(glGetUniformLocation(p,"icon"),0);
+  glUniform1i(glGetUniformLocation(p,"mask"),symbolic);
+  glUniform2f(glGetUniformLocation(p,"resolution"),w->width,w->height);
+  glUniform4f(glGetUniformLocation(p,"rect"),x,y,width,height);
+  color_uniform(p,"color",tint);
+  static const GLfloat vertices[]={0,0,1,0,0,1,1,1};
+  glEnable(GL_BLEND);
+  glBlendFunc(1,GL_ONE_MINUS_SRC_ALPHA);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0,2,GL_FLOAT,0,0,vertices);
+  glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+  glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+  return !glGetError();
+}

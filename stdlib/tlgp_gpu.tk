@@ -394,3 +394,15 @@ public fn clipboard_read(window: Window): text? {
     }
     return text_from_utf8(bytes)
 }
+
+extern "C" fn tlgp_native_svg(id: u32,x: u32,y: u32,width: u32,height: u32,tint: u32,symbolic: u32): u32
+
+public fn svg(window: Window,bounds: tlgp.Rect,source: text,tint: tlgp.Color? = none): bool {
+    if not valid_rect(bounds) or bounds.width > 512 or bounds.height > 512 or not stage(window,source) { return false }
+    let x = checked_cast<u32>(bounds.x) else { return false }
+    let y = checked_cast<u32>(bounds.y) else { return false }
+    let width = checked_cast<u32>(bounds.width) else { return false }
+    let height = checked_cast<u32>(bounds.height) else { return false }
+    let color = tint else { return tlgp_native_svg(window.id,x,y,width,height,0,0) != 0 }
+    return tlgp_native_svg(window.id,x,y,width,height,rgba(color),1) != 0
+}

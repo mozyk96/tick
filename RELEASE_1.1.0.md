@@ -32,4 +32,4 @@ The object cache has a separate 1.1 namespace.
 - Run Setup once to move from 1.0.0. Future managed installations support
   tick --update, --check and --rollback as documented in INSTALL.md.
 
-Glide and TLGP retain their existing APIs. No new graphics backend is required.
+The Glide 2.0 graphics bundle adds adaptive grids, switches and SVG rendering. SVG icons require OpenGL and librsvg on Linux.

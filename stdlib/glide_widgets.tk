@@ -52,3 +52,34 @@ public fn slider(id: usize, bounds: tlgp.Rect, value: u8, palette: theme.Palette
     widget.progress = value
     return some(widget)
 }
+
+// Only the row is focusable. The label, track and thumb are presentation.
+public fn toggle(out: ref mut glide.Widget[],id: usize,bounds: tlgp.Rect,label: text,on: bool,settings: theme.Theme): bool {
+    if bounds.width < 100 or bounds.height < 32 { return false }
+    let x = checked_add(bounds.x,checked_sub(bounds.width,usize(60)) else 0) else { return false }
+    let y = checked_add(bounds.y,(checked_sub(bounds.height,usize(24)) else 0)/2) else { return false }
+    let tx = checked_add(x,if on { usize(21) } else { usize(3) }) else { return false }
+    let ty = checked_add(y,usize(3)) else { return false }
+    let mut caption = theme.apply(glide.label(0,tlgp.Rect(bounds.x,bounds.y,checked_sub(bounds.width,usize(64)) else 0,bounds.height),label),settings)
+    caption.visual.padding = settings.spacing
+    caption.visual.foreground = some(settings.colors.text_color)
+    let mut rail = card(0,tlgp.Rect(x,y,42,24),settings.colors)
+    rail.visual.radius = 12
+    rail.visual.background = some(if on { settings.colors.accent } else { settings.colors.muted })
+    let mut knob = card(0,tlgp.Rect(tx,ty,18,18),settings.colors)
+    knob.visual.radius = 9
+    knob.visual.background = some(if on { settings.colors.on_accent } else { settings.colors.surface })
+    return out.push(secondary(id,bounds,"",settings.colors)) and out.push(caption) and out.push(rail) and out.push(knob)
+}
+
+public fn choice(id: usize,bounds: tlgp.Rect,label: text,selected: bool,settings: theme.Theme): glide.Widget {
+    let button = if selected { primary(id,bounds,label,settings.colors) } else { secondary(id,bounds,label,settings.colors) }
+    return theme.apply(button,settings)
+}
+
+public fn icon(id: usize,bounds: tlgp.Rect,source: text,tint: tlgp.Color? = none): glide.Widget {
+    let mut symbol = glide.label(id,bounds,source)
+    symbol.kind = 11
+    symbol.visual.foreground = tint
+    return symbol
+}

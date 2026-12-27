@@ -1,6 +1,6 @@
 # Tick Setup 1.1
 
-Tick Setup installs Tick 1.1.0 and recognizes managed 1.0.0 installations. Its
+Tick Setup installs Tick 1.1.1 and recognizes managed 1.0.0 and 1.1.0 installations. Its
 installation policy lives in Tick (installer/backend.tk). A narrow native
 filesystem bridge supplies file-kind and executable permission operations.
 
@@ -10,6 +10,7 @@ The current distribution targets glibc 2.34 or newer on x86-64. No sudo or
 distribution package manager is required for installation. Native application
 builds still require a working system linker/driver (cc); the graphics component
 requires Wayland, EGL/GLES, Vulkan loader, Cairo and Pango system libraries.
+Glide 2.0 SVG icons require librsvg. Use `glide --version` to identify the installed graphics bundle.
 Musl-only distributions and other CPU architectures need separate native builds.
 
 After extracting the CLI distribution, run one command:
@@ -129,3 +130,12 @@ For Fish use:
 mkdir -p ~/.config/fish/completions
 tick completions fish > ~/.config/fish/completions/tick.fish
 ```
+
+### Independent SDK libraries (1.1.1+)
+
+The Linux SDK includes Glide 2.0.0. Run `tick libraries` for installed versions.
+`tick update glide`, `tick update tlgp`, `tick update phys`, `tick update math`
+and `tick update --all` use the stable SDK-specific library channel.
+These commands need Python 3 and curl and do not update the compiler.
+`tick outdated` checks versions; `tick rollback glide` restores a previous compatible Glide update.
+If a library has no newer version, the command reports that without reinstalling it.

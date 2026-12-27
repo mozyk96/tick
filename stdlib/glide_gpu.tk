@@ -116,6 +116,10 @@ fn paint_widget(window: gpu.Window, widget: glide.Widget, state: glide.State, st
     let c = alpha(background,opacity)
     let rect = widget.rect
     if rect.width == 0 or rect.height == 0 { return true }
+    if widget.kind == 11 {
+        if target.os == linux { return gpu.svg(window,rect,widget.label,v.foreground) }
+        else { return false }
+    }
     if v.shadow and quality != 0 {
         let sx = checked_add(rect.x,usize(2)) else { return false }
         let sy = checked_add(rect.y,usize(3)) else { return false }

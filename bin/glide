@@ -8,6 +8,15 @@ if [[ -f "$root/setup.manifest" ]]; then managed=1; fi
 cmd=${1:-run}
 if (($#)); then shift; fi
 case "$cmd" in
+  --version|version) echo "Glide 2.0.0";;
+  --help|help|-h) echo "glide demo [OUTPUT.ppm] | check FILE.gld | run FILE.gld | build OUTPUT | gpus | --version";;
+  demo)
+    if ((managed)); then exec "$root/bin/glide-demo" "$@"; fi
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+    sh "$root/bootstrap/build_tlgp_wayland.sh" "$root/examples/glide2.tk" "$work/demo"
+    "$work/demo" "$@"
+    ;;
   gpus|run|check)
     doc="${1:-$root/examples/window.gld}"
     if [[ "$cmd" == gpus ]]; then doc=--list-gpus; fi

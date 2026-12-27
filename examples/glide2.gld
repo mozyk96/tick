@@ -1,0 +1,10 @@
+Grid {
+  min-column-width: 140
+  gap: 12
+  padding: 16
+  align: center
+  justify: center
+  Svg { width: 48; height: 48; source: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='10' fill='#ffb94f'/><path d='M5 10h8l3 3h11v10H5z' fill='white'/></svg>" }
+  PrimaryButton { text: "Add"; on-click: "increment" }
+  Text { text: $count }
+}

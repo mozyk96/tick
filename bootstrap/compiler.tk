@@ -501,6 +501,10 @@ fn help() {
     print("  --update --archive FILE SHA256      Use a verified local SDK archive")
     print("  completions <bash|fish|zsh>         Print shell completions")
     print("  update <index> <name> <version>     Upgrade one locked registry library")
+    print("  libraries                           List installed SDK libraries")
+    print("  update <library|--all>              Update installed SDK libraries")
+    print("  rollback <library>                  Restore previous library version")
+    print("  outdated                            Check SDK library versions")
     print("  outdated <index>                    Check for newer stable libraries offline")
     print("  registry check <index>              Validate a local registry index")
     print("  registry add <index> <name> <version>   Install a commit- and digest-pinned library")
@@ -1072,12 +1076,12 @@ fn pack_command(count: usize): i32 {
     return 0
 }
 
-fn sdk_update(count: usize): i32 {
+fn sdk_update(count: usize, libraries: bool = false): i32 {
     if not text_util.text_eq(host_io.host_target(),"x86_64-unknown-linux-gnu") { return 2 }
     mut args: text[] = array_new()
-    if not args.push("-c") or not args.push("exe=$(/usr/bin/readlink -f /proc/$PPID/exe) || exit 1; exec \"$(/usr/bin/dirname -- \"$exe\")/tick-update\" \"$@\"") or
+    if not args.push("-c") or not args.push(if libraries { "exe=$(/usr/bin/readlink -f /proc/$PPID/exe) || exit 1; exec \"$(/usr/bin/dirname -- \"$exe\")/tick-libraries\" \"$@\"" } else { "exe=$(/usr/bin/readlink -f /proc/$PPID/exe) || exit 1; exec \"$(/usr/bin/dirname -- \"$exe\")/tick-update\" \"$@\"" }) or
         not args.push("tick") { return 1 }
-    for i in usize(1)..count {
+    for i in (if libraries { usize(0) } else { usize(1) })..count {
         let value = arg_at(i) else { return 2 }
         if not args.push(value) { return 1 }
     }
@@ -1088,7 +1092,7 @@ fn sdk_update(count: usize): i32 {
 }
 
 fn completions(shell: text): i32 {
-    let words = "init new build run check test fmt clean doctor pack add registry outdated update completions version help --update --version --help"
+    let words = "init new build run check test fmt clean doctor pack add registry outdated update rollback libraries completions version help --update --version --help"
     if text_util.text_eq(shell,"fish") {
         print("complete -c tick -n '__fish_use_subcommand' -a '{words}'")
         print("complete -c tick -n '__fish_seen_subcommand_from registry' -a 'add check'")
@@ -1110,7 +1114,7 @@ fn main(): i32 {
     let name = arg_at(0) else { return 2 }
     if text_util.text_eq(name, "--version") or text_util.text_eq(name, "-V") or text_util.text_eq(name, "version") {
         if count != 1 { return usage() }
-        print("tick 1.1.0")
+        print("tick 1.1.1")
         return 0
     }
     if text_util.text_eq(name, "--help") or text_util.text_eq(name, "-h") or text_util.text_eq(name, "help") {
@@ -1137,7 +1141,9 @@ fn main(): i32 {
         let shell = arg_at(1) else { return usage() }
         return completions(shell)
     }
+    if text_util.text_eq(name,"rollback") or text_util.text_eq(name,"libraries") { return sdk_update(count,true) }
     if text_util.text_eq(name,"update") {
+        if count == 2 { return sdk_update(count,true) }
         if count != 4 { print("usage: tick update <index> <name> <version>")
             return 2 }
         let index = arg_at(1) else { return usage() }
@@ -1150,6 +1156,7 @@ fn main(): i32 {
         return 0
     }
     if text_util.text_eq(name,"outdated") {
+        if count == 1 { return sdk_update(count,true) }
         if count != 2 { return usage() }
         let index = arg_at(1) else { return usage() }
         return if packages.outdated(index) { 0 } else { 1 }
