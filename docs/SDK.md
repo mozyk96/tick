@@ -1417,3 +1417,21 @@ The compiler fetches the GitHub commit, checks the raw archive hash and
 internal name/version before adding it to the existing locked dependency
 cache. There is no automatic network access during builds or dependency
 solver. The registry repository itself has not been published.
+
+## Glide 2 development preview • edge panels
+
+Use one `std.glide.motion.Reveal` per surface. Initialize with
+`motion.reveal(true)` and retain the result of each update.
+
+```tick
+let next = motion.advance_reveal(dock,seconds,auto_hide,engaged,reduced_motion,0.45) else { return none }
+let offset_x = motion.reveal_offset(next,88.0) else { return none }
+```
+
+Pass elapsed monotonic seconds. Set engaged while the pointer is on the
+activation edge or panel, keyboard focus is inside, a linked menu is open,
+or a drag is active. Keep an edge sensor reachable when hidden. Apply the
+signed offset in the compositor before clipping. For a left dock use negative
+horizontal travel. For a top bar use negative vertical travel. Include the
+gap in the travel distance. Reduced motion keeps the delay and skips sliding.
+The controller owns no Wayland surfaces or event listeners.

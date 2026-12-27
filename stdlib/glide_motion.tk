@@ -54,3 +54,55 @@ public fn advance(widgets: ref glide.Widget[], state: glide.State, motions: ref 
 }
 
 public fn idle(id: usize): Motion { return Motion(id,phys.spring(1.0)) }
+
+// One controller per surface. Keep edge sensing independent of the translated panel.
+public struct Reveal {
+    public slide: phys.Spring
+    public idle_seconds: f64
+}
+
+public fn reveal(visible: bool = true): Reveal {
+    return Reveal(phys.spring(if visible { 1.0 } else { 0.0 }),0.0)
+}
+
+// Hold open during keyboard navigation, drags and menus. Consume only the
+// portion of a frame beyond the hide deadline when changing direction.
+public fn advance_reveal(old: Reveal, seconds: f64, auto_hide: bool, engaged: bool,
+    reduced_motion: bool = false, delay: f64 = 0.45): Reveal? {
+    if not math.finite_f64(seconds) or seconds < 0.0 or not math.finite_f64(delay) or delay < 0.0 or
+        not math.finite_f64(old.idle_seconds) or old.idle_seconds < 0.0 { return none }
+    if not auto_hide or engaged {
+        if reduced_motion { return some(reveal()) }
+        let opening = phys.critical_step(old.slide,1.0,28.0,seconds) else { return none }
+        return some(Reveal(settle(opening,1.0),0.0))
+    }
+    let remaining = math.clamp_f64(delay-old.idle_seconds,0.0,delay) else { return none }
+    let waiting = seconds < remaining
+    if reduced_motion {
+        if waiting { return some(Reveal(old.slide,old.idle_seconds+seconds)) }
+        return some(Reveal(phys.spring(0.0),delay))
+    }
+    let hold = if waiting { seconds } else { remaining }
+    let mut state = old.slide
+    if hold > 0.0 and (state.position > 0.0 or state.velocity != 0.0) {
+        let step = phys.critical_step(state,1.0,28.0,hold) else { return none }
+        state = step
+    }
+    if waiting { return some(Reveal(state,old.idle_seconds+seconds)) }
+    let closing = phys.critical_step(state,0.0,22.0,seconds-hold) else { return none }
+    return some(Reveal(settle(closing,0.0),delay))
+}
+
+fn settle(state: phys.Spring, goal: f64): phys.Spring {
+    if math.abs_f64(state.position-goal) < 0.0001 and math.abs_f64(state.velocity) < 0.001 {
+        return phys.spring(goal)
+    }
+    return state
+}
+
+// Use negative travel for top/left and positive travel for bottom/right.
+public fn reveal_offset(state: Reveal, travel: f64): f64? {
+    if not math.finite_f64(travel) { return none }
+    let visible = math.clamp_f64(state.slide.position,0.0,1.0) else { return none }
+    return some((1.0-visible)*travel)
+}

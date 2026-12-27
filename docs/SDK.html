@@ -1290,4 +1290,17 @@ tick registry add /path/to/index.txt name 1.0.0
 internal name/version before adding it to the existing locked dependency
 cache. There is no automatic network access during builds or dependency
 solver. The registry repository itself has not been published.</p>
+<h2 id="glide-2-development-preview--edge-panels">Glide 2 development preview • edge panels</h2>
+<p>Use one <code>std.glide.motion.Reveal</code> per surface. Initialize with
+<code>motion.reveal(true)</code> and retain the result of each update.</p>
+<pre><code class="language-tick">let next = motion.advance_reveal(dock,seconds,auto_hide,engaged,reduced_motion,0.45) else { return none }
+let offset_x = motion.reveal_offset(next,88.0) else { return none }
+</code></pre>
+<p>Pass elapsed monotonic seconds. Set engaged while the pointer is on the
+activation edge or panel, keyboard focus is inside, a linked menu is open,
+or a drag is active. Keep an edge sensor reachable when hidden. Apply the
+signed offset in the compositor before clipping. For a left dock use negative
+horizontal travel. For a top bar use negative vertical travel. Include the
+gap in the travel distance. Reduced motion keeps the delay and skips sliding.
+The controller owns no Wayland surfaces or event listeners.</p>
 </main></body></html>

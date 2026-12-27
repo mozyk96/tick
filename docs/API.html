@@ -719,6 +719,13 @@ public fn update(widget: glide.Widget, state: glide.State, previous: Motion, sec
 public fn transform(widget: glide.Widget, motion: Motion): glide.Widget
 public fn advance(widgets: ref glide.Widget[], state: glide.State, motions: ref mut Motion[], seconds: f64): bool
 public fn idle(id: usize): Motion
+public struct Reveal {
+    public slide: phys.Spring
+    public idle_seconds: f64
+}
+public fn reveal(visible: bool = true): Reveal
+public fn advance_reveal(old: Reveal, seconds: f64, auto_hide: bool, engaged: bool, reduced_motion: bool = false, delay: f64 = 0.45): Reveal?
+public fn reveal_offset(state: Reveal, travel: f64): f64?
 </code></pre>
 <h2 id="math">math</h2>
 <p>Numeric functions and checked integer arithmetic · <code>use std.math</code> · <a href="../stdlib/math.tk">Source</a></p>
