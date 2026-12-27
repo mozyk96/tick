@@ -1,35 +1,21 @@
-# Tick 1.1.0 for Linux x86-64
+# Tick 1.1.1 — Glide 2.0 and independent SDK libraries
 
-This release targets Linux x86-64 with glibc. The 1.0 API snapshot remains
-the compatibility baseline. Windows and ARM are outside this release.
+Linux x86-64 stable SDK. Includes Glide 2.0.0, TLGP 1.1.0, Phys 1.0.0 and Math 1.0.0.
+The compiler version and library versions are independent.
 
-## Compiler
+- `tick --update`: update the entire SDK from the stable channel.
+- `tick libraries`: list installed SDK library versions, offline.
+- `tick update glide` (or tlgp, phys, math): fetch a newer compatible library.
+- `tick update --all`: update libraries together when their versions depend on one another.
+- `tick outdated`: compare installed SDK libraries with the current channel.
+- `tick rollback glide`: restore the previous library version, if present and compatible.
+- Existing project registry commands with an explicit index remain supported.
 
-Use a compile-time check where a wrong native layout would break an ABI.
+The library updater requires Python 3 and curl on Linux. It verifies SHA-256, validates library ownership and dependencies, and atomically exchanges a staged SDK generation. It preserves the compiler, separate SDK rollback generation and optional graphics selection. Packages are tied to the SDK version; exact native dependencies and compatible source-library ranges prevent mixing incompatible native renderers. Rollback is available after a library update, not on a freshly installed SDK.
 
-```tick
-fn main() {
-    let _ = static_assert(native_bits<usize>() == 64)
-}
-```
+Glide 2.0 includes responsive grids, themed controls, independent panel reveal and spring motion,
+SVG textures with symbolic tint, frosted materials, reduced-motion/transparency options and a runnable demo.
+See the Glide 2.0 guide for implementation limits.
 
-The compiler evaluates constant booleans during lowering. False assertions
-produce E_STATIC_ASSERT. Runtime values produce E_STATIC_CONST. This is
-constant evaluation, not a general proof engine. Native bit size includes
-padding. Existing native_size, native_align and native_offset remain in bytes.
-Release optimization now removes left-hand integer identities such as
-0 + expression and 1 * expression while retaining the evaluation of expression.
-The object cache has a separate 1.1 namespace.
-
-## SDK and CLI
-
-- std.bits.extract and insert check field ranges and reject truncation.
-- std.time.frame_delta bounds animation steps after a stall. next_frame skips
-  missed deadlines while preserving cadence and handles overflow.
-- tick outdated and tick update operate on a trusted local registry. See
-  registry/README.md for version selection and recovery.
-- tick completions emits shell definitions for bash, fish and zsh.
-- Run Setup once to move from 1.0.0. Future managed installations support
-  tick --update, --check and --rollback as documented in INSTALL.md.
-
-Glide and TLGP retain their existing APIs. No new graphics backend is required.
+Upgrade the existing 1.1.0 installation with `tick --update`.
+The legacy 1.1.0 archive is retained for recovery.
