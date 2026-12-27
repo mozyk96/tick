@@ -1,8 +1,0 @@
-use std.sys.kernel
-
-fn main(): i32 {
-    if not kernel.supported() { return 1 }
-    if (kernel.flags() & 2) == 0 { return 2 }
-    kernel.pause()
-    return 0
-}

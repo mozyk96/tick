@@ -1,4 +1,0 @@
-public type Answer = i32
-export "C" fn package_answer(): Answer {
-    return if target.os == windows { 43 } else { 42 }
-}

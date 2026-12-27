@@ -1,9 +1,0 @@
-// Original Glide 1.0 layout syntax, supported subset in Tick.
-Column {
-    full: true
-    padding: 12
-    gap: 8
-    Text { text: "Tick 1.0 RC 3" }
-    Button { text: "Open settings"; on-click: "settings" }
-    Button { text: "Exit"; on-click: "exit" }
-}

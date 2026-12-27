@@ -1,149 +1,19 @@
-# Tick 1.1.0
+# Glide 2.0.0 with Tick 1.1.0
 
-Tick is a native, self-hosted systems programming language built around
-checked arithmetic, explicit resource ownership, UTF-8 text and direct
-native object generation. The compiler and SDK are written in Tick;
-small platform adapters bridge operating-system and graphics APIs.
+Linux x86-64, glibc, Wayland and OpenGL. The compiler version is unchanged.
+Install librsvg and a C compiler. Comfortaa is optional.
 
-- **Language:** generics, methods, lexical memory checks, checked conversions,
-  native C interoperability, scoped files, sockets and mappings, atomics and
-  low-level primitives.
-- **SDK:** file and network I/O, cryptography, JSON/TOML/TKC, collections,
-  binary streams, Math (including exact polynomial identities), 2D/3D rigid-body Phys, DEFLATE and ZIP32 archives.
-- **TLGP:** portable raster graphics and native GPU-backed 2D windows,
-  Unicode text, shader effects, liquid glass, indexed 3D meshes with CPU or
-  native OpenGL depth testing; Vulkan/DirectX mesh paths await runtime validation.
-- **Glide 2.0:** native Tick UI on TLGP: GLD layouts, buttons, controls, bindings,
-  hot reload, physical interaction motion, keyframes, keyboard navigation, editable Unicode fields, system clipboard and virtual scroll lists.
-- **Packages:** versioned .tkl sources/native objects, reproducible pins and
-  digests, GitHub installation, and an append-only community index format.
-- **Setup:** native Glide installation UI and a shared verified CLI backend.
-
-**Tick 1.0.0 establishes the stable 1.x API baseline.**
-See [1.1.0 changes](RELEASE_1.1.0.md) and [Linux downloads](https://github.com/mozyk96/tick/tree/linux-x86_64).
-Linux x86-64 is the verified reference host. Physical Vulkan, native
-Windows DirectX and additional hosted architectures require separate runtime
-verification. Read [known limits](KNOWN_ISSUES.md) and the
-[compatibility policy](docs/COMPATIBILITY.md).
-
-Start with the [SDK guide](docs/SDK.md), [API reference](docs/API.md),
-[language specification](docs/SPEC.md), [installation guide](INSTALL.md),
-and [registry guide](registry/README.md). Offline HTML is generated from the
-current Markdown references.
-
-Run `bin/glide demo` to try the [Glide 2.0 dock controls](docs/SDK.md#glide-20-for-tick-11-on-linux-x86-64). The demo uses Linux OpenGL and librsvg.
-
-## Build and use
-
-The source checkout launcher `bin/tick` verifies and unpacks the native seed
-on first use (requires zstd). The installed SDK contains the native ELF directly.
-
-On x86-64 GNU/Linux, follow the [bootstrap setup](bootstrap/README.md).
-The fixed point requires zstd, GNU utilities and the same linker used
-for the seed (the system `cc` with the deterministic seed-linker wrapper). Ordinary builds need a linker driver
-for the selected target.
+[Download the verified SDK](https://raw.githubusercontent.com/mozyk96/tick/glide-2.0-linux-x86_64/Tick-1.1.0-Glide-2.0.0-Linux-x86_64.tar.gz)
+and SHA256SUMS in the same directory.
 
 ```sh
-sh bootstrap/bootstrap.sh
-export TICK_STDLIB="$PWD/stdlib"
-build/tick doctor
-build/tick new hello
-cd hello
-../build/tick run --release
+sha256sum -c SHA256SUMS
+tar -xzf Tick-1.1.0-Glide-2.0.0-Linux-x86_64.tar.gz
+./Tick-Setup/setup-gui.sh
 ```
 
-Or compile a single file:
+Keep graphics selected. Use the existing Tick prefix to upgrade in place.
+Open a new terminal and run `glide --version` followed by `glide demo`.
+The demo previews local controls and leaves system settings untouched.
 
-```sh
-./build/tick check example.tk
-./build/tick build example.tk -o example
-./example
-```
-
-```tick
-fn increment(value: u8): u8 {
-    if value < 255 {
-        return value + 1
-    }
-    return value
-}
-
-fn main() {
-    print(increment(41))
-}
-```
-
-Tick verifies integer arithmetic before native code generation. It emits
-x86 and AArch64 instruction bytes into ELF or COFF objects. A system linker
-links the executable. Linux x86-64 runs natively. Linux AArch64 and i686
-were tested under QEMU, and Windows x86-64 and i686 under Wine. The i686
-backends support a narrower type set. See the [target matrix](docs/TARGETS.md)
-for exact limits and cross-linker setup.
-
-```sh
-./build/tick build example.tk --target x86_64-pc-windows-gnu -o example.exe
-./build/tick build example.tk --cpu znver3 --sccp --tail-call --fast-div --explain-opt
-```
-
-For development, use Python 3.11 or later and GNU binutils to run the
-[native tests](bootstrap/README.md#native-tests). The compiler writes
-native objects directly.
-
-```sh
-python3 -B tests/run_tests.py
-bootstrap/verify_compiler_phase.sh build/tick
-python3 docs/render.py --check
-```
-
-See the [language specification](docs/SPEC.md), [compiler design](docs/COMPILER.md),
-[optimizations](docs/OPTIMIZATIONS.md),
-[safety rules](docs/SAFETY.md), [memory model](docs/MEMORY.md),
-[TKC format](docs/TKC.md), [SDK](docs/SDK.md), [roadmap](docs/ROADMAP.md), and
-[development status](DEVELOPMENT_STATUS.md).
-
-
-## Native Glide on Linux Wayland
-
-Install the system Vulkan loader, GPU Vulkan ICD, EGL/OpenGL ES, Wayland client/egl, Pango and Cairo
-runtime libraries and a C compiler. The optional platform adapter is linked
-only into graphical programs; Tick's native compiler and portable SDK
-continue to work without these graphics libraries.
-
-```sh
-bin/glide check examples/window.gld
-bin/glide run examples/window.gld
-bin/glide run examples/window.gld --fps 120
-bin/glide run examples/window.gld --effect aurora examples/aurora.glsl
-```
-
-The native app prefers Vulkan in auto mode, falling back to EGL if Vulkan initialization fails or only a software Vulkan device is found while hardware is required. Hardware rendering is required by default; `--software` permits software rendering. Custom Vulkan effects require libshaderc; built-in effects use bundled SPIR-V.
-Run `python3 bootstrap/verify_tlgp_wayland.py` for graphics/shader and Wayland
-protocol integration tests (requires libwayland-server for the isolated test
-compositor). See [native graphics](docs/SDK.md#native-wayland-and-gpu).
-
-### Component kit and project targets
-
-`bin/glide gpus` lists PCI render adapters; `bin/glide run examples/kit.gld
---backend opengl --gpu low --quality low --theme light` uses the UI kit.
-See SDK.md for GPU policy limitations and custom palettes. `build.targets`
-in project.tkc builds multiple native targets with the appropriate linkers.
-For automatic graphics linking see examples/glide-project. Explicit Vulkan:
-```sh
-bin/glide run examples/kit.gld --backend vulkan --gpu high
-python3 bootstrap/verify_tlgp_vulkan.py
-```
-The experimental Win64 DirectX adapter provides DX11 and DX12 (D3D11On12).
-Build with a recent MinGW-w64 C++ toolchain:
-```sh
-sh bootstrap/build_tlgp_windows.sh examples/directx-project build/directx.exe
-```
-The portable Glide runner can also be built for Win64:
-```sh
-sh bootstrap/build_tlgp_windows.sh examples/glide-windows build/glide.exe
-```
-Run `glide.exe examples/kit.gld` or supply `examples/aurora.hlsl` as the
-second argument for a custom effect. Set TLGP_BACKEND=dx11 or dx12 before
-launch to select the API. DX10 is not supported. No Vulkan ICD or Windows toolchain was available on
-the current development host: Vulkan shader compilation and Windows COFF output
-were checked, but actual Vulkan rendering and Windows adapter compilation
-and execution remain unverified.
+![Dock preview rendered by Glide](Dock.png)
