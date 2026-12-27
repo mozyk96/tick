@@ -1,0 +1,29 @@
+use std.tlgp
+use std.tlgp.gpu as gpu
+use std.glide
+use std.glide.gld as gld
+use std.glide.gpu as gui
+fn main(): i32 {
+    let window = gpu.headless(160,100) else error cause { return 1 }
+    let mut widgets: glide.Widget[] = array_new()
+    let mut actions: gld.Action[] = array_new()
+    let mut bindings: gld.Binding[] = array_new()
+    if not bindings.push(gld.Binding("count","3")) { return 2 }
+    let doc = "Column {{ padding: 4; gap: 4; Row {{ height: 40; Text {{ id: \"count\"; text: $count; color: white }} Button {{ text: \"Add\"; on-click: \"increment\"; radius: 5; background: #ff0000; effect: \"pulse\" }} }} Glass {{ radius: 4; background: #0011ff40; Text {{ text: \"GPU\" }} }} }}"
+    let count = gld.resolve_document(doc,tlgp.Rect(0,0,160,100),bindings,widgets,actions) else error cause { return 3 }
+    if count != 4 { return 4 }
+    let mut effects: gui.Effect[] = array_new()
+    let shader = gpu.compile_shader(window,"precision mediump float; varying vec2 uv; void main() {{ gl_FragColor=vec4(0.0,1.0,0.0,1.0); }}") else error cause { return 5 }
+    if not effects.push(gui.Effect("pulse",shader)) { return 6 }
+    if not gpu.clear(window,tlgp.rgb(20,20,20)) { return 7 }
+    if not gui.render(window,widgets,glide.initial_state(),glide.theme(),effects,1.0) { return 8 }
+    let p = gpu.sample(window,150,35) else { return 9 }
+    if p.g != 255 or p.r != 0 { return 10 }
+    let press = gui.dispatch(widgets,gpu.Event(4,272,0,110,30),glide.initial_state())
+    let release = gui.dispatch(widgets,gpu.Event(5,272,0,110,30),press.state)
+    let clicked = release.activated else { return 11 }
+    let action = gld.action(actions,clicked) else { return 12 }
+    print(action)
+    if not gpu.close(window) { return 13 }
+    return 0
+}

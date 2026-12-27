@@ -1,0 +1,10 @@
+Column {
+    padding: 16
+    gap: 12
+    Card {
+        Heading { text: "My application" }
+        Caption { text: "Build with tick build" }
+        PrimaryButton { text: "Action"; on-click: "clicked" }
+        Spacer {}
+    }
+}

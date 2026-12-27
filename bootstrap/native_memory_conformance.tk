@@ -1,7 +1,7 @@
 // Staged values own their references independently of the backing array.
 struct Pair {
-    left: text
-    right: text
+    public left: text
+    public right: text
 }
 
 fn shorten(data: mut Pair[]): Pair {
@@ -11,7 +11,7 @@ fn shorten(data: mut Pair[]): Pair {
 
 fn duplicate(data: mut Pair[], value: Pair): Pair {
     for i in 0..65 {
-        if !array_push(data, value) { return Pair("", "") }
+        if not array_push(data, value) { return Pair("", "") }
     }
     return value
 }
@@ -20,7 +20,7 @@ fn check(data: Pair[], other: Pair[]): bool {
     let first = array_get(data, 0) else { return false }
     let last = array_get(other, 64) else { return false }
     let c = text_byte(first.left, 0) else { return false }
-    return c == 65 && text_len(last.right) == 7 && array_len(data) == 65
+    return c == 65  and  text_len(last.right) == 7  and  array_len(data) == 65
 }
 
 fn absent(v: usize?): bool {
@@ -31,34 +31,34 @@ fn absent(v: usize?): bool {
 fn spans(): bool {
     let mut data = zero_bytes(4096)
     let end: usize = 18446744073709551615
-    if !buffer_set(data, 4095, 233) || array_set(data, end, 33) { return false }
-    if !absent(file_read(0, data, end, 2)) || !absent(file_write(1, data, 9, end)) { return false }
+    if not buffer_set(data, 4095, 233)  or  array_set(data, end, 33) { return false }
+    if not absent(file_read(0, data, end, 2))  or  not absent(file_write(1, data, 9, end)) { return false }
     let n = file_write(1, data, 4096, 0) else { return false }
     let tail = buffer_byte(data, 4095) else { return false }
-    return n == 0 && tail == 233 && absent(checked_add(end, 1)) && absent(checked_mul(end, 8))
+    return n == 0  and  tail == 233  and  absent(checked_add(end, 1))  and  absent(checked_mul(end, 8))
 }
 
 fn heap(): bool {
     let mut bytes: u8[] = array_new()
-    if !array_push(bytes, 65) { return false }
+    if not array_push(bytes, 65) { return false }
     let a = text_from_utf8(bytes) else { return false }
-    if !array_set(bytes, 0, 255) { return false }
+    if not array_set(bytes, 0, 255) { return false }
     let b = arg_at(0) else { return false }
     let mut data: Pair[] = array_new()
-    if !array_push(data, Pair(a, b)) { return false }
+    if not array_push(data, Pair(a, b)) { return false }
     // The value operand removes the indexed element before the store.
-    if array_set(data, 0, shorten(data)) || array_len(data) != 0 { return false }
+    if array_set(data, 0, shorten(data))  or  array_len(data) != 0 { return false }
     // Reallocation happens during argument evaluation. Reload the descriptor.
-    if !array_set(data, 0, duplicate(data, Pair(a, b))) { return false }
+    if not array_set(data, 0, duplicate(data, Pair(a, b))) { return false }
     let current = array_get(data, 0) else { return false }
-    if !array_set(data, 0, current) || !check(data, data) { return false }
+    if not array_set(data, 0, current)  or  not check(data, data) { return false }
     let mut fixed = array_fill(current, 3)
-    if !array_set(fixed, 0, shorten(data)) || array_len(data) != 64 { return false }
+    if not array_set(fixed, 0, shorten(data))  or  array_len(data) != 64 { return false }
     let unexpected = text_from_utf8(bytes) else { return true }
     return false
 }
 
-fn small(i: usize[0..=3]): bool = i == 2
+fn small(i: usize[0..=3]): bool { return i == 2 }
 
 fn copied(input: usize): bool {
     let copy = input
@@ -67,8 +67,8 @@ fn copied(input: usize): bool {
 }
 
 fn main(): i32 {
-    if !spans() { return 1 }
-    if !heap() { return 2 }
-    if !copied(2) || copied(4) { return 3 }
+    if not spans() { return 1 }
+    if not heap() { return 2 }
+    if not copied(2)  or  copied(4) { return 3 }
     return 0
 }

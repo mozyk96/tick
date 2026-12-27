@@ -1,44 +1,44 @@
 // Operand layout shared by post-verification IR passes.
-use module(ir)
+use project.ir
 
-pub fn list(kind: u8): bool {
-    return kind == ir::k_call() || kind == ir::k_native_call() || kind == ir::k_print() || kind == ir::k_record() || kind == ir::k_array_literal()
+public fn list(kind: u8): bool {
+    return kind == ir.k_call() or kind == ir.k_native_call() or (kind == ir.k_print() or kind == ir.k_interpolate()) or kind == ir.k_record() or kind == ir.k_array_literal() or kind == ir.k_varargs()
 }
 
-pub fn operands(kind: u8): u8 {
-    if kind == ir::k_select() || kind == ir::k_file_transfer() || kind == ir::k_file_seek() { return 3 }
-    if kind == ir::k_checked() || kind == ir::k_binary() || kind == ir::k_text_byte() || kind == ir::k_thread_start() ||
-        kind == ir::k_buffer_set() || kind == ir::k_array_set() { return 2 }
-    if kind == ir::k_some() || kind == ir::k_is_some() || kind == ir::k_payload() ||
-        kind == ir::k_text_len() || kind == ir::k_field() || kind == ir::k_buffer_byte() ||
-        kind == ir::k_array_get() || kind == ir::k_array_fill() || kind == ir::k_convert() || kind == ir::k_checked_convert() ||
-        kind == ir::k_unary() || kind == ir::k_array_push() || kind == ir::k_file_open() ||
-        kind == ir::k_file_close() || kind == ir::k_process_run() || kind == ir::k_arg_at() { return 1 }
+public fn operands(kind: u8): u8 {
+    if kind == ir.k_select() or kind == ir.k_file_transfer() or kind == ir.k_file_seek() { return 3 }
+    if kind == ir.k_fallback() or kind == ir.k_checked() or kind == ir.k_binary() or kind == ir.k_text_byte() or kind == ir.k_text_char() or kind == ir.k_thread_start() or
+        kind == ir.k_buffer_set() or kind == ir.k_array_set() or kind == ir.k_array_insert() or kind == ir.k_slice_view() { return 2 }
+    if kind == ir.k_record_write() or kind == ir.k_some() or kind == ir.k_is_some() or kind == ir.k_payload() or
+        kind == ir.k_text_len() or kind == ir.k_field() or kind == ir.k_buffer_byte() or
+        kind == ir.k_array_get() or kind == ir.k_array_remove() or kind == ir.k_array_fill() or kind == ir.k_convert() or kind == ir.k_checked_convert() or
+        kind == ir.k_unary() or kind == ir.k_array_push() or kind == ir.k_file_open() or
+        kind == ir.k_file_close() or kind == ir.k_process_run() or kind == ir.k_arg_at() { return 1 }
     return 0
 }
 
-pub fn buffer(kind: u8): bool {
-    return (kind >= ir::k_array_len() && kind <= ir::k_file_transfer()) ||
-        kind == ir::k_process_run() || kind == ir::k_text_from_utf8() ||
-        kind == ir::k_array_pop() || kind == ir::k_array_capacity() || kind == ir::k_search_drop()
+public fn buffer(kind: u8): bool {
+    return kind == ir.k_record_read() or kind == ir.k_record_write() or kind == ir.k_slice_view() or (kind >= ir.k_array_len() and kind <= ir.k_file_transfer()) or
+        kind == ir.k_process_run() or kind == ir.k_text_from_utf8() or
+        kind == ir.k_array_pop() or kind == ir.k_array_insert() or kind == ir.k_array_remove() or kind == ir.k_array_capacity() or kind == ir.k_search_drop()
 }
 
-pub fn effect(kind: u8): bool {
-    return kind == ir::k_call() || kind == ir::k_native_call() || kind == ir::k_print() || kind == ir::k_buffer_set() ||
-        kind == ir::k_array_set() || kind == ir::k_array_push() || kind == ir::k_array_drop() || kind == ir::k_array_pop() ||
-        kind == ir::k_drop_local() || kind == ir::k_search_drop() || kind == ir::k_text_from_utf8() || kind == ir::k_arg_at() ||
-        kind == ir::k_write_bytes() || kind == ir::k_read_bytes() || kind == ir::k_file_open() ||
-        kind == ir::k_file_transfer() || kind == ir::k_file_close() || kind == ir::k_file_seek() ||
-        kind == ir::k_process_run() || kind == ir::k_clock() || kind == ir::k_thread_start()
+public fn effect(kind: u8): bool {
+    return kind == ir.k_record_write() or kind == ir.k_record_read() or kind == ir.k_slice_view() or kind == ir.k_slice_end() or kind == ir.k_varargs() or kind == ir.k_bounds_trap() or kind == ir.k_call() or kind == ir.k_native_call() or (kind == ir.k_print() or kind == ir.k_interpolate()) or kind == ir.k_buffer_set() or
+        kind == ir.k_array_set() or kind == ir.k_array_insert() or kind == ir.k_array_remove() or kind == ir.k_array_push() or kind == ir.k_array_drop() or kind == ir.k_array_pop() or
+        kind == ir.k_drop_local() or kind == ir.k_search_drop() or kind == ir.k_text_from_utf8() or kind == ir.k_arg_at() or
+        kind == ir.k_write_bytes() or kind == ir.k_read_bytes() or kind == ir.k_file_open() or
+        kind == ir.k_file_transfer() or kind == ir.k_file_close() or kind == ir.k_file_seek() or
+        kind == ir.k_process_run() or kind == ir.k_clock() or kind == ir.k_thread_start()
 }
 
-pub fn operand(e: ir::IrExpr, index: usize): usize {
+public fn operand(e: ir.IrExpr, index: usize): usize {
     if index == 0 { return e.a }
     if index == 1 { return e.b }
     return e.c
 }
 
-pub fn children(e: ir::IrExpr, a: usize, b: usize, c: usize): ir::IrExpr {
-    return ir::IrExpr(e.ty, e.kind, e.op, e.flag, e.mod_id, e.start, e.end,
+public fn children(e: ir.IrExpr, a: usize, b: usize, c: usize): ir.IrExpr {
+    return ir.IrExpr(e.ty, e.kind, e.op, e.flag, e.mod_id, e.start, e.end,
         a, b, c, e.d, e.uval, e.fval, e.text_val, e.buf, e.extra_ty)
 }

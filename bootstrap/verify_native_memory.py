@@ -27,17 +27,17 @@ def generate(src, seed):
     let byte = array_get(values, i) else { return -1 }
     return i32(byte)
 }
-fn take(values: mut u8[]): i32 {
+fn take(values: ref mut u8[]): i32 {
     let byte = array_pop(values) else { return -1 }
     return i32(byte)
 }
-fn change(values: mut u8[], i: usize, byte: u8): bool {
+fn change(values: ref mut u8[], i: usize, byte: u8): bool {
     return array_set(values, i, byte)
 }''']
     expected = []
     values = []
     for batch in range(8):
-        lines.append(f"fn step{batch}(a: mut u8[]) {{")
+        lines.append(f"fn step{batch}(a: ref mut u8[]) {{")
         fixed = [42] * 17
         lines.append("let mut b: u8[17] = array_fill(42, 17)")
         for i in range(96):
@@ -79,12 +79,12 @@ def negative(root):
         ("E210", "fn f(a: u8[]) { array_push(a, 1) }"),
         ("E210", "fn f(a: u8[]) { let n = array_pop(a) }"),
         ("E210", "fn f(a: u8[4]) { let n = file_read(0, a) }"),
-        ("E223", "fn f(a: mut u8[], b: u8[]) {}\nfn g(a: mut u8[]) { f(a, a) }"),
+        ("E223", "fn f(a: ref mut u8[], b: u8[]) {}\nfn g(a: ref mut u8[]) { f(a, a) }"),
         ("E223", "fn f(a: u8[]) { let b = a }"),
         ("E223", "fn f(a: u8[3]) {}\nfn g() { let a = zero_bytes(4)\nf(a) }"),
         ("E223", "fn f() { let a: text[4097] = array_fill(\"a\", 4097) }"),
-        ("E223", "fn f() { let mut a = zero_bytes(17)\nlet n = __tick_tcp_address(0, a) }"),
-        ("E_FFI", "export fn realloc(n: usize): usize = n"),
+        ("E218", "fn f() { let mut a = zero_bytes(17)\nlet n = __tick_tcp_address(0, a) }"),
+        ("E_FFI", 'export "C" fn realloc(n: usize): usize { return n }'),
         ("E305", "fn f(a: u8[], i: usize) { let n = array_get(a, i + 1) }"),
     ]
     win_cases = [

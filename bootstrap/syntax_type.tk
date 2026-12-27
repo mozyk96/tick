@@ -1,5 +1,5 @@
-use module(lexer)
-use module(syntax_expr)
+use project.lexer
+use project.syntax_expr
 
 // Type node (tag 12): label/c = first/member name token (equal if local),
 // a/b = bound tokens (including any sign), op flags = optional 1,
@@ -10,59 +10,59 @@ use module(syntax_expr)
 // Errors 16..20: type name, numeric bound, range separator, closing bracket,
 // and mutability on a non-array parameter.
 
-fn numeric(tokens: lexer::Lexeme[], pos: usize): usize {
-    if syntax_expr::token_at(tokens, pos).token.kind == 45 {
-        return syntax_expr::advance(pos)
+fn numeric(tokens: ref lexer.Lexeme[], pos: usize): usize {
+    if syntax_expr.token_at(tokens, pos).token.kind == 45 {
+        return syntax_expr.advance(pos)
     }
     return pos
 }
 
 struct TypeParse {
-    parsed: syntax_expr::Parsed
+    public parsed: syntax_expr.Parsed
     // Characters remaining in a split >>, >>=, or >= token.
-    tail: u8
+    public tail: u8
 }
 
-fn type_error(code: u8, token: lexer::Lexeme): TypeParse {
-    return TypeParse(syntax_expr::diagnostic(code, token), 0)
+fn type_error(code: u8, token: lexer.Lexeme): TypeParse {
+    return TypeParse(syntax_expr.diagnostic(code, token), 0)
 }
 
-pub fn assignment(parsed: syntax_expr::Parsed, token: lexer::Lexeme): bool {
+public fn assignment(parsed: syntax_expr.Parsed, token: lexer.Lexeme): bool {
     if token.token.kind == 61 { return true }
-    if token.token.kind != 167 && token.token.kind != 186 { return false }
-    let equals = checked_sub(lexer::token_end(token.token), 1) else { return false }
-    return parsed.end == equals && parsed.end > token.start
+    if token.token.kind != 167 and token.token.kind != 186 { return false }
+    let equals = checked_sub(lexer.token_end(token.token), 1) else { return false }
+    return parsed.end == equals and parsed.end > token.start
 }
 
-fn function_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], name: usize,
+fn function_type(tokens: ref lexer.Lexeme[], nodes: ref mut syntax_expr.Node[], name: usize,
     keyword: usize, depth: u16): TypeParse {
-    let open = syntax_expr::advance(keyword)
-    let limit = syntax_expr::nesting_limit()
-    if depth >= limit { return type_error(9, syntax_expr::token_at(tokens, open)) }
-    if syntax_expr::token_at(tokens, open).token.kind != 40 {
-        return type_error(4, syntax_expr::token_at(tokens, open))
+    let open = syntax_expr.advance(keyword)
+    let limit = syntax_expr.nesting_limit()
+    if depth >= limit { return type_error(9, syntax_expr.token_at(tokens, open)) }
+    if syntax_expr.token_at(tokens, open).token.kind != 40 {
+        return type_error(4, syntax_expr.token_at(tokens, open))
     }
-    let mut pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(open))
-    let mut parameters = syntax_expr::Chain(0, 0, 0)
-    while syntax_expr::token_at(tokens, pos).token.kind != 41 {
-        let item = parse_inner(tokens, nodes, pos, false, false, depth + 1)
+    mut pos = syntax_expr.skip_newlines(tokens, syntax_expr.advance(open))
+    mut parameters = syntax_expr.Chain(0, 0, 0)
+    while syntax_expr.token_at(tokens, pos).token.kind != 41 {
+        let item = parse_inner(tokens, nodes, pos, true, false, depth + 1)
         if item.parsed.error != 0 { return item }
-        let linked = syntax_expr::link(nodes, parameters, item.parsed) else {
-            return type_error(10, syntax_expr::token_at(tokens, pos))
+        let linked = syntax_expr.link(nodes, parameters, item.parsed) else {
+            return type_error(10, syntax_expr.token_at(tokens, pos))
         }
         parameters = linked
-        pos = syntax_expr::skip_newlines(tokens, item.parsed.next)
-        if syntax_expr::token_at(tokens, pos).token.kind != 44 { break }
-        pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos))
+        pos = syntax_expr.skip_newlines(tokens, item.parsed.next)
+        if syntax_expr.token_at(tokens, pos).token.kind != 44 { break }
+        pos = syntax_expr.skip_newlines(tokens, syntax_expr.advance(pos))
     }
-    let close = syntax_expr::token_at(tokens, pos)
+    let close = syntax_expr.token_at(tokens, pos)
     if close.token.kind != 41 { return type_error(2, close) }
-    pos = syntax_expr::advance(pos)
-    let mut result_node: usize = 0
-    let mut end = lexer::token_end(close.token)
-    let mut tail: u8 = 0
-    if syntax_expr::token_at(tokens, pos).token.kind == 58 {
-        let result = parse_inner(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos)),
+    pos = syntax_expr.advance(pos)
+    mut result_node: usize = 0
+    mut end = lexer.token_end(close.token)
+    mut tail: u8 = 0
+    if syntax_expr.token_at(tokens, pos).token.kind == 58 {
+        let result = parse_inner(tokens, nodes, syntax_expr.skip_newlines(tokens, syntax_expr.advance(pos)),
             false, false, depth + 1)
         if result.parsed.error != 0 { return result }
         result_node = result.parsed.node
@@ -70,130 +70,149 @@ fn function_type(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], name: 
         end = result.parsed.end
         tail = result.tail
     }
-    let start = syntax_expr::token_at(tokens, name).start
-    let parsed = syntax_expr::append(nodes, syntax_expr::Node(14, 0, start, end,
+    let start = syntax_expr.token_at(tokens, name).start
+    let parsed = syntax_expr.append(nodes, syntax_expr.Node(14, 0, start, end,
         parameters.head, result_node, parameters.count, name), pos, 0)
     return TypeParse(parsed, if parsed.error == 0 { tail } else { 0 })
 }
 
-pub fn parse(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize,
-    parameter: bool, prefix_mut: bool): syntax_expr::Parsed {
+public fn parse(tokens: ref lexer.Lexeme[], nodes: ref mut syntax_expr.Node[], first: usize,
+    parameter: bool, prefix_mut: bool): syntax_expr.Parsed {
     let result = parse_inner(tokens, nodes, first, parameter, prefix_mut, 0)
-    if result.tail == 1 || result.tail == 2 {
-        return syntax_expr::diagnostic(21, syntax_expr::token_at(tokens, result.parsed.next))
+    if result.tail == 1 or result.tail == 2 {
+        return syntax_expr.diagnostic(21, syntax_expr.token_at(tokens, result.parsed.next))
     }
     return result.parsed
 }
 
-fn parse_inner(tokens: lexer::Lexeme[], nodes: mut syntax_expr::Node[], first: usize,
+fn parse_inner(tokens: ref lexer.Lexeme[], nodes: ref mut syntax_expr.Node[], first: usize,
     parameter: bool, prefix_mut: bool, depth: u16): TypeParse {
-    let limit = syntax_expr::nesting_limit()
-    if depth >= limit { return type_error(9, syntax_expr::token_at(tokens, first)) }
-    let mut flags: u8 = 0
-    let mut pos = first
-    let start = syntax_expr::token_at(tokens, first).start
-    let loan = syntax_expr::token_at(tokens, pos).token.kind == 149
+    let limit = syntax_expr.nesting_limit()
+    if depth >= limit { return type_error(9, syntax_expr.token_at(tokens, first)) }
+    mut flags: u8 = 0
+    mut pos = first
+    let start = syntax_expr.token_at(tokens, first).start
+    let loan = syntax_expr.token_at(tokens, pos).token.kind == 149
     if loan {
-        if !parameter || prefix_mut { return type_error(55, syntax_expr::token_at(tokens, pos)) }
-        pos = syntax_expr::advance(pos)
+        if prefix_mut { return type_error(55, syntax_expr.token_at(tokens, pos)) }
+        pos = syntax_expr.advance(pos)
     }
-    if parameter && syntax_expr::token_at(tokens, pos).token.kind == 134 {
+    if (parameter or loan) and syntax_expr.token_at(tokens, pos).token.kind == 134 {
         flags = 2
-        pos = syntax_expr::advance(pos)
+        pos = syntax_expr.advance(pos)
     }
     if prefix_mut { flags = 2 }
     let name = pos
-    let token = syntax_expr::token_at(tokens, pos)
+    let token = syntax_expr.token_at(tokens, pos)
+    if not loan and flags == 0 and token.token.kind == 128 {
+        return function_type(tokens, nodes, name, name, depth)
+    }
     if token.token.kind != 2 { return type_error(16, token) }
-    let mut end = lexer::token_end(token.token)
-    pos = syntax_expr::advance(pos)
-    if !loan && flags == 0 && syntax_expr::token_at(tokens, pos).token.kind == 128 {
+    mut end = lexer.token_end(token.token)
+    pos = syntax_expr.advance(pos)
+    if not loan and flags == 0 and syntax_expr.token_at(tokens, pos).token.kind == 128 {
         return function_type(tokens, nodes, name, pos, depth)
     }
-    let mut member = name
-    if syntax_expr::token_at(tokens, pos).token.kind == 46 || syntax_expr::token_at(tokens, pos).token.kind == 160 {
-        member = syntax_expr::advance(pos)
-        let named = syntax_expr::token_at(tokens, member)
+    mut member = name
+    if syntax_expr.token_at(tokens, pos).token.kind == 46 or syntax_expr.token_at(tokens, pos).token.kind == 160 {
+        member = syntax_expr.advance(pos)
+        let named = syntax_expr.token_at(tokens, member)
         if named.token.kind != 2 { return type_error(16, named) }
-        end = lexer::token_end(named.token)
-        pos = syntax_expr::advance(member)
+        end = lexer.token_end(named.token)
+        pos = syntax_expr.advance(member)
     }
-    let mut low: usize = 0
-    let mut high: usize = 0
-    let mut tail: u8 = 0
-    if syntax_expr::token_at(tokens, pos).token.kind == 60 {
+    mut low: usize = 0
+    mut high: usize = 0
+    mut tail: u8 = 0
+    if syntax_expr.token_at(tokens, pos).token.kind == 60 {
         flags = flags | 32
-        let success = parse_inner(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos)),
+        let success = parse_inner(tokens, nodes, syntax_expr.skip_newlines(tokens, syntax_expr.advance(pos)),
             false, false, depth + 1)
         if success.parsed.error != 0 { return success }
-        let comma = syntax_expr::skip_newlines(tokens, success.parsed.next)
-        let mut failure = success
-        let mut second: usize = 0
-        if success.tail == 0 && syntax_expr::token_at(tokens, comma).token.kind == 44 {
-            failure = parse_inner(tokens, nodes, syntax_expr::skip_newlines(tokens, syntax_expr::advance(comma)),
+        mut failure = success
+        mut second: usize = 0
+        mut extras = syntax_expr.Chain(0, 0, 0)
+        mut count: usize = 0
+        while failure.tail == 0 {
+            let comma = syntax_expr.skip_newlines(tokens, failure.parsed.next)
+            if syntax_expr.token_at(tokens, comma).token.kind != 44 { break }
+            failure = parse_inner(tokens, nodes, syntax_expr.skip_newlines(tokens, syntax_expr.advance(comma)),
                 false, false, depth + 1)
             if failure.parsed.error != 0 { return failure }
-            second = failure.parsed.node
+            if count == 0 { second = failure.parsed.node }
+            let linked = syntax_expr.link(nodes, extras, failure.parsed) else { return type_error(10, syntax_expr.token_at(tokens, comma)) }
+            extras = linked
+            count = extras.count
         }
-        pos = syntax_expr::skip_newlines(tokens, failure.parsed.next)
-        let close = syntax_expr::token_at(tokens, pos)
+        if count > 1 { second = extras.head }
+        pos = syntax_expr.skip_newlines(tokens, failure.parsed.next)
+        let close = syntax_expr.token_at(tokens, pos)
         if failure.tail == 3 { return type_error(21, close) }
-        if close.token.kind == 171 && failure.tail == 0 { tail = 1 }
-        else if close.token.kind == 186 { tail = if failure.tail == 2 { 3 } else { 2 } }
-        else if close.token.kind == 167 { tail = 3 }
-        else if close.token.kind != 62 && close.token.kind != 171 { return type_error(21, close) }
-        end = lexer::token_end(close.token)
+        if close.token.kind == 171 and failure.tail == 0 { tail = 1 }
+        elif close.token.kind == 186 { tail = if failure.tail == 2 { 3 } else { 2 } }
+        elif close.token.kind == 167 { tail = 3 }
+        elif close.token.kind != 62 and close.token.kind != 171 { return type_error(21, close) }
+        end = lexer.token_end(close.token)
         if tail != 0 {
             let remaining: usize = if tail == 2 { 2 } else { 1 }
             let split = checked_sub(end, remaining) else { return type_error(21, close) }
             end = split
-        } else { pos = syntax_expr::advance(pos) }
-        let generic = syntax_expr::append(nodes, syntax_expr::Node(13, 0, start, end,
+        } else { pos = syntax_expr.advance(pos) }
+        let generic = syntax_expr.append(nodes, syntax_expr.Node(13, if count > 1 { u8(1) } else { u8(0) }, start, end,
             success.parsed.node, second, member, name), pos, 0)
         if generic.error != 0 { return TypeParse(generic, 0) }
         member = generic.node
     }
-    if tail == 0 && syntax_expr::token_at(tokens, pos).token.kind == 91 {
-        pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos))
-        if syntax_expr::token_at(tokens, pos).token.kind == 93 {
+    if tail == 0 and syntax_expr.token_at(tokens, pos).token.kind == 91 {
+        pos = syntax_expr.skip_newlines(tokens, syntax_expr.advance(pos))
+        if syntax_expr.token_at(tokens, pos).token.kind == 93 {
             flags = flags | 4
+        } elif syntax_expr.token_at(tokens, pos).token.kind == 161 {
+            let dot = syntax_expr.advance(pos)
+            let bracket = syntax_expr.advance(dot)
+            if syntax_expr.token_at(tokens, dot).token.kind != 46 or syntax_expr.token_at(tokens, bracket).token.kind != 93 {
+                return type_error(19, syntax_expr.token_at(tokens, bracket))
+            }
+            flags = flags | 128
+            pos = bracket
         } else {
             low = pos
             let number = numeric(tokens, pos)
-            let bound = syntax_expr::token_at(tokens, number)
-            if bound.token.kind != 3 && bound.token.kind != 4 { return type_error(17, bound) }
-            pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(number))
-            let separator = syntax_expr::token_at(tokens, pos)
+            let bound = syntax_expr.token_at(tokens, number)
+            if bound.token.kind != 3 and bound.token.kind != 4 { return type_error(17, bound) }
+            pos = syntax_expr.skip_newlines(tokens, syntax_expr.advance(number))
+            let separator = syntax_expr.token_at(tokens, pos)
             if separator.token.kind == 93 {
                 flags = flags | 8
             } else {
-                if separator.token.kind != 161 && separator.token.kind != 162 { return type_error(18, separator) }
+                if separator.token.kind != 161 and separator.token.kind != 162 { return type_error(18, separator) }
                 flags = flags | 16
-                let upper_start = syntax_expr::skip_newlines(tokens, syntax_expr::advance(pos))
+                let upper_start = syntax_expr.skip_newlines(tokens, syntax_expr.advance(pos))
                 let last = numeric(tokens, upper_start)
-                let upper = syntax_expr::token_at(tokens, last)
-                if upper.token.kind != 3 && upper.token.kind != 4 { return type_error(17, upper) }
-                pos = syntax_expr::skip_newlines(tokens, syntax_expr::advance(last))
-                let close = syntax_expr::token_at(tokens, pos)
+                let upper = syntax_expr.token_at(tokens, last)
+                if upper.token.kind != 3 and upper.token.kind != 4 { return type_error(17, upper) }
+                pos = syntax_expr.skip_newlines(tokens, syntax_expr.advance(last))
+                let close = syntax_expr.token_at(tokens, pos)
                 if close.token.kind != 93 { return type_error(19, close) }
                 high = upper_start
             }
         }
-        end = lexer::token_end(syntax_expr::token_at(tokens, pos).token)
-        pos = syntax_expr::advance(pos)
+        end = lexer.token_end(syntax_expr.token_at(tokens, pos).token)
+        pos = syntax_expr.advance(pos)
     }
-    if loan && (flags & 12) == 0 {
+    if loan and not parameter and (flags & 128) == 0 { return type_error(55, syntax_expr.token_at(tokens, first)) }
+    if loan and (flags & 140) == 0 {
         flags = flags | 64
     }
-    if (flags & 2) != 0 && (flags & 76) == 0 {
-        return TypeParse(syntax_expr::Parsed(0, 0, 0, 20, start, end), 0)
+    if (flags & 2) != 0 and (flags & 204) == 0 {
+        return TypeParse(syntax_expr.Parsed(0, 0, 0, 20, start, end), 0)
     }
-    let suffix = syntax_expr::token_at(tokens, pos)
-    if tail == 0 && suffix.token.kind == 63 {
+    let suffix = syntax_expr.token_at(tokens, pos)
+    if tail == 0 and suffix.token.kind == 63 {
         flags = flags | 1
-        end = lexer::token_end(suffix.token)
-        pos = syntax_expr::advance(pos)
+        end = lexer.token_end(suffix.token)
+        pos = syntax_expr.advance(pos)
     }
-    let parsed = syntax_expr::append(nodes, syntax_expr::Node(12, flags, start, end, low, high, member, name), pos, 0)
+    let parsed = syntax_expr.append(nodes, syntax_expr.Node(12, flags, start, end, low, high, member, name), pos, 0)
     return TypeParse(parsed, if parsed.error == 0 { tail } else { 0 })
 }

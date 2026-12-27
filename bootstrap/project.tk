@@ -1,80 +1,81 @@
 // Project discovery, manifest settings, and scaffold generation.
-use module(diag)
-use module(host_io)
-use module(loader)
-use module(optimize)
-use module(semantic)
-use module(text_util)
-use module(tkc)
-use module(tkc_parse)
-use module(tks)
+use project.diag
+use project.host_io
+use project.loader
+use project.optimize
+use project.semantic
+use project.text_util
+use project.tkc
+use project.tkc_parse
+use project.tks
 
-pub struct Settings {
-    entry: text
-    cpu: text
-    target: text
-    debug: bool
-    release: bool
-    passes: u16
-    explain: bool
-    limits: loader::Limits
+public struct Settings {
+    public entry: text
+    public cpu: text
+    public target: text
+    public graphics_backend: text
+    public debug: bool
+    public release: bool
+    public passes: u16
+    public explain: bool
+    public limits: loader.Limits
 }
 
-pub struct Input {
-    root: text
-    manifest: bool
-    settings: Settings
-    error: diag::Diag?
+public struct Input {
+    public root: text
+    public manifest: bool
+    public settings: Settings
+    public error: diag.Diag?
 }
 
 fn defaults(entry: text): Settings {
-    return Settings(entry, "generic", host_io::host_target(), false, true, 0, false, loader::default_limits())
+    return Settings(entry, "generic", host_io.host_target(), "", false, true, 0, false, loader.default_limits())
 }
 
 fn failure(message: text): Input {
-    return Input("", false, defaults(""), some(diag::make(0, "E_PROJECT", 0, 0, message)))
+    return Input("", false, defaults(""), some(diag.make(0, "E_PROJECT", 0, 0, message)))
 }
 
-fn field(container: tkc_parse::Value, key: text, values: tkc_parse::Value[],
-    members: tkc_parse::Member[]): tkc_parse::Value? {
-    let id = tkc_parse::find(container, key, members) else { return none }
+fn field(container: tkc_parse.Value, key: text, values: ref tkc_parse.Value[],
+    members: ref tkc_parse.Member[]): tkc_parse.Value? {
+    let id = tkc_parse.find(container, key, members) else { return none }
     return array_get(values, id)
 }
 
-fn string(container: tkc_parse::Value, key: text, fallback: text,
-    values: tkc_parse::Value[], members: tkc_parse::Member[]): text {
+fn string(container: tkc_parse.Value, key: text, fallback: text,
+    values: ref tkc_parse.Value[], members: ref tkc_parse.Member[]): text {
     let value = field(container, key, values, members) else { return fallback }
     return value.scalar
 }
 
-fn object(container: tkc_parse::Value, key: text, values: tkc_parse::Value[],
-    members: tkc_parse::Member[]): tkc_parse::Value {
+fn object(container: tkc_parse.Value, key: text, values: ref tkc_parse.Value[],
+    members: ref tkc_parse.Member[]): tkc_parse.Value {
     let value = field(container, key, values, members) else {
-        return tkc_parse::Value(tkc_parse::object_kind(), "", "", 0, 0)
+        return tkc_parse.Value(tkc_parse.object_kind(), "", "", 0, 0)
     }
     return value
 }
 
-fn profile(container: tkc_parse::Value, key: text, fallback: u8,
-    values: tkc_parse::Value[], members: tkc_parse::Member[]): u8 {
+fn profile(container: tkc_parse.Value, key: text, fallback: u8,
+    values: ref tkc_parse.Value[], members: ref tkc_parse.Member[]): u8 {
     let section = object(container, key, values, members)
     let value = field(section, "optimization", values, members) else { return fallback }
-    if text_util::text_eq(value.scalar, "0") { return 0 }
-    if text_util::text_eq(value.scalar, "3") { return 3 }
+    if text_util.text_eq(value.scalar, "0") { return 0 }
+    if text_util.text_eq(value.scalar, "3") { return 3 }
     return 1
 }
 
 fn schema(): text {
-    return "{{ project: {{name: string, version?: string, entry?: string}}, build?: {{target?: string, cpu?: string}}, profiles?: {{debug?: {{optimization?: number}}, release?: {{optimization?: number}}}}, limits?: {{modules?: number, source-bytes?: number, file-bytes?: number, generic-instances?: number, frame-bytes?: number}}, dependencies?: any, optimizations?: {{sccp?: bool, const-fold?: bool, math-opt?: bool, dce?: bool, prune-functions?: bool, tail-call?: bool, memory-opt?: bool, fast-div?: bool, simd?: bool, copy-prop?: bool, bounds-opt?: bool, lto?: bool, whole-program?: bool, explain-opt?: bool}} }}"
+    return "{{ project: {{name: string, version?: string, entry?: string}}, build?: {{target?: string, targets?: [string], cpu?: string, graphics-backend?: string}}, profiles?: {{debug?: {{optimization?: number}}, release?: {{optimization?: number}}}}, limits?: {{modules?: number, source-bytes?: number, file-bytes?: number, generic-instances?: number, frame-bytes?: number}}, dependencies?: any, optimizations?: {{sccp?: bool, const-fold?: bool, math-opt?: bool, dce?: bool, prune-functions?: bool, tail-call?: bool, memory-opt?: bool, fast-div?: bool, simd?: bool, copy-prop?: bool, bounds-opt?: bool, lto?: bool, whole-program?: bool, explain-opt?: bool}} }}"
 }
 
-fn positive_limit(section: tkc_parse::Value, key: text, fallback: usize, values: tkc_parse::Value[],
-    members: tkc_parse::Member[]): usize? {
+fn positive_limit(section: tkc_parse.Value, key: text, fallback: usize, values: ref tkc_parse.Value[],
+    members: ref tkc_parse.Member[]): usize? {
     let value = field(section, key, values, members) else { return some(fallback) }
-    let mut number: usize = 0
+    mut number: usize = 0
     for i in 0..text_len(value.scalar) {
-        let digit = tkc_parse::byte(value.scalar, i)
-        if digit < 48 || digit > 57 { return none }
+        let digit = tkc_parse.byte(value.scalar, i)
+        if digit < 48 or digit > 57 { return none }
         let scaled = checked_mul(number, usize(10)) else { return none }
         let next = checked_add(scaled, usize(digit - 48)) else { return none }
         number = next
@@ -86,39 +87,39 @@ fn positive_limit(section: tkc_parse::Value, key: text, fallback: usize, values:
 // Every project entry component stays below the project directory. The
 // filesystem checks follow the same stable-project-tree assumption as Stage 0.
 fn entry_path(root: text, path: text): text? {
-    if !text_util::text_ends_with(path, ".tk") || text_util::text_starts_with(path, "/") { return none }
-    let mut start: usize = 0
-    let mut actual = root
+    if not text_util.text_ends_with(path, ".tk") or text_util.text_starts_with(path, "/") { return none }
+    mut start: usize = 0
+    mut actual = root
     let size = text_len(path)
     for i in 0..size {
-        let ch = tkc_parse::byte(path, i)
-        if ch == 0 || (__tick_host_win64() && (ch == 92 || ch == 58)) { return none }
+        let ch = tkc_parse.byte(path, i)
+        if ch == 0 or (__tick_host_win64() and (ch == 92 or ch == 58)) { return none }
         if ch != 47 { continue }
-        let component = text_util::text_slice(path, start, i) else { return none }
-        start = tkc_parse::step(i)
-        if text_len(component) == 0 || text_util::text_eq(component, ".") { continue }
-        if text_util::text_eq(component, "..") { return none }
-        if __tick_host_win64() && (text_util::text_ends_with(component, ".") || text_util::text_ends_with(component, " ")) { return none }
-        let joined = text_util::path_join(actual, component) else { return none }
-        if host_io::path_test("-L", joined) || !host_io::path_test("-d", joined) { return none }
+        let component = text_util.text_slice(path, start, i) else { return none }
+        start = tkc_parse.step(i)
+        if text_len(component) == 0 or text_util.text_eq(component, ".") { continue }
+        if text_util.text_eq(component, "..") { return none }
+        if __tick_host_win64() and (text_util.text_ends_with(component, ".") or text_util.text_ends_with(component, " ")) { return none }
+        let joined = text_util.path_join(actual, component) else { return none }
+        if host_io.path_test("-L", joined) or not host_io.path_test("-d", joined) { return none }
         actual = joined
     }
-    let file = text_util::text_slice(path, start, size) else { return none }
-    let entry = text_util::path_join(actual, file) else { return none }
-    if host_io::path_test("-L", entry) || !host_io::path_test("-f", entry) { return none }
+    let file = text_util.text_slice(path, start, size) else { return none }
+    let entry = text_util.path_join(actual, file) else { return none }
+    if host_io.path_test("-L", entry) or not host_io.path_test("-f", entry) { return none }
     return some(entry)
 }
 
-fn load(root: text): Input {
-    let path = text_util::path_join(root, "project.tkc") else { return failure("invalid manifest path") }
-    if !host_io::path_test("-f", path) { return failure("project.tkc is not a regular file") }
-    let source = tkc::read_path(path) else error problem { return Input(root, true, defaults(""), some(problem)) }
-    let mut values: tkc_parse::Value[] = array_new()
-    let mut members: tkc_parse::Member[] = array_new()
-    let parsed = tkc::parse(source, values, members)
-    if semantic::has_error(parsed.error) { return Input(root, true, defaults(""), parsed.error) }
-    let checked = tks::validate(parsed.value, values, members, schema())
-    if semantic::has_error(checked) { return Input(root, true, defaults(""), checked) }
+fn load(root: text, targets: ref mut text[]): Input {
+    let path = text_util.path_join(root, "project.tkc") else { return failure("invalid manifest path") }
+    if not host_io.path_test("-f", path) { return failure("project.tkc is not a regular file") }
+    let source = tkc.read_path(path) else error problem { return Input(root, true, defaults(""), some(problem)) }
+    mut values: tkc_parse.Value[] = array_new()
+    mut members: tkc_parse.Member[] = array_new()
+    let parsed = tkc.parse(source, values, members)
+    if semantic.has_error(parsed.error) { return Input(root, true, defaults(""), parsed.error) }
+    let checked = tks.validate(parsed.value, values, members, schema())
+    if semantic.has_error(checked) { return Input(root, true, defaults(""), checked) }
     let root_value = array_get(values, parsed.value) else { return failure("invalid project manifest") }
     let project = object(root_value, "project", values, members)
     let name = string(project, "name", "", values, members)
@@ -128,22 +129,39 @@ fn load(root: text): Input {
     }
     let build = object(root_value, "build", values, members)
     let cpu = string(build, "cpu", "generic", values, members)
-    let target = string(build, "target", host_io::host_target(), values, members)
+    let target = string(build, "target", host_io.host_target(), values, members)
+    let target_list = field(build, "targets", values, members)
+    if target_list != none {
+        let list = target_list else { return failure("invalid build.targets") }
+        if field(build, "target", values, members) != none { return failure("build.target and build.targets are mutually exclusive") }
+        if list.count == 0 or list.count > 16 { return failure("build.targets must contain 1 to 16 targets") }
+        mut link = list.first
+        for i in 0..list.count {
+            let member = array_get(members, link) else { return failure("invalid build.targets") }
+            let item = array_get(values, member.value) else { return failure("invalid build.targets") }
+            for j in 0..array_len(targets) {
+                let previous = array_get(targets, j) else { return failure("invalid build.targets") }
+                if text_util.text_eq(previous, item.scalar) { return failure("duplicate build target") }
+            }
+            if not array_push(targets, item.scalar) { return failure("cannot store build.targets") }
+            link = member.next
+        }
+    }
     let profiles = object(root_value, "profiles", values, members)
     let debug = profile(profiles, "debug", 0, values, members)
     let release = profile(profiles, "release", 3, values, members)
-    if debug == 1 || release == 1 { return failure("optimization level must be 0 or 3") }
+    if debug == 1 or release == 1 { return failure("optimization level must be 0 or 3") }
     let options = object(root_value, "optimizations", values, members)
-    let explain = text_util::text_eq(string(options, "explain-opt", "false", values, members), "true")
-    let mut passes: u16 = 0
-    for i in 0..optimize::count() {
-        let pass = optimize::pass_name(usize(i))
-        if text_util::text_eq(string(options, pass, "false", values, members), "true") {
+    let explain = text_util.text_eq(string(options, "explain-opt", "false", values, members), "true")
+    mut passes: u16 = 0
+    for i in 0..optimize.count() {
+        let pass = optimize.pass_name(usize(i))
+        if text_util.text_eq(string(options, pass, "false", values, members), "true") {
             passes = passes | (u16(1) << u16(i))
         }
     }
     let limits = object(root_value, "limits", values, members)
-    let defaults = loader::default_limits()
+    let defaults = loader.default_limits()
     let modules = positive_limit(limits, "modules", defaults.modules, values, members) else {
         return failure("limits.modules must be a positive integer that fits usize")
     }
@@ -161,77 +179,77 @@ fn load(root: text): Input {
         return failure("limits.frame-bytes must be a positive integer")
     }
     if frame_bytes > 2147483632 { return failure("limits.frame-bytes exceeds the native frame offset range") }
-    return Input(root, true, Settings(entry, cpu, target, debug == 3, release == 3, passes, explain,
-        loader::Limits(modules, source_bytes, file_bytes, generic_instances, frame_bytes)), none)
+    return Input(root, true, Settings(entry, cpu, target, string(build, "graphics-backend", "", values, members), debug == 3, release == 3, passes, explain,
+        loader.Limits(modules, source_bytes, file_bytes, generic_instances, frame_bytes)), none)
 }
 
-pub fn locate_manifest(): text? {
+public fn locate_manifest(): text? {
     return locate_manifest_from(".")
 }
 
-pub fn locate_manifest_from(start: text): text? {
-    let mut root = start
+public fn locate_manifest_from(start: text): text? {
+    mut root = start
     for _level in 0..512 {
-        let path = text_util::path_join(root, "project.tkc") else { return none }
-        if host_io::path_test("-e", path) || host_io::path_test("-L", path) { return some(root) }
-        let parent = text_util::path_join(root, "..") else { return none }
-        if !__tick_host_win64() && host_io::same_file(root, parent) { return none }
-        if __tick_host_win64() && !host_io::path_test("-d", parent) { return none }
+        let path = text_util.path_join(root, "project.tkc") else { return none }
+        if host_io.path_test("-e", path) or host_io.path_test("-L", path) { return some(root) }
+        let parent = text_util.path_join(root, "..") else { return none }
+        if not __tick_host_win64() and host_io.same_file(root, parent) { return none }
+        if __tick_host_win64() and not host_io.path_test("-d", parent) { return none }
         root = parent
     }
     return none
 }
 
-pub fn locate(path: text?): Input {
+public fn locate(path: text?, targets: ref mut text[]): Input {
     let actual = path else {
         let root = locate_manifest() else { return failure("no project.tkc found; pass a .tk file or run tick init") }
-        return load(root)
+        return load(root, targets)
     }
-    if host_io::path_test("-d", actual) { return load(actual) }
-    if text_util::text_ends_with(actual, ".tk") && host_io::path_test("-f", actual) {
-        return Input(text_util::path_dir(actual), false, defaults(actual), none)
+    if host_io.path_test("-d", actual) { return load(actual, targets) }
+    if text_util.text_ends_with(actual, ".tk") and host_io.path_test("-f", actual) {
+        return Input(text_util.path_dir(actual), false, defaults(actual), none)
     }
     return failure("expected a project directory or regular .tk file")
 }
 
 fn alnum(ch: u8): bool {
-    return (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57)
+    return (ch >= 65 and ch <= 90) or (ch >= 97 and ch <= 122) or (ch >= 48 and ch <= 57)
 }
 
-pub fn valid_name(name: text): bool {
-    if !alnum(tkc_parse::byte(name, 0)) { return false }
+public fn valid_name(name: text): bool {
+    if not alnum(tkc_parse.byte(name, 0)) { return false }
     for i in 0..text_len(name) {
-        let ch = tkc_parse::byte(name, i)
-        if !alnum(ch) && ch != 45 && ch != 95 { return false }
+        let ch = tkc_parse.byte(name, i)
+        if not alnum(ch) and ch != 45 and ch != 95 { return false }
     }
     return true
 }
 
-pub fn scaffold(root: text, name: text, create_root: bool): bool {
-    if !valid_name(name) { return false }
-    if create_root && !host_io::create_directory(root) { return false }
-    let path = text_util::path_join(root, "project.tkc") else { return false }
-    let entry = text_util::path_join(root, "src/main.tk") else { return false }
-    let src = text_util::path_join(root, "src") else { return false }
-    let tests = text_util::path_join(root, "tests") else { return false }
-    let build = text_util::path_join(root, "build") else { return false }
-    if host_io::path_test("-e", path) || host_io::path_test("-L", path) ||
-        host_io::path_test("-e", entry) || host_io::path_test("-L", entry) ||
-        host_io::path_test("-L", src) || host_io::path_test("-L", tests) || host_io::path_test("-L", build) {
+public fn scaffold(root: text, name: text, create_root: bool): bool {
+    if not valid_name(name) { return false }
+    if create_root and not host_io.create_directory(root) { return false }
+    let path = text_util.path_join(root, "project.tkc") else { return false }
+    let entry = text_util.path_join(root, "src/main.tk") else { return false }
+    let src = text_util.path_join(root, "src") else { return false }
+    let tests = text_util.path_join(root, "tests") else { return false }
+    let build = text_util.path_join(root, "build") else { return false }
+    if host_io.path_test("-e", path) or host_io.path_test("-L", path) or
+        host_io.path_test("-e", entry) or host_io.path_test("-L", entry) or
+        host_io.path_test("-L", src) or host_io.path_test("-L", tests) or host_io.path_test("-L", build) {
         return false
     }
-    if !host_io::mkdir_p(src) || !host_io::mkdir_p(tests) || !host_io::mkdir_p(build) { return false }
-    let build_line = text_util::text_cat3("build: {{target: \"", host_io::host_target(), "\", cpu: \"generic\"}}\n") else { return false }
-    let header = text_util::text_cat3(name, "\", version: \"0.1.0\", entry: \"src/main.tk\"}}\n", build_line) else { return false }
-    let manifest = text_util::text_cat3("project: {{name: \"", header,
+    if not host_io.mkdir_p(src) or not host_io.mkdir_p(tests) or not host_io.mkdir_p(build) { return false }
+    let build_line = text_util.text_cat3("build: {{target: \"", host_io.host_target(), "\", cpu: \"generic\"}}\n") else { return false }
+    let header = text_util.text_cat3(name, "\", version: \"0.1.0\", entry: \"src/main.tk\"}}\n", build_line) else { return false }
+    let manifest = text_util.text_cat3("project: {{name: \"", header,
         "profiles: {{debug: {{optimization: 0}}, release: {{optimization: 3}}}}") else { return false }
-    let mut values: tkc_parse::Value[] = array_new()
-    let mut members: tkc_parse::Member[] = array_new()
-    let parsed = tkc::parse(manifest, values, members)
-    if semantic::has_error(parsed.error) { return false }
-    let mut bytes: u8[] = array_new()
-    if !tkc::serialize(parsed.value, values, members, bytes) { return false }
+    mut values: tkc_parse.Value[] = array_new()
+    mut members: tkc_parse.Member[] = array_new()
+    let parsed = tkc.parse(manifest, values, members)
+    if semantic.has_error(parsed.error) { return false }
+    mut bytes: u8[] = array_new()
+    if not tkc.serialize(parsed.value, values, members, bytes) { return false }
     let formatted = text_from_utf8(bytes) else { return false }
-    return host_io::write_new_text(entry, "fn main() {{\n    print(\"Hello, Tick!\")\n}}\n") &&
-        host_io::write_new_text(path, formatted)
+    return host_io.write_new_text(entry, "fn main() {{\n    print(\"Hello, Tick!\")\n}}\n") and
+        host_io.write_new_text(path, formatted)
 }

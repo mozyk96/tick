@@ -51,7 +51,7 @@ MIXED_OUTPUT = (
     b"-8.5\n"
 )
 
-VALUES = r"""
+VALUES = '''
 fn text_tail(a: i32, b: i32, c: i32, d: i32, e: i32, left: text, right: text,
              take_left: bool): text {
     print("{a}|{b}|{c}|{d}|{e}")
@@ -91,8 +91,8 @@ fn factorial(n: u8[0..8]): u64 {
     return total
 }
 
-fn plus32(x: f32, y: f32): f32 = x + y
-fn plus64(x: f64, y: f64): f64 = x + y
+fn plus32(x: f32, y: f32): f32 { return x + y }
+fn plus64(x: f64, y: f64): f64 { return x + y }
 
 fn limits(lo: i64, hi: u64) {
     print(lo >> 63)
@@ -102,9 +102,9 @@ fn limits(lo: i64, hi: u64) {
 }
 
 fn main() {
-    print(text_tail(1, 2, 3, 4, 5, "λ\0first", "second", true))
-    print(text_tail(6, 7, 8, 9, 10, "λ\0first", "second", false))
-    show_text(optional_text(11, 12, 13, 14, 15, some("λ\0payload"), 16))
+    print(text_tail(1, 2, 3, 4, 5, "λ\\0first", "second", true))
+    print(text_tail(6, 7, 8, 9, 10, "λ\\0first", "second", false))
+    show_text(optional_text(11, 12, 13, 14, 15, some("λ\\0payload"), 16))
     show_text(optional_text(17, 18, 19, 20, 21, some(""), 22))
     show_text(optional_text(23, 24, 25, 26, 27, none, 28))
     show_int(optional_int(29, 30, 31, 32, 33, some(18446744073709551615), 34))
@@ -118,7 +118,7 @@ fn main() {
     print(plus64(y, 1.0) > y)
     limits(-9223372036854775808, 18446744073709551615)
 }
-"""
+'''
 
 VALUES_OUTPUT = (
     "1|2|3|4|5\nλ\0first\n"
@@ -338,6 +338,26 @@ def _verify_cross(target, env_prefix):
     runner = os.environ.get(f"{env_prefix}_RUNNER", "")
     if not runner:
         raise AssertionError(f"set {env_prefix}_RUNNER for cross execution")
+    _cross_run(target, linker, runner, r"""
+        fn mark(n: i32): i32 {
+            print(n)
+            return n
+        }
+        fn choose(a: i32, b: i32 = a, c: i32 = b): i32 { return c }
+        fn word(ok: bool): text? {
+            if ok { return some("yes") }
+            return none
+        }
+        fn main() {
+            let values = [3, 4]
+            for item in values { print(item) }
+            print(values[1])
+            print(values.get(2) else choose(mark(7)))
+            print(values.get(0) else mark(8))
+            print(word(false) else "no")
+            print(word(true) else "no")
+        }
+    """, 0, b"3\n4\n4\n7\n7\n3\nno\nyes\n")
     _cross_run(target, linker, runner, TEXT_BYTES, 0, TEXT_BYTES_OUTPUT)
     _cross_run(target, linker, runner, LARGE_FRAME, 0, b"42\n")
     _cross_run(target, linker, runner, r"""
@@ -439,7 +459,7 @@ def cross_link_and_run_win32_when_configured():
     _verify_cross("i686-pc-windows-gnu", "TICK_TEST_WIN32")
 
 
-LARGE_FRAME = """
+LARGE_FRAME = '''
 fn end(values: i32[4097]): i32 {
     let value = array_get(values, 4096) else { return 0 }
     return value
@@ -448,13 +468,13 @@ fn main(): i32 {
     let mut bytes = zero_bytes(32760)
     let numbers: i32[4097] = array_fill(42, 4097)
     let before = buffer_byte(bytes, 32759) else { return 1 }
-    if before != 0 || !buffer_set(bytes, 32759, 7) { return 2 }
+    if before != 0  or  not buffer_set(bytes, 32759, 7) { return 2 }
     let after = buffer_byte(bytes, 32759) else { return 3 }
     if after != 7 { return 4 }
     print(end(numbers))
     return 0
 }
-"""
+'''
 
 
 @test
@@ -485,10 +505,10 @@ def fixed_array_frame_budget():
         assert not (project.path / "rejected").exists()
 
 
-TEXT_BYTES = r"""
+TEXT_BYTES = '''
 fn source(): text {
     print("source")
-    return "é\0"
+    return "é\\0"
 }
 fn index(): usize {
     print("index")
@@ -501,35 +521,35 @@ fn show(byte: u8?) {
     }
     print(value)
 }
-fn lookup(input: text, i: usize): u8? = text_byte(input, i)
+fn lookup(input: text, i: usize): u8? { return text_byte(input, i) }
 fn main() {
-    print(text_len("é\0") | 0)
+    print(text_len("é\\0") | 0)
     show(text_byte(source(), index()))
-    show(lookup("é\0", 0))
-    show(lookup("é\0", 2))
-    show(lookup("é\0", 3))
+    show(lookup("é\\0", 0))
+    show(lookup("é\\0", 2))
+    show(lookup("é\\0", 3))
     show(lookup("", 0))
     let mut biggest: usize = 0
     biggest = ~biggest
-    show(lookup("é\0", biggest))
+    show(lookup("é\\0", biggest))
     let unused = text_byte(source(), index())
 }
-"""
+'''
 TEXT_BYTES_OUTPUT = b"3\nsource\nindex\n169\n195\n0\nnone\nnone\nnone\nsource\nindex\n"
 
-FILE_IO = r"""
+FILE_IO = '''
 fn copy_text(mut dst: u8[160], source: text): usize {
     let len: usize = text_len(source)
     for i in 0..len {
         let b = text_byte(source, i) else { return i }
-        if !buffer_set(dst, i, b) { return i }
+        if not buffer_set(dst, i, b) { return i }
     }
-    if !buffer_set(dst, len, 0) { return len }
+    if not buffer_set(dst, len, 0) { return len }
     return len
 }
 fn open_absent(path: u8[160]): bool {
     let fd = file_open(path, false) else { return true }
-    if !file_close(fd) { return false }
+    if not file_close(fd) { return false }
     return false
 }
 fn write_tail(fd: usize, data: u8[3], start: usize, count: usize): usize? {
@@ -548,50 +568,50 @@ fn main(): i32 {
     let create = true
     let fd = file_open(path, create) else { return 1 }
     let mut out = zero_bytes(3)
-    if !buffer_set(out, 0, 65) { return 2 }
-    if !buffer_set(out, 1, 66) { return 3 }
-    if !buffer_set(out, 2, 67) { return 4 }
+    if not buffer_set(out, 0, 65) { return 2 }
+    if not buffer_set(out, 1, 66) { return 3 }
+    if not buffer_set(out, 2, 67) { return 4 }
     let written = file_write(fd, out) else { return 5 }
     if written != 3 { return 6 }
     let mut huge: usize = 0
     huge = ~huge
-    if !rejects_write(fd, out, huge, 2) { return 19 }
-    if !rejects_write(fd, out, 1, huge) { return 20 }
-    if !rejects_write(fd, out, 4, 0) { return 21 }
-    if !rejects_write(fd, out, 2, 2) { return 22 }
+    if not rejects_write(fd, out, huge, 2) { return 19 }
+    if not rejects_write(fd, out, 1, huge) { return 20 }
+    if not rejects_write(fd, out, 4, 0) { return 21 }
+    if not rejects_write(fd, out, 2, 2) { return 22 }
     let empty = write_tail(fd, out, 3, 0) else { return 23 }
     if empty != 0 { return 24 }
     let tail = write_tail(fd, out, 1, 2) else { return 25 }
     if tail != 2 { return 26 }
-    if !file_close(fd) { return 7 }
+    if not file_close(fd) { return 7 }
     let reader = file_open(path, false) else { return 8 }
     let mut back = zero_bytes(3)
     let got = file_read(reader, back) else { return 9 }
     if got != 3 { return 10 }
     let mut partial = zero_bytes(4)
-    if !buffer_set(partial, 0, 111) || !buffer_set(partial, 3, 112) { return 27 }
+    if not buffer_set(partial, 0, 111)  or  not buffer_set(partial, 3, 112) { return 27 }
     let short = read_tail(reader, partial) else { return 28 }
     if short != 2 { return 29 }
     let first = buffer_byte(partial, 0) else { return 30 }
     let second = buffer_byte(partial, 1) else { return 31 }
     let third = buffer_byte(partial, 2) else { return 32 }
     let fourth = buffer_byte(partial, 3) else { return 33 }
-    if first != 111 || second != 66 || third != 67 || fourth != 112 { return 34 }
+    if first != 111  or  second != 66  or  third != 67  or  fourth != 112 { return 34 }
     let eof: usize[0..1] = file_read(reader, back, 1, 1) else { return 11 }
     if eof != 0 { return 12 }
-    if !file_close(reader) { return 13 }
-    if !write_bytes(back) { return 14 }
+    if not file_close(reader) { return 13 }
+    if not write_bytes(back) { return 14 }
     let mut unterminated = zero_bytes(160)
     let copied = copy_text(unterminated, "PATH_PLACEHOLDER")
-    if copied == 0 || !buffer_set(unterminated, 159, 65) { return 15 }
-    if !open_absent(unterminated) { return 16 }
+    if copied == 0  or  not buffer_set(unterminated, 159, 65) { return 15 }
+    if not open_absent(unterminated) { return 16 }
     let mut missing = zero_bytes(160)
     let missing_len = copy_text(missing, "MISSING_PLACEHOLDER")
-    if missing_len == 0 || !open_absent(missing) { return 17 }
+    if missing_len == 0  or  not open_absent(missing) { return 17 }
     if length == 0 { return 18 }
     return 0
 }
-"""
+'''
 
 
 @test
@@ -603,7 +623,7 @@ def beta4_checked_text_and_lexer_fragment():
 
     probe = (ROOT / "bootstrap" / "lexer_probe.tk").read_text().replace(
         "fn main() {",
-        "fn text_len(): i32 = 42\nfn main() {\n    print(text_len())",
+        'fn text_len(): i32 { return 42 }\nfn main() {\n    print(text_len())',
     )
     scratch = Scratch(probe)
     scratch.write(
@@ -637,19 +657,19 @@ def checked_file_io():
 @test
 def bootstrap_binary_stream():
     scratch = Scratch(
-        r"""use module(binary_stream)
+        '''use project.binary_stream
 fn main(): i32 {
     let mut path = zero_bytes(2)
-    if !buffer_set(path, 0, 105) { return 1 }
+    if not buffer_set(path, 0, 105) { return 1 }
     let input = file_open(path, false) else { return 2 }
-    if !buffer_set(path, 0, 111) { return 3 }
+    if not buffer_set(path, 0, 111) { return 3 }
     let output = file_open(path, true) else { return 4 }
-    let copied = binary_stream::copy(input, output)
+    let copied = binary_stream.copy(input, output)
     let closed_input = file_close(input)
     let closed_output = file_close(output)
-    return if copied && closed_input && closed_output { 0 } else { 5 }
+    return if copied  and  closed_input  and  closed_output { 0 } else { 5 }
 }
-"""
+'''
     )
     scratch.write(
         "binary_stream.tk", (ROOT / "bootstrap" / "binary_stream.tk").read_text()
@@ -665,7 +685,7 @@ fn main(): i32 {
             raise AssertionError("binary_stream copy mismatch")
 
 
-BYTE_BUFFERS = r"""
+BYTE_BUFFERS = '''
 fn index(): usize {
     print("index")
     return 1
@@ -675,7 +695,7 @@ fn byte(): u8 {
     return 255
 }
 fn fill(mut out: u8[3], value: u8) {
-    if !buffer_set(out, 2, value) { print("fill failed") }
+    if not buffer_set(out, 2, value) { print("fill failed") }
 }
 fn peek(bytes: u8[3]): u8 {
     let value = buffer_byte(bytes, 2) else { return 0 }
@@ -699,20 +719,20 @@ fn main(): i32 {
             let mut page = zero_bytes(7)
             let zero = buffer_byte(page, 6) else { return 4 }
             if zero != 0 { return 5 }
-            if !buffer_set(page, 6, 99) { return 6 }
+            if not buffer_set(page, 6, 99) { return 6 }
         }
-        if !write_bytes(data) { return 7 }
+        if not write_bytes(data) { return 7 }
         let mut input = zero_bytes(4)
         let len: usize[0..4] = read_bytes(input) else { return 9 }
         if len != 3 { return 10 }
         let eof = read_bytes(input) else { return 11 }
         if eof != 0 { return 12 }
-        if !write_bytes(input) { return 13 }
+        if not write_bytes(input) { return 13 }
         return 0
     }
     return 8
 }
-"""
+'''
 BYTE_BUFFERS_INPUT = b"\xff\r\n"
 BYTE_BUFFERS_OUTPUT = b"index\nbyte\nbyte\n255\n42\n77\n\0\xffM\xff\r\n\0"
 
@@ -789,7 +809,7 @@ def tick_object_headers_match_native_writers():
             length = 64
         scratch.write(
             "main.tk",
-            f"use module({module})\nfn main(): i32 {{ return if {module}::write({args}) {{ 0 }} else {{ 1 }} }}\n",
+            f"use project.{module}\nfn main(): i32 {{ return if {module}.write({args}) {{ 0 }} else {{ 1 }} }}\n",
         )
         exe = scratch.build_binary(f"emit-{target}", ["--release"])
         assert_run(exe, 0, obj[:length])
@@ -802,7 +822,7 @@ def i686_reports_unsupported_widths_without_invoking_linker():
         "let x: u64 = 1",
         "let x: i64? = none",
         "fn bad(x: u64[]) {}",
-        "fn bad(): f64 = 1.0",
+        'fn bad(): f64 { return 1.0 }',
     ]:
         for target in ["i686-linux-gnu", "i686-pc-windows-gnu"]:
             scratch = Scratch(source)
@@ -889,7 +909,7 @@ def native_x86_encoding_fields():
     assert_run(exe, 0, ("\n".join(expected) + "\n").encode())
 
 
-NUMERICS = r"""
+NUMERICS = '''
 fn marker(): bool {
     print("called")
     return true
@@ -915,9 +935,9 @@ fn add(a: u64, b: u64) {
     }
     print(result)
 }
-fn bits(a: u8[1..7], b: u8[0..8]): u8[1..15] = a | b
-fn scaled(a: i32[-16..16]): i32 = (a * 8) + 0
-fn deep(x: u8[0..1]): u8 = x + (x + (x + (x + (x + x))))
+fn bits(a: u8[1..7], b: u8[0..8]): u8[1..15] { return a | b }
+fn scaled(a: i32[-16..16]): i32 { return (a * 8) + 0 }
+fn deep(x: u8[0..1]): u8 { return x + (x + (x + (x + (x + x)))) }
 fn keep(): i32 {
     print("kept")
     return 1
@@ -947,10 +967,10 @@ fn main() {
     let minus_a = -a
     let minus_b = -b
     print("{minus_a}{minus_b}")
-    let skip_and = false && marker()
-    let skip_or = true || marker()
+    let skip_and = false  and  marker()
+    let skip_or = true  or  marker()
     print("{skip_and}{skip_or}")
-    print(true && marker())
+    print(true  and  marker())
     small(-128, -1)
     small(-42, 3)
     divide(-9223372036854775808, -1)
@@ -964,7 +984,7 @@ fn main() {
     let id = keep() * 1
     print("{k}{s}{d}{id}")
 }
-"""
+'''
 NUMERICS_OUTPUT = (
     b"falsetruefalsefalsefalsefalse\n"
     b"falsetruefalsefalsefalsefalse\n"
@@ -987,7 +1007,7 @@ def checked_boundaries_nan_short_circuit_and_spilling():
             )
 
 
-NARROW = r"""
+NARROW = '''
 fn rotate(n: u16[0..60000], a: u8, b: u8): u8 {
     if n == 0 { return a }
     return rotate(n - 1, b, a)
@@ -997,7 +1017,7 @@ fn pass(v: text?, a: isize, b: usize, f: f32, g: f32): text? {
     return v
 }
 fn go(v: text?): text? { return pass(v, -2147483648, 4294967295, -0.0, 1.25) }
-fn ratio(a: f32, b: f32): f32 = a / b
+fn ratio(a: f32, b: f32): f32 { return a / b }
 fn integers(x: usize, y: isize) {
     print(x / 10)
     print(x % 10)
@@ -1011,7 +1031,7 @@ fn integers(x: usize, y: isize) {
 }
 fn main(): i32 {
     integers(4294967295, -2147483648)
-    let h = go(some("λ\0i686")) else { return 1 }
+    let h = go(some("λ\\0i686")) else { return 1 }
     print(h)
     print(rotate(59999, 7, 19))
     let x: f32 = 0.0
@@ -1019,7 +1039,7 @@ fn main(): i32 {
     print(y != y)
     return 37
 }
-"""
+'''
 NARROW_OUTPUT = (
     b"429496729\n5\n-715827882\noverflow\n-2147483648|4294967295|-0|1.25\n"
     b"\xce\xbb\0i686\n19\ntrue\n"

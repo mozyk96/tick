@@ -21,7 +21,7 @@ from harness import (
 suite = Suite()
 test = suite.test
 
-PROGRAM = r"""
+PROGRAM = '''
 fn inc(x: u8): u8 {
     if x < 255 {
         return x + 1
@@ -29,11 +29,11 @@ fn inc(x: u8): u8 {
     return x
 }
 
-fn bounded(x: u8[0..10]): u8[0..11] = x + 1
-fn choose(active: bool): text = if active { "λ" } else { "inactive" }
-fn quotient_large(x: u8): bool = x != 0 && 100 / x > 1
-fn square(x: f64): f64 = x * x
-fn echo(x: text): text = x
+fn bounded(x: u8[0..10]): u8[0..11] { return x + 1 }
+fn choose(active: bool): text { return if active { "λ" } else { "inactive" } }
+fn quotient_large(x: u8): bool { return x != 0  and  100 / x > 1 }
+fn square(x: f64): f64 { return x * x }
+fn echo(x: text): text { return x }
 fn show_side_effect(): bool {
     print("unreachable")
     return true
@@ -48,7 +48,7 @@ fn main(): i32 {
         }
         print(n)
     }
-    loop {
+    while true {
         print(echo(choose(quotient_large(0))))
         break
     }
@@ -57,13 +57,13 @@ fn main(): i32 {
     print(bounded(10))
     print(square(1.5))
     print(2 ** 8)
-    print(false && show_side_effect())
-    print(true || show_side_effect())
+    print(false  and  show_side_effect())
+    print(true  or  show_side_effect())
     let minimum: i64 = -9223372036854775807 - 1
     print(minimum + 9223372036854775807 == -1)
     return 7
 }
-"""
+'''
 
 
 @test
@@ -84,7 +84,7 @@ def native_elf_and_optimization_equivalence():
 
 @test
 def record_construction_calls_and_field_checks():
-    source = r"""
+    source = '''
 struct Pair {
     left: i32
     right: i32
@@ -106,7 +106,7 @@ fn read(node: Node): i32 {
     print(node.score)
     return node.pair.left
 }
-fn flag(): Flag = Flag(true)
+fn flag(): Flag { return Flag(true) }
 fn main(): i32 {
     let mut pair = Pair(3, 4)
     pair = Pair(pair.right, pair.left)
@@ -116,7 +116,7 @@ fn main(): i32 {
     }
     return read(forward(7))
 }
-"""
+'''
     for name, release in [("debug", False), ("release", True)]:
         scratch = Scratch(source)
         options = ["--release"] if release else []
@@ -126,14 +126,14 @@ fn main(): i32 {
         ("struct Bad { child: Bad }\nfn main() {}", "E225"),
         ("struct Bad {\nchild: u8\nchild: u8\n}\nfn main() {}", "E225"),
         ("struct A { x: u8 }\nprint(A(1).missing)", "E225"),
-        ("struct A { x: u8 }\nfn f(n: u8): u8 = A(n + 1).x", "E305"),
+        ('struct A { x: u8 }\nfn f(n: u8): u8 { return A(n + 1).x }', "E305"),
     ]:
         expect_error(source, code)
 
 
 @test
 def fixed_arrays_check_bounds_and_exclusive_arguments():
-    source = r"""
+    source = '''
 struct Entry {
     name: text
     value: f32
@@ -151,14 +151,14 @@ fn initializer(): Entry {
 fn main(): i32 {
     let mut entries: Entry[2] = array_fill(initializer(), 2)
     if rewrite(entries, 2) { return 1 }
-    if !rewrite(entries, 1) { return 2 }
+    if not rewrite(entries, 1) { return 2 }
     let first = lookup(entries, 0) else { return 3 }
     let last = lookup(entries, 1) else { return 4 }
     print(first.name)
     print(last.name)
     print(last.value)
     let bytes: u8[3] = array_fill(66, 3)
-    if !write_bytes(bytes) { return 5 }
+    if not write_bytes(bytes) { return 5 }
     let flags = array_fill(false, 1)
     let flag = array_get(flags, 0) else { return 6 }
     print(flag)
@@ -168,7 +168,7 @@ fn main(): i32 {
     let _ = lookup(entries, 2) else { return 0 }
     return 8
 }
-"""
+'''
     for name, release in [("debug", False), ("release", True)]:
         scratch = Scratch(source)
         options = ["--release"] if release else []
@@ -190,7 +190,7 @@ fn main(): i32 {
 
 @test
 def growable_arrays_preserve_values_and_scope_boundaries():
-    source = r"""
+    source = '''
 struct Entry { key: usize }
 fn get_first(entries: Entry[]): usize {
     let first = array_get(entries, 0) else { return 0 }
@@ -198,29 +198,29 @@ fn get_first(entries: Entry[]): usize {
 }
 fn early(): usize {
     let mut owned: Entry[] = array_new()
-    if !array_push(owned, Entry(9)) { return 0 }
+    if not array_push(owned, Entry(9)) { return 0 }
     return get_first(owned)
 }
 fn populate(entries: mut Entry[]): bool {
     let count: usize = 120
     for index in 0..count {
-        if !array_push(entries, Entry(index)) { return false }
+        if not array_push(entries, Entry(index)) { return false }
     }
     return true
 }
 fn main(): i32 {
     let mut bytes: u8[] = array_new()
     if array_len(bytes) != 0 { return 1 }
-    if !array_push(bytes, 255) { return 2 }
-    if !array_push(bytes, 17) { return 3 }
-    if !array_set(bytes, 1, 18) { return 4 }
+    if not array_push(bytes, 255) { return 2 }
+    if not array_push(bytes, 17) { return 3 }
+    if not array_set(bytes, 1, 18) { return 4 }
     if array_set(bytes, 2, 90) { return 5 }
     let first = array_get(bytes, 0) else { return 6 }
     let last = array_get(bytes, 1) else { return 7 }
-    if first != 255 || last != 18 || array_len(bytes) != 2 { return 8 }
+    if first != 255  or  last != 18  or  array_len(bytes) != 2 { return 8 }
     for i in 0..20 {
         let mut entries: Entry[] = array_new()
-        if !populate(entries) || array_len(entries) != 120 { return 9 }
+        if not populate(entries)  or  array_len(entries) != 120 { return 9 }
         let entry = array_get(entries, 119) else { return 10 }
         if entry.key != 119 { return 11 }
         if i == 11 { break }
@@ -230,7 +230,7 @@ fn main(): i32 {
     let _ = array_get(bytes, 2) else { return 0 }
     return 13
 }
-"""
+'''
     for name, release in [("debug", False), ("release", True)]:
         scratch = Scratch(source)
         options = ["--release"] if release else []
@@ -252,11 +252,11 @@ fn main(): i32 {
 
 @test
 def constructed_text_outlives_its_input_and_releases_copies():
-    source = r"""
+    source = '''
 struct Message { value: text }
 fn make(byte: u8): text? {
     let mut bytes: u8[] = array_new()
-    if !array_push(bytes, 195) || !array_push(bytes, byte) { return none }
+    if not array_push(bytes, 195)  or  not array_push(bytes, byte) { return none }
     return text_from_utf8(bytes)
 }
 fn word(byte: u8): text {
@@ -272,11 +272,11 @@ fn main(): i32 {
     first = Message(word(182))
     let mut fixed = array_fill(first, 2)
     let mut dynamic: Message[] = array_new()
-    if !array_push(dynamic, second) { return 1 }
-    if !array_set(fixed, 0, second) { return 2 }
+    if not array_push(dynamic, second) { return 1 }
+    if not array_set(fixed, 0, second) { return 2 }
     if array_set(fixed, 2, Message(word(169))) { return 3 }
     let early = array_get(dynamic, 0) else { return 4 }
-    if !array_set(dynamic, 0, first) { return 5 }
+    if not array_set(dynamic, 0, first) { return 5 }
     let replaced = array_get(dynamic, 0) else { return 6 }
     let fallback = wrapped(word(169)) else { return 7 }
     print(early.value)
@@ -293,7 +293,7 @@ fn main(): i32 {
     print(punctuation)
     return 0
 }
-"""
+'''
     for name, release in [("debug", False), ("release", True)]:
         scratch = Scratch(source)
         options = ["--release"] if release else []
@@ -310,13 +310,13 @@ def static_failures_are_diagnostic():
             "calculated integer range exceeds the required range",
         ),
         (
-            "fn f(x: u8): u8 = 10 / x",
+            'fn f(x: u8): u8 { return 10 / x }',
             "E303",
             "integer operation could overflow, divide by zero, or shift beyond the type width",
         ),
-        ("fn f(x: u8): u8 = x << 8", "E303", "integer operation could overflow"),
-        ("fn f(x: i8): i8 = x / -1", "E303", "integer operation could overflow"),
-        ("fn f(x: u8): u8 = x + 1", "E305", "calculated integer range exceeds"),
+        ('fn f(x: u8): u8 { return x << 8 }', "E303", "integer operation could overflow"),
+        ('fn f(x: i8): i8 { return x / -1 }', "E303", "integer operation could overflow"),
+        ('fn f(x: u8): u8 { return x + 1 }', "E305", "calculated integer range exceeds"),
         (
             "fn f(x: u8[0..5]) {}\nf(6)",
             "E305",
@@ -335,11 +335,11 @@ def static_failures_are_diagnostic():
         ("fn main() {}\nprint(1)", "E201", "explicit main"),
         ("let x = 1\nx = 2", "E210", "immutable"),
         ("let x: i128 = 1", "E204", "not supported"),
-        ("fn f(x: i32): u8 = u8(x)", "E305", "calculated integer range exceeds"),
+        ('fn f(x: i32): u8 { return u8(x) }', "E305", "calculated integer range exceeds"),
         (
-            'let name = "Tick"\nlet s = "{name}"',
+            'let name = "Tick"\nlet s = "{name..bad}"',
             "E220",
-            "only supported in a literal directly passed to `print`",
+            "expected",
         ),
         ("checked_div(3, 0)", "E221", "unused optional value"),
         ("let x = some(1) else {}", "E222", "must exit"),
@@ -386,8 +386,8 @@ def safety_proof_joins_paths_and_honors_budget():
 
 @test
 def ranges_checked_operations_and_options():
-    program = r"""
-fn maybe_text(on: bool): text? = if on { some("Tick\0native") } else { none }
+    program = '''
+fn maybe_text(on: bool): text? { return if on { some("Tick\\0native") } else { none } }
 fn text_test(on: bool) {
     let greeting = maybe_text(on) else {
         print("missing")
@@ -449,7 +449,7 @@ arithmetic(0, 2)
 arithmetic(3, 2)
 signed_arithmetic(-9223372036854775808, -1)
 signed_arithmetic(-3, 2)
-"""
+'''
     expected = (
         b"12\n255\n256\n{Tick\0native}\nmissing\ncannot divide\n0\ncannot divide\n"
         b"overflow\nunderflow\n7\nsigned overflow\n-6\n"
@@ -468,32 +468,32 @@ signed_arithmetic(-3, 2)
 
 @test
 def local_modules_link_and_preserve_diagnostic_paths():
-    scratch = Scratch("use module(player)\nprint(player::score(5))\n")
+    scratch = Scratch('use project.player\nprint(player.score(5))\n')
     scratch.write(
         "player.tk",
-        "use module(bonus)\npub fn score(value: u8[0..50]): u16 = u16(value) + bonus::points()\nfn secret(): u8 = 77\n",
+        'use project.bonus\npublic fn score(value: u8[0..50]): u16 { return u16(value) + bonus.points() }\nfn secret(): u8 { return 77 }\n',
     )
-    scratch.write("bonus.tk", "pub fn points(): u16[0..99] = 8\n")
+    scratch.write("bonus.tk", 'public fn points(): u16[0..99] { return 8 }\n')
     run = scratch.run_tick(["run", "main.tk"])
     if run.returncode != 0:
         raise AssertionError(f"run failed: {diagnostics(run)}")
     if run.stdout != b"13\n":
         raise AssertionError(f"unexpected output: {run.stdout!r}")
 
-    scratch.write("main.tk", "use module(player)\nprint(player::secret())")
+    scratch.write("main.tk", 'use project.player\nprint(player.secret())')
     result = scratch.run_tick(["check", "main.tk"])
     text = diagnostics(result)
     if result.returncode == 0 or "E_MODULE_PRIVATE" not in text or "main.tk:2" not in text:
         raise AssertionError(f"expected private-module diagnostic: {text}")
 
-    scratch.write("bonus.tk", "pub fn points(): u16[0..99] = 100\n")
-    scratch.write("main.tk", "use module(player)\nprint(player::score(5))\n")
+    scratch.write("bonus.tk", 'public fn points(): u16[0..99] { return 100 }\n')
+    scratch.write("main.tk", 'use project.player\nprint(player.score(5))\n')
     result = scratch.run_tick(["check", "main.tk"])
     text = diagnostics(result)
     if result.returncode == 0 or "E305" not in text or "bonus.tk:1" not in text:
         raise AssertionError(f"expected range diagnostic in bonus.tk: {text}")
 
-    scratch.write("bonus.tk", "use module(player)\npub fn points(): u16 = 8\n")
+    scratch.write("bonus.tk", 'use project.player\npublic fn points(): u16 { return 8 }\n')
     result = scratch.run_tick(["check", "main.tk"])
     text = diagnostics(result)
     if result.returncode == 0 or "E_MODULE_CYCLE" not in text:
@@ -549,7 +549,7 @@ def process_run_and_args_work():
         "\tif text_len(s) != 5 { return 11 }\n"
         "\tlet b0 = text_byte(s, 0) else { return 13 }\n"
         "\tlet b4 = text_byte(s, 4) else { return 14 }\n"
-        "\tif b0 == 104 && b4 == 111 { return 42 }\n"
+        "\tif b0 == 104 and b4 == 111 { return 42 }\n"
         "\treturn 15\n"
         "}\n",
     )
@@ -569,24 +569,24 @@ def process_run_and_args_work():
         "}\n"
         "fn main(): i32 {\n"
         "\tlet mut args: text[] = array_new()\n"
-        '\tif !array_push(args, "hello") { return 1 }\n'
+        '\tif not array_push(args, "hello") { return 1 }\n'
         f'\tlet r1 = process_run("{child_path}", args) else {{ return 3 }}\n'
         "\tif r1 != 42 { return 2 }\n"
         "\tlet empty: text[] = array_new()\n"
         f'\tlet r2 = process_run("{child_path}", empty) else {{ return 5 }}\n'
         "\tif r2 != 10 { return 4 }\n"
-        '\tif !is_none_i32(process_run("/nonexistent_tick_binary_xyz", empty)) { return 6 }\n'
-        '\tif !is_none_i32(process_run("", empty)) { return 7 }\n'
+        '\tif not is_none_i32(process_run("/nonexistent_tick_binary_xyz", empty)) { return 6 }\n'
+        '\tif not is_none_i32(process_run("", empty)) { return 7 }\n'
         "\tlet mut nul_bytes = zero_bytes(4)\n"
         "\tbuffer_set(nul_bytes, 0, 97)\n"
         "\tbuffer_set(nul_bytes, 1, 0)\n"
         "\tbuffer_set(nul_bytes, 2, 98)\n"
         "\tbuffer_set(nul_bytes, 3, 99)\n"
         "\tlet bad = text_from_utf8(nul_bytes) else { return 10 }\n"
-        "\tif !is_none_i32(process_run(bad, empty)) { return 8 }\n"
+        "\tif not is_none_i32(process_run(bad, empty)) { return 8 }\n"
         "\tlet mut bad_args: text[] = array_new()\n"
-        "\tif !array_push(bad_args, bad) { return 11 }\n"
-        '\tif !is_none_i32(process_run("/bin/true", bad_args)) { return 9 }\n'
+        "\tif not array_push(bad_args, bad) { return 11 }\n"
+        '\tif not is_none_i32(process_run("/bin/true", bad_args)) { return 9 }\n'
         "\treturn 0\n"
         "}\n",
     )

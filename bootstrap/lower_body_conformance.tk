@@ -1,48 +1,48 @@
-use module(diag)
-use module(ir)
-use module(lexer)
-use module(loader)
-use module(lower_body)
-use module(lower_expr)
-use module(semantic)
-use module(syntax_expr)
-use module(text_util)
+use project.diag
+use project.ir
+use project.lexer
+use project.loader
+use project.lower_body
+use project.lower_expr
+use project.semantic
+use project.syntax_expr
+use project.text_util
 
 fn check(source: text, expected_error: text, heap_text: bool): bool {
-    let mut modules: loader::Module[] = array_new()
-    let mut imports: loader::ImportEdge[] = array_new()
-    let mut tokens: lexer::Lexeme[] = array_new()
-    let mut nodes: syntax_expr::Node[] = array_new()
-    let loaded = loader::load_project("probe.tk", source, modules, imports, tokens, nodes)
-    if semantic::has_error(loaded) { return false }
-    let mut declarations: semantic::Declaration[] = array_new()
-    let mut layouts: semantic::Layout[] = array_new()
-    let mut fields: semantic::Field[] = array_new()
+    let mut modules: loader.Module[] = array_new()
+    let mut imports: loader.ImportEdge[] = array_new()
+    let mut tokens: lexer.Lexeme[] = array_new()
+    let mut nodes: syntax_expr.Node[] = array_new()
+    let loaded = loader.load_project("probe.tk", source, modules, imports, tokens, nodes)
+    if semantic.has_error(loaded) { return false }
+    let mut declarations: semantic.Declaration[] = array_new()
+    let mut layouts: semantic.Layout[] = array_new()
+    let mut fields: semantic.Field[] = array_new()
     let mut slots: u16[] = array_new()
-    let mut signatures: semantic::Signature[] = array_new()
-    let mut params: semantic::Parameter[] = array_new()
-    let declared = semantic::declarations(modules, imports, tokens, nodes, 64, declarations, layouts, fields, slots, signatures, params)
-    if semantic::has_error(declared) { return false }
-    let mut bindings: lower_expr::Binding[] = array_new()
-    let mut contracts: ir::Contract[] = array_new()
-    let mut exprs: ir::IrExpr[] = array_new()
+    let mut signatures: semantic.Signature[] = array_new()
+    let mut params: semantic.Parameter[] = array_new()
+    let declared = semantic.declarations(modules, imports, tokens, nodes, 64, declarations, layouts, fields, slots, signatures, params)
+    if semantic.has_error(declared) { return false }
+    let mut bindings: lower_expr.Binding[] = array_new()
+    let mut contracts: ir.Contract[] = array_new()
+    let mut exprs: ir.IrExpr[] = array_new()
     let mut args: usize[] = array_new()
-    let mut ops: ir::IrOp[] = array_new()
-    let mut blocks: ir::IrBlock[] = array_new()
-    let mut functions: ir::IrFunction[] = array_new()
+    let mut ops: ir.IrOp[] = array_new()
+    let mut blocks: ir.IrBlock[] = array_new()
+    let mut functions: ir.IrFunction[] = array_new()
     for i in 0..array_len(signatures) {
         let sig = array_get(signatures, i) else { return false }
         let m = array_get(modules, sig.declaration.mod_id) else { return false }
-        let err = lower_body::function(m, sig, 64, false, true, "generic", 0, loader::default_limits().frame_bytes, true, heap_text, false, 0, tokens, nodes, imports, declarations, layouts, fields, slots, signatures, params, bindings, contracts, exprs, args, ops, blocks, functions)
+        let err = lower_body.function(m, sig, 64, false, true, "generic", 0, loader.default_limits().frame_bytes, true, heap_text, false, 0, tokens, nodes, imports, declarations, layouts, fields, slots, signatures, params, bindings, contracts, exprs, args, ops, blocks, functions)
         let failure = err else { continue }
-        return text_util::text_eq(failure.code, expected_error)
+        return text_util.text_eq(failure.code, expected_error)
     }
-    let order_test = text_util::text_eq(expected_error, "order")
-    let borrowed_test = text_util::text_eq(expected_error, "borrowed")
-    let cleanup_test = text_util::text_eq(expected_error, "cleanup")
-    let void_cleanup_test = text_util::text_eq(expected_error, "void_cleanup")
-    let control_test = text_util::text_eq(expected_error, "control")
-    if !control_test && !text_util::text_eq(expected_error, "") && !cleanup_test && !void_cleanup_test && !borrowed_test && !order_test { return false }
+    let order_test = text_util.text_eq(expected_error, "order")
+    let borrowed_test = text_util.text_eq(expected_error, "borrowed")
+    let cleanup_test = text_util.text_eq(expected_error, "cleanup")
+    let void_cleanup_test = text_util.text_eq(expected_error, "void_cleanup")
+    let control_test = text_util.text_eq(expected_error, "control")
+    if not control_test  and  not text_util.text_eq(expected_error, "")  and  not cleanup_test  and  not void_cleanup_test  and  not borrowed_test  and  not order_test { return false }
     let fun = array_get(functions, 0) else { return false }
     let block = array_get(blocks, fun.block_start) else { return false }
     if control_test {
@@ -54,11 +54,11 @@ fn check(source: text, expected_error: text, heap_text: bool): bool {
             let current = array_get(blocks, i) else { return false }
             if current.widen { let count = checked_add(widened, 1) else { return false }
                 widened = count }
-            if current.term == ir::term_branch() || current.term == ir::term_jump() {
-                if current.term_a < fun.block_start || current.term_a >= end { return false }
+            if current.term == ir.term_branch()  or  current.term == ir.term_jump() {
+                if current.term_a < fun.block_start  or  current.term_a >= end { return false }
             }
-            if current.term == ir::term_branch() {
-                if current.term_b < fun.block_start || current.term_b >= end { return false }
+            if current.term == ir.term_branch() {
+                if current.term_b < fun.block_start  or  current.term_b >= end { return false }
                 let count = checked_add(branches, 1) else { return false }
                 branches = count
             }
@@ -66,64 +66,66 @@ fn check(source: text, expected_error: text, heap_text: bool): bool {
             for j in current.op_start..op_end {
                 let operation = array_get(ops, j) else { return false }
                 let value = array_get(exprs, operation.expr) else { return false }
-                if value.kind == ir::k_array_drop() {
-                    if operation.kind != ir::op_eval() || current.term != ir::term_jump() { return false }
+                if value.kind == ir.k_array_drop() {
+                    if operation.kind != ir.op_eval()  or  current.term != ir.term_jump() { return false }
                     let count = checked_add(drops, 1) else { return false }
                 drops = count
                 }
             }
         }
-        return !fun.has_missing_return && widened == 3 && branches == 6 && drops == 3
+        // The canonical while true loop has a conditional branch even
+        // when range analysis can later fold the constant condition.
+        return not fun.has_missing_return  and  widened == 3  and  branches == 7  and  drops == 3
     }
     if order_test {
-        if block.op_count != 5 || block.term != ir::term_return() { return false }
+        if block.op_count != 5  or  block.term != ir.term_return() { return false }
         let fourth = checked_add(block.op_start, 3) else { return false }
         let fifth = checked_add(block.op_start, 4) else { return false }
         let first_op = array_get(ops, fourth) else { return false }
         let second_op = array_get(ops, fifth) else { return false }
         let first_drop = array_get(exprs, first_op.expr) else { return false }
         let second_drop = array_get(exprs, second_op.expr) else { return false }
-        return first_drop.kind == ir::k_array_drop() && first_drop.buf.local == 3 &&
-            second_drop.kind == ir::k_array_drop() && second_drop.buf.local == 2
+        return first_drop.kind == ir.k_array_drop()  and  first_drop.buf.local == 3  and
+            second_drop.kind == ir.k_array_drop()  and  second_drop.buf.local == 2
     }
-    if borrowed_test { return block.term == ir::term_return() && block.op_count == 0 }
-    if cleanup_test || void_cleanup_test {
+    if borrowed_test { return block.term == ir.term_return()  and  block.op_count == 0 }
+    if cleanup_test  or  void_cleanup_test {
         let expected_ops: usize = if void_cleanup_test { 2 } else { 3 }
-        if block.term != ir::term_return() || block.op_count != expected_ops { return false }
+        if block.term != ir.term_return()  or  block.op_count != expected_ops { return false }
         let last_index = checked_add(block.op_start, expected_ops - 1) else { return false }
         let last = array_get(ops, last_index) else { return false }
         let dropped = array_get(exprs, last.expr) else { return false }
-        let expected_kind = if heap_text { ir::k_drop_local() } else { ir::k_array_drop() }
-        if last.kind != ir::op_eval() || dropped.kind != expected_kind || dropped.a != 2 { return false }
-        if !void_cleanup_test {
+        let expected_kind = if heap_text { ir.k_drop_local() } else { ir.k_array_drop() }
+        if last.kind != ir.op_eval()  or  dropped.kind != expected_kind  or  dropped.a != 2 { return false }
+        if not void_cleanup_test {
             let moved = array_get(exprs, block.term_expr) else { return false }
-            let transfer = if lower_body::owns(fun.ret, false, heap_text, layouts) { ir::k_move_local() } else { ir::k_local() }
-            if moved.kind != transfer || moved.a != 3 { return false }
+            let transfer = if lower_body.owns(fun.ret, false, heap_text, layouts) { ir.k_move_local() } else { ir.k_local() }
+            if moved.kind != transfer  or  moved.a != 3 { return false }
         }
         return true
     }
-    return block.term == ir::term_return() && fun.param_count == 2 && fun.local_count == 3 && block.op_count == 2
+    return block.term == ir.term_return()  and  fun.param_count == 2  and  fun.local_count == 3  and  block.op_count == 2
 }
 
 fn main(): i32 {
-    if !check("fn main(): i32 {{\n let mut x: i32 = 1\n x += 2\n return x\n}}", "", false) { return 1 }
-    if !check("fn main(): i32 {{\n let x = 1\n x = 2\n return x\n}}", "E210", false) { return 2 }
-    if !check("fn main(): i32 {{\n return 1\n let x = 2\n}}", "E208", false) { return 3 }
-    if !check("fn main(): i32 {{\n let x = 1\n let x = 2\n return x\n}}", "E207", false) { return 4 }
-    if !check("fn main(): i32 {{\n if true {{ return 1 }} else {{ return 0 }}\n return 0\n}}", "E208", false) { return 5 }
-    if !check("fn main(): i32 {{\n let a = zero_bytes(32768)\n let b = zero_bytes(32776)\n return 0\n}}", "E223", false) { return 6 }
-    if !check("fn main(): i32 {{\n y = 1\n return 0\n}}", "E218", false) { return 7 }
-    if !check("fn main(): i32 {{\n let a: i32[] = array_new()\n return 7\n}}", "cleanup", false) { return 8 }
-    if !check("fn main() {{\n let a: i32[] = array_new()\n}}", "void_cleanup", false) { return 9 }
-    if !check("fn f(): text {{\n let a = \"hello\"\n return a\n}}\nfn main(): i32 {{ return 0 }}", "cleanup", true) { return 10 }
-    if !check("fn f(a: text[]): i32 {{ return 0 }}\nfn main(): i32 {{ return 0 }}", "borrowed", true) { return 11 }
-    if !check("struct Box {{ value: text }}\nfn f(): i32 {{\n let a = Box(\"hello\")\n return 1\n}}\nfn main(): i32 {{ return 0 }}", "cleanup", true) { return 12 }
-    if !check("fn main(): i32 {{\n let a: i32[] = array_new()\n let b: i32[] = array_new()\n return 0\n}}", "order", false) { return 13 }
-    if !check("fn main(): i32 {{\n let x = 1\n for x in 0..=4 {{\n let values: i32[] = array_new()\n if x == 2 {{ continue }}\n if x == 3 {{ break }}\n }}\n while false {{ let x = 0 }}\n loop {{ break }}\n let y = checked_add(x, 1) else {{ return 0 }}\n return y\n}}", "control", false) { return 14 }
-    if !check("fn main(): i32 {{\n let x = checked_add(1, 1) else {{ print(0) }}\n return x\n}}", "E222", false) { return 15 }
-    if !check("fn main(): i32 {{ break }}", "E212", false) { return 16 }
-    if !check("fn main(): i32 {{\n if true {{ let x = 1 }}\n return x\n}}", "E218", false) { return 17 }
-    if !check("fn main(): i32 {{\n let x = 1 else {{ return 0 }}\n return x\n}}", "E221", false) { return 18 }
+    if not check("fn main(): i32 {{\n let mut x: i32 = 1\n x += 2\n return x\n}}", "", false) { return 1 }
+    if not check("fn main(): i32 {{\n let x = 1\n x = 2\n return x\n}}", "E210", false) { return 2 }
+    if not check("fn main(): i32 {{\n return 1\n let x = 2\n}}", "E208", false) { return 3 }
+    if not check("fn main(): i32 {{\n let x = 1\n let x = 2\n return x\n}}", "E207", false) { return 4 }
+    if not check("fn main(): i32 {{\n if true {{ return 1 }} else {{ return 0 }}\n return 0\n}}", "E208", false) { return 5 }
+    if not check("fn main(): i32 {{\n let a = zero_bytes(32768)\n let b = zero_bytes(32776)\n return 0\n}}", "E223", false) { return 6 }
+    if not check("fn main(): i32 {{\n y = 1\n return 0\n}}", "E218", false) { return 7 }
+    if not check("fn main(): i32 {{\n let a: i32[] = array_new()\n return 7\n}}", "cleanup", false) { return 8 }
+    if not check("fn main() {{\n let a: i32[] = array_new()\n}}", "void_cleanup", false) { return 9 }
+    if not check("fn f(): text {{\n let a = \"hello\"\n return a\n}}\nfn main(): i32 {{ return 0 }}", "cleanup", true) { return 10 }
+    if not check("fn f(a: ref text[]): i32 {{ return 0 }}\nfn main(): i32 {{ return 0 }}", "borrowed", true) { return 11 }
+    if not check("struct Box {{ value: text }}\nfn f(): i32 {{\n let a = Box(\"hello\")\n return 1\n}}\nfn main(): i32 {{ return 0 }}", "cleanup", true) { return 12 }
+    if not check("fn main(): i32 {{\n let a: i32[] = array_new()\n let b: i32[] = array_new()\n return 0\n}}", "order", false) { return 13 }
+    if not check("fn main(): i32 {{\n let x = 1\n for x in 0..=4 {{\n let values: i32[] = array_new()\n if x == 2 {{ continue }}\n if x == 3 {{ break }}\n }}\n while false {{ let x = 0 }}\n while true {{ break }}\n let y = checked_add(x, 1) else {{ return 0 }}\n return y\n}}", "control", false) { return 14 }
+    if not check("fn main(): i32 {{\n let x = checked_add(1, 1) else {{ print(0) }}\n return x\n}}", "E222", false) { return 15 }
+    if not check("fn main(): i32 {{ break }}", "E212", false) { return 16 }
+    if not check("fn main(): i32 {{\n if true {{ let x = 1 }}\n return x\n}}", "E218", false) { return 17 }
+    if not check("fn main(): i32 {{\n let x = 1 else {{ return 0 }}\n return x\n}}", "E221", false) { return 18 }
     print("body lowering conformance passed")
     return 0
 }

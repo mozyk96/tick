@@ -1,0 +1,56 @@
+// Retargetable springs, independent from the event and render clocks.
+use std.glide
+use std.phys
+use std.math
+use std.tlgp
+
+public struct Motion {
+    public id: usize
+    public scale: phys.Spring
+}
+
+fn active(value: usize?, id: usize): bool {
+    let current = value else { return false }
+    return current == id
+}
+
+public fn update(widget: glide.Widget, state: glide.State, previous: Motion, seconds: f64): Motion {
+    if not widget.enabled or widget.kind != 1 { return Motion(widget.id,phys.spring(1.0)) }
+    let target_scale = if state.down and active(state.captured,widget.id) { 1.08 } elif active(state.hovered,widget.id) { 1.025 } else { 1.0 }
+    let initial = if previous.id == widget.id { previous.scale } else { phys.spring(1.0) }
+    let next = phys.critical_step(initial,target_scale,24.0,seconds) else initial
+    return Motion(widget.id,next)
+}
+
+public fn transform(widget: glide.Widget, motion: Motion): glide.Widget {
+    let mut result = widget
+    if widget.id != motion.id or widget.kind != 1 { return result }
+    let rect = widget.rect
+    let scale = math.clamp_f64(motion.scale.position,1.0,1.10) else 1.0
+    let w = checked_cast<usize>(math.round(f64(rect.width) * scale)) else { return result }
+    let h = checked_cast<usize>(math.round(f64(rect.height) * scale)) else { return result }
+    let dx = checked_sub(w,rect.width) else 0
+    let dy = checked_sub(h,rect.height) else 0
+    let x = checked_sub(rect.x,dx/2) else 0
+    let y = checked_sub(rect.y,dy/2) else 0
+    result.rect = tlgp.Rect(x,y,w,h)
+    return result
+}
+
+// Keep animation state per resolved widget ID; discard state when document identity changes.
+public fn advance(widgets: ref glide.Widget[], state: glide.State, motions: ref mut Motion[], seconds: f64): bool {
+    while motions.len() > widgets.len() { let _ = motions.pop() }
+    for i in usize(0)..widgets.len() {
+        let widget = widgets.get(i) else { return false }
+        let old = motions.get(i) else Motion(widget.id,phys.spring(1.0))
+        let next = update(widget,state,old,seconds)
+        if i < motions.len() {
+            if not array_set(motions,i,next) { return false }
+        } else {
+            if not motions.push(next) { return false }
+        }
+    }
+    return true
+}
+
+public fn idle(id: usize): Motion { return Motion(id,phys.spring(1.0)) }

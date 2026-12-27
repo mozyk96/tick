@@ -1,62 +1,62 @@
-use lib(std(net))
-use lib(std(sync))
-use lib(std(testing))
-use lib(std(time))
+use std.net
+use std.sync
+use std.testing
+use std.time
 
-fn send_packet(to: net::Socket): bool {
+fn send_packet(to: net.Socket): bool {
     let mut bytes = zero_bytes(4096)
-    if !buffer_set(bytes, 0, 65) || !buffer_set(bytes, 1, 0) || !buffer_set(bytes, 2, 66) { return false }
-    if !net::send_all(to, bytes, 0, 3) { return false }
-    if net::send_all(to, bytes, 4095, 2) { return false }
+    if not buffer_set(bytes, 0, 65)  or  not buffer_set(bytes, 1, 0)  or  not buffer_set(bytes, 2, 66) { return false }
+    if not net.send_all(to, bytes, 0, 3) { return false }
+    if net.send_all(to, bytes, 4095, 2) { return false }
     return true
 }
 
-fn receive_packet(from: net::Socket): bool {
+fn receive_packet(from: net.Socket): bool {
     let mut bytes = zero_bytes(4096)
     let mut total: usize = 0
     while total < 3 {
-        let count = net::receive(from, bytes, total, 3 - total) else { return false }
-        if count == 0 || count > 3 - total { return false }
+        let count = net.receive(from, bytes, total, 3 - total) else { return false }
+        if count == 0  or  count > 3 - total { return false }
         let next = checked_add(total, count) else { return false }
         total = next
     }
     let a = buffer_byte(bytes, 0) else { return false }
     let b = buffer_byte(bytes, 1) else { return false }
     let c = buffer_byte(bytes, 2) else { return false }
-    return a == 65 && b == 0 && c == 66
+    return a == 65  and  b == 0  and  c == 66
 }
 
 fn rejects_ipv4(value: text): bool {
-    let _address = net::parse_ipv4(value) else { return true }
+    let _address = net.parse_ipv4(value) else { return true }
     return false
 }
 
 fn main(): i32 {
-    let parsed = net::parse_ipv4("127.0.0.1") else { return 12 }
-    if parsed.a != 127 || parsed.b != 0 || parsed.c != 0 || parsed.d != 1 { return 13 }
-    let maximum = net::parse_ipv4("255.255.255.255") else { return 14 }
-    if maximum.a != 255 || maximum.d != 255 { return 15 }
-    if !rejects_ipv4("01.2.3.4") || !rejects_ipv4("256.1.1.1") ||
-        !rejects_ipv4("1.2.3") || !rejects_ipv4("1.2.3.4.5") ||
-        !rejects_ipv4("a.b.c.d") { return 16 }
-    let initial = time::monotonic_millis() else { return 1 }
-    if !testing::check(time::sleep_millis(5), "sleep") { return 2 }
-    let current = time::monotonic_millis() else { return 3 }
+    let parsed = net.parse_ipv4("127.0.0.1") else { return 12 }
+    if parsed.a != 127  or  parsed.b != 0  or  parsed.c != 0  or  parsed.d != 1 { return 13 }
+    let maximum = net.parse_ipv4("255.255.255.255") else { return 14 }
+    if maximum.a != 255  or  maximum.d != 255 { return 15 }
+    if not rejects_ipv4("01.2.3.4")  or  not rejects_ipv4("256.1.1.1")  or
+        not rejects_ipv4("1.2.3")  or  not rejects_ipv4("1.2.3.4.5")  or
+        not rejects_ipv4("a.b.c.d") { return 16 }
+    let initial = time.monotonic_millis() else { return 1 }
+    if not testing.check(time.sleep_millis(5), "sleep") { return 2 }
+    let current = time.monotonic_millis() else { return 3 }
     if current < initial { return 4 }
-    let lock = sync::semaphore(1) else { return 5 }
-    if !sync::wait(lock) || !sync::signal(lock) || !sync::wait(lock) || !sync::close(lock) { return 6 }
-    let ip = net::IPv4(127, 0, 0, 1)
-    let server = net::listen(ip, 0) else { return 7 }
-    let port = net::local_port(server) else { return 11 }
-    let bound = net::local_address(server) else { return 17 }
-    if bound.port != port || bound.ip.a != 127 || bound.ip.d != 1 { return 18 }
-    let client = net::connect(ip, port) else { return 8 }
-    let connection = net::accept(server) else { return 9 }
+    let lock = sync.semaphore(1) else { return 5 }
+    if not sync.wait(lock)  or  not sync.signal(lock)  or  not sync.wait(lock)  or  not sync.close(lock) { return 6 }
+    let ip = net.IPv4(127, 0, 0, 1)
+    let server = net.listen(ip, 0) else { return 7 }
+    let port = net.local_port(server) else { return 11 }
+    let bound = net.local_address(server) else { return 17 }
+    if bound.port != port  or  bound.ip.a != 127  or  bound.ip.d != 1 { return 18 }
+    let client = net.connect(ip, port) else { return 8 }
+    let connection = net.accept(server) else { return 9 }
     let sent = send_packet(client)
     let received = if sent { receive_packet(connection) } else { false }
-    let closed_client = net::close(client)
-    let closed_connection = net::close(connection)
-    let closed_server = net::close(server)
-    if !testing::check(sent && received && closed_client && closed_connection && closed_server, "TCP loopback") { return 10 }
+    let closed_client = net.close(client)
+    let closed_connection = net.close(connection)
+    let closed_server = net.close(server)
+    if not testing.check(sent  and  received  and  closed_client  and  closed_connection  and  closed_server, "TCP loopback") { return 10 }
     return 0
 }

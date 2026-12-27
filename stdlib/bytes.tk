@@ -1,18 +1,18 @@
 // Operations on checked growable byte arrays.
-pub fn equal(left: u8[], right: u8[]): bool {
-    let count = array_len(left)
-    if count != array_len(right) { return false }
+public fn equal(left: ref u8[], right: ref u8[]): bool {
+    let count = left.len()
+    if count != right.len() { return false }
     for i in 0..count {
-        let a = array_get(left, i) else { return false }
-        let b = array_get(right, i) else { return false }
+        let a = left.get(i) else { return false }
+        let b = right.get(i) else { return false }
         if a != b { return false }
     }
     return true
 }
 
-pub fn find(value: u8[], byte: u8): usize? {
-    for i in 0..array_len(value) {
-        let current = array_get(value, i) else { return none }
+public fn find(value: ref u8[], byte: u8): usize? {
+    for i in 0..value.len() {
+        let current = value.get(i) else { return none }
         if current == byte { return some(i) }
     }
     return none
@@ -20,11 +20,11 @@ pub fn find(value: u8[], byte: u8): usize? {
 
 // The source range is checked before writing. Allocation failure can leave
 // a partial append in destination.
-pub fn append(destination: mut u8[], source: u8[], start: usize, end: usize): bool {
-    if start > end || end > array_len(source) { return false }
+public fn append(destination: ref mut u8[], source: ref u8[], start: usize, end: usize): bool {
+    if start > end or end > source.len() { return false }
     for i in start..end {
-        let byte = array_get(source, i) else { return false }
-        if !array_push(destination, byte) { return false }
+        let byte = source.get(i) else { return false }
+        if not destination.push(byte) { return false }
     }
     return true
 }

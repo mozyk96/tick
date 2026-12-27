@@ -1,0 +1,19 @@
+use std.bits.wide as bits
+use std.binary.wide as binary
+
+fn main(): i32 {
+    let mut bytes: u8[] = []
+    for i in 0..8 { if not bytes.push(u8(0)) { return 1 } }
+    if not binary.write_u64_be(bytes, 0, 0x0123456789abcdef) { return 2 }
+    if (binary.read_u64_be(bytes, 0) else 0) != 0x0123456789abcdef { return 3 }
+    if (binary.read_u64_le(bytes, 0) else 0) != 0xefcdab8967452301 { return 4 }
+    if binary.write_u64_le(bytes, 1, 0) { return 5 }
+    if (binary.read_u64_be(bytes, 0) else 0) != 0x0123456789abcdef { return 6 }
+    if bits.count(0xffffffffffffffff) != 64 { return 7 }
+    if bits.rotate_left(0x8000000000000001, 1) != 3 { return 8 }
+    if bits.rotate_right(3, 1) != 0x8000000000000001 { return 9 }
+    if (bits.set(0, 63) else 0) != 0x8000000000000000 { return 10 }
+    if bits.reverse_bytes(0x0123456789abcdef) != 0xefcdab8967452301 { return 11 }
+    if bits.test(0, 64) != none { return 12 }
+    return 0
+}

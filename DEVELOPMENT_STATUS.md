@@ -4,6 +4,45 @@ For current work see the [RC.2 checkpoint](RC2_PROGRESS.md) and
 [native bootstrap](bootstrap/README.md). The release records below
 describe their respective tags.
 
+## Tick 1.0.0 development (not published)
+
+The development tree contains native Tick Math vectors, numerical formula
+checks, exact polynomial identities and quaternion math; angular 2D/3D rigid bodies and analytic springs;
+Glide keyframes, elastic interaction, layout, focus, Unicode Input, native
+clipboard and virtual lists; TLGP glass and depth-tested 3D meshes; raw
+DEFLATE and ZIP32. Native Setup supports folder picking, component selection,
+asynchronous installation, integrity checks, repair, rollback and uninstall.
+The community registry validates immutable commit and SHA-256 pins. Its
+index has not been published.
+
+Verified in the Linux x86-64 development environment:
+
+- The seed and two independent native compiler rebuilds match byte for byte.
+- Native compiler suite: 120 passed, 0 failed, 4 cross-host skips.
+- Memory checks: 46 diagnostics, 54 guarded allocation runs and randomized
+  differential traces passed.
+- SDK gate: 38 library conformance fixtures, Python DEFLATE/ZIP
+  interoperability, immutable registry pins, OpenGL ES mesh/depth and
+  liquid-glass readback, isolated Wayland keyboard/clipboard, Glide editor,
+  focus and virtual scrolling, six CLI Setup tests and GUI click-to-install.
+- Full installation of the actual SDK into an isolated home, compilation
+  and execution of a spatial Phys/TLGP program, Glide check and build,
+  integrity verification and clean uninstall all passed.
+- The offline reference is current and 846 documented public declarations
+  are pinned as the pre-publication 1.0 compatibility baseline.
+- Win64 COFF objects were emitted for Setup CLI, Setup GUI, Glide, exact
+  formulas, spatial Phys, ZIP and Glide animation/editing. This
+  does not establish successful linking or native Windows execution.
+- Vulkan SPIR-V was generated and checked; no usable Vulkan ICD was
+  available. Physical GPU runtime, Windows runtime and full compatibility
+  across future releases remain separate validation requirements.
+
+Reproduce the available local gate with
+`bootstrap/verify_1x_sdk.sh bin/tick`. The strict verification script still
+requires hardware, a real desktop, Windows tooling and external format
+corpora. See [Known issues](KNOWN_ISSUES.md) for unimplemented capabilities;
+the current state is not a published or fully cross-platform validated release.
+
 ## Tick 1.0.0-rc.1
 
 The local checkpoint `v1.0.0-rc.1` follows beta.6 (`d56ce8b`) on

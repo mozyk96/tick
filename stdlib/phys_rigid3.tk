@@ -1,0 +1,314 @@
+// Spatial rigid bodies using quaternion orientation and local principal inertia.
+use std.math
+public struct Body {
+    public position: math.Vec3
+    public velocity: math.Vec3
+    public force: math.Vec3
+    public orientation: math.Quaternion
+    public angular_velocity: math.Vec3
+    public torque: math.Vec3
+    public half: math.Vec3
+    public radius: f64
+    public inverse_mass: f64
+    public inverse_inertia: math.Vec3
+    public restitution: f64
+    public friction: f64
+    public shape: u8
+}
+public struct Contact {
+    public normal: math.Vec3
+    public point: math.Vec3
+    public depth: f64
+}
+public struct Pair {
+    public a: Body
+    public b: Body
+}
+public struct Joint {
+    public a: usize
+    public b: usize
+    public anchor_a: math.Vec3
+    public anchor_b: math.Vec3
+    public length: f64
+}
+public struct Config {
+    public gravity: math.Vec3
+    public substeps: u32
+    public iterations: u32
+}
+fn zero(): math.Vec3 { return math.Vec3(0.0,0.0,0.0) }
+fn finite(v: math.Vec3): bool { return math.vec3_finite(v) }
+fn add(a: math.Vec3,b: math.Vec3): math.Vec3 { return math.vec3_add(a,b) }
+fn sub(a: math.Vec3,b: math.Vec3): math.Vec3 { return math.vec3_sub(a,b) }
+fn scale(v: math.Vec3,s: f64): math.Vec3 { return math.vec3_scale(v,s) }
+fn dot(a: math.Vec3,b: math.Vec3): f64 { return math.vec3_dot(a,b) }
+fn cross(a: math.Vec3,b: math.Vec3): math.Vec3 { return math.vec3_cross(a,b) }
+fn unit(v: math.Vec3): math.Vec3? { return math.vec3_normalize(v) }
+fn product(a: math.Vec3,b: math.Vec3): math.Vec3 { return math.Vec3(a.x*b.x,a.y*b.y,a.z*b.z) }
+fn conjugate(q: math.Quaternion): math.Quaternion { return math.Quaternion(-q.x,-q.y,-q.z,q.w) }
+fn rotate(q: math.Quaternion,v: math.Vec3): math.Vec3 { return math.quaternion_rotate(q,v) else zero() }
+fn material(m: f64,e: f64,f: f64): bool { return math.finite_f64(m) and m >= 0.0 and math.finite_f64(e) and e >= 0.0 and e <= 1.0 and math.finite_f64(f) and f >= 0.0 and f <= 1.0 }
+fn valid(b: Body): bool {
+    let i = b.inverse_inertia
+    let inertia = if b.inverse_mass == 0.0 { i.x == 0.0 and i.y == 0.0 and i.z == 0.0 } else { i.x > 0.0 and i.y > 0.0 and i.z > 0.0 }
+    return finite(b.position) and finite(b.velocity) and finite(b.force) and finite(b.angular_velocity) and finite(b.torque) and finite(i) and inertia and material(b.inverse_mass,b.restitution,b.friction) and math.quaternion_normalize(b.orientation) != none and finite(b.half) and b.half.x > 0.0 and b.half.y > 0.0 and b.half.z > 0.0 and (b.shape == 2 or (b.shape == 1 and math.finite_f64(b.radius) and b.radius > 0.0))
+}
+public fn config(gravity: math.Vec3,substeps: u32 = 4,iterations: u32 = 8): Config { return Config(gravity,substeps,iterations) }
+public fn sphere(position: math.Vec3,radius: f64,mass: f64,restitution: f64 = 0.0,friction: f64 = 0.5): Body? {
+    if not material(mass,restitution,friction) or radius <= 0.0 { return none }
+    let inverse = if mass == 0.0 { 0.0 } else { 1.0/mass }
+    let i = if mass == 0.0 { 0.0 } else { 2.5*inverse/(radius*radius) }
+    let b = Body(position,zero(),zero(),math.quaternion_identity(),zero(),zero(),math.Vec3(radius,radius,radius),radius,inverse,math.Vec3(i,i,i),restitution,friction,1)
+    if not valid(b) { return none }
+    return some(b)
+}
+public fn box(position: math.Vec3,half: math.Vec3,mass: f64,orientation: math.Quaternion? = none,restitution: f64 = 0.0,friction: f64 = 0.5): Body? {
+    if not material(mass,restitution,friction) { return none }
+    let q = math.quaternion_normalize(orientation else math.quaternion_identity()) else { return none }
+    let inverse = if mass == 0.0 { 0.0 } else { 1.0/mass }
+    let i = if mass == 0.0 { zero() } else { math.Vec3(3.0*inverse/(half.y*half.y+half.z*half.z),3.0*inverse/(half.x*half.x+half.z*half.z),3.0*inverse/(half.x*half.x+half.y*half.y)) }
+    let b = Body(position,zero(),zero(),q,zero(),zero(),half,0.0,inverse,i,restitution,friction,2)
+    if not valid(b) { return none }
+    return some(b)
+}
+fn basis(i: u32): math.Vec3 {
+    return if i == 0 { math.Vec3(1.0,0.0,0.0) } elif i == 1 { math.Vec3(0.0,1.0,0.0) } else { math.Vec3(0.0,0.0,1.0) }
+}
+fn component(v: math.Vec3,i: u32): f64 { return if i == 0 { v.x } elif i == 1 { v.y } else { v.z } }
+fn axis(b: Body,i: u32): math.Vec3 { return rotate(b.orientation,basis(i)) }
+fn sign(v: f64): f64 { return if v < 0.0 { -1.0 } else { 1.0 } }
+fn clamp(v: f64,r: f64): f64 { return math.fmax(-r,math.fmin(r,v)) }
+fn sphere_pair(a: Body,b: Body): Contact? {
+    let delta = sub(b.position,a.position)
+    let depth = a.radius+b.radius-math.vec3_length(delta)
+    if not math.finite_f64(depth) or depth < 0.0 { return none }
+    let n = unit(delta) else basis(0)
+    return some(Contact(n,add(a.position,scale(n,a.radius-depth*0.5)),depth))
+}
+fn sphere_box(a: Body,b: Body): Contact? {
+    let p = rotate(conjugate(b.orientation),sub(a.position,b.position))
+    let nearest = math.Vec3(clamp(p.x,b.half.x),clamp(p.y,b.half.y),clamp(p.z,b.half.z))
+    let delta = sub(nearest,p)
+    let d = math.vec3_length(delta)
+    if not math.finite_f64(d) or d > a.radius { return none }
+    if d > 0.000000000001 {
+        let n = unit(delta) else { return none }
+        return some(Contact(rotate(b.orientation,n),add(b.position,rotate(b.orientation,nearest)),a.radius-d))
+    }
+    let gaps = math.Vec3(b.half.x-math.abs_f64(p.x),b.half.y-math.abs_f64(p.y),b.half.z-math.abs_f64(p.z))
+    let i = if gaps.x <= gaps.y and gaps.x <= gaps.z { u32(0) } elif gaps.y <= gaps.z { u32(1) } else { u32(2) }
+    let n = scale(basis(i),-sign(component(p,i)))
+    let depth = component(gaps,i)
+    let face = sub(p,scale(n,depth))
+    return some(Contact(rotate(b.orientation,n),add(b.position,rotate(b.orientation,face)),a.radius+depth))
+}
+fn extent(b: Body,n: math.Vec3): f64 {
+    let v = rotate(conjugate(b.orientation),n)
+    return math.abs_f64(v.x)*b.half.x+math.abs_f64(v.y)*b.half.y+math.abs_f64(v.z)*b.half.z
+}
+fn support(b: Body,n: math.Vec3): math.Vec3 {
+    let v = rotate(conjugate(b.orientation),n)
+    let p = math.Vec3(if math.abs_f64(v.x)<0.000000001 { 0.0 } else { sign(v.x)*b.half.x },if math.abs_f64(v.y)<0.000000001 { 0.0 } else { sign(v.y)*b.half.y },if math.abs_f64(v.z)<0.000000001 { 0.0 } else { sign(v.z)*b.half.z })
+    return add(b.position,rotate(b.orientation,p))
+}
+fn feature_radius(b: Body,n: math.Vec3,t: math.Vec3): f64 {
+    let local_n = rotate(conjugate(b.orientation),n)
+    let local_t = rotate(conjugate(b.orientation),t)
+    let mut r: f64 = 0.0
+    for i in u32(0)..3 {
+        if math.abs_f64(component(local_n,i)) < 0.000000001 { r = r+math.abs_f64(component(local_t,i))*component(b.half,i) }
+    }
+    return r
+}
+fn tangent_center(a: Body,b: Body,pa: math.Vec3,pb: math.Vec3,n: math.Vec3,t: math.Vec3): f64 {
+    let ca = dot(pa,t)
+    let cb = dot(pb,t)
+    let ra = feature_radius(a,n,t)
+    let rb = feature_radius(b,n,t)
+    return (math.fmax(ca-ra,cb-rb)+math.fmin(ca+ra,cb+rb))*0.5
+}
+fn boxes(a: Body,b: Body): Contact? {
+    let delta = sub(b.position,a.position)
+    let mut depth: f64 = 1.0e300
+    let mut normal = basis(0)
+    for i in u32(0)..15 {
+        let k = checked_sub(i,u32(6)) else 0
+        let raw = if i < 3 { axis(a,i) } elif i < 6 { axis(b,checked_sub(i,u32(3)) else 0) } else { cross(axis(a,k/3),axis(b,k%3)) }
+        if math.vec3_length(raw) < 0.000000001 { continue }
+        let n = unit(raw) else { return none }
+        let d = extent(a,n)+extent(b,n)-math.abs_f64(dot(delta,n))
+        if not math.finite_f64(d) or d < 0.0 { return none }
+        if d < depth { depth = d
+            normal = scale(n,sign(dot(delta,n))) }
+    }
+    let pa = support(a,normal)
+    let pb = support(b,scale(normal,-1.0))
+    let t = unit(cross(normal,if math.abs_f64(normal.x)<0.8 { basis(0) } else { basis(1) })) else { return none }
+    let u = cross(normal,t)
+    let point = add(scale(normal,(dot(pa,normal)+dot(pb,normal))*0.5),add(scale(t,tangent_center(a,b,pa,pb,normal,t)),scale(u,tangent_center(a,b,pa,pb,normal,u))))
+    return some(Contact(normal,point,depth))
+}
+public fn contact(a: Body,b: Body): Contact? {
+    if not valid(a) or not valid(b) { return none }
+    // Bounding spheres reject distant pairs before testing fifteen box axes.
+    let ra = if a.shape == 1 { a.radius } else { math.vec3_length(a.half) }
+    let rb = if b.shape == 1 { b.radius } else { math.vec3_length(b.half) }
+    if math.vec3_length(sub(a.position,b.position)) > ra+rb { return none }
+    if a.shape == 1 and b.shape == 1 { return sphere_pair(a,b) }
+    if a.shape == 2 and b.shape == 2 { return boxes(a,b) }
+    if a.shape == 1 { return sphere_box(a,b) }
+    let c = sphere_box(b,a) else { return none }
+    return some(Contact(scale(c.normal,-1.0),c.point,c.depth))
+}
+fn inverse_inertia(b: Body,v: math.Vec3): math.Vec3 {
+    if b.inverse_mass == 0.0 { return zero() }
+    return rotate(b.orientation,product(b.inverse_inertia,rotate(conjugate(b.orientation),v)))
+}
+fn angular_momentum(b: Body): math.Vec3 {
+    if b.inverse_mass == 0.0 { return zero() }
+    let v = rotate(conjugate(b.orientation),b.angular_velocity)
+    let local = math.Vec3(v.x/b.inverse_inertia.x,v.y/b.inverse_inertia.y,v.z/b.inverse_inertia.z)
+    return rotate(b.orientation,local)
+}
+public fn impulse(b: Body,value: math.Vec3,point: math.Vec3): Body? {
+    if not valid(b) or not finite(value) or not finite(point) { return none }
+    if b.inverse_mass == 0.0 { return some(b) }
+    let mut next = b
+    next.velocity = add(b.velocity,scale(value,b.inverse_mass))
+    next.angular_velocity = add(b.angular_velocity,inverse_inertia(b,cross(sub(point,b.position),value)))
+    if not valid(next) { return none }
+    return some(next)
+}
+fn velocity(b: Body,r: math.Vec3): math.Vec3 {
+    if b.inverse_mass == 0.0 { return zero() }
+    return add(b.velocity,cross(b.angular_velocity,r))
+}
+fn effective(a: Body,b: Body,ra: math.Vec3,rb: math.Vec3,n: math.Vec3): f64 {
+    let x = cross(ra,n)
+    let y = cross(rb,n)
+    return a.inverse_mass+b.inverse_mass+dot(x,inverse_inertia(a,x))+dot(y,inverse_inertia(b,y))
+}
+fn exert(a: Body,b: Body,pa: math.Vec3,pb: math.Vec3,value: math.Vec3): Pair? {
+    let left = impulse(a,scale(value,-1.0),pa) else { return none }
+    let right = impulse(b,value,pb) else { return none }
+    return some(Pair(left,right))
+}
+fn resolve(a: Body,b: Body,c: Contact): Pair? {
+    let sum = a.inverse_mass+b.inverse_mass
+    if sum == 0.0 { return some(Pair(a,b)) }
+    let ra = sub(c.point,a.position)
+    let rb = sub(c.point,b.position)
+    let rel = sub(velocity(b,rb),velocity(a,ra))
+    let n = c.normal
+    let v = dot(rel,n)
+    let mut pair = Pair(a,b)
+    if v < 0.0 {
+        let k = effective(a,b,ra,rb,n)
+        if not math.finite_f64(k) or k <= 0.0 { return none }
+        let e = if v < -0.5 { math.fmin(a.restitution,b.restitution) } else { 0.0 }
+        let j = -(1.0+e)*v/k
+        let p = exert(a,b,c.point,c.point,scale(n,j)) else { return none }
+        pair = p
+        let relative = sub(velocity(pair.b,rb),velocity(pair.a,ra))
+        let tangent = sub(relative,scale(n,dot(relative,n)))
+        if math.vec3_length(tangent) > 0.000000001 {
+            let t = unit(tangent) else { return none }
+            let kt = effective(pair.a,pair.b,ra,rb,t)
+            if not math.finite_f64(kt) or kt <= 0.0 { return none }
+            let jt = clamp(-dot(relative,t)/kt,j*math.sqrt(a.friction*b.friction))
+            let friction = exert(pair.a,pair.b,c.point,c.point,scale(t,jt)) else { return none }
+            pair = friction
+        }
+    }
+    let correction = scale(n,math.fmax(c.depth-0.0001,0.0)*0.6/sum)
+    pair.a.position = sub(pair.a.position,scale(correction,a.inverse_mass))
+    pair.b.position = add(pair.b.position,scale(correction,b.inverse_mass))
+    if not valid(pair.a) or not valid(pair.b) { return none }
+    return some(pair)
+}
+public fn joint(a: usize,b: usize,anchor_a: math.Vec3,anchor_b: math.Vec3,length: f64): Joint? {
+    if a == b or not finite(anchor_a) or not finite(anchor_b) or not math.finite_f64(length) or length < 0.0 { return none }
+    return some(Joint(a,b,anchor_a,anchor_b,length))
+}
+fn constrain(a: Body,b: Body,j: Joint,dt: f64): Pair? {
+    if a.inverse_mass+b.inverse_mass == 0.0 { return some(Pair(a,b)) }
+    let ra = rotate(a.orientation,j.anchor_a)
+    let rb = rotate(b.orientation,j.anchor_b)
+    let pa = add(a.position,ra)
+    let pb = add(b.position,rb)
+    let delta = sub(pb,pa)
+    let d = math.vec3_length(delta)
+    if not math.finite_f64(d) { return none }
+    let n = unit(delta) else basis(0)
+    let k = effective(a,b,ra,rb,n)
+    if k <= 0.0 or not math.finite_f64(k) { return none }
+    let v = dot(sub(velocity(b,rb),velocity(a,ra)),n)
+    let bias = clamp((d-j.length)*0.15/dt,20.0)
+    return exert(a,b,pa,pb,scale(n,-(v+bias)/k))
+}
+fn integrate(b: Body,g: math.Vec3,dt: f64): Body? {
+    if b.inverse_mass == 0.0 { return some(b) }
+    let mut next = b
+    next.velocity = add(b.velocity,scale(add(g,scale(b.force,b.inverse_mass)),dt))
+    next.position = add(b.position,scale(next.velocity,dt))
+    let gyro = cross(b.angular_velocity,angular_momentum(b))
+    next.angular_velocity = add(b.angular_velocity,scale(inverse_inertia(b,sub(b.torque,gyro)),dt))
+    let speed = math.vec3_length(next.angular_velocity)
+    if not math.finite_f64(speed) { return none }
+    if speed > 0.000000001 {
+        let rotation = math.quaternion_axis(next.angular_velocity,speed*dt) else { return none }
+        let q = math.quaternion_normalize(math.quaternion_mul(rotation,b.orientation)) else { return none }
+        next.orientation = q
+    }
+    if not valid(next) { return none }
+    return some(next)
+}
+public fn step(bodies: ref mut Body[],joints: ref Joint[],options: Config,seconds: f64): bool {
+    if not finite(options.gravity) or not math.finite_f64(seconds) or seconds < 0.0 or seconds > 0.25 or options.substeps == 0 or options.substeps > 64 or options.iterations == 0 or options.iterations > 32 or bodies.len() > 1024 or joints.len() > 4096 { return false }
+    let mut work: Body[] = array_new()
+    for i in usize(0)..bodies.len() {
+        let b = bodies.get(i) else { return false }
+        if not valid(b) or not work.push(b) { return false }
+    }
+    for i in usize(0)..joints.len() {
+        let j = joints.get(i) else { return false }
+        if j.a >= work.len() or j.b >= work.len() or joint(j.a,j.b,j.anchor_a,j.anchor_b,j.length) == none { return false }
+    }
+    if seconds == 0.0 { return true }
+    let dt = seconds/f64(options.substeps)
+    if dt <= 0.0 { return false }
+    for pass in u32(0)..options.substeps {
+        for i in usize(0)..work.len() {
+            let b = work.get(i) else { return false }
+            let next = integrate(b,options.gravity,dt) else { return false }
+            if not array_set(work,i,next) { return false }
+        }
+        for iteration in u32(0)..options.iterations {
+            for i in usize(0)..work.len() {
+                let first = checked_add(i,usize(1)) else { return false }
+                for j in first..work.len() {
+                    let a = work.get(i) else { return false }
+                    let b = work.get(j) else { return false }
+                    if a.inverse_mass == 0.0 and b.inverse_mass == 0.0 { continue }
+                    let c = contact(a,b) else { continue }
+                    let pair = resolve(a,b,c) else { return false }
+                    if not array_set(work,i,pair.a) or not array_set(work,j,pair.b) { return false }
+                }
+            }
+            for i in usize(0)..joints.len() {
+                let j = joints.get(i) else { return false }
+                let a = work.get(j.a) else { return false }
+                let b = work.get(j.b) else { return false }
+                let pair = constrain(a,b,j,dt) else { return false }
+                if not array_set(work,j.a,pair.a) or not array_set(work,j.b,pair.b) { return false }
+            }
+        }
+    }
+    for i in usize(0)..work.len() {
+        let mut b = work.get(i) else { return false }
+        b.force = zero()
+        b.torque = zero()
+        if not array_set(bodies,i,b) { return false }
+    }
+    return true
+}

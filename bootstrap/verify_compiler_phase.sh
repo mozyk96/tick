@@ -3,6 +3,7 @@
 set -eu
 c=$(realpath "$1")
 cd "$(dirname "$0")/.."
+python3 bootstrap/generate_utf8_runtime.py | cmp - bootstrap/utf8_runtime_source.tk
 d=$(mktemp -d)
 trap 'rm -rf -- "$d"' EXIT
 opts="--sccp --const-fold --math-opt --dce --prune-functions --tail-call --memory-opt --fast-div --simd --copy-prop --bounds-opt --lto --whole-program"
@@ -35,14 +36,14 @@ cc -c "$d/fail.c" -o "$d/fail.o"
 cat > "$d/oom.tk" <<'TK'
 fn main(): i32 {
     let mut a: i32[] = array_new()
-    if array_push(a, 42) || array_capacity(a) != 0 || array_len(a) != 0 { return 1 }
+    if array_push(a, 42) or array_capacity(a) != 0 or array_len(a) != 0 { return 1 }
     if array_set(a, 0, 1) { return 2 }
     return 0
 }
 TK
 "$c" run "$d/oom.tk" $opts --link "$d/fail.o"
 cat > "$d/E223.tk" <<'TK'
-fn take(a: mut u8[], b: u8[]) {}
+fn take(a: ref mut u8[], b: ref u8[]) {}
 fn main() {
     let mut b: u8[] = array_new()
     take(b, b)

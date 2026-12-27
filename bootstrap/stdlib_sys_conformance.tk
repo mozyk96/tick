@@ -1,29 +1,29 @@
-use module(sys)
-use module(files)
-use module(bytes)
-use module(text) as strings
+use std.sys
+use std.files
+use std.bytes
+use std.text as strings
 
 fn main(): i32 {
     let environment = check_environment()
     if environment != 0 { return environment }
     if target.arch == x86_64 {
-        let pid = sys::process_id() else { return 24 }
+        let pid = sys.process_id() else { return 24 }
         if pid == 0 { return 25 }
         let location = check_directory()
         if location != 0 { return location }
     }
-    if sys::argument_count() != 2 { return 1 }
-    let path = sys::argument(0) else { return 2 }
-    if !sys::write_text(path, "Grüße\0世界") { return 3 }
-    let value = sys::read_text(path, 14) else { return 4 }
-    if text_len(value) != 14 || !strings::starts_with(value, "Grüße\0世界") { return 5 }
-    let program = sys::argument(1) else { return 6 }
+    if sys.argument_count() != 2 { return 1 }
+    let path = sys.argument(0) else { return 2 }
+    if not sys.write_text(path, "Grüße\0世界") { return 3 }
+    let value = sys.read_text(path, 14) else { return 4 }
+    if text_len(value) != 14  or  not strings.starts_with(value, "Grüße\0世界") { return 5 }
+    let program = sys.argument(1) else { return 6 }
     let arguments: text[] = array_new()
-    let status = sys::run(program, arguments) else { return 7 }
+    let status = sys.run(program, arguments) else { return 7 }
     if status != 0 { return 8 }
     let executed = sys.execute(program, arguments) else error reason { return 90 + i32(reason.code) }
     if executed != 0 { return 91 }
-    if !rejects_short_limit(path) { return 9 }
+    if not rejects_short_limit(path) { return 9 }
     let binary = check_binary(path)
     if binary != 0 { return binary }
     return check_arrays(path)
@@ -35,18 +35,18 @@ fn check_directory(): i32 {
     let parent = sys.cwd() else error cause { return 60 + i32(cause.code) }
     let _ = sys.chdir(original) else error cause { return 65 + i32(cause.code) }
     let restored = sys.cwd() else error cause { return 70 + i32(cause.code) }
-    if strings.equal(original, parent) || !strings.equal(original, restored) { return 75 }
-    if !strings.equal(sys.architecture(), "x86_64") { return 76 }
+    if strings.equal(original, parent)  or  not strings.equal(original, restored) { return 75 }
+    if not strings.equal(sys.architecture(), "x86_64") { return 76 }
     let expected = if target.os == windows { "windows" } else { "linux" }
     return if strings.equal(sys.os(), expected) { 0 } else { 77 }
 }
 
 fn check_environment(): i32 {
-    let absent = sys::environment("TICK_STDLIB_ABSENT_TEST_KEY") else {
-        let path = sys::environment("PATH") else { return 26 }
+    let absent = sys.environment("TICK_STDLIB_ABSENT_TEST_KEY") else {
+        let path = sys.environment("PATH") else { return 26 }
         if text_len(path) == 0 { return 27 }
-        let empty = sys::environment("") else {
-            let invalid = sys::environment("A=B") else { return 0 }
+        let empty = sys.environment("") else {
+            let invalid = sys.environment("A=B") else { return 0 }
             let _unexpected = invalid
             return 28
         }
@@ -60,30 +60,30 @@ fn check_environment(): i32 {
 
 
 fn rejects_short_limit(path: text): bool {
-    let _over_limit = sys::read_text(path, 13) else { return true }
+    let _over_limit = sys.read_text(path, 13) else { return true }
     return false
 }
 
 fn rejects_large_file(path: text, buffer: mut u8[4096]): bool {
-    let _over_limit = files::read_bytes(path, buffer) else { return true }
+    let _over_limit = files.read_bytes(path, buffer) else { return true }
     return false
 }
 
 fn check_binary(path: text): i32 {
     let mut bytes = zero_bytes(4096)
-    if !buffer_set(bytes, 4095, 255) { return 10 }
-    if !files::write_bytes(path, bytes, 4096) { return 11 }
-    if files::write_bytes(path, bytes, 4097) { return 12 }
-    if !buffer_set(bytes, 4095, 0) { return 13 }
-    let count = files::read_bytes(path, bytes) else { return 13 }
+    if not buffer_set(bytes, 4095, 255) { return 10 }
+    if not files.write_bytes(path, bytes, 4096) { return 11 }
+    if files.write_bytes(path, bytes, 4097) { return 12 }
+    if not buffer_set(bytes, 4095, 0) { return 13 }
+    let count = files.read_bytes(path, bytes) else { return 13 }
     let last = buffer_byte(bytes, 4095) else { return 14 }
-    if count != 4096 || last != 255 { return 15 }
+    if count != 4096  or  last != 255 { return 15 }
 
-    if !write_large_file(path) || !rejects_large_file(path, bytes) { return 18 }
+    if not write_large_file(path)  or  not rejects_large_file(path, bytes) { return 18 }
     let preserved = buffer_byte(bytes, 4095) else { return 19 }
     if preserved != 255 { return 20 }
-    if !files::write_bytes(path, bytes, 0) { return 21 }
-    let empty = files::read_bytes(path, bytes) else { return 22 }
+    if not files.write_bytes(path, bytes, 0) { return 21 }
+    let empty = files.read_bytes(path, bytes) else { return 22 }
     return if empty == 0 { 0 } else { 23 }
 }
 
@@ -91,36 +91,36 @@ fn check_binary(path: text): i32 {
 fn write_large_file(path: text): bool {
     let mut oversized: u8[] = array_new()
     for _i in usize(0)..usize(4097) {
-        if !array_push(oversized, 65) { return false }
+        if not array_push(oversized, 65) { return false }
     }
     let value = text_from_utf8(oversized) else { return false }
-    return files::write_text(path, value)
+    return files.write_text(path, value)
 }
 
 fn check_arrays(path: text): i32 {
     let mut written: u8[] = array_new()
     for i in usize(0)..usize(300) {
-        if !array_push(written, u8(i & 255)) { return 31 }
+        if not array_push(written, u8(i & 255)) { return 31 }
     }
-    if !files::write_array(path, written) { return 32 }
+    if not files.write_array(path, written) { return 32 }
     let mut read: u8[] = array_new()
-    if !files::read_array(path, 300, read) { return 33 }
-    if !bytes::equal(written, read) { return 34 }
+    if not files.read_array(path, 300, read) { return 33 }
+    if not bytes.equal(written, read) { return 34 }
 
     let mut appended: u8[] = array_new()
-    if !array_push(appended, 1) || !array_push(appended, 2) { return 35 }
-    if !files::read_array(path, 300, appended) { return 36 }
+    if not array_push(appended, 1)  or  not array_push(appended, 2) { return 35 }
+    if not files.read_array(path, 300, appended) { return 36 }
     let first = array_get(appended, 0) else { return 37 }
     let third = array_get(appended, 2) else { return 38 }
-    if array_len(appended) != 302 || first != 1 || third != 0 { return 39 }
+    if array_len(appended) != 302  or  first != 1  or  third != 0 { return 39 }
 
     let original = array_len(appended)
-    if !files::read_array(path, 299, appended) {
+    if not files.read_array(path, 299, appended) {
         if array_len(appended) != original { return 40 }
         let mut empty: u8[] = array_new()
-        if !files::write_array(path, empty) { return 41 }
+        if not files.write_array(path, empty) { return 41 }
         let mut result: u8[] = array_new()
-        if !files::read_array(path, 10, result) { return 42 }
+        if not files.read_array(path, 10, result) { return 42 }
         return if array_len(result) == 0 { 0 } else { 43 }
     }
     return 44

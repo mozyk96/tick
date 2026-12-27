@@ -1,32 +1,32 @@
 // IPv4 and IPv6 addresses. The words hold octets in network order.
-use module(text) as strings
+use std.text as strings
 
-pub struct Ip {
-    version: u8
-    first: u64
-    second: u64
-    scope: u32
+public struct Ip {
+    public version: u8
+    public first: u64
+    public second: u64
+    public scope: u32
 }
 
-pub struct Endpoint {
-    ip: Ip
-    port: u16
+public struct Endpoint {
+    public ip: Ip
+    public port: u16
 }
 
-pub struct HostPort {
-    host: text
-    port: u16
+public struct HostPort {
+    public host: text
+    public port: u16
 }
 
-pub struct Error {
-    code: u8
+public struct Error {
+    public code: u8
 }
 
-pub fn ipv4(a: u8, b: u8, c: u8, d: u8): Ip {
+public fn ipv4(a: u8, b: u8, c: u8, d: u8): Ip {
     return Ip(4, (u64(a) << 24) | (u64(b) << 16) | (u64(c) << 8) | u64(d), 0, 0)
 }
 
-pub fn ipv6(first: u64, second: u64, scope: u32 = 0): Ip {
+public fn ipv6(first: u64, second: u64, scope: u32 = 0): Ip {
     return Ip(6, first, second, scope)
 }
 
@@ -41,7 +41,7 @@ fn network_byte(word: u64, width: usize[4..=8], index: usize): u8 {
     return u8((word >> (u64(distance) * 8)) & 255)
 }
 
-pub fn octet(endpoint: Endpoint, index: usize): u8 {
+public fn octet(endpoint: Endpoint, index: usize): u8 {
     if index == 0 { return family(endpoint.ip) }
     if index == 2 { return u8(endpoint.port >> 8) }
     if index == 3 { return u8(endpoint.port & 255) }
@@ -56,23 +56,23 @@ pub fn octet(endpoint: Endpoint, index: usize): u8 {
     return u8((endpoint.ip.scope >> u32((index - 24) * 8)) & 255)
 }
 
-pub fn pack_v4(endpoint: Endpoint, output: mut u8[16]): bool {
+public fn pack_v4(endpoint: Endpoint, output: ref mut u8[16]): bool {
     if endpoint.ip.version != 4 { return false }
     for i in usize(0)..usize(16) {
-        if !buffer_set(output, i, octet(endpoint, i)) { return false }
+        if not buffer_set(output, i, octet(endpoint, i)) { return false }
     }
     return true
 }
 
-pub fn pack_v6(endpoint: Endpoint, output: mut u8[28]): bool {
+public fn pack_v6(endpoint: Endpoint, output: ref mut u8[28]): bool {
     if endpoint.ip.version != 6 { return false }
     for i in usize(0)..usize(28) {
-        if !buffer_set(output, i, octet(endpoint, i)) { return false }
+        if not buffer_set(output, i, octet(endpoint, i)) { return false }
     }
     return true
 }
 
-fn read_word(buffer: u8[28], start: usize, count: usize): u64? {
+fn read_word(buffer: ref u8[28], start: usize, count: usize): u64? {
     let mut value: u64 = 0
     for i in usize(0)..count {
         let at = checked_add(start, i) else { return none }
@@ -82,7 +82,7 @@ fn read_word(buffer: u8[28], start: usize, count: usize): u64? {
     return some(value)
 }
 
-pub fn unpack(buffer: u8[28]): Endpoint? {
+public fn unpack(buffer: ref u8[28]): Endpoint? {
     let family = buffer_byte(buffer, 0) else { return none }
     let high = buffer_byte(buffer, 2) else { return none }
     let low = buffer_byte(buffer, 3) else { return none }
@@ -104,16 +104,16 @@ pub fn unpack(buffer: u8[28]): Endpoint? {
     return some(Endpoint(Ip(6, first, second, scope), port))
 }
 
-pub fn split(value: text): Result<HostPort, Error> {
+public fn split(value: text): Result<HostPort, Error> {
     let first = text_byte(value, 0) else { return error(Error(1)) }
     let bracketed = first == 91
     let separator = if bracketed { "]:" } else { ":" }
-    let end = strings::find(value, separator) else { return error(Error(1)) }
+    let end = strings.find(value, separator) else { return error(Error(1)) }
     let start = if bracketed { usize(1) } else { usize(0) }
     if start >= end { return error(Error(1)) }
-    let host = strings::slice_bytes(value, start, end) else { return error(Error(2)) }
+    let host = strings.slice_bytes(value, start, end) else { return error(Error(2)) }
     let port_start = checked_add(end, text_len(separator)) else { return error(Error(1)) }
-    let port = strings::parse_u64_span(value, port_start, text_len(value)) else error cause { return error(Error(1)) }
+    let port = strings.parse_u64_span(value, port_start, text_len(value)) else error cause { return error(Error(1)) }
     if port > 65535 { return error(Error(1)) }
     return HostPort(host, u16(port))
 }

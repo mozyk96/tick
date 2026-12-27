@@ -1,0 +1,75 @@
+use std.glide
+use std.tlgp.gpu as gpu
+
+public struct Focus {
+    public id: usize?
+    public shift: bool
+    public keyboard: bool
+}
+public struct ResultState {
+    public focus: Focus
+    public activated: usize?
+}
+public fn initial(): Focus { return Focus(none,false,false) }
+
+fn focusable(w: glide.Widget): bool {
+    return w.enabled and (w.kind == 1 or w.kind == 5 or w.kind == 6 or w.kind == 9)
+}
+
+public fn pick(widgets: ref glide.Widget[],id: usize): glide.Widget? {
+    for i in usize(0)..widgets.len() {
+        let w = widgets.get(i) else { return none }
+        if w.id == id and focusable(w) { return some(w) }
+    }
+    return none
+}
+
+public fn next(widgets: ref glide.Widget[],current: usize?,reverse: bool = false): usize? {
+    if widgets.len() == 0 { return none }
+    let mut first: usize? = none
+    let mut last: usize? = none
+    let mut previous: usize? = none
+    let mut after_current = false
+    for i in usize(0)..widgets.len() {
+        let w = widgets.get(i) else { return none }
+        if not focusable(w) { continue }
+        if first == none { first = some(w.id) }
+        last = some(w.id)
+        if not reverse and after_current { return some(w.id) }
+        let id = current else { previous = some(w.id)
+            continue }
+        if id == w.id {
+            if reverse and previous != none { return previous }
+            after_current = true
+        }
+        previous = some(w.id)
+    }
+    return if reverse { last } else { first }
+}
+
+public fn handle(widgets: ref glide.Widget[],state: Focus,event: gpu.Event,pointer: glide.State): ResultState {
+    let mut focus = state
+    if event.kind == gpu.press_event() {
+        if event.a == 272 { focus.id = pointer.captured
+            focus.keyboard = false }
+        return ResultState(focus,none)
+    }
+    if event.kind == 10 { focus.shift = false }
+    if event.kind != gpu.key_event() { return ResultState(focus,none) }
+    if event.a == 42 or event.a == 54 {
+        focus.shift = event.b == 1
+        return ResultState(focus,none)
+    }
+    if event.b != 1 { return ResultState(focus,none) }
+    if event.a == 15 {
+        focus.keyboard = true
+        focus.id = next(widgets,focus.id,focus.shift)
+        return ResultState(focus,none)
+    }
+    if event.a == 28 or event.a == 57 {
+        let id = focus.id else { return ResultState(focus,none) }
+        let widget = pick(widgets,id) else { return ResultState(initial(),none) }
+        if widget.kind == 1 or widget.kind == 5 { return ResultState(focus,some(id)) }
+    }
+    return ResultState(focus,none)
+}

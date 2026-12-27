@@ -1,16 +1,16 @@
 // FIPS 180-4 SHA-512. Round constants are the first 64 fractional bits
 // of the cube roots of the first 80 primes.
-use module(hex)
+use std.hex
 
-pub struct Digest {
-    a: u64
-    b: u64
-    c: u64
-    d: u64
-    e: u64
-    f: u64
-    g: u64
-    h: u64
+public struct Digest {
+    public a: u64
+    public b: u64
+    public c: u64
+    public d: u64
+    public e: u64
+    public f: u64
+    public g: u64
+    public h: u64
 }
 
 fn constant_group(group: usize): text {
@@ -26,7 +26,7 @@ fn constant_group(group: usize): text {
     return "28db77f523047d8432caab7b40c724933c9ebe0a15c9bebc431d67c49c100d4c4cc5d4becb3e42b6597f299cfc657e2a5fcb6fab3ad6faec6c44198c4a475817"
 }
 
-fn constants(numbers: mut u64[80]): bool {
+fn constants(numbers: ref mut u64[80]): bool {
     for i in usize(0)..usize(80) {
         let group = constant_group(i / 8)
         let start = (i % 8) * 16
@@ -34,10 +34,10 @@ fn constants(numbers: mut u64[80]): bool {
         for j in usize(0)..usize(16) {
             let index = checked_add(start, j) else { return false }
             let ascii = text_byte(group, index) else { return false }
-            let nibble = hex::digit(ascii) else { return false }
+            let nibble = hex.digit(ascii) else { return false }
             value = ((value & 0x0fffffffffffffff) << 4) | u64(nibble)
         }
-        if !array_set(numbers, i, value) { return false }
+        if not array_set(numbers, i, value) { return false }
     }
     return true
 }
@@ -55,7 +55,7 @@ fn rotate(value: u64, shift: u64[1..=63]): u64 {
     return (value >> shift) | high
 }
 
-fn compress(state: Digest, schedule: mut u64[80], numbers: u64[80]): Digest? {
+fn compress(state: Digest, schedule: ref mut u64[80], numbers: ref u64[80]): Digest? {
     let mut a = state.a
     let mut b = state.b
     let mut c = state.c
@@ -66,16 +66,16 @@ fn compress(state: Digest, schedule: mut u64[80], numbers: u64[80]): Digest? {
     let mut h = state.h
     for i in usize(0)..usize(80) {
         if i >= 16 {
-            let p = array_get(schedule, i - 15) else { return none }
-            let q = array_get(schedule, i - 2) else { return none }
-            let earlier = array_get(schedule, i - 16) else { return none }
-            let middle = array_get(schedule, i - 7) else { return none }
+            let p = schedule.get(i - 15) else { return none }
+            let q = schedule.get(i - 2) else { return none }
+            let earlier = schedule.get(i - 16) else { return none }
+            let middle = schedule.get(i - 7) else { return none }
             let small0 = rotate(p, 1) ^ rotate(p, 8) ^ (p >> 7)
             let small1 = rotate(q, 19) ^ rotate(q, 61) ^ (q >> 6)
-            if !array_set(schedule, i, sum(sum(earlier, small0), sum(middle, small1))) { return none }
+            if not array_set(schedule, i, sum(sum(earlier, small0), sum(middle, small1))) { return none }
         }
-        let constant = array_get(numbers, i) else { return none }
-        let current = array_get(schedule, i) else { return none }
+        let constant = numbers.get(i) else { return none }
+        let current = schedule.get(i) else { return none }
         let large1 = rotate(e, 14) ^ rotate(e, 18) ^ rotate(e, 41)
         let choose = (e & f) ^ (~e & g)
         let first = sum(sum(h, large1), sum(choose, sum(constant, current)))
@@ -94,7 +94,7 @@ fn compress(state: Digest, schedule: mut u64[80], numbers: u64[80]): Digest? {
         sum(state.e, e), sum(state.f, f), sum(state.g, g), sum(state.h, h)))
 }
 
-fn message_word(input: u8[], length: usize, padded: usize, start: usize): u64? {
+fn message_word(input: ref u8[], length: usize, padded: usize, start: usize): u64? {
     let tail = checked_sub(padded, usize(16)) else { return none }
     let last = checked_sub(padded, usize(1)) else { return none }
     let mut value: u64 = 0
@@ -102,11 +102,11 @@ fn message_word(input: u8[], length: usize, padded: usize, start: usize): u64? {
         let at = checked_add(start, i) else { return none }
         let mut byte: u8 = 0
         if at < length {
-            let actual = array_get(input, at) else { return none }
+            let actual = input.get(at) else { return none }
             byte = actual
-        } else if at == length {
+        } elif at == length {
             byte = 128
-        } else if at >= tail {
+        } elif at >= tail {
             let distance = checked_sub(last, at) else { return none }
             let bits = if distance < 8 { (u64(length) & 0x1fffffffffffffff) << 3 } else { u64(length) >> 61 }
             byte = u8((bits >> (u64(distance % 8) * 8)) & 255)
@@ -116,12 +116,12 @@ fn message_word(input: u8[], length: usize, padded: usize, start: usize): u64? {
     return some(value)
 }
 
-pub fn digest(input: u8[]): Digest? {
-    let length = array_len(input)
+public fn digest(input: ref u8[]): Digest? {
+    let length = input.len()
     let expanded = checked_add(length, usize(144)) else { return none }
     let padded = expanded & ~usize(127)
     let mut numbers: u64[80] = array_fill(0, 80)
-    if !constants(numbers) { return none }
+    if not constants(numbers) { return none }
     let mut schedule: u64[80] = array_fill(0, 80)
     let mut state = Digest(0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
         0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179)
@@ -131,7 +131,7 @@ pub fn digest(input: u8[]): Digest? {
             let distance = checked_mul(i, usize(8)) else { return none }
             let start = checked_add(offset, distance) else { return none }
             let part = message_word(input, length, padded, start) else { return none }
-            if !array_set(schedule, i, part) { return none }
+            if not array_set(schedule, i, part) { return none }
         }
         let next = compress(state, schedule, numbers) else { return none }
         state = next
@@ -141,18 +141,18 @@ pub fn digest(input: u8[]): Digest? {
     return some(state)
 }
 
-fn write_word(output: mut u8[64], start: usize, value: u64): bool {
+fn write_word(output: ref mut u8[64], start: usize, value: u64): bool {
     for i in usize(0)..usize(8) {
         if i > 7 { return false }
         let at = checked_add(start, i) else { return false }
-        if !buffer_set(output, at, u8((value >> (u64(7 - i) * 8)) & 255)) { return false }
+        if not buffer_set(output, at, u8((value >> (u64(7 - i) * 8)) & 255)) { return false }
     }
     return true
 }
 
-pub fn write(value: Digest, output: mut u8[64]): bool {
-    return write_word(output, 0, value.a) && write_word(output, 8, value.b) &&
-        write_word(output, 16, value.c) && write_word(output, 24, value.d) &&
-        write_word(output, 32, value.e) && write_word(output, 40, value.f) &&
-        write_word(output, 48, value.g) && write_word(output, 56, value.h)
+public fn write(value: Digest, output: ref mut u8[64]): bool {
+    return write_word(output, 0, value.a) and write_word(output, 8, value.b) and
+        write_word(output, 16, value.c) and write_word(output, 24, value.d) and
+        write_word(output, 32, value.e) and write_word(output, 40, value.f) and
+        write_word(output, 48, value.g) and write_word(output, 56, value.h)
 }

@@ -1,0 +1,29 @@
+use std.archive.zip as zip
+use std.file
+use std.bytes
+fn main(): i32 {
+    let input = arg_at(0) else { return 1 }
+    let output = arg_at(1) else { return 2 }
+    let content = arg_at(2) else { return 3 }
+    let mut original: u8[] = array_new()
+    let mut archive: u8[] = array_new()
+    let _ = file.bytes(content,original) else error cause { return 4 }
+    let loaded = file.bytes(input,archive) else error cause { return 5 }
+    let mut entries: zip.Entry[] = array_new()
+    if not zip.read(archive,entries) or entries.len() != 2 { return 6 }
+    for i in usize(0)..entries.len() {
+        let entry = entries.get(i) else { return 7 }
+        let mut body: u8[] = array_new()
+        if not zip.extract(archive,entry,body) or not bytes.equal(body,original) { return 8 }
+    }
+    let mut encoded: u8[] = array_new()
+    let mut written: zip.Entry[] = array_new()
+    if not zip.add(encoded,written,"stored.txt",original) or not zip.add(encoded,written,"compressed.txt",original,true) or not zip.finish(encoded,written) { return 9 }
+    let compressed = written.get(1) else { return 10 }
+    if compressed.method != 8 or compressed.packed_size >= compressed.size { return 11 }
+    let _ = file.write_bytes(output,encoded) else error cause { return 12 }
+    if not array_set(encoded,compressed.offset,u8(255)) { return 13 }
+    let mut invalid: zip.Entry[] = array_new()
+    if zip.read(encoded,invalid) or invalid.len() != 0 { return 14 }
+    return 0
+}

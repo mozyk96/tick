@@ -1,0 +1,25 @@
+use std.cpu.native as cpu
+
+extern "C" fn fixture_cpuid(leaf: u32, subleaf: u32, eax: u32, ebx: u32, ecx: u32, edx: u32): u32
+extern "C" fn fixture_xcr0(value: u64): u32
+
+fn main(): i32 {
+    if not cpu.supported() { return 1 }
+    let basic = cpu.cpuid(0) else { return 2 }
+    if fixture_cpuid(0,0,basic.eax,basic.ebx,basic.ecx,basic.edx) == 0 { return 3 }
+    if cpu.cpuid(0x7fffffff) != none or cpu.cpuid(0xffffffff) != none { return 4 }
+    if basic.eax >= 1 {
+        let features = cpu.cpuid(1) else { return 5 }
+        if (features.ecx & 0x0c000000) == 0x0c000000 {
+            let state = cpu.xcr0() else { return 6 }
+            if fixture_xcr0(state) == 0 { return 7 }
+        } elif cpu.xcr0() != none { return 8 }
+        if (features.edx & 16) != 0 {
+            let ticks = cpu.timestamp_counter() else { return 9 }
+            if ticks == 0 { return 10 }
+        } elif cpu.timestamp_counter() != none { return 11 }
+    }
+    let extended = cpu.cpuid(0x80000000) else { return 0 }
+    if fixture_cpuid(0x80000000,0,extended.eax,extended.ebx,extended.ecx,extended.edx) == 0 { return 12 }
+    return 0
+}

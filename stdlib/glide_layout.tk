@@ -1,0 +1,18 @@
+use std.glide
+use std.tlgp
+
+public fn row(bounds: tlgp.Rect, count: usize, index: usize, padding: usize = 0, gap: usize = 0): tlgp.Rect? {
+    return glide.cell(bounds,count,index,false,padding,gap)
+}
+
+public fn column(bounds: tlgp.Rect, count: usize, index: usize, padding: usize = 0, gap: usize = 0): tlgp.Rect? {
+    return glide.cell(bounds,count,index,true,padding,gap)
+}
+
+public fn grid(bounds: tlgp.Rect, rows: usize, columns: usize, index: usize, padding: usize = 0, gap: usize = 0): tlgp.Rect? {
+    if rows == 0 or columns == 0 { return none }
+    let count = checked_mul(rows,columns) else { return none }
+    if index >= count { return none }
+    let row_bounds = column(bounds,rows,index/columns,padding,gap) else { return none }
+    return row(row_bounds,columns,index%columns,0,gap)
+}

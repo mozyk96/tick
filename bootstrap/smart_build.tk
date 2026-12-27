@@ -1,43 +1,43 @@
 // Optional native build graph runner. Each process owns its compiler arenas.
 // Verify the entire graph before launching the first job.
-use lib(std(sys))
-use module(semantic)
-use module(text_util)
-use module(tkc)
-use module(tkc_parse)
-use module(tks)
+use std.sys
+use project.semantic
+use project.text_util
+use project.tkc
+use project.tkc_parse
+use project.tks
 
 struct Task {
-    name: text
-    path: text
-    target: text
-    bit: u64
-    needs: u64
+    public name: text
+    public path: text
+    public target: text
+    public bit: u64
+    public needs: u64
 }
 
-fn field(value: tkc_parse::Value, key: text, values: tkc_parse::Value[], members: tkc_parse::Member[]): tkc_parse::Value? {
-    let index = tkc_parse::find(value, key, members) else { return none }
+fn field(value: tkc_parse.Value, key: text, values: tkc_parse.Value[], members: tkc_parse.Member[]): tkc_parse.Value? {
+    let index = tkc_parse.find(value, key, members) else { return none }
     return array_get(values, index)
 }
 
-fn target_name(value: tkc_parse::Value, values: tkc_parse::Value[], members: tkc_parse::Member[]): text {
+fn target_name(value: tkc_parse.Value, values: tkc_parse.Value[], members: tkc_parse.Member[]): text {
     let target = field(value, "target", values, members) else { return "" }
     return target.scalar
 }
 
-fn bit(name: text, jobs: tkc_parse::Value, members: tkc_parse::Member[]): u64? {
+fn bit(name: text, jobs: tkc_parse.Value, members: tkc_parse.Member[]): u64? {
     let mut next = jobs.first
     for i in usize(0)..jobs.count {
         let item = array_get(members, next) else { return none }
         if i >= 64 { return none }
-        if text_util::text_eq(name, item.key) { return some(u64(1) << u64(i)) }
+        if text_util.text_eq(name, item.key) { return some(u64(1) << u64(i)) }
         next = item.next
     }
     return none
 }
 
-fn requirements(value: tkc_parse::Value, jobs: tkc_parse::Value, values: tkc_parse::Value[],
-    members: tkc_parse::Member[]): u64? {
+fn requirements(value: tkc_parse.Value, jobs: tkc_parse.Value, values: tkc_parse.Value[],
+    members: tkc_parse.Member[]): u64? {
     let after = field(value, "after", values, members) else { return some(u64(0)) }
     let mut next = after.first
     let mut mask: u64 = 0
@@ -52,17 +52,17 @@ fn requirements(value: tkc_parse::Value, jobs: tkc_parse::Value, values: tkc_par
 }
 
 fn graph(source: text, tasks: mut Task[]): bool {
-    let mut values: tkc_parse::Value[] = array_new()
-    let mut members: tkc_parse::Member[] = array_new()
-    let parsed = tkc::parse(source, values, members)
-    if semantic::has_error(parsed.error) { return false }
+    let mut values: tkc_parse.Value[] = array_new()
+    let mut members: tkc_parse.Member[] = array_new()
+    let parsed = tkc.parse(source, values, members)
+    if semantic.has_error(parsed.error) { return false }
     let jobs = array_get(values, parsed.value) else { return false }
-    if jobs.kind != tkc_parse::object_kind() || jobs.count == 0 || jobs.count > 64 { return false }
+    if jobs.kind != tkc_parse.object_kind()  or  jobs.count == 0  or  jobs.count > 64 { return false }
     let mut next = jobs.first
     while next != 0 {
         let item = array_get(members, next) else { return false }
         next = item.next
-        if text_len(item.key) == 0 || semantic::has_error(tks::validate(item.value, values, members,
+        if text_len(item.key) == 0  or  semantic.has_error(tks.validate(item.value, values, members,
             "{{path: string, target?: string, after?: [string]}}")) { return false }
         let job = array_get(values, item.value) else { return false }
         let path = field(job, "path", values, members) else { return false }
@@ -70,7 +70,7 @@ fn graph(source: text, tasks: mut Task[]): bool {
         if first == 45 { return false }
         let id = bit(item.key, jobs, members) else { return false }
         let needs = requirements(job, jobs, values, members) else { return false }
-        if !array_push(tasks, Task(item.key, path.scalar, target_name(job, values, members), id, needs)) { return false }
+        if not array_push(tasks, Task(item.key, path.scalar, target_name(job, values, members), id, needs)) { return false }
     }
     let mut done: u64 = 0
     for _round in 0..jobs.count {
@@ -90,8 +90,8 @@ fn graph(source: text, tasks: mut Task[]): bool {
 
 fn launch(task: Task, compiler: text): usize? {
     let mut args: text[] = array_new()
-    if !array_push(args, "build") || !array_push(args, task.path) || !array_push(args, "--release") { return none }
-    if text_len(task.target) != 0 && (!array_push(args, "--target") || !array_push(args, task.target)) { return none }
+    if not array_push(args, "build")  or  not array_push(args, task.path)  or  not array_push(args, "--release") { return none }
+    if text_len(task.target) != 0  and  (not array_push(args, "--target")  or  not array_push(args, task.target)) { return none }
     let mut slot: usize[1] = array_fill(usize(0), 1)
     let _ = sys.spawn(compiler, args, slot) else error cause { return none }
     return array_get(slot, 0)
@@ -107,19 +107,19 @@ fn joined(handle: usize): bool {
 fn run(tasks: Task[], compiler: text, limit: usize): bool {
     let mut handles: usize[64] = array_fill(usize(0), 64)
     let mut done: u64 = 0
-    loop {
+    while true {
         let mut scheduled: usize = 0
         let mut failed = false
         for i in 0..array_len(tasks) {
             let job = array_get(tasks, i) else { return false }
-            if (job.bit & done) != 0 || (job.needs & ~done) != 0 { continue }
+            if (job.bit & done) != 0  or  (job.needs & ~done) != 0 { continue }
             let name = job.name
             print("building {name}")
             let handle = launch(job, compiler) else {
                 failed = true
                 break
             }
-            if !array_set(handles, i, handle) {
+            if not array_set(handles, i, handle) {
                 let _drained = joined(handle)
                 failed = true
                 break
@@ -132,13 +132,13 @@ fn run(tasks: Task[], compiler: text, limit: usize): bool {
             let handle = array_get(handles, i) else { return false }
             if handle == 0 { continue }
             let job = array_get(tasks, i) else { return false }
-            if !joined(handle) {
+            if not joined(handle) {
                 let name = job.name
                 print("failed {name}")
                 failed = true
             }
             done = done | job.bit
-            if !array_set(handles, i, usize(0)) { return false }
+            if not array_set(handles, i, usize(0)) { return false }
         }
         if failed { return false }
         if scheduled == 0 { return true }
@@ -154,14 +154,14 @@ fn main(): i32 {
     let path = arg_at(1) else { return 2 }
     let parallel = arg_at(2) else { return 2 }
     let digit = text_byte(parallel, 0) else { return 2 }
-    if text_len(parallel) != 1 || digit < 49 || digit > 57 { return 2 }
-    let source = tkc::read_path(path) else error failure {
+    if text_len(parallel) != 1  or  digit < 49  or  digit > 57 { return 2 }
+    let source = tkc.read_path(path) else error failure {
         let message = failure.message
         print("{path}: {message}")
         return 1
     }
     let mut tasks: Task[] = array_new()
-    if !graph(source, tasks) {
+    if not graph(source, tasks) {
         print("error: invalid build graph, missing prerequisite or cycle in {path}")
         return 1
     }

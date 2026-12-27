@@ -1,5 +1,5 @@
-use lib(std(file))
-use lib(std(text))
+use std.file
+use std.text
 
 fn main(): i32 {
     let path = arg_at(0) else { return 1 }

@@ -1,21 +1,21 @@
 // Shared descriptor transfers. Callers own the descriptor and its cleanup.
-pub fn encode_path(path: text, name: mut u8[4096]): bool {
+public fn encode_path(path: text, name: ref mut u8[4096]): bool {
     return encode_path_at(path, name, 0, 4096)
 }
 
-pub fn encode_path_at(path: text, name: mut u8[4096], offset: usize, capacity: usize): bool {
+public fn encode_path_at(path: text, name: ref mut u8[4096], offset: usize, capacity: usize): bool {
     let length = text_len(path)
-    if length == 0 || length >= capacity { return false }
+    if length == 0 or length >= capacity { return false }
     for i in 0..length {
         let byte = text_byte(path, i) else { return false }
         let index = checked_add(offset, i) else { return false }
-        if byte == 0 || !buffer_set(name, index, byte) { return false }
+        if byte == 0 or not buffer_set(name, index, byte) { return false }
     }
     let terminator = checked_add(offset, length) else { return false }
     return buffer_set(name, terminator, 0)
 }
 
-pub fn write_text(fd: usize, value: text, standard: bool): bool {
+public fn write_text(fd: usize, value: text, standard: bool): bool {
     let mut chunk = zero_bytes(4096)
     let length = text_len(value)
     let mut offset: usize = 0
@@ -25,16 +25,16 @@ pub fn write_text(fd: usize, value: text, standard: bool): bool {
         for i in 0..count {
             let index = checked_add(offset, i) else { return false }
             let byte = text_byte(value, index) else { return false }
-            if !buffer_set(chunk, i, byte) { return false }
+            if not buffer_set(chunk, i, byte) { return false }
         }
-        if !write_all(fd, chunk, 0, count, standard) { return false }
+        if not write_all(fd, chunk, 0, count, standard) { return false }
         let next = checked_add(offset, count) else { return false }
         offset = next
     }
     return true
 }
 
-pub fn write_all(fd: usize, buffer: u8[4096], offset: usize, count: usize, standard: bool): bool {
+public fn write_all(fd: usize, buffer: ref u8[4096], offset: usize, count: usize, standard: bool): bool {
     if offset > 4096 { return false }
     let available = checked_sub(usize(4096), offset) else { return false }
     if count > available { return false }
@@ -44,7 +44,7 @@ pub fn write_all(fd: usize, buffer: u8[4096], offset: usize, count: usize, stand
         let transfer = if standard { __tick_stdio_write(fd, buffer, cursor, pending) }
             else { file_write(fd, buffer, cursor, pending) }
         let written = transfer else { return false }
-        if written == 0 || written > pending { return false }
+        if written == 0 or written > pending { return false }
         let next = checked_add(cursor, written) else { return false }
         let left = checked_sub(pending, written) else { return false }
         cursor = next
@@ -54,10 +54,10 @@ pub fn write_all(fd: usize, buffer: u8[4096], offset: usize, count: usize, stand
 }
 
 // Status 1 is an I/O error, 2 is a size limit, and 3 is an allocation error.
-pub fn read_all(fd: usize, limit: usize, destination: mut u8[], standard: bool = false): u8 {
+public fn read_all(fd: usize, limit: usize, destination: ref mut u8[], standard: bool = false): u8 {
     let mut chunk = zero_bytes(4096)
     let mut remaining = limit
-    loop {
+    while true {
         // At the limit, probe for EOF without consuming the rest of the input.
         let request = if remaining < 4096 { remaining + 1 } else { usize(4096) }
         let read = if standard { __tick_stdio_read(fd, chunk, 0, request) }
@@ -69,13 +69,13 @@ pub fn read_all(fd: usize, limit: usize, destination: mut u8[], standard: bool =
         remaining = next
         for i in 0..count {
             let byte = buffer_byte(chunk, i) else { return 1 }
-            if !array_push(destination, byte) { return 3 }
+            if not destination.push(byte) { return 3 }
         }
     }
 }
 
 // A short EOF leaves the prefix already read in the destination.
-pub fn read_exact(fd: usize, buffer: mut u8[4096], offset: usize, count: usize, standard: bool): u8 {
+public fn read_exact(fd: usize, buffer: ref mut u8[4096], offset: usize, count: usize, standard: bool): u8 {
     let end = checked_add(offset, count) else { return 1 }
     if end > 4096 { return 1 }
     let mut cursor = offset

@@ -1,28 +1,28 @@
 // Digit/separator loop shared by each part of a numeric literal.
 fn is_digit(byte: u8, radix: u8): bool {
-    if byte >= 48 && byte <= 57 { return byte - 48 < radix }
+    if byte >= 48 and byte <= 57 { return byte - 48 < radix }
     if radix != 16 { return false }
-    return (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)
+    return (byte >= 65 and byte <= 70) or (byte >= 97 and byte <= 102)
 }
 
 struct DigitRun {
-    end: usize
-    complete: bool
+    public end: usize
+    public complete: bool
 }
 
 // Preserve the stopping offset on failure for the numeric diagnostic span.
-pub fn scan_digit_run(source: text, start: usize, radix: u8, saw_first: bool): DigitRun {
-    let mut pos = start
-    let mut saw_digit = saw_first
+public fn scan_digit_run(source: text, start: usize, radix: u8, saw_first: bool): DigitRun {
+    mut pos = start
+    mut saw_digit = saw_first
     let length = text_len(source)
     if start > length { return DigitRun(0, false) }
-    if radix != 2 && radix != 10 && radix != 16 { return DigitRun(0, false) }
+    if radix != 2 and radix != 10 and radix != 16 { return DigitRun(0, false) }
     while pos < length {
         let byte = text_byte(source, pos) else { break }
         if is_digit(byte, radix) {
             saw_digit = true
         } else {
-            if byte != 95 || !saw_digit { break }
+            if byte != 95 or not saw_digit { break }
             saw_digit = false
         }
         pos += 1
@@ -30,8 +30,8 @@ pub fn scan_digit_run(source: text, start: usize, radix: u8, saw_first: bool): D
     return DigitRun(pos, saw_digit)
 }
 
-pub fn scan_digits(source: text, start: usize, radix: u8, saw_first: bool): usize? {
+public fn scan_digits(source: text, start: usize, radix: u8, saw_first: bool): usize? {
     let run = scan_digit_run(source, start, radix, saw_first)
-    if !run.complete { return none }
+    if not run.complete { return none }
     return some(run.end)
 }

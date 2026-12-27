@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tick 1.0.0-rc.1 · Language</title><style>
+<title>Tick 1.0.0 · Language</title><style>
 *{box-sizing:border-box}body{margin:0;color:#192e38;background:#fafbf9;font:17px/1.6 system-ui,sans-serif}
 header{background:#123746;color:white}nav,main{max-width:72rem;margin:auto;padding:1.2rem 5%}
 nav{display:flex;gap:1.4rem;flex-wrap:wrap}nav strong{margin-right:auto}nav a{color:#cef9ed}
@@ -13,8 +13,10 @@ pre code{font-size:1em;background:none;padding:0}table{display:block;overflow:au
 td,th{border:1px solid #ccdcd7;vertical-align:top;text-align:left;padding:.6em}th{background:#e7f0ec}
 p,li{overflow-wrap:anywhere}main{padding-bottom:6em}h2:target{color:#007361}
 </style></head>
-<body><header><nav><strong>Tick 1.0.0-rc.1</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a></nav></header>
-<main><h1 id="tick-language--implemented-grammar-100-rc1">Tick language — implemented grammar (1.0.0-rc.1)</h1>
+<body><header><nav><strong>Tick 1.0.0</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a></nav></header>
+<main><h1 id="tick-language--implemented-grammar-rc3">Tick language — implemented grammar (RC.3)</h1>
+<p>RC.1 compatibility spellings are retained temporarily for the RC.3 SDK migration.
+The canonical target syntax is specified in <a href="../RC2_DESIGN.md">RC2_DESIGN</a>.</p>
 <p>Tick files are UTF-8 and use <code>.tk</code>. Keywords are case sensitive. Identifiers
 start with <code>_</code> or an alphabetic Unicode scalar and continue with <code>_</code> or
 alphanumeric scalars. LF, CRLF and CR line endings are accepted. Line
@@ -27,38 +29,40 @@ on the next line. Outside a delimited list, a newline before an infix
 operator does not continue the previous expression. An <code>else</code> may follow
 its closing brace on a subsequent line.</p>
 <h2 id="declarations-and-control-flow">Declarations and control flow</h2>
-<p>The following notation omits optional whitespace and comment productions.
-<code>NL+</code> means one or more newlines.</p>
+<p>The following abridged notation describes canonical declarations and control
+flow, omitting optional whitespace, comment productions and specialized
+forms described in later sections. <code>NL+</code> means one or more newlines.</p>
 <pre><code class="language-text">file       := (import | record | declaration | stmt) separated by NL+
-import     := [&quot;pub&quot;] &quot;use&quot; (&quot;module&quot; &quot;(&quot; name &quot;)&quot; |
-              &quot;lib&quot; &quot;(&quot; (name | &quot;std&quot; &quot;(&quot; name &quot;)&quot;) &quot;)&quot;) [&quot;as&quot; name]
-type_params:= &quot;&lt;&quot; name [&quot;,&quot; name] &quot;&gt;&quot;
-record     := [&quot;pub&quot;] &quot;struct&quot; name [type_params] &quot;{&quot; (name &quot;:&quot; type) separated by NL+ &quot;}&quot;
-declaration:= [&quot;pub&quot;] [&quot;export&quot;] &quot;fn&quot; name [type_params] &quot;(&quot; parameters? &quot;)&quot; [&quot;:&quot; type]
-              (block | &quot;=&quot; expr)
-            | [&quot;pub&quot;] &quot;extern&quot; &quot;fn&quot; name &quot;(&quot; parameters? &quot;)&quot; [&quot;:&quot; type]
+import     := [&quot;public&quot;] &quot;use&quot; name (&quot;.&quot; name)* [&quot;as&quot; name]
+type_params:= &quot;&lt;&quot; name (&quot;,&quot; name)* &quot;&gt;&quot;
+record     := [&quot;public&quot;] &quot;struct&quot; name [type_params] &quot;{&quot;
+              ([&quot;public&quot;] name &quot;:&quot; type | method) separated by NL+ &quot;}&quot;
+declaration:= [&quot;public&quot;] [&quot;export&quot; &quot;\&quot;C\&quot;&quot;] &quot;fn&quot; name [type_params] &quot;(&quot; parameters? &quot;)&quot; [&quot;:&quot; type] block
+            | [&quot;public&quot;] &quot;extern&quot; &quot;\&quot;C\&quot;&quot; &quot;fn&quot; name &quot;(&quot; parameters? &quot;)&quot; [&quot;:&quot; type]
 parameters := parameter (&quot;,&quot; parameter)* &quot;,&quot;?
 parameter  := [&quot;mut&quot;] name &quot;:&quot; [&quot;mut&quot;] type [&quot;=&quot; expr]
-type       := [name &quot;::&quot;] name [type_params] [&quot;[&quot; integer? &quot;]&quot; | &quot;?&quot;]
-            | scalar &quot;[&quot; signed-integer &quot;..&quot; signed-integer &quot;]&quot;
+type       := name (&quot;.&quot; name)* [type_params] [&quot;[&quot; integer? &quot;]&quot; | &quot;?&quot;]
+            | scalar &quot;[&quot; signed-integer (&quot;..&quot; | &quot;..=&quot;) signed-integer &quot;]&quot;
 block      := &quot;{&quot; (stmt separated by NL+)? &quot;}&quot;
-stmt       := &quot;let&quot; [&quot;mut&quot;] name [&quot;:&quot; type] &quot;=&quot; expr [&quot;else&quot; block]
+stmt       := (&quot;let&quot; [&quot;mut&quot;] | &quot;mut&quot;) name [&quot;:&quot; type] &quot;=&quot; expr [&quot;else&quot; (block | expr)]
             | &quot;const&quot; name [&quot;:&quot; type] &quot;=&quot; expr
             | name (&quot;=&quot; | compound-assignment) expr
             | &quot;return&quot; [expr]
-            | &quot;if&quot; expr block [&quot;else&quot; (block | if-stmt)]
-            | &quot;while&quot; expr block | &quot;loop&quot; block
+            | &quot;if&quot; expr block (&quot;elif&quot; expr block)* [&quot;else&quot; block]
+            | &quot;while&quot; expr block
             | &quot;for&quot; name &quot;in&quot; expr (&quot;..&quot; | &quot;..=&quot;) expr block
+            | &quot;for&quot; name &quot;in&quot; name block
             | &quot;break&quot; | &quot;continue&quot; | expr
 expr       := literal | name | call | &quot;(&quot; expr &quot;)&quot; | expr &quot;.&quot; name
-            | prefix expr | expr infix expr
-            | &quot;if&quot; expr &quot;{&quot; expr &quot;}&quot; &quot;else&quot; (&quot;{&quot; expr &quot;}&quot; | if-expr)
-call       := ([name &quot;::&quot;] name | name (&quot;.&quot; name)+) [type_params] &quot;(&quot;
+            | prefix expr | expr infix expr | expr &quot;else&quot; expr | name &quot;[&quot; expr &quot;]&quot;
+            | &quot;if&quot; expr &quot;{&quot; expr &quot;}&quot; (&quot;elif&quot; expr &quot;{&quot; expr &quot;}&quot;)* &quot;else&quot; &quot;{&quot; expr &quot;}&quot;
+call       := name (&quot;.&quot; name)* [type_params] &quot;(&quot;
               (argument (&quot;,&quot; argument)* &quot;,&quot;?)? &quot;)&quot;
 argument   := [name &quot;:&quot;] expr
 </code></pre>
-<p>Bindings are lexical and initialized at declaration. Only <code>let mut</code>
-permits assignment. It is an error to redeclare a name in the same scope;
+<p>Bindings are lexical and initialized at declaration. A mutable binding (<code>mut name</code> or compatibility <code>let mut name</code>)
+permits assignment. Mutable record fields and nested field paths support
+assignment and compound assignment; immutable roots cannot be modified. It is an error to redeclare a name in the same scope;
 an inner scope may shadow it. Parameters are immutable. A <code>const</code> is an immutable compile-time binding. Constants in the same
 lexical scope may refer to one another regardless of declaration order;
 cycles, runtime dependencies, overflow and unsupported constant operations
@@ -69,33 +73,56 @@ public namespace reexports; private constants cannot be accessed from other
 modules. Imported constants are evaluated before their dependents. Integer/bool
 expressions and scalar
 literals are supported; floating arithmetic is not yet evaluated here.
-Functions are resolved independently of declaration order. An expression body
-returns its value; a block for a non-void result must return a value on
+Functions are resolved independently of declaration order. A block for a
+non-void result must return a value on
 every reachable exit. A <code>void</code> function may fall through, use bare
 <code>return</code>, or return a <code>void</code> expression evaluated for its effects.</p>
 <p>Declared functions accept named arguments. A positional prefix may be
 followed by named arguments in any order. Each parameter can be supplied
-once. An omitted parameter must have a default. Defaults are closed
-constant expressions built from literals, operators and conditional
-expressions. The compiler type-checks them and verifies their range
-contracts at the declaration, even when all calls supply the parameter.
-The Tick-written compiler supports these forms.</p>
-<p>On Linux and Windows x86-64, <code>extern fn</code> declares a function in the
-target C ABI and <code>export fn</code> defines one. The C symbol has the function's
-unqualified name. Parameters and results may be integers, <code>f32</code> or
-<code>f64</code>, C function pointers, or structures made from those types. The
+once. Explicit arguments run once in source order. An omitted parameter
+must have a default. Defaults can use literals, constants, earlier parameters,
+operators and conditional expressions. The compiler checks types and range
+contracts at the declaration, even for unused defaults. A generated entry
+evaluates only the missing values in declaration order, then forwards the
+completed argument list. For example, in <code>fn select(x: i32, y: i32 = x)</code>,
+<code>select(read())</code> calls <code>read</code> once.</p>
+<p><code>extern &quot;C&quot; fn</code> declares a function in the target C ABI and
+<code>export &quot;C&quot; fn</code> defines one. The C symbol uses the function's unqualified
+name with platform ABI decoration (a leading underscore for Win32 cdecl).
+On AMD64, parameters and results may be integers, <code>f32</code> or
+<code>f64</code>, C function pointers, or structures made from those types. AArch64 supports the same representable scalar and record types, including
+homogeneous floating-point aggregates and indirect large results. i686
+supports C integers up to 32 bits, <code>f32</code>, function pointers and records
+composed of these types. Linux i686 uses the SysV structure-result convention;
+Win32 uses cdecl with small register-returned records where applicable.
+Unrepresentable variadic values are rejected. Hosted verification of these
+new ABI paths is pending. The
 result can also be <code>void</code>. Structure declarations must match the field
 order and types of the naturally aligned C declaration. Exported parameters and external
 results cannot carry range contracts. Exported functions start with an
 empty Tick process argument vector. Native declarations must match the
 linked function's signature and behavior. The compiler cannot verify C
-code. A C variadic import uses <code>extern fn name(fixed: T, ...): R</code> with at
+code. A C variadic import uses <code>extern &quot;C&quot; fn name(fixed: T, ...): R</code> with at
 least one fixed parameter. Additional positional arguments use the C
 default promotions for <code>f32</code>, <code>bool</code>, and integers narrower than 32 bits.
 A C function pointer has type <code>extern fn(T): R</code>. An exported function
 name can be used as a value of that type. Pointer calls take positional
 arguments and require matching C ABI types. A null pointer traps
 before the indirect call.</p>
+<p>On AMD64, C imports, exports and C function pointers also accept fixed
+byte-region parameters, <code>ref u8[N]</code> or <code>ref mut u8[N]</code>. The ABI is one
+pointer to N contiguous bytes (not a descriptor or a pointer/length pair).
+The same fixed length and access mode must match at the Tick call site.
+A shared parameter is a C <code>const uint8_t *</code>; an exclusive parameter is a
+C <code>uint8_t *</code>. Tick checks lengths, mutable bindings and overlapping
+loans; C exports additionally trap on null pointers, wrapping exclusive
+end addresses and overlapping ranges when either range is mutable.
+C callers must supply valid initialized accessible storage for the entire
+call, and imported C functions must honor bounds, constness and lifetime
+(no storing or freeing pointers). C code is a trust boundary, not verified
+Tick code. No raw integer-to-pointer conversion, returned borrowed pointer,
+dynamic array descriptor or escaping reference is introduced. AArch64
+and i686 C byte-region parameters are rejected for now.</p>
 <p><code>break</code> and <code>continue</code> apply to the innermost loop. The integer range loop
 evaluates the lower then upper bound once, with a common integer type.
 It binds an immutable index and advances toward the upper bound, excluding
@@ -106,25 +133,22 @@ statements. It takes no parameters and returns <code>void</code> (status 0) or <
 (passed to the host). The SDK forwards program arguments. Use <code>arg_count()</code> and
 <code>arg_at(index)</code> for the argument count and optional UTF-8 text.</p>
 <h3 id="local-modules">Local modules</h3>
-<p><code>use module(player)</code> loads the non-symlink sibling file <code>player.tk</code>.
-Direct imports are in scope, and only functions marked <code>pub</code>
-may be called through an import (<code>player::score()</code> or <code>player.score()</code>). Functions within
-the same file can call one another without qualification. Dependencies
-cannot contain executable top-level statements or their own <code>main</code>.
-<code>use module(player) as p</code> binds that same file to the qualifier <code>p</code>
-in the importing file. Use <code>p::score()</code> or a public type such as
-<code>p::Player</code>. The alias replaces the default qualifier for that import.
+<p><code>use project.player</code> loads the non-symlink sibling file <code>player.tk</code>.
+Dotted project paths resolve to nested project files. Direct imports are in
+scope, and only functions marked <code>public</code> may be called through an import
+(<code>player.score()</code>). Functions within the same file can call one another
+without qualification. Dependencies cannot contain executable top-level
+statements or their own <code>main</code>.
+<code>use project.player as p</code> binds that file to qualifier <code>p</code>; use
+<code>p.score()</code> or a public type such as <code>p.Player</code>.
 Multiple qualifiers can refer to the same module. Duplicate qualifiers
-and circular imports are diagnosed. <code>as</code> remains an identifier elsewhere.
-When <code>TICK_STDLIB</code> is set, an absent sibling can resolve to an SDK source
-module. SDK modules resolve their sibling imports within the SDK directory.
-See <a href="SDK.html#standard-library-source-modules">standard-library source modules</a>.
-<code>use lib(std(name))</code> explicitly loads an SDK source module.
-<code>use lib(name)</code> loads a public interface from the project's installed
+and circular imports are diagnosed.
+<code>use std.name</code> loads an SDK source module from <code>TICK_STDLIB</code>.
+<code>use name</code> loads the public interface from the project's installed
 <code>.tkl</code> and selects the native object matching the compilation target.
-Both forms support import aliases.</p>
+All forms support import aliases. See the <a href="SDK.html">SDK guide</a>.</p>
 <p>Calling an import by its qualifier invokes its public <code>call</code> function.
-For example, <code>use module(player) as p</code> makes <code>p(42)</code> call
+For example, <code>use project.player as p</code> makes <code>p(42)</code> call
 <code>player</code>'s <code>call(42)</code>. Existing local callable bindings, local
 declarations and built-in calls retain precedence over an import with
 the same name.</p>
@@ -136,8 +160,8 @@ The slot follows the ordinary storage budget and exclusive loan rules.
 It cannot be copied or returned. The caller closes it explicitly.
 This form follows the resolved SDK module, including aliases. A local
 function named <code>open</code> keeps its declared signature.</p>
-<p>A module can re-export an import using <code>pub use module(child)</code> or
-<code>pub use lib(std(child))</code>. Given a direct import of <code>parent</code>,
+<p>A module can re-export an import using <code>public use project.child</code> or
+<code>public use std.child</code>. Given a direct import of <code>parent</code>,
 <code>parent.child.score()</code> follows the public <code>child</code> qualifier and calls
 its public <code>score</code> function. Every intermediate qualifier must be
 re-exported by its parent. An <code>as</code> clause sets the exported qualifier.
@@ -157,8 +181,8 @@ fn stop(token: Token): usize {
 print(stop(Token(3, 7)))
 </code></pre>
 <p>Structure names and constructors are local to their file unless marked
-<code>pub struct</code>. A directly importing module names a public structure
-<code>module::Name</code>. A public function may also accept or return private
+<code>public struct</code>. A directly importing module names a public structure
+<code>module.Name</code>. A public function may also accept or return private
 structure values; callers can use an inferred value and read its fields.
 The constructor takes one argument per
 field in declaration order, evaluating left to right. Field access binds
@@ -168,6 +192,25 @@ value. Structures may contain scalars other than <code>void</code>, supported sc
 options, and other structures. Range-constrained fields, empty structures,
 and recursive by-value layouts are rejected. The limit is 128 machine-word
 slots per structure, counting nested fields and multiword scalars.</p>
+<h3 id="field-visibility">Field visibility</h3>
+<p>Fields in canonical structures are private to their defining module by
+default. Prefix a field with <code>public</code> to make it accessible from other
+modules. Outside construction cannot initialize private fields; export a
+factory instead. Public fields on mutable record bindings are assignable.
+Nested assignments and interpolation enforce the same visibility.</p>
+<h3 id="array-methods">Array methods</h3>
+<p><code>array.len()</code>, <code>array.get(index)</code>, <code>array.push(value)</code> and
+<code>array.pop()</code> use the existing checked sequence operations.
+Growable arrays also support
+<code>array.insert(index, value): bool</code>, <code>array.remove(index): T?</code> and
+<code>array.capacity(): usize</code>. Insertion allows indices through length
+(inclusive) and returns false for invalid indices or allocation failure;
+removal returns none for an invalid index. Both require writable array
+storage and preserve ownership of managed elements. Fixed array capacity
+is its length. These are native operations, not an SDK implementation.
+AMD64 supports scalar and managed elements; ARM64 and i686 emit both
+for their representable element types. New ARM64/i686 paths still require
+execution verification.</p>
 <h3 id="methods">Methods</h3>
 <p>A local record binding can call a function in the record's defining module
 by placing the receiver before a dot. The first parameter must have the
@@ -185,18 +228,26 @@ print(page.has_title(minimum: 4))
 <p>The call above is equivalent to <code>has_title(page, minimum: 4)</code>. Methods
 on imported records must be public. C ABI functions, arbitrary expressions
 as receivers, chained calls and overload resolution are outside this rule.
-Ordinary function calls and <code>::</code> continue to work.</p>
+Ordinary function calls and dotted module qualification continue to work.</p>
 <p>A successful short SDK <code>file.open</code> also supports receiver calls. The
 compiler uses the original file module even with an import alias. Pass
 <code>mode:</code> as the second argument to specify a writable mode. The receiver
 borrows the stream slot exclusively. <code>document.write(text)</code> calls
 <code>file.write_text(document, text)</code>. See <a href="../examples/methods.tk">the example</a>.</p>
+<p>Likewise, <code>let mut area = mapping.open(size) else error cause { ... }</code>
+with <code>use std.mem.mapping</code> owns a scoped virtual-memory mapping. Receiver
+calls such as <code>area.write32(4,42)</code> and <code>area.atomic_load32(4)</code> use the
+mapping module; an immutable binding cannot call writable methods. Both
+short forms register cleanup on lexical exit and hide their slots from
+non-SDK helpers. The SDK's explicit <code>sync.spawn_stream</code> move remains
+available for file streams. See <a href="MEMORY.md">resource ownership</a>.</p>
 <h3 id="generics">Generics</h3>
-<p>The native driver accepts one or two explicit type parameters on ordinary
-functions and structures. Use simple type names as arguments. Attach
+<p>The native driver accepts multiple explicit type parameters on ordinary
+functions and structures, subject to the generic-instance resource budget. Scalar and local record type arguments are supported, including nested
+local record specializations such as <code>Box&lt;Box&lt;i32&gt;&gt;</code>. Attach
 <code>&lt;</code> to the name in declarations and calls. The type arguments in an
-expression must be followed by the call parentheses. Write comparisons
-with spaces to avoid ambiguity. The existing <code>Result&lt;T, E&gt;</code> syntax and
+expression must be followed by the call parentheses. Balanced generic arguments followed by a call determine the syntax; ordinary
+comparisons do not require particular whitespace. The existing <code>Result&lt;T, E&gt;</code> syntax and
 its nested closing angles remain supported.</p>
 <pre><code class="language-tick">struct Box&lt;T&gt; { value: T }
 
@@ -210,8 +261,14 @@ print(boxed.value)
 <p>Type parameters may appear in annotations, parameters, results, fields,
 array element types, optional payloads and other specializations.
 Use a scalar or a local concrete record as an argument. Through a direct
-import use scalars, including <code>text</code>. Use <code>alias::Name&lt;u8&gt;</code> for imported
-record types. Concrete type arguments are explicit even for constructors.
+import use scalars, including <code>text</code>. Use <code>alias.Name&lt;u8&gt;</code> for imported
+record types. Type arguments can be inferred for functions and constructors from supported
+literals, visible scalar-typed parameters and local bindings, scalar
+expressions and indexed values, typed and inferred array bindings, slices, loop
+variables, optional payloads and fallback expressions, and typed variadic packs. More than two type parameters are supported in declarations,
+calls and nested record annotations. Explicit arguments remain necessary
+when inference cannot determine a consistent concrete type, for example some
+foreign nested record types or match payload bindings.
 See <a href="../examples/generics.tk">two parameters and a collection</a>.</p>
 <p>The compiler parses all declarations and checks each requested instance
 in its defining module. An invalid operator or an unproved arithmetic
@@ -219,8 +276,40 @@ operation in an instantiated function is an error. The ordinary by-value
 layout limit, recursive-layout rejection and array loan rules apply.
 There are no erased values, runtime dictionaries or type constraints.
 Use concrete signatures at C boundaries. The implementation limits each
-program to 512 generic declarations, 512 distinct instances and 262,144
-additional body nodes, with up to 4,096 interned names of 4,096 bytes each.</p>
+program by its configurable specialization budget (default 65,536 instances)
+and checked growable arenas, rather than the RC.1 fixed generic tables.</p>
+<h3 id="enums-and-exhaustive-matching">Enums and exhaustive matching</h3>
+<pre><code class="language-tick">enum Status {
+    Ready
+    case Loading(percent: i32)
+    case Failed(reason: text)
+}
+
+fn show(status: Status) {
+    match status {
+        case Status.Ready { print(&quot;Ready&quot;) }
+        case Status.Loading(percent) { print(percent) }
+        case Status.Failed(reason) { print(reason) }
+    }
+}
+</code></pre>
+<p>Enums are nominal types; a public enum may be accessed through its imported
+module. Construct payloads with positional or named arguments; bind each
+payload positionally inside its case. Each variant must occur exactly once
+in a match. The subject is evaluated once and payload bindings are scoped to
+their arm. The current native representation is a tag plus disjoint typed
+payload storage with inactive fields initialized to zero. This is not a
+compact union and is not an exposed C ABI type.</p>
+<h2 id="deferred-calls">Deferred calls</h2>
+<p><code>defer close(resource)</code> registers a void-returning call for lexical scope
+exit. Arguments are evaluated when the call executes, using the lexical
+bindings at registration. Calls execute in last-registered-first order before
+the scope's destruction operations, including on return, break, continue
+and typed error propagation. A return expression is evaluated before
+deferred calls. Blocks and non-void calls are not accepted as defers.
+A successfully bound short-form SDK file stream also registers a
+compiler-generated idempotent close at scope exit. Explicit slot-based
+resources may use their SDK cleanup functions with <code>defer</code>.</p>
 <h2 id="expressions-and-types">Expressions and types</h2>
 <p>Implemented scalar types: <code>bool</code>, <code>void</code>, <code>text</code>, <code>f32</code>, <code>f64</code>, <code>i8</code>, <code>i16</code>,
 <code>i32</code>, <code>i64</code>, <code>u8</code>, <code>u16</code>, <code>u32</code>, <code>u64</code>, <code>isize</code>, and <code>usize</code>. <code>void</code> is a
@@ -242,9 +331,11 @@ are diagnosed. Floating arithmetic and comparisons follow IEEE scalar
 semantics. On Linux and Windows x86-64, <code>f32(x)</code> and <code>f64(x)</code> explicitly
 convert integer and floating-point values. A checked integer conversion
 such as <code>checked_cast&lt;u16&gt;(x)</code> returns an optional value. The legacy
-<code>checked_u16(x)</code> spelling remains available during RC.2 migration.
-The destination is a built-in integer type (or a generic parameter
-specialized to one). For floating-point operands it accepts
+<code>checked_u16(x)</code> spelling remains a supported checked-operation alias.
+The destination is a built-in integer or <code>char</code> type (or a generic parameter
+specialized to one). The ARM64 and i686 backend implementations accept integer
+and character operands; the new paths still require target execution tests.
+For floating-point operands on AMD64, an integer destination accepts
 finite inputs from the destination minimum up to the exclusive power-of-two
 upper bound and truncates toward zero.</p>
 <p>Integer constraints such as <code>u8[0..100]</code> include both endpoints. They are
@@ -293,7 +384,8 @@ runtime. The offset may equal the buffer length for a zero-byte transfer.
 The two-argument forms use the whole buffer. Transfers can be short;
 zero from a nonempty read denotes EOF. <code>file_close(fd)</code> returns <code>bool</code>.
 Descriptors are plain integers at this
-boundary; there is no ownership type, seek, or process interface.
+boundary; there is no intrinsic ownership type. The SDK provides separate
+file, process and scope-cleanup interfaces.
 <code>print(value)</code> writes one scalar value followed by a newline, printing
 decimal integers, <code>true</code>/<code>false</code>, UTF-8 bytes, or a formatted float.
 It returns <code>void</code>. A print attempt is not a recoverable I/O operation.</p>
@@ -307,6 +399,27 @@ array or buffer must also fit the backend's 524,280-byte region limit.
 The initializer is evaluated once and copied to every element. Arrays cannot
 be reassigned, copied, used as structure fields, or returned. <code>u8[N]</code> also
 supports the existing byte-buffer operations and <code>zero_bytes</code>.</p>
+<p>For an array binding <code>a</code>, <code>a[i]</code> reads a value at a zero-based <code>usize</code>
+index. An invalid index traps (UD2 on x86, BRK on AArch64). Use <code>a.get(i)</code>
+to recover from an invalid index with <code>none</code>. Both use the existing
+bounds analysis. <code>a.len()</code> returns a <code>usize</code>. A writable dynamic array
+also accepts <code>a.push(value)</code> returning a success flag and <code>a.pop()</code> returning
+an optional element on supported targets.</p>
+<p>Writable arrays accept <code>a[i] = value</code> and compound assignments such as
+<code>a[i] ^= mask</code>. The index is evaluated once. Compound assignments read the
+old element before evaluating the right operand and retain the same checked
+arithmetic rules as scalar assignments. An out-of-bounds write traps instead
+of silently discarding a failed store. Shared loans and immutable bindings
+cannot be written. The legacy recoverable <code>array_set</code> remains during migration.</p>
+<p>A mutable fixed integer array can omit its initializer: <code>mut buffer: u8[4096]</code>
+or <code>mut numbers: i32[16]</code>. Every element starts at zero, including through
+transparent type aliases. This form does not expose uninitialized storage;
+scalars, dynamic arrays and non-integer element types still require an
+explicit initializer.</p>
+<p><code>for item in a { ... }</code> visits elements in index order. The loop captures
+the length once, borrows the array for reading, and initializes an immutable
+element binding on each iteration. Mutations and exclusive calls on the
+source are rejected until the loop ends. The source must be a binding.</p>
 <p><code>array_get(a, index): T?</code> returns <code>none</code> for an out-of-bounds <code>usize</code>
 index. <code>array_set(a, index, value): bool</code> returns <code>false</code> without storing
 if the index is out of bounds. Mutating an array requires <code>let mut</code> on its
@@ -382,15 +495,19 @@ left unless noted):</p>
 </tr>
 <tr>
 <td>Logical AND</td>
-<td><code>&amp;&amp;</code></td>
+<td><code>and</code></td>
 </tr>
 <tr>
 <td>Logical OR</td>
-<td><code>||</code></td>
+<td><code>or</code></td>
 </tr>
 </tbody>
 </table>
-<p><code>elif</code> and <code>else if</code> have the same semantics for statements and expressions.
+<p><code>elif</code> is the conditional-chain spelling for statements and expressions.
+The old chained <code>else if</code> spelling is rejected. RC.3 also rejects legacy
+<code>pub</code>, parenthesized imports, <code>::</code> qualification, <code>&amp;&amp;</code>/<code>||</code>/<code>!</code>,
+<code>loop { ... }</code>, short expression-bodied functions, and implicit C ABI
+function declarations. <code>let mut</code> and <code>mut</code> remain accepted.
 Target tests such as <code>if target.os == linux</code> and <code>if target.arch == x86_64</code>
 select their branch during compilation. Target tests support equality,
 inequality, and boolean combinations of target tests. Only the selected
@@ -401,7 +518,7 @@ profile is <code>&quot;generic&quot;</code>. A <code>&quot;native&quot;</code> t
 profile, not a particular detected hardware model. Unknown names and
 ordering comparisons are errors. CPU profile selection is part of the
 incremental object cache key.</p>
-<p><code>&amp;&amp;</code>, <code>||</code>, and conditional expressions are lazy. Other operands are
+<p><code>and</code>, <code>or</code>, and conditional expressions are lazy. Other operands are
 evaluated left to right. Call arguments are evaluated in parameter order.
 For a positional call, this is left to right. The two operands of a binary
 operation use one representation. Comparisons yield <code>bool</code>; bools admit
@@ -417,7 +534,8 @@ operator restrictions still apply, so <code>**=</code> cannot use a mutable base
 <p><code>T?</code> is implemented for unconstrained scalar and structure values. Its internal
 representation has a presence tag and payload; it is not a nullable reference.
 Use <code>none</code> where an expected optional type is known, or construct a present
-value with <code>some(value)</code>. <code>checked_add</code>, <code>checked_sub</code>, <code>checked_mul</code>,
+value with <code>some(value)</code>. Use <code>value == none</code> or <code>none != value</code> to test
+absence or presence without extracting the payload. <code>checked_add</code>, <code>checked_sub</code>, <code>checked_mul</code>,
 <code>checked_div</code>, and <code>checked_rem</code> take two operands of one integer type and
 return an option of that type. They return <code>none</code> for overflow or underflow.
 Division and remainder also return <code>none</code> for a zero divisor or a signed
@@ -435,7 +553,11 @@ control out of the binding site with <code>return</code>, <code>break</code>, or
 An expression fallback (for example <code>let name = maybe_name() else &quot;Guest&quot;</code>)
 initializes the binding with the fallback only when the initializer is absent.
 The initializer is evaluated once, and neither fallback can see the new binding.
-Standalone optional expression statements are rejected.</p>
+Outside a binding, <code>value else fallback</code> has lower precedence than logical
+operators and associates to the right. The left operand runs once. The
+fallback must have the payload type and runs only on absence. For example,
+<code>return a.get(i) else b.get(i) else 0</code> tries the second array only if the
+first lookup failed. Standalone optional expression statements are rejected.</p>
 <h3 id="typed-errors">Typed errors</h3>
 <p>A function returning <code>Result&lt;T, E&gt;</code> returns <code>T</code> for success and uses
 <code>return error(value)</code> with an <code>E</code> value for failure. It can also return
@@ -457,18 +579,144 @@ fn main(): i32 {
 <p>The error binding is visible in the fallback, which must return, break,
 or continue. The success binding is visible after the fallback.
 <code>Result&lt;void, E&gt;</code> accepts a bare <code>return</code> for success. Use <code>let _</code> to
-handle its error without introducing a success binding.</p>
+handle its error without introducing a success binding. A binding of the
+form <code>let value = try operation()</code> unwraps the success value or returns
+the error from the surrounding Result-returning function. The error
+types must match. Use <code>let _ = try operation()</code> for a void success.
+General <code>try</code> expressions outside bindings are not yet supported.</p>
 <h2 id="implementation-boundary">Implementation boundary</h2>
 <p>The Tick-written compiler is the reference for this grammar. Debug and
 release use the same source-level semantics. CPU selection does not
 change the grammar, integer proofs, or floating-point comparisons. A NaN
 compares unordered (<code>!=</code> is true; <code>==</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, and <code>&gt;=</code> are false).</p>
-<p>There are no enums, interfaces, generic argument inference,
-complex numbers, <code>char</code>, <code>i128</code>/<code>u128</code>, <code>f16</code>/<code>f128</code>,
-reference creation, raw pointers, user-written <code>unsafe</code>, or async.
+<p>There are no interfaces, complex numbers, <code>i128</code>/<code>u128</code>, <code>f16</code>/<code>f128</code>,
+general reference creation, language-level raw pointer types, or user-written
+<code>unsafe</code>. The optional trusted <code>std.mem.raw</code> SDK permits explicit mapped
+address access and Linux x86-64 syscalls; it does not provide a proof of
+address validity or ownership.
+Anonymous functions, capturing closures and async/await are explicitly
+unsupported in this checkpoint (<code>E_UNSUPPORTED</code>). Named typed function values
+are separate from anonymous closures.
+Generic inference handles scalar expressions, nested calls, local record
+fields, nested generic record parameters, and direct-import aggregate
+results with module-qualified identities. Explicit specialization retains
+the identity of a caller's record even when the imported module has a
+record of the same name. Complex signatures can still require explicit
+type arguments. Structures can declare methods with <code>self</code>, <code>ref self</code> and
+<code>ref mut self</code>. Calls use <code>value.method(args)</code>. Value receivers copy values;
+borrowed receivers are scoped to the call, and mutable receiver calls require
+a mutable binding. Borrowed receiver methods can be emitted on all native
+targets; hosted runtime verification of ARM64/i686 is pending. Generic structures specialize their receiver methods along with their fields;
+separate method-level generic parameters remain unsupported.</p>
+<p>On AMD64, <code>@packed</code> (or <code>@layout(packed)</code>) and <code>@align(1|2|4|8)</code>
+control the C ABI projection of C-compatible records, not internal Tick word
+storage. Unsupported alignments and incompatible fields are errors.
+<code>@inline</code> and <code>@cold</code> guide verified LTO; <code>@no_mangle</code> preserves a plain
+symbol name and the Tick calling convention (not C ABI), and
+<code>@deprecated</code> warns on direct calls and function references. Unknown or conflicting attributes
+are rejected. <code>native_size&lt;T&gt;()</code> and <code>native_align&lt;T&gt;()</code> are
+compile-time queries returning <code>usize</code> for C ABI sizes and alignments of
+concrete local C-compatible types, including specialized generic records.
+They may be used in constants. They do not return Tick storage size, and
+reject types with no C ABI layout.</p>
+<p><code>native_offset&lt;T&gt;(field)</code> is a compile-time byte offset of a named
+field in a concrete C-compatible record. It returns <code>usize</code> and follows
+the same packed, aligned and nested record layout used for C interoperability.
+The field operand is an identifier or a dot-separated path (such as
+<code>header.length</code>), not a variable or runtime expression.
+The query accepts local records, including specialized generic records and
+aliases, and checks the visibility of every path component. All three
+native layout queries can be used in constants and parameter defaults:</p>
+<pre><code class="language-tick">@packed
+struct Header {
+    kind: u8
+    length: u32
+}
+const LENGTH_OFFSET = native_offset&lt;Header&gt;(length)
+struct Packet {
+    tag: u8
+    header: Header
+}
+const PACKET_LENGTH_OFFSET = native_offset&lt;Packet&gt;(header.length)
+fn length_offset(value: usize = native_offset&lt;Packet&gt;(header.length)): usize {
+    return value
+}
+</code></pre>
+<p>Here <code>LENGTH_OFFSET</code> is 1 and <code>PACKET_LENGTH_OFFSET</code> is 2. This query says nothing about Tick's internal
+word storage or whether any particular address is valid.</p>
+<p><code>char</code> is a distinct Unicode scalar type, not an integer or grapheme cluster.
+Single-quoted literals such as <code>'Ї'</code> and <code>'\u{1f680}'</code> support scalar
+escapes and reject surrogates and multiple scalars. Characters support
+comparison and use in arrays, records and optional values. The native backends
+implement UTF-8 char printing and direct print interpolation, and
+<code>text_char(value, scalar_index)</code> returns <code>char?</code> using a zero-based scalar
+index rather than a byte offset; missing indices return none.
+The new ARM64 and i686 character paths have compiled into the compiler but
+have not been executed in the integration suite yet.</p>
+<p>A <code>let view = items[begin..end]</code> binding creates a read-only slice
+with no allocation. <code>..=</code> includes the final index. The equivalent
+exclusive-end method is <code>items.slice(begin, end)</code>. Invalid bounds trap.
+<code>let view: ref mut T[...] = items[begin..end]</code> creates an exclusive view
+when the source is writable. While shared views are live the source cannot
+be modified; while an exclusive view is live the source cannot be accessed.
+Views end at lexical scope exit, cannot be resized, stored in structures or
+returned. Functions may accept <code>T[...]</code> or <code>ref mut T[...]</code>. Shared and
+exclusive subviews are supported. A shared child prevents mutation of its
+parent, and an exclusive child prevents all access to its parent. The parent
+becomes usable again on child scope exit. The native backends support slice
+object emission; cross-target execution must still be verified. Sequence loops
+can use a local array literal or a shared slice expression; the temporary
+sequence is evaluated once and released on loop exit.
+Typed variadic declarations use <code>fn sum(values: i32...): i32</code>.
+The trailing parameter is a read-only array view backed by a temporary
+caller-frame descriptor and storage, not an allocated growable array.
+Callers may supply every fixed parameter followed by zero or more positional
+values of the element type, or use named/default fixed arguments with an empty
+variadic pack. Values are evaluated once in source order,
+and managed elements are released by the caller after the return.
+AMD64 implements scalar and managed variadic packs. ARM64 and i686 emit
+managed packs as well, with caller-side release and return preservation.
+General interpolation produces owned UTF-8 text on Linux/Windows x86-64;
+ARM64 and i686 emit owned interpolation too, with runtime verification pending.
+Direct print interpolation remains available across the existing native targets.
+On all native targets, safe Tick function values have syntax
+<code>fn(i32): i32</code>. Ordinary functions with concrete, unconstrained value and scoped borrowed
+sequence parameters can be bound, passed, returned and called through a
+variable.
+The compiler verifies the signature and forwards the native Tick ABI,
+including process argument context. Range-constrained signatures, borrowed structure receivers, and typed
+variadic callables are not yet exposed as safe function values. Borrowed
+sequence arguments have the same alias checks as direct calls. Integer addresses
+cannot construct them. C function pointers have a separate <code>extern fn</code>
+type and cannot be implicitly converted to or from a Tick callable.
+Scalar C function pointers and Tick callables emit on ARM64 and i686,
+with object-level regressions but not hosted execution results yet.
 The bootstrap does not parse these constructs as successful stand-ins.
 See <a href="SAFETY.md">SAFETY</a> for proof limits and
 <a href="../DEVELOPMENT_STATUS.md">development status</a> for the remaining work.
 See <a href="FUTURE_LANGUAGE.md">future language directions</a> for requirements that
 are not part of this implemented grammar.</p>
+<h2 id="typed-units">Typed units</h2>
+<pre><code class="language-tick">@unit struct Seconds { public value: f64 }
+@unit struct Meters { public value: f64 }
+
+let elapsed = Seconds(1.25) + Seconds(2.75)
+let doubled = elapsed * 2.0
+let ratio = doubled / elapsed
+print(doubled.value)
+</code></pre>
+<p>An attributed unit structure has exactly one public numeric field named
+<code>value</code>. A unit is nominal, not an alias. Its constructor and <code>value</code>
+projection are explicit conversions. The compiler permits addition,
+subtraction and comparison only between identical unit types; scalar
+multiplication and division preserve the unit, and a same-unit division
+produces the underlying scalar. Mixed dimensions and implicit conversions
+are rejected. Scalar operands must have the unit's exact underlying type.
+Compound addition, subtraction, multiplication by a scalar, and division
+by a scalar are supported. Integers retain all ordinary overflow proof
+obligations; a dynamic sum that cannot be proven safe requires explicit
+<code>checked_add(a.value, b.value)</code> and construction of a new unit. A unit
+cannot be passed directly to C or carry native layout attributes. There is
+no automatic dimensional algebra or conversion-factor system, and
+compile-time constants of record type are not supported.</p>
 </main></body></html>

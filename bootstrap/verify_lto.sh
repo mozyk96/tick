@@ -6,12 +6,12 @@ repo=$PWD
 d=$(mktemp -d)
 trap 'rm -rf -- "$d"' EXIT
 cd "$d"
-printf 'pub extern fn answer(): i32\npub extern fn mask(x: i32): i32\npub extern fn unused(): i32\n' > api.tk
+printf 'public extern "C" fn answer(): i32\npublic extern "C" fn mask(x: i32): i32\npublic extern "C" fn unused(): i32\n' > api.tk
 cat > unit.tk <<'UNIT'
-fn private_value(): i32 = 42
-export fn answer(): i32 = private_value()
-export fn mask(x: i32): i32 = x & 15
-export fn unused(): i32 = 19
+fn private_value(): i32 { return 42 }
+export "C" fn answer(): i32 { return private_value() }
+export "C" fn mask(x: i32): i32 { return x & 15 }
+export "C" fn unused(): i32 { return 19 }
 UNIT
 "$compiler" pack portable 1.0.0 api.tk portable.tkl --lto unit.tk
 if "$compiler" pack wrong 1.0.0 "$repo/bootstrap/package_interface.tk" wrong.tkl --lto unit.tk; then exit 1; fi
@@ -25,16 +25,16 @@ if "$compiler" add ../broken.tkl; then exit 1; fi
 "$compiler" add ../portable.tkl
 "$compiler" add ../legacy.tkl
 cat > src/main.tk <<'CLIENT'
-use lib(arithmetic)
-use lib(portable) as p
-use lib(portable) as q
+use arithmetic
+use portable as p
+use portable as q
 fn observe(): i32 {
     print("once")
     return 32
 }
 fn main(): i32 {
-    if p::answer() != arithmetic::package_answer() || q::mask(19) != 3 { return 1 }
-    if q::mask(observe()) != 0 { return 2 }
+    if p.answer() != arithmetic.package_answer() or q.mask(19) != 3 { return 1 }
+    if q.mask(observe()) != 0 { return 2 }
     return 0
 }
 CLIENT

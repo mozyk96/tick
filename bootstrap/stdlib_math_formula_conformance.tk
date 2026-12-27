@@ -1,0 +1,39 @@
+use std.math.formula
+
+fn main(): i32 {
+    let mut base: i64[] = array_new()
+    if not formula.coefficients(base,1,1) { return 20 }
+    let mut expected: i64[] = array_new()
+    if not formula.coefficients(expected,1,2,1,0,0) { return 20 }
+    let mut square: i64[] = array_new()
+    if not formula.multiply(base,base,square) { return 1 }
+    if not (formula.equal(square,expected) else false) { return 2 }
+    let mut wrong: i64[] = array_new()
+    if not wrong.push(1) or not wrong.push(1) or not wrong.push(1) { return 20 }
+    if (formula.equal(wrong,expected) else true) { return 3 }
+    let mut derivative: i64[] = array_new()
+    if not formula.derivative(square,derivative) { return 4 }
+    let mut expected_derivative: i64[] = array_new()
+    if not expected_derivative.push(2) or not expected_derivative.push(2) { return 20 }
+    if not (formula.equal(derivative,expected_derivative) else false) { return 5 }
+    if (formula.evaluate(square,3) else 0) != 16 { return 6 }
+    let mut inverse: i64[] = array_new()
+    if not inverse.push(-1) or not inverse.push(-2) or not inverse.push(-1) { return 20 }
+    let mut zero: i64[] = array_new()
+    if not formula.add(square,inverse,zero) or zero.len() != 0 { return 7 }
+    let mut maximum: i64[] = array_new()
+    if not maximum.push(9223372036854775807) { return 20 }
+    if formula.multiply(maximum,base,zero) == false { return 8 }
+    let mut two: i64[] = array_new()
+    if not two.push(2) { return 20 }
+    let mut rejected: i64[] = array_new()
+    if formula.multiply(maximum,two,rejected) or rejected.len() != 0 { return 9 }
+    if formula.add(maximum,two,rejected) or rejected.len() != 0 { return 10 }
+    let mut overflow: i64[] = array_new()
+    if not overflow.push(0) or not overflow.push(9223372036854775807) { return 20 }
+    if formula.evaluate(overflow,2) != none { return 11 }
+    let mut dangerous_derivative: i64[] = array_new()
+    if not dangerous_derivative.push(0) or not dangerous_derivative.push(0) or not dangerous_derivative.push(9223372036854775807) { return 20 }
+    if formula.derivative(dangerous_derivative,rejected) or rejected.len() != 0 { return 12 }
+    return 0
+}

@@ -1,0 +1,42 @@
+use project.diag
+use project.elf_object
+use project.ir
+use project.text_util
+
+// A local native export must not redirect a runtime relocation to an
+// unrelated signature. Opaque linked objects still require a trusted linker.
+public fn collision(functions: ref ir.IrFunction[], relocs: ref elf_object.Reloc[], small_windows: bool): diag.Diag? {
+    let invalid = diag.make(0, "E_INTERNAL", 0, 0, "invalid native symbol table")
+    for i in 0..array_len(functions) {
+        let f = array_get(functions, i) else { return some(invalid) }
+        if not f.exported and (f.attributes & 8) == 0 { continue }
+        if small_windows and text_util.text_eq(f.name, "_main") {
+            return some(diag.make(f.mod_id, "E_FFI", f.start, f.end, "symbol conflicts with the target entry point"))
+        }
+        let label = if small_windows and f.exported { text_util.text_cat("_", f.name) } else { some(f.name) }
+        let spelling = label else { return some(invalid) }
+        for j in 0..i {
+            let previous = array_get(functions, j) else { return some(invalid) }
+            if not previous.exported and (previous.attributes & 8) == 0 { continue }
+            let old = if small_windows and previous.exported { text_util.text_cat("_", previous.name) } else { some(previous.name) }
+            let name = old else { return some(invalid) }
+            if text_util.text_eq(spelling, name) {
+                return some(diag.make(f.mod_id, "E_FFI", f.start, f.end, "duplicate native symbol after target decoration"))
+            }
+        }
+        for j in 0..array_len(relocs) {
+            let r = array_get(relocs, j) else { return some(invalid) }
+            if r.kind < 3 { continue }
+            mut name = r.name
+            if small_windows {
+                let decorated = text_util.text_cat("_", r.name) else { return some(invalid) }
+                name = decorated
+            }
+            if text_util.text_eq(name, spelling) or text_util.text_eq(r.name, f.name) {
+                return some(diag.make(f.mod_id, "E_FFI", f.start, f.end, "export conflicts with a native import, choose a distinct export name"))
+            }
+        }
+    }
+    return none
+}
+

@@ -1,0 +1,18 @@
+use std.tlgp
+use std.tlgp.gpu as gpu
+fn main(): i32 {
+    let backend = arg_at(0) else "opengl"
+    let w = gpu.headless_configured(64,64,gpu.config(backend,"auto",false)) else error cause { return 1 }
+    if not gpu.clear(w,tlgp.rgb(32,32,32)) { return 2 }
+    let bounds = tlgp.Rect(8,8,48,48)
+    if not gpu.paint(w,bounds,tlgp.Color(255,255,255,40),tlgp.Color(0,0,0,255),10.0,5.0,gpu.liquid_glass()) { return 3 }
+    let centre = gpu.sample(w,32,32) else { return 4 }
+    let rim = gpu.sample(w,32,8) else { return 5 }
+    if centre.r < 45 or rim.r <= centre.r { return 6 }
+    if not gpu.clear(w,tlgp.rgb(32,32,32)) { return 7 }
+    if not gpu.paint(w,bounds,tlgp.Color(255,255,255,40),tlgp.Color(0,0,0,0),10.0,5.0,gpu.liquid_glass()) { return 8 }
+    let pixel = gpu.sample(w,32,32) else { return 9 }
+    if pixel.r != 32 or pixel.g != 32 or pixel.b != 32 { return 10 }
+    if not gpu.close(w) { return 11 }
+    return 0
+}

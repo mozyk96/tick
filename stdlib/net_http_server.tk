@@ -1,19 +1,19 @@
 // Origin-form HTTP/1.1. Reuse a receive buffer with read_next for persistent connections.
-use module(net_tcp) as tcp
-use module(net_http_fields) as fields
-use module(text) as strings
-use module(hex)
-use module(mem)
+use std.net.tcp as tcp
+use std.net.http.fields as fields
+use std.text as strings
+use std.hex
+use std.mem
 
-pub struct Request {
-    method: text
-    target: text
-    headers: text
-    body_bytes: usize
+public struct Request {
+    public method: text
+    public target: text
+    public headers: text
+    public body_bytes: usize
 }
 
-pub struct Error {
-    code: u8
+public struct Error {
+    public code: u8
 }
 
 struct Progress {
@@ -42,11 +42,11 @@ struct Header {
     value: text
 }
 
-fn step(socket: tcp::Socket, buffer: mut u8[4096], progress: Progress): Result<Byte, Error> {
+fn step(socket: tcp.Socket, buffer: ref mut u8[4096], progress: Progress): Result<Byte, Error> {
     let mut cursor = progress.cursor
     let mut end = progress.end
     if cursor == end {
-        let count = tcp::receive(socket, buffer) else error cause { return error(Error(3)) }
+        let count = tcp.receive(socket, buffer) else error cause { return error(Error(3)) }
         if count == 0 { return error(Error(3)) }
         cursor = 0
         end = count
@@ -56,26 +56,26 @@ fn step(socket: tcp::Socket, buffer: mut u8[4096], progress: Progress): Result<B
     return Byte(item, Progress(next, end))
 }
 
-fn line(socket: tcp::Socket, buffer: mut u8[4096], initial: Progress, limit: usize): Result<Line, Error> {
+fn line(socket: tcp.Socket, buffer: ref mut u8[4096], initial: Progress, limit: usize): Result<Line, Error> {
     let mut bytes: u8[] = array_new()
     let mut progress = initial
-    loop {
+    while true {
         let item = step(socket, buffer, progress) else error cause { return error(cause) }
         progress = item.progress
         if item.value == 13 {
             let lf = step(socket, buffer, progress) else error cause { return error(cause) }
             if lf.value != 10 { return error(Error(1)) }
             let decoded = text_from_utf8(bytes) else { return error(Error(2)) }
-            let consumed = checked_add(array_len(bytes), usize(2)) else { return error(Error(2)) }
+            let consumed = checked_add(bytes.len(), usize(2)) else { return error(Error(2)) }
             return Line(decoded, lf.progress, consumed)
         }
-        if (item.value < 32 && item.value != 9) || item.value == 127 { return error(Error(1)) }
-        if array_len(bytes) >= limit || !array_push(bytes, item.value) { return error(Error(2)) }
+        if (item.value < 32 and item.value != 9) or item.value == 127 { return error(Error(1)) }
+        if bytes.len() >= limit or not bytes.push(item.value) { return error(Error(2)) }
     }
 }
 
 fn slice(value: text, start: usize, end: usize): Result<text, Error> {
-    let item = strings::slice_bytes(value, start, end) else { return error(Error(2)) }
+    let item = strings.slice_bytes(value, start, end) else { return error(Error(2)) }
     return item
 }
 
@@ -91,28 +91,28 @@ fn parse_start(value: text): Result<Start, Error> {
     let first = delimiter(value, 0, 32) else { return error(Error(1)) }
     let after = checked_add(first, usize(1)) else { return error(Error(1)) }
     let second = delimiter(value, after, 32) else { return error(Error(1)) }
-    if first == 0 || after == second { return error(Error(1)) }
+    if first == 0 or after == second { return error(Error(1)) }
     let version = checked_add(second, usize(1)) else { return error(Error(1)) }
     let protocol = slice(value, version, text_len(value)) else error cause { return error(cause) }
-    if !strings::equal(protocol, "HTTP/1.1") { return error(Error(1)) }
+    if not strings.equal(protocol, "HTTP/1.1") { return error(Error(1)) }
     let method = slice(value, 0, first) else error cause { return error(cause) }
     for i in usize(0)..first {
         let byte = text_byte(method, i) else { return error(Error(1)) }
-        if !fields::header_name_byte(byte) { return error(Error(1)) }
+        if not fields.header_name_byte(byte) { return error(Error(1)) }
     }
     let target = slice(value, after, second) else error cause { return error(cause) }
-    if !strings::starts_with(target, "/") && !(strings::equal(method, "OPTIONS") &&
-        strings::equal(target, "*")) { return error(Error(1)) }
+    if not strings.starts_with(target, "/") and not (strings.equal(method, "OPTIONS") and
+        strings.equal(target, "*")) { return error(Error(1)) }
     for i in usize(0)..text_len(target) {
         let byte = text_byte(target, i) else { return error(Error(1)) }
-        if byte <= 32 || byte >= 127 || byte == 35 || byte == 92 { return error(Error(1)) }
+        if byte <= 32 or byte >= 127 or byte == 35 or byte == 92 { return error(Error(1)) }
     }
     return Start(method, target)
 }
 
 fn horizontal(value: text, cursor: usize): bool {
     let byte = text_byte(value, cursor) else { return false }
-    return byte == 32 || byte == 9
+    return byte == 32 or byte == 9
 }
 
 fn parse_field(value: text): Result<Header, Error> {
@@ -120,18 +120,18 @@ fn parse_field(value: text): Result<Header, Error> {
     if colon == 0 { return error(Error(1)) }
     for i in usize(0)..colon {
         let byte = text_byte(value, i) else { return error(Error(1)) }
-        if !fields::header_name_byte(byte) { return error(Error(1)) }
+        if not fields.header_name_byte(byte) { return error(Error(1)) }
     }
     let next = checked_add(colon, usize(1)) else { return error(Error(1)) }
     let mut first = next
     let mut end = text_len(value)
-    while first < end && horizontal(value, first) {
+    while first < end and horizontal(value, first) {
         let cursor = checked_add(first, usize(1)) else { return error(Error(1)) }
         first = cursor
     }
     while end > first {
         let last = checked_sub(end, usize(1)) else { return error(Error(1)) }
-        if !horizontal(value, last) { break }
+        if not horizontal(value, last) { break }
         end = last
     }
     let name = slice(value, 0, colon) else error cause { return error(cause) }
@@ -140,39 +140,39 @@ fn parse_field(value: text): Result<Header, Error> {
 }
 
 fn is_name(actual: text, name: text): bool {
-    return fields::equals_name(actual, text_len(actual), name)
+    return fields.equals_name(actual, text_len(actual), name)
 }
 
-fn append_bytes(output: mut u8[], value: text): bool {
-    let _ = strings::append_bytes(output, value) else error cause { return false }
+fn append_bytes(output: ref mut u8[], value: text): bool {
+    let _ = strings.append_bytes(output, value) else error cause { return false }
     return true
 }
 
-pub fn read(socket: tcp::Socket, body: mut u8[], limit: usize = 16777216): Result<Request, Error> {
+public fn read(socket: tcp.Socket, body: ref mut u8[], limit: usize = 16777216): Result<Request, Error> {
     let mut state: usize[2] = array_fill(usize(0), 2)
     return read_once(socket, state, body, limit)
 }
 
-fn read_once(socket: tcp::Socket, state: mut usize[2], body: mut u8[], limit: usize): Result<Request, Error> {
+fn read_once(socket: tcp.Socket, state: ref mut usize[2], body: ref mut u8[], limit: usize): Result<Request, Error> {
     let mut buffer = zero_bytes(4096)
     return read_next(socket, buffer, state, body, limit)
 }
 
-pub fn read_next(socket: tcp::Socket, buffer: mut u8[4096], state: mut usize[2],
+public fn read_next(socket: tcp.Socket, buffer: mut u8[4096], state: mut usize[2],
     body: mut u8[], limit: usize = 16777216): Result<Request, Error> {
-    let initial = array_len(body)
+    let initial = body.len()
     let request = read_buffered(socket, buffer, state, body, limit) else error cause {
-        let _restored = mem::truncate(body, initial)
+        let _restored = mem.truncate(body, initial)
         return error(cause)
     }
     return request
 }
 
-fn read_buffered(socket: tcp::Socket, buffer: mut u8[4096], state: mut usize[2],
+fn read_buffered(socket: tcp.Socket, buffer: mut u8[4096], state: mut usize[2],
     body: mut u8[], limit: usize): Result<Request, Error> {
-    let cursor = array_get(state, 0) else { return error(Error(1)) }
-    let end = array_get(state, 1) else { return error(Error(1)) }
-    if cursor > end || end > 4096 { return error(Error(1)) }
+    let cursor = state.get(0) else { return error(Error(1)) }
+    let end = state.get(1) else { return error(Error(1)) }
+    if cursor > end or end > 4096 { return error(Error(1)) }
     let top = line(socket, buffer, Progress(cursor, end), 8192) else error cause { return error(cause) }
     let start = parse_start(top.value) else error cause { return error(cause) }
     let mut progress = top.progress
@@ -183,7 +183,7 @@ fn read_buffered(socket: tcp::Socket, buffer: mut u8[4096], state: mut usize[2],
     let mut host = false
     let mut chunked = false
     let mut expect_continue = false
-    loop {
+    while true {
         let item = line(socket, buffer, progress, left) else error cause { return error(cause) }
         progress = item.progress
         let remaining = checked_sub(left, item.size) else { return error(Error(2)) }
@@ -191,51 +191,51 @@ fn read_buffered(socket: tcp::Socket, buffer: mut u8[4096], state: mut usize[2],
         if text_len(item.value) == 0 { break }
         let field = parse_field(item.value) else error cause { return error(cause) }
         if is_name(field.name, "host") {
-            if host || !valid_host(field.value) { return error(Error(1)) }
+            if host or not valid_host(field.value) { return error(Error(1)) }
             host = true
-        } else if is_name(field.name, "content-length") {
+        } elif is_name(field.name, "content-length") {
             let prior = content
             let _duplicate = prior else {
-                let count = strings::parse_u64(field.value) else error cause { return error(Error(1)) }
+                let count = strings.parse_u64(field.value) else error cause { return error(Error(1)) }
                 if count > u64(limit) { return error(Error(2)) }
                 content = some(usize(count))
-                if !append_bytes(raw, item.value) || !append_bytes(raw, "\r\n") { return error(Error(2)) }
+                if not append_bytes(raw, item.value) or not append_bytes(raw, "\r\n") { return error(Error(2)) }
                 continue
             }
             return error(Error(1))
-        } else if is_name(field.name, "transfer-encoding") {
-            if chunked || !is_name(field.value, "chunked") { return error(Error(1)) }
+        } elif is_name(field.name, "transfer-encoding") {
+            if chunked or not is_name(field.value, "chunked") { return error(Error(1)) }
             chunked = true
-        } else if is_name(field.name, "expect") {
-            if expect_continue || !is_name(field.value, "100-continue") { return error(Error(1)) }
+        } elif is_name(field.name, "expect") {
+            if expect_continue or not is_name(field.value, "100-continue") { return error(Error(1)) }
             expect_continue = true
         }
-        if !append_bytes(raw, item.value) || !append_bytes(raw, "\r\n") { return error(Error(2)) }
+        if not append_bytes(raw, item.value) or not append_bytes(raw, "\r\n") { return error(Error(2)) }
     }
-    if !host { return error(Error(1)) }
+    if not host { return error(Error(1)) }
     let declared = content
     let count = declared else { return finish(socket, buffer, state, progress, start, raw, body, 0, chunked, expect_continue, limit) }
     if chunked { return error(Error(1)) }
     return finish(socket, buffer, state, progress, start, raw, body, count, false, expect_continue, limit)
 }
 
-fn finish(socket: tcp::Socket, buffer: mut u8[4096], state: mut usize[2], progress: Progress,
+fn finish(socket: tcp.Socket, buffer: mut u8[4096], state: mut usize[2], progress: Progress,
     start: Start, headers: u8[],
     body: mut u8[], count: usize, chunked: bool, expect_continue: bool, limit: usize): Result<Request, Error> {
-    if expect_continue && (chunked || count != 0) {
+    if expect_continue and (chunked or count != 0) {
         let _ = send_text(socket, "HTTP/1.1 100 Continue\r\n\r\n") else error cause { return error(cause) }
     }
-    let initial = array_len(body)
+    let initial = body.len()
     let transfer = if chunked { read_chunks(socket, buffer, progress, body, limit) }
         else { copy(socket, buffer, progress, body, count) }
     let final = transfer else error cause { return error(cause) }
-    if !array_set(state, 0, final.cursor) || !array_set(state, 1, final.end) { return error(Error(1)) }
-    let received = checked_sub(array_len(body), initial) else { return error(Error(2)) }
+    if not array_set(state, 0, final.cursor) or not array_set(state, 1, final.end) { return error(Error(1)) }
+    let received = checked_sub(body.len(), initial) else { return error(Error(2)) }
     let fields = text_from_utf8(headers) else { return error(Error(2)) }
     return Request(start.method, start.target, fields, received)
 }
 
-fn copy(socket: tcp::Socket, buffer: mut u8[4096], progress: Progress,
+fn copy(socket: tcp.Socket, buffer: mut u8[4096], progress: Progress,
     output: mut u8[], count: usize): Result<Progress, Error> {
     let mut cursor = progress.cursor
     let mut end = progress.end
@@ -243,7 +243,7 @@ fn copy(socket: tcp::Socket, buffer: mut u8[4096], progress: Progress,
     while left > 0 {
         if cursor == end {
             let request = if left < 4096 { left } else { usize(4096) }
-            let filled = tcp::receive(socket, buffer, count: request) else error cause { return error(Error(3)) }
+            let filled = tcp.receive(socket, buffer, count: request) else error cause { return error(Error(3)) }
             if filled == 0 { return error(Error(3)) }
             cursor = 0
             end = filled
@@ -253,7 +253,7 @@ fn copy(socket: tcp::Socket, buffer: mut u8[4096], progress: Progress,
         let stop = checked_add(cursor, take) else { return error(Error(3)) }
         for i in cursor..stop {
             let byte = buffer_byte(buffer, i) else { return error(Error(3)) }
-            if !array_push(output, byte) { return error(Error(2)) }
+            if not output.push(byte) { return error(Error(2)) }
         }
         let pending = checked_sub(left, take) else { return error(Error(2)) }
         left = pending
@@ -273,7 +273,7 @@ fn chunk_extension(value: text, start: usize): bool {
         let name = cursor
         while cursor < limit {
             let byte = text_byte(value, cursor) else { return false }
-            if !fields::header_name_byte(byte) { break }
+            if not fields.header_name_byte(byte) { break }
             let next = checked_add(cursor, usize(1)) else { return false }
             cursor = next
         }
@@ -286,7 +286,7 @@ fn chunk_extension(value: text, start: usize): bool {
         if initial == 34 {
             let after_quote = checked_add(cursor, usize(1)) else { return false }
             cursor = after_quote
-            loop {
+            while true {
                 let byte = text_byte(value, cursor) else { return false }
                 let next = checked_add(cursor, usize(1)) else { return false }
                 cursor = next
@@ -300,7 +300,7 @@ fn chunk_extension(value: text, start: usize): bool {
         } else {
             while cursor < limit {
                 let byte = text_byte(value, cursor) else { return false }
-                if !fields::header_name_byte(byte) { break }
+                if not fields.header_name_byte(byte) { break }
                 let next = checked_add(cursor, usize(1)) else { return false }
                 cursor = next
             }
@@ -315,11 +315,11 @@ fn chunk_size(value: text): Result<usize, Error> {
     let mut size: usize = 0
     for i in usize(0)..length {
         let byte = text_byte(value, i) else { return error(Error(1)) }
-        if i != 0 && byte == 59 {
-            if !chunk_extension(value, i) { return error(Error(1)) }
+        if i != 0 and byte == 59 {
+            if not chunk_extension(value, i) { return error(Error(1)) }
             return size
         }
-        let digit = hex::digit(byte) else { return error(Error(1)) }
+        let digit = hex.digit(byte) else { return error(Error(1)) }
         let shifted = checked_mul(size, usize(16)) else { return error(Error(2)) }
         let next = checked_add(shifted, usize(digit)) else { return error(Error(2)) }
         size = next
@@ -328,26 +328,26 @@ fn chunk_size(value: text): Result<usize, Error> {
     return size
 }
 
-fn trailers(socket: tcp::Socket, buffer: mut u8[4096], initial: Progress): Result<Progress, Error> {
+fn trailers(socket: tcp.Socket, buffer: ref mut u8[4096], initial: Progress): Result<Progress, Error> {
     let mut progress = initial
     let mut left: usize = 32768
-    loop {
+    while true {
         let item = line(socket, buffer, progress, left) else error cause { return error(cause) }
         if item.size == 2 { return item.progress }
         let remaining = checked_sub(left, item.size) else { return error(Error(2)) }
         left = remaining
         let field = parse_field(item.value) else error cause { return error(cause) }
-        if is_name(field.name, "content-length") || is_name(field.name, "transfer-encoding") ||
-            is_name(field.name, "host") || is_name(field.name, "connection") { return error(Error(1)) }
+        if is_name(field.name, "content-length") or is_name(field.name, "transfer-encoding") or
+            is_name(field.name, "host") or is_name(field.name, "connection") { return error(Error(1)) }
         progress = item.progress
     }
 }
 
-fn read_chunks(socket: tcp::Socket, buffer: mut u8[4096], initial: Progress,
+fn read_chunks(socket: tcp.Socket, buffer: mut u8[4096], initial: Progress,
     output: mut u8[], limit: usize): Result<Progress, Error> {
     let mut progress = initial
     let mut left = limit
-    loop {
+    while true {
         let item = line(socket, buffer, progress, 8192) else error cause { return error(cause) }
         let count = chunk_size(item.value) else error cause { return error(cause) }
         if count == 0 {
@@ -362,7 +362,7 @@ fn read_chunks(socket: tcp::Socket, buffer: mut u8[4096], initial: Progress,
     }
 }
 
-fn send_text(socket: tcp::Socket, value: text): Result<void, Error> {
+fn send_text(socket: tcp.Socket, value: text): Result<void, Error> {
     let mut buffer = zero_bytes(4096)
     let length = text_len(value)
     let mut cursor: usize = 0
@@ -372,16 +372,16 @@ fn send_text(socket: tcp::Socket, value: text): Result<void, Error> {
         for i in usize(0)..count {
             let offset = checked_add(cursor, i) else { return error(Error(2)) }
             let byte = text_byte(value, offset) else { return error(Error(2)) }
-            if !buffer_set(buffer, i, byte) { return error(Error(2)) }
+            if not buffer_set(buffer, i, byte) { return error(Error(2)) }
         }
-        let _ = tcp::send_all(socket, buffer, count) else error cause { return error(Error(3)) }
+        let _ = tcp.send_all(socket, buffer, count) else error cause { return error(Error(3)) }
         let next = checked_add(cursor, count) else { return error(Error(2)) }
         cursor = next
     }
     return
 }
 
-pub fn respond(socket: tcp::Socket, status: u16, body: text,
+public fn respond(socket: tcp.Socket, status: u16, body: text,
     content_type: text = "text/plain; charset=utf-8", head_only: bool = false): Result<void, Error> {
     let headers: text[] = array_new()
     let _ = reply(socket, status, body, headers, content_type, head_only) else error cause { return error(cause) }
@@ -392,72 +392,72 @@ fn valid_host(value: text): bool {
     if text_len(value) == 0 { return false }
     for i in usize(0)..text_len(value) {
         let byte = text_byte(value, i) else { return false }
-        if byte <= 32 || byte >= 127 || byte == 44 || byte == 47 || byte == 92 ||
-            byte == 35 || byte == 63 || byte == 64 { return false }
+        if byte <= 32 or byte >= 127 or byte == 44 or byte == 47 or byte == 92 or
+            byte == 35 or byte == 63 or byte == 64 { return false }
     }
     return true
 }
 
-pub fn reusable(request: Request): bool {
+public fn reusable(request: Request): bool {
     let mut lines: text[] = array_new()
-    let _count = strings::split(request.headers, "\r\n", lines) else error cause { return false }
-    for i in usize(0)..array_len(lines) {
-        let line = array_get(lines, i) else { return false }
+    let _count = strings.split(request.headers, "\r\n", lines) else error cause { return false }
+    for i in usize(0)..lines.len() {
+        let line = lines.get(i) else { return false }
         if text_len(line) == 0 { continue }
         let field = parse_field(line) else error cause { return false }
-        if is_name(field.name, "connection") && !is_name(field.value, "keep-alive") { return false }
+        if is_name(field.name, "connection") and not is_name(field.value, "keep-alive") { return false }
     }
     return true
 }
 
-pub fn reply(socket: tcp::Socket, status: u16, body: text, headers: text[],
+public fn reply(socket: tcp.Socket, status: u16, body: text, headers: text[],
     content_type: text = "text/plain; charset=utf-8", head_only: bool = false,
     keep_alive: bool = false): Result<void, Error> {
     let _ = send_headers(socket, status, headers, content_type, keep_alive, false, text_len(body)) else error cause {
         return error(cause)
     }
-    if !head_only && status != 204 && status != 205 && status != 304 {
+    if not head_only and status != 204 and status != 205 and status != 304 {
         let _ = send_text(socket, body) else error cause { return error(cause) }
     }
     return
 }
 
-fn send_headers(socket: tcp::Socket, status: u16, headers: text[], content_type: text,
+fn send_headers(socket: tcp.Socket, status: u16, headers: text[], content_type: text,
     keep_alive: bool, chunked: bool, length: usize): Result<void, Error> {
-    if status < 200 || status > 599 { return error(Error(1)) }
-    let kind = strings::concat("Content-Type: ", content_type) else { return error(Error(2)) }
-    if !fields::valid_request_header(kind) { return error(Error(1)) }
-    let code = strings::format_u64(u64(status)) else error cause { return error(Error(2)) }
+    if status < 200 or status > 599 { return error(Error(1)) }
+    let kind = strings.concat("Content-Type: ", content_type) else { return error(Error(2)) }
+    if not fields.valid_request_header(kind) { return error(Error(1)) }
+    let code = strings.format_u64(u64(status)) else error cause { return error(Error(2)) }
     let connection = if keep_alive { "keep-alive" } else { "close" }
     let mut parts: text[] = array_new()
-    if !array_push(parts, "HTTP/1.1 ") || !array_push(parts, code) ||
-        !array_push(parts, " \r\nConnection: ") || !array_push(parts, connection) ||
-        !array_push(parts, "\r\n") || !array_push(parts, kind) || !array_push(parts, "\r\n") {
+    if not parts.push("HTTP/1.1 ") or not parts.push(code) or
+        not parts.push(" \r\nConnection: ") or not parts.push(connection) or
+        not parts.push("\r\n") or not parts.push(kind) or not parts.push("\r\n") {
         return error(Error(2))
     }
-    for i in usize(0)..array_len(headers) {
-        let line = array_get(headers, i) else { return error(Error(1)) }
+    for i in usize(0)..headers.len() {
+        let line = headers.get(i) else { return error(Error(1)) }
         let field = parse_field(line) else error cause { return error(cause) }
-        if !fields::valid_request_header(line) || is_name(field.name, "content-type") { return error(Error(1)) }
-        if !array_push(parts, line) || !array_push(parts, "\r\n") { return error(Error(2)) }
+        if not fields.valid_request_header(line) or is_name(field.name, "content-type") { return error(Error(1)) }
+        if not parts.push(line) or not parts.push("\r\n") { return error(Error(2)) }
     }
     if chunked {
-        if status == 204 || status == 205 || status == 304 { return error(Error(1)) }
-        if !array_push(parts, "Transfer-Encoding: chunked\r\n") { return error(Error(2)) }
-    } else if status != 204 && status != 304 {
-        let size = strings::format_u64(if status == 205 { u64(0) } else { u64(length) }) else error cause {
+        if status == 204 or status == 205 or status == 304 { return error(Error(1)) }
+        if not parts.push("Transfer-Encoding: chunked\r\n") { return error(Error(2)) }
+    } elif status != 204 and status != 304 {
+        let size = strings.format_u64(if status == 205 { u64(0) } else { u64(length) }) else error cause {
             return error(Error(2))
         }
-        if !array_push(parts, "Content-Length: ") || !array_push(parts, size) ||
-            !array_push(parts, "\r\n") { return error(Error(2)) }
+        if not parts.push("Content-Length: ") or not parts.push(size) or
+            not parts.push("\r\n") { return error(Error(2)) }
     }
-    if !array_push(parts, "\r\n") { return error(Error(2)) }
-    let header = strings::join(parts, "") else error cause { return error(Error(2)) }
+    if not parts.push("\r\n") { return error(Error(2)) }
+    let header = strings.join(parts, "") else error cause { return error(Error(2)) }
     let _ = send_text(socket, header) else error cause { return error(cause) }
     return
 }
 
-pub fn begin_chunks(socket: tcp::Socket, status: u16, headers: text[],
+public fn begin_chunks(socket: tcp.Socket, status: u16, headers: text[],
     content_type: text = "application/octet-stream", keep_alive: bool = false): Result<void, Error> {
     let _ = send_headers(socket, status, headers, content_type, keep_alive, true, 0) else error cause {
         return error(cause)
@@ -465,25 +465,25 @@ pub fn begin_chunks(socket: tcp::Socket, status: u16, headers: text[],
     return
 }
 
-pub fn chunk(socket: tcp::Socket, buffer: u8[4096], count: usize, offset: usize = 0): Result<void, Error> {
+public fn chunk(socket: tcp.Socket, buffer: ref u8[4096], count: usize, offset: usize = 0): Result<void, Error> {
     let end = checked_add(offset, count) else { return error(Error(1)) }
-    if end > 4096 || count == 0 { return error(Error(1)) }
+    if end > 4096 or count == 0 { return error(Error(1)) }
     let mut digits: u8[] = array_new()
     for i in usize(0)..usize(4) {
         if i > 3 { return error(Error(1)) }
         let nibble = (count >> ((3 - i) * 4)) & 15
         let byte = text_byte("0123456789abcdef", nibble) else { return error(Error(1)) }
-        if !array_push(digits, byte) { return error(Error(2)) }
+        if not digits.push(byte) { return error(Error(2)) }
     }
     let size = text_from_utf8(digits) else { return error(Error(2)) }
-    let line = strings::concat(size, "\r\n") else { return error(Error(2)) }
+    let line = strings.concat(size, "\r\n") else { return error(Error(2)) }
     let _ = send_text(socket, line) else error cause { return error(cause) }
-    let _ = tcp::send_all(socket, buffer, count, offset) else error cause { return error(Error(3)) }
+    let _ = tcp.send_all(socket, buffer, count, offset) else error cause { return error(Error(3)) }
     let _ = send_text(socket, "\r\n") else error cause { return error(cause) }
     return
 }
 
-pub fn end_chunks(socket: tcp::Socket): Result<void, Error> {
+public fn end_chunks(socket: tcp.Socket): Result<void, Error> {
     let _ = send_text(socket, "0\r\n\r\n") else error cause { return error(cause) }
     return
 }

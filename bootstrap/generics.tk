@@ -1,96 +1,152 @@
 // Monomorphize parsed declarations before layout. All concrete bodies go
 // through ordinary type checking, range verification and optimization.
-use module(diag)
-use module(lexer)
-use module(loader)
-use module(target)
-use module(semantic)
-use module(syntax_expr)
-use module(text_util)
+use project.diag
+use project.lexer
+use project.loader
+use project.target
+use project.semantic
+use project.syntax_expr
+use project.text_util
 
 struct Template {
-    owner: usize
-    name: text
-    first: usize
-    last: usize
-    left: text
-    right: text
+    public owner: usize
+    public name: text
+    public first: usize
+    public last: usize
+    public left: text
+    public right: text
 }
 
 struct Instance {
-    definition: Template
-    left: text
-    right: text
-    name: text
+    public definition: Template
+    public left: text
+    public right: text
+    public name: text
 }
 
 struct Name {
-    owner: usize
-    value: text
-    index: usize
+    public owner: usize
+    public value: text
+    public index: usize
 }
 
-fn fail(m: loader::Module, node: syntax_expr::Node, message: text): diag::Diag? {
-    return some(semantic::report(m.id, node, "E_GENERIC", message))
+fn fail(m: loader.Module, node: syntax_expr.Node, message: text): diag.Diag? {
+    return some(semantic.report(m.id, node, "E_GENERIC", message))
 }
 
 fn scalar(name: text): bool {
-    let integer = semantic::integer_type(name, 64) else {
-        return text_util::text_eq(name, "text") || text_util::text_eq(name, "bool") ||
-            text_util::text_eq(name, "f32") || text_util::text_eq(name, "f64")
+    let integer = semantic.integer_type(name, 64) else {
+        return text_util.text_eq(name, "char") or text_util.text_eq(name, "text") or text_util.text_eq(name, "bool") or
+            text_util.text_eq(name, "f32") or text_util.text_eq(name, "f64")
     }
     return true
 }
 
 // An unused parameter still needs a concrete type. Layout checking alone
 // cannot catch a misspelling when the body never mentions the parameter.
-fn concrete(m: loader::Module, name: text, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[]): bool {
+fn concrete(m: loader.Module, name: text, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[]): bool {
     if scalar(name) { return true }
-    let root = loader::mod_node(m, nodes, m.prog_node) else { return false }
-    let mut next = root.a
+    let root = loader.mod_node(m, nodes, m.prog_node) else { return false }
+    mut next = root.a
     while next != 0 {
-        let link = loader::mod_node(m, nodes, next) else { return false }
-        let item = loader::mod_node(m, nodes, link.a) else { return false }
-        if (item.tag == 43 || item.tag == 45) && (item.op & 16) == 0 &&
-            lexer::spelling(m.source, loader::mod_token(m, tokens, item.label), name) { return true }
+        let link = loader.mod_node(m, nodes, next) else { return false }
+        let item = loader.mod_node(m, nodes, link.a) else { return false }
+        if (item.tag == 43 or item.tag == 45) and (item.op & 16) == 0 and
+            lexer.spelling(m.source, loader.mod_token(m, tokens, item.label), name) { return true }
         next = link.b
     }
     return false
 }
 
-fn argument(m: loader::Module, tokens: lexer::Lexeme[], member: usize, second: bool): text? {
+fn argument(m: loader.Module, tokens: ref lexer.Lexeme[], member: usize, second: bool): text? {
     let start = checked_add(member, usize(2)) else { return none }
-    if !second { return loader::token_text(m, tokens, start) }
-    let comma = syntax_expr::advance(start)
-    if loader::mod_token(m, tokens, comma).token.kind != 44 { return some("") }
-    return loader::token_text(m, tokens, syntax_expr::advance(comma))
+    if not second { return loader.token_text(m, tokens, start) }
+    let comma = syntax_expr.advance(start)
+    if loader.mod_token(m, tokens, comma).token.kind != 44 { return some("") }
+    return loader.token_text(m, tokens, syntax_expr.advance(comma))
 }
 
-fn collect(m: loader::Module, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[],
-    definitions: mut Template[]): diag::Diag? {
-    let invalid = some(diag::make(m.id, "E_GENERIC", 0, 0, "invalid generic declaration"))
-    let program = loader::mod_node(m, nodes, m.prog_node) else { return invalid }
-    let mut next = program.a
-    let mut first: usize = 1
+// Tuple tails use a delimiter absent from source and interned type names.
+fn tuple_count(tail: text): usize {
+    if text_len(tail) == 0 { return 0 }
+    mut count: usize = 1
+    for i in 0..text_len(tail) {
+        if (text_byte(tail, i) else 0) == 124 {
+            let next = checked_add(count, usize(1)) else { return 0 }
+            count = next
+        }
+    }
+    return count
+}
+
+fn tuple_at(tail: text, slot: usize): text? {
+    if text_len(tail) == 0 { return none }
+    mut first: usize = 0
+    mut current: usize = 0
+    for i in 0..text_len(tail) {
+        if (text_byte(tail, i) else 0) != 124 { continue }
+        if current == slot { return text_util.text_slice(tail, first, i) }
+        let updated_current = checked_add(current, usize(1)) else { return none }
+        current = updated_current
+        let updated_first = checked_add(i, usize(1)) else { return none }
+        first = updated_first
+    }
+    if current == slot { return text_util.text_slice(tail, first, text_len(tail)) }
+    return none
+}
+
+fn tuple_append(tail: text, item: text): text? {
+    if text_len(item) == 0 { return none }
+    if text_len(tail) == 0 { return some(item) }
+    return text_util.text_cat3(tail, "|", item)
+}
+
+fn parameter_tail(m: loader.Module, tokens: ref lexer.Lexeme[], member: usize): text? {
+    mut pos = skip_type_lines(m, tokens, syntax_expr.advance(syntax_expr.advance(member)))
+    let first = loader.token_text(m, tokens, pos) else { return none }
+    mut tail = ""
+    pos = skip_type_lines(m, tokens, syntax_expr.advance(pos))
+    while loader.mod_token(m, tokens, pos).token.kind == 44 {
+        pos = skip_type_lines(m, tokens, syntax_expr.advance(pos))
+        let value = loader.token_text(m, tokens, pos) else { return none }
+        if text_util.text_eq(first, value) { return none }
+        for j in 0..tuple_count(tail) {
+            let prior = tuple_at(tail, j) else { return none }
+            if text_util.text_eq(prior, value) { return none }
+        }
+        if scalar(value) or text_util.text_eq(value, "void") { return none }
+        let updated_tail = tuple_append(tail, value) else { return none }
+        tail = updated_tail
+        pos = skip_type_lines(m, tokens, syntax_expr.advance(pos))
+    }
+    if loader.mod_token(m, tokens, pos).token.kind != 62 { return none }
+    return some(tail)
+}
+
+fn collect(m: loader.Module, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
+    definitions: ref mut Template[]): diag.Diag? {
+    let invalid = some(diag.make(m.id, "E_GENERIC", 0, 0, "invalid generic declaration"))
+    let program = loader.mod_node(m, nodes, m.prog_node) else { return invalid }
+    mut next = program.a
+    mut first: usize = 1
     while next != 0 {
-        let link = loader::mod_node(m, nodes, next) else { return invalid }
-        let node = loader::mod_node(m, nodes, link.a) else { return invalid }
-        if (node.tag == 42 || node.tag == 43) && (node.op & 16) != 0 {
-            let name = loader::token_text(m, tokens, node.label) else { return invalid }
-            let left = argument(m, tokens, node.label, false) else { return invalid }
-            let right = argument(m, tokens, node.label, true) else { return invalid }
-            if text_util::text_eq(name, "main") || text_util::text_eq(name, "Result") || text_util::text_eq(name, "checked_cast") || scalar(name) ||
-                scalar(left) || scalar(right) || text_util::text_eq(left, right) ||
-                text_util::text_eq(left, "void") || text_util::text_eq(right, "void") {
+        let link = loader.mod_node(m, nodes, next) else { return invalid }
+        let node = loader.mod_node(m, nodes, link.a) else { return invalid }
+        if (node.tag == 42 or node.tag == 43) and (node.op & 16) != 0 {
+            let name = loader.token_text(m, tokens, node.label) else { return invalid }
+            let left = loader.token_text(m, tokens, skip_type_lines(m, tokens, syntax_expr.advance(syntax_expr.advance(node.label)))) else { return invalid }
+            let right = parameter_tail(m, tokens, node.label) else { return fail(m, node, "invalid or duplicate generic parameters") }
+            if text_util.text_eq(name, "main") or text_util.text_eq(name, "Result") or text_util.text_eq(name, "checked_cast") or text_util.text_eq(name, "native_size") or text_util.text_eq(name, "native_align") or text_util.text_eq(name, "native_offset") or scalar(name) or
+                scalar(left) or text_util.text_eq(left, "void") {
                 return fail(m, node, "reserved name or duplicate type parameter")
             }
             for j in 0..array_len(definitions) {
                 let prior = array_get(definitions, j) else { return invalid }
-                if prior.owner == m.id && text_util::text_eq(prior.name, name) {
+                if prior.owner == m.id and text_util.text_eq(prior.name, name) {
                     return fail(m, node, "duplicate generic declaration")
                 }
             }
-            if !array_push(definitions, Template(m.id, name, first, link.a, left, right)) {
+            if not array_push(definitions, Template(m.id, name, first, link.a, left, right)) {
                 return fail(m, node, "generic declaration storage exhausted")
             }
         }
@@ -103,328 +159,1342 @@ fn collect(m: loader::Module, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[
 
 // Intern only compiler-created identifiers. Original token and byte offsets
 // remain valid for diagnostics, including errors in a specialized body.
-fn intern(m: loader::Module, value: text, tokens: mut lexer::Lexeme[], names: mut Name[]): usize? {
+fn intern(m: loader.Module, value: text, tokens: ref mut lexer.Lexeme[], names: ref mut Name[]): usize? {
     for i in 0..array_len(names) {
         let prior = array_get(names, i) else { return none }
-        if prior.owner == m.id && text_util::text_eq(prior.value, value) { return some(prior.index) }
+        if prior.owner == m.id and text_util.text_eq(prior.value, value) { return some(prior.index) }
     }
     let index = checked_sub(array_len(tokens), m.tok_start) else { return none }
-    if !array_push(names, Name(m.id, value, index)) || !array_push(tokens, lexer::identifier(0, 0)) { return none }
+    if not array_push(names, Name(m.id, value, index)) or not array_push(tokens, lexer.identifier(0, 0)) { return none }
     return some(index)
 }
 
-fn finish(m: loader::Module, modules: mut loader::Module[], names: Name[], tokens: mut lexer::Lexeme[]): bool {
-    let mut bytes: u8[] = array_new()
+fn finish(m: loader.Module, modules: ref mut loader.Module[], names: ref Name[], tokens: ref mut lexer.Lexeme[]): bool {
+    mut bytes: u8[] = array_new()
     for i in 0..array_len(names) {
         let name = array_get(names, i) else { return false }
         if name.owner != m.id { continue }
-        if array_len(bytes) == 0 && (!text_util::bytes_push_text(bytes, m.source) || !array_push(bytes, 10)) { return false }
+        if array_len(bytes) == 0 and (not text_util.bytes_push_text(bytes, m.source) or not array_push(bytes, 10)) { return false }
         let start = array_len(bytes)
         let at = checked_add(m.tok_start, name.index) else { return false }
-        if !text_util::bytes_push_text(bytes, name.value) { return false }
+        if not text_util.bytes_push_text(bytes, name.value) { return false }
         let end = array_len(bytes)
-        if end > 4294967295 || !array_set(tokens, at, lexer::identifier(start, u32(end))) { return false }
+        if end > 4294967295 or not array_set(tokens, at, lexer.identifier(start, u32(end))) { return false }
     }
     if array_len(bytes) == 0 { return true }
     let source = text_from_utf8(bytes) else { return false }
-    return array_set(modules, m.id, loader::Module(m.id, m.name, m.path, source,
+    return array_set(modules, m.id, loader.Module(m.id, m.name, m.path, source,
         m.tok_start, m.tok_count, m.node_start, m.node_count, m.prog_node))
 }
 
 fn substitute(name: text, current: Instance?): text {
     let job = current else { return name }
-    if text_util::text_eq(name, job.definition.left) { return job.left }
-    if text_util::text_eq(name, job.definition.right) { return job.right }
+    if text_util.text_eq(name, job.definition.left) { return job.left }
+    for i in 0..tuple_count(job.definition.right) {
+        let parameter = tuple_at(job.definition.right, i) else { return name }
+        if text_util.text_eq(name, parameter) { return tuple_at(job.right, i) else name }
+    }
     return name
 }
 
-fn request(owner: usize, name: text, left: text, right: text, limit: usize,
-    definitions: Template[], jobs: mut Instance[]): Result<text, text> {
+fn local_identity(owner: usize, value: text): text {
+    let identity = text_util.type_identity(value) else { return value }
+    if identity.owner == owner { return identity.name }
+    return value
+}
+
+fn request(owner: usize, name: text, input_left: text, input_right: text, limit: usize,
+    definitions: ref Template[], jobs: ref mut Instance[]): Result<text, text> {
     let exhausted = "generic instance storage exhausted"
+    let left = local_identity(owner, input_left)
+    mut right = ""
+    for i in 0..tuple_count(input_right) {
+        let value = tuple_at(input_right, i) else { return error(exhausted) }
+        let normalized = tuple_append(right, local_identity(owner, value)) else { return error(exhausted) }
+        right = normalized
+    }
     for i in 0..array_len(jobs) {
         let job = array_get(jobs, i) else { return error(exhausted) }
-        if job.definition.owner == owner && text_util::text_eq(job.definition.name, name) &&
-            text_util::text_eq(job.left, left) && text_util::text_eq(job.right, right) { return job.name }
+        if job.definition.owner == owner and text_util.text_eq(job.definition.name, name) and
+            text_util.text_eq(job.left, left) and text_util.text_eq(job.right, right) { return job.name }
     }
     for i in 0..array_len(definitions) {
         let def = array_get(definitions, i) else { return error(exhausted) }
-        if def.owner != owner || !text_util::text_eq(def.name, name) { continue }
-        if (text_len(def.right) == 0) != (text_len(right) == 0) { break }
+        if def.owner != owner or not text_util.text_eq(def.name, name) { continue }
+        if tuple_count(def.right) != tuple_count(right) { break }
         let observed = checked_add(array_len(jobs), usize(1)) else { return error(exhausted) }
-        if observed > limit { return error(diag::limit_message("limits.generic-instances", limit, observed)) }
-        let prefix = text_util::text_cat3(name, "<", left) else { return error(exhausted) }
-        let suffix = text_util::text_cat3(if text_len(right) == 0 { "" } else { "," }, right, ">") else { return error(exhausted) }
-        let key = text_util::text_cat(prefix, suffix) else { return error(exhausted) }
-        if !array_push(jobs, Instance(def, left, right, key)) { return error(exhausted) }
+        if observed > limit { return error(diag.limit_message("limits.generic-instances", limit, observed)) }
+        mut prefix = text_util.text_cat3(name, "<", left) else { return error(exhausted) }
+        for j in 0..tuple_count(right) {
+            let part = tuple_at(right, j) else { return error(exhausted) }
+            let updated_prefix = text_util.text_cat3(prefix, ",", part) else { return error(exhausted) }
+            prefix = updated_prefix
+        }
+        let key = text_util.text_cat(prefix, ">") else { return error(exhausted) }
+        if not array_push(jobs, Instance(def, left, right, key)) { return error(exhausted) }
         return key
     }
-    return error(semantic::named_message("unknown generic or wrong arity for `", name, "`"))
+    return error(semantic.named_message("unknown generic or wrong arity for `", name, "`"))
 }
 
-fn type_arg(m: loader::Module, tokens: lexer::Lexeme[], nodes: syntax_expr::Node[], id: usize): text? {
+fn type_arg(m: loader.Module, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], id: usize): text? {
     if id == 0 { return some("") }
-    let ty = loader::mod_node(m, nodes, id) else { return none }
-    if ty.tag != 12 || ty.op != 0 || ty.label != ty.c { return none }
-    return loader::token_text(m, tokens, ty.label)
+    let ty = loader.mod_node(m, nodes, id) else { return none }
+    if ty.tag != 12 or ty.op != 0 or ty.label != ty.c { return none }
+    return loader.token_text(m, tokens, ty.label)
+}
+
+// A specialized local record is a concrete type even before its layout is
+// generated. Never treat a generic function job as a type.
+fn concrete_argument(m: loader.Module, name: text, tokens: ref lexer.Lexeme[],
+    nodes: ref syntax_expr.Node[], jobs: ref Instance[]): bool {
+    if concrete(m, name, tokens, nodes) or text_util.type_identity(name) != none { return true }
+    for i in 0..array_len(jobs) {
+        let job = array_get(jobs, i) else { return false }
+        if job.definition.owner == m.id and text_util.text_eq(job.name, name) {
+            let decl = loader.mod_node(m, nodes, job.definition.last) else { return false }
+            return decl.tag == 43
+        }
+    }
+    return false
+}
+
+fn nested_record(m: loader.Module, name: text, left: text, right: text, limit: usize,
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], definitions: ref Template[],
+    jobs: ref mut Instance[]): text? {
+    if not concrete_argument(m, left, tokens, nodes, jobs) { return none }
+    for i in 0..tuple_count(right) {
+        let part = tuple_at(right, i) else { return none }
+        if not concrete_argument(m, part, tokens, nodes, jobs) { return none }
+    }
+    for i in 0..array_len(definitions) {
+        let def = array_get(definitions, i) else { return none }
+        if def.owner != m.id or not text_util.text_eq(def.name, name) { continue }
+        let decl = loader.mod_node(m, nodes, def.last) else { return none }
+        if decl.tag != 43 { return none }
+        let key = request(m.id, name, left, right, limit, definitions, jobs) else error _message { return none }
+        return some(key)
+    }
+    return none
+}
+
+fn annotation_tail(m: loader.Module, type: syntax_expr.Node, current: Instance?, depth: u16, limit: usize,
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], definitions: ref Template[], jobs: ref mut Instance[]): text? {
+    if type.op == 0 { return nested_annotation(m, type.b, current, depth, limit, tokens, nodes, definitions, jobs) }
+    mut next = type.b
+    mut tail = ""
+    while next != 0 {
+        let link = loader.mod_node(m, nodes, next) else { return none }
+        if link.tag != 11 { return none }
+        let value = nested_annotation(m, link.a, current, depth, limit, tokens, nodes, definitions, jobs) else { return none }
+        let updated_tail = tuple_append(tail, value) else { return none }
+        tail = updated_tail
+        next = link.b
+    }
+    return some(tail)
+}
+
+fn nested_annotation(m: loader.Module, id: usize, current: Instance?, depth: u16, limit: usize,
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], definitions: ref Template[], jobs: ref mut Instance[]): text? {
+    if id == 0 { return some("") }
+    if depth >= syntax_expr.nesting_limit() { return none }
+    let n = loader.mod_node(m, nodes, id) else { return none }
+    if n.tag != 12 { return none }
+    if n.op == 0 and n.label == n.c {
+        let name = loader.token_text(m, tokens, n.label) else { return none }
+        return some(substitute(name, current))
+    }
+    if n.op != 32 { return none }
+    let type = loader.mod_node(m, nodes, n.c) else { return none }
+    if type.c != n.label { return none }
+    let name = loader.token_text(m, tokens, n.label) else { return none }
+    let deeper = checked_add(depth, u16(1)) else { return none }
+    let left = nested_annotation(m, type.a, current, deeper, limit, tokens, nodes, definitions, jobs) else { return none }
+    let right = annotation_tail(m, type, current, deeper, limit, tokens, nodes, definitions, jobs) else { return none }
+    return nested_record(m, name, left, right, limit, tokens, nodes, definitions, jobs)
+}
+
+struct TypeRead {
+    public value: text
+    public next: usize
+    public tail: bool
+}
+
+struct TypePair {
+    public left: text
+    public right: text
+    public next: usize
+    public tail: bool
+}
+
+fn skip_type_lines(m: loader.Module, tokens: ref lexer.Lexeme[], first: usize): usize {
+    mut pos = first
+    while loader.mod_token(m, tokens, pos).token.kind == 10 { pos = syntax_expr.advance(pos) }
+    return pos
+}
+
+fn read_named_type(m: loader.Module, first: usize, current: Instance?, depth: u16, limit: usize,
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], definitions: ref Template[], jobs: ref mut Instance[]): TypeRead? {
+    if depth >= syntax_expr.nesting_limit() { return none }
+    let pos = skip_type_lines(m, tokens, first)
+    if loader.mod_token(m, tokens, pos).token.kind != 2 { return none }
+    let raw = loader.token_text(m, tokens, pos) else { return none }
+    let next = skip_type_lines(m, tokens, syntax_expr.advance(pos))
+    if loader.mod_token(m, tokens, next).token.kind != 60 {
+        return some(TypeRead(substitute(raw, current), next, false))
+    }
+    let deeper = checked_add(depth, u16(1)) else { return none }
+    let pair = read_type_pair(m, syntax_expr.advance(next), current, deeper, limit,
+        tokens, nodes, definitions, jobs) else { return none }
+    let key = nested_record(m, raw, pair.left, pair.right, limit, tokens, nodes, definitions, jobs) else { return none }
+    return some(TypeRead(key, pair.next, pair.tail))
+}
+
+fn read_type_pair(m: loader.Module, first: usize, current: Instance?, depth: u16, limit: usize,
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], definitions: ref Template[], jobs: ref mut Instance[]): TypePair? {
+    let left = read_named_type(m, first, current, depth, limit, tokens, nodes, definitions, jobs) else { return none }
+    if left.tail { return some(TypePair(left.value, "", left.next, false)) }
+    mut next = left.next
+    mut right = ""
+    while loader.mod_token(m, tokens, next).token.kind == 44 {
+        let second = read_named_type(m, syntax_expr.advance(next), current, depth, limit,
+            tokens, nodes, definitions, jobs) else { return none }
+        let updated_right = tuple_append(right, second.value) else { return none }
+        right = updated_right
+        next = second.next
+        if second.tail { return some(TypePair(left.value, right, next, false)) }
+    }
+    let close = loader.mod_token(m, tokens, next).token.kind
+    if close != 62 and close != 171 { return none }
+    return some(TypePair(left.value, right, skip_type_lines(m, tokens, syntax_expr.advance(next)), close == 171))
 }
 
 // Rebase only node references, never lengths, operators or token indices.
 // Each top-level declaration occupies a contiguous postorder arena interval.
 fn shifted(index: usize, delta: usize, reference: bool): usize? {
-    if !reference || index == 0 { return some(index) }
+    if not reference or index == 0 { return some(index) }
     return checked_add(index, delta)
 }
 
-fn rebase(n: syntax_expr::Node, delta: usize): syntax_expr::Node? {
+fn rebase(n: syntax_expr.Node, delta: usize): syntax_expr.Node? {
     let t = n.tag
-    let a = (t >= 6 && t <= 14 && t != 12) || (t >= 20 && t <= 29) || t == 16 || t == 32 || (t >= 42 && t <= 45)
-    let b = (t >= 9 && t <= 14 && t != 12) || t == 21 || t == 22 || t == 24 || t == 25 || t == 26 || t == 42 || t == 44
-    let c = t == 10 || (t == 12 && (n.op & 32) != 0) || t == 21 || t == 22 || t == 24 || t == 26 || t == 42
+    let a = (t >= 6 and t <= 14 and t != 12) or (t >= 20 and t <= 29) or (t >= 16 and t <= 19) or t == 32 or (t >= 33 and t <= 36) or (t >= 42 and t <= 45)
+    let b = (t >= 9 and t <= 14 and t != 12) or t == 17 or t == 18 or t == 19 or (t >= 33 and t <= 35) or t == 21 or t == 22 or t == 24 or t == 25 or t == 26 or t == 42 or t == 44
+    let c = t == 10 or t == 19 or (t == 12 and (n.op & 32) != 0) or t == 21 or t == 22 or t == 24 or t == 26 or t == 42 or t == 43
     let first = shifted(n.a, delta, a) else { return none }
     let second = shifted(n.b, delta, b) else { return none }
     let third = shifted(n.c, delta, c) else { return none }
-    return some(syntax_expr::Node(t, n.op, n.start, n.end, first, second, third, n.label))
+    return some(syntax_expr.Node(t, n.op, n.start, n.end, first, second, third, n.label))
 }
 
-fn rewrite(m: loader::Module, at: usize, current: Instance?, limit: usize, imports: loader::ImportEdge[],
-    tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[], definitions: Template[],
-    jobs: mut Instance[], names: mut Name[]): diag::Diag? {
-    let n = array_get(nodes, at) else { return some(diag::make(m.id, "E_GENERIC", 0, 0, "missing syntax")) }
+fn rewrite(m: loader.Module, at: usize, current: Instance?, limit: usize, imports: ref loader.ImportEdge[],
+    tokens: ref mut lexer.Lexeme[], nodes: ref mut syntax_expr.Node[], definitions: ref Template[],
+    jobs: ref mut Instance[], names: ref mut Name[]): diag.Diag? {
+    let n = array_get(nodes, at) else { return some(diag.make(m.id, "E_GENERIC", 0, 0, "missing syntax")) }
     let invalid = fail(m, n, "expected one or two simple type arguments")
-    let mut member = n.c
-    let mut left = ""
-    let mut right = ""
-    let mut op = n.op
-    if n.tag == 6 && (n.op & 16) != 0 {
-        let a = argument(m, tokens, member, false) else { return invalid }
-        let b = argument(m, tokens, member, true) else { return invalid }
-        left = a
-        right = b
+    mut member = n.c
+    mut left = ""
+    mut right = ""
+    mut op = n.op
+    if n.tag == 6 and (n.op & 16) != 0 {
+        let name = loader.token_text(m, tokens, member) else { return invalid }
+        if text_util.text_eq(name, "checked_cast") {
+            let a = argument(m, tokens, member, false) else { return invalid }
+            let b = argument(m, tokens, member, true) else { return invalid }
+            left = a
+            right = b
+        } else {
+            let start = syntax_expr.advance(syntax_expr.advance(member))
+            let pair = read_type_pair(m, start, current, 0, limit, tokens, nodes, definitions, jobs) else { return invalid }
+            if pair.tail or loader.mod_token(m, tokens, pair.next).token.kind != 40 { return invalid }
+            left = pair.left
+            right = pair.right
+        }
         op = op & 239
-    } else if n.tag == 12 && (n.op & 32) != 0 {
-        let type = loader::mod_node(m, nodes, n.c) else { return invalid }
+    } elif n.tag == 12 and (n.op & 32) != 0 {
+        let type = loader.mod_node(m, nodes, n.c) else { return invalid }
         member = type.c
-        if member == n.label && lexer::spelling(m.source, loader::mod_token(m, tokens, member), "Result") {
-            if type.b == 0 { return fail(m, n, "Result expects two type arguments") }
+        if member == n.label and lexer.spelling(m.source, loader.mod_token(m, tokens, member), "Result") {
+            if type.op != 0 or type.b == 0 { return fail(m, n, "Result expects two type arguments") }
             return none
         }
-        let a = type_arg(m, tokens, nodes, type.a) else { return invalid }
-        let b = type_arg(m, tokens, nodes, type.b) else { return invalid }
+        let a = nested_annotation(m, type.a, current, 0, limit, tokens, nodes, definitions, jobs) else { return invalid }
+        let b = annotation_tail(m, type, current, 0, limit, tokens, nodes, definitions, jobs) else { return invalid }
         left = a
         right = b
         op = op & 223
-    } else if n.tag == 12 && n.label == n.c {
-        let _job = current else { return none }
-        let name = loader::token_text(m, tokens, n.label) else { return invalid }
-        let actual = substitute(name, current)
-        if text_util::text_eq(actual, name) { return none }
+    } elif n.tag == 12 and n.label == n.c {
+        let job = current else { return none }
+        let name = loader.token_text(m, tokens, n.label) else { return invalid }
+        let declaration = loader.mod_node(m, nodes, job.definition.last) else { return invalid }
+        let own = declaration.tag == 43 and text_util.text_eq(name, job.definition.name)
+        let actual = if own { job.name } else { substitute(name, current) }
+        if text_util.text_eq(actual, name) { return none }
         let token = intern(m, actual, tokens, names) else { return fail(m, n, "generic name storage exhausted") }
-        if !array_set(nodes, at, syntax_expr::Node(12, n.op, n.start, n.end, n.a, n.b, token, token)) { return invalid }
+        if not array_set(nodes, at, syntax_expr.Node(12, n.op, n.start, n.end, n.a, n.b, token, token)) { return invalid }
         return none
     } else { return none }
-    let name = loader::token_text(m, tokens, member) else { return invalid }
-    let a = substitute(left, current)
-    let b = substitute(right, current)
-    // The typed conversion is an intrinsic, not a generic template job.
-    if n.tag == 6 && member == n.label && text_util::text_eq(name, "checked_cast") {
-        if text_len(b) != 0 || text_util::text_eq(left, a) { return none }
-        let id = intern(m, a, tokens, names) else { return fail(m, n, "generic name storage exhausted") }
-        if !array_set(nodes, at, syntax_expr::Node(6, n.op | 32, n.start, n.end, n.a, n.b, id, n.label)) { return invalid }
+    let name = loader.token_text(m, tokens, member) else { return invalid }
+    mut a = substitute(left, current)
+    mut b = right
+    if n.tag == 6 and member == n.label and (text_util.text_eq(name, "native_size") or text_util.text_eq(name, "native_align") or text_util.text_eq(name, "native_offset")) {
+        if text_len(b) != 0 or not concrete_argument(m, a, tokens, nodes, jobs) { return fail(m, n, "native layout query needs one concrete local type") }
+        let id = intern(m, a, tokens, names) else { return invalid }
+        if not array_set(nodes, at, syntax_expr.Node(6, n.op | 32, n.start, n.end, n.a, n.b, id, n.label)) { return invalid }
         return none
     }
-    let mut owner = m.id
+    // The typed conversion is an intrinsic, not a generic template job.
+    if n.tag == 6 and member == n.label and text_util.text_eq(name, "checked_cast") {
+        if text_len(b) != 0 or text_util.text_eq(left, a) { return none }
+        let id = intern(m, a, tokens, names) else { return fail(m, n, "generic name storage exhausted") }
+        if not array_set(nodes, at, syntax_expr.Node(6, n.op | 32, n.start, n.end, n.a, n.b, id, n.label)) { return invalid }
+        return none
+    }
+    mut owner = m.id
     if member != n.label {
-        let qualifier = loader::token_text(m, tokens, n.label) else { return invalid }
-        let target = loader::find_import(imports, m.id, qualifier) else { return fail(m, n, "generic module is not imported") }
-        if semantic::next_path_token(m, tokens, semantic::next_path_token(m, tokens, n.label)) != member {
+        let qualifier = loader.token_text(m, tokens, n.label) else { return invalid }
+        let target = loader.find_import(imports, m.id, qualifier) else { return fail(m, n, "generic module is not imported") }
+        if semantic.next_path_token(m, tokens, semantic.next_path_token(m, tokens, n.label)) != member {
             return fail(m, n, "generic calls require a direct import")
         }
         owner = target
-        if !scalar(a) || (text_len(b) != 0 && !scalar(b)) { return fail(m, n, "imported generics require scalar arguments") }
-    } else if !concrete(m, a, tokens, nodes) || (text_len(b) != 0 && !concrete(m, b, tokens, nodes)) {
-        return fail(m, n, "expected a scalar or a concrete local structure as type argument")
+        let qualified = qualify_evidence(m, Evidence(a, true), tokens, nodes) else { return invalid }
+        a = qualified.name
+        mut tail = ""
+        for i in 0..tuple_count(b) {
+            let part = tuple_at(b, i) else { return invalid }
+            let exact = qualify_evidence(m, Evidence(part, true), tokens, nodes) else { return invalid }
+            let joined = tuple_append(tail, exact.name) else { return invalid }
+            tail = joined
+        }
+        b = tail
+    } else {
+        if not concrete_argument(m, a, tokens, nodes, jobs) { return fail(m, n, "expected a scalar or a concrete local structure as type argument") }
+        for i in 0..tuple_count(b) {
+            let part = tuple_at(b, i) else { return invalid }
+            if not concrete_argument(m, part, tokens, nodes, jobs) { return fail(m, n, "expected a scalar or a concrete local structure as type argument") }
+        }
     }
     let key = request(owner, name, a, b, limit, definitions, jobs) else error message {
         return fail(m, n, message)
     }
     let id = intern(m, key, tokens, names) else { return fail(m, n, "generic name storage exhausted") }
     let label = if n.label == member { id } else { n.label }
-    if !array_set(nodes, at, syntax_expr::Node(n.tag, op, n.start, n.end, n.a, n.b, id, label)) { return invalid }
+    if not array_set(nodes, at, syntax_expr.Node(n.tag, op, n.start, n.end, n.a, n.b, id, label)) { return invalid }
     return none
 }
 
 // The pre-layout pass has no semantic binding types yet. Infer only from
 // unambiguous scalar literals; ordinary type checking still validates every
 // argument against the resulting concrete signature.
-fn literal_type(m: loader::Module, nodes: syntax_expr::Node[], id: usize): text? {
-    let node = loader::mod_node(m, nodes, id) else { return none }
+fn literal_type(m: loader.Module, nodes: ref syntax_expr.Node[], id: usize): text? {
+    let node = loader.mod_node(m, nodes, id) else { return none }
     if node.tag == 3 { return some("i32") }
     if node.tag == 4 { return some("f64") }
     if node.tag == 5 { return some("text") }
-    if node.tag == 144 || node.tag == 145 { return some("bool") }
-    if node.tag == 8 && node.op == 45 {
-        let operand = loader::mod_node(m, nodes, node.a) else { return none }
+    if node.tag == 153 { return some("char") }
+    if node.tag == 144 or node.tag == 145 { return some("bool") }
+    if node.tag == 8 and node.op == 45 {
+        let operand = loader.mod_node(m, nodes, node.a) else { return none }
         if operand.tag == 3 { return some("i32") }
         if operand.tag == 4 { return some("f64") }
     }
     return none
 }
 
-fn shadowed(m: loader::Module, name: text, first: usize, end: usize,
-    tokens: lexer::Lexeme[], nodes: syntax_expr::Node[]): bool {
+struct Evidence {
+    public name: text
+    // Explicit or resolved binding types take precedence over contextual literals.
+    public typed: bool
+}
+
+fn contains(scope: syntax_expr.Node, item: syntax_expr.Node): bool {
+    return scope.start <= item.start and scope.end >= item.end
+}
+
+// Canonical type spelling for inference before the monomorphization jobs
+// have been materialized. This does not create a layout or bypass type checks.
+fn annotation_spelling(m: loader.Module, id: usize, current: Instance?,
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], depth: u16): text? {
+    if depth >= 64 { return none }
+    let ty = loader.mod_node(m, nodes, id) else { return none }
+    if ty.tag != 12 { return none }
+    if (ty.op & 239) == 0 and ty.label == ty.c {
+        let name = loader.token_text(m, tokens, ty.label) else { return none }
+        return some(substitute(name, current))
+    }
+    if ty.op != 32 { return none }
+    let type = loader.mod_node(m, nodes, ty.c) else { return none }
+    if type.label != type.c { return none }
+    let name = loader.token_text(m, tokens, type.label) else { return none }
+    let first = annotation_spelling(m, type.a, current, tokens, nodes, depth + 1) else { return none }
+    mut key = text_util.text_cat3(name, "<", first) else { return none }
+    if type.op == 0 {
+        if type.b != 0 {
+            let part = annotation_spelling(m, type.b, current, tokens, nodes, depth + 1) else { return none }
+            let joined = text_util.text_cat3(key, ",", part) else { return none }
+            key = joined
+        }
+    } else {
+        mut cursor = type.b
+        while cursor != 0 {
+            let link = loader.mod_node(m, nodes, cursor) else { return none }
+            let part = annotation_spelling(m, link.a, current, tokens, nodes, depth + 1) else { return none }
+            let joined = text_util.text_cat3(key, ",", part) else { return none }
+            key = joined
+            cursor = link.b
+        }
+    }
+    return text_util.text_cat(key, ">")
+}
+
+fn explicit_spelling(m: loader.Module, node: syntax_expr.Node, current: Instance?,
+    tokens: ref lexer.Lexeme[]): text? {
+    let name = loader.token_text(m, tokens, node.label) else { return none }
+    mut key = name
+    mut pos = skip_type_lines(m, tokens, syntax_expr.advance(node.label))
+    mut depth: usize = 0
+    while true {
+        let kind = loader.mod_token(m, tokens, pos).token.kind
+        mut part = ""
+        if kind == 60 {
+            let increased = checked_add(depth, usize(1)) else { return none }
+            depth = increased
+            part = "<"
+        } elif kind == 62 or kind == 171 {
+            let remaining = checked_sub(depth, if kind == 171 { usize(2) } else { usize(1) }) else { return none }
+            depth = remaining
+            part = if kind == 171 { ">>" } else { ">" }
+        } elif kind == 44 { part = "," }
+        elif kind == 2 {
+            let raw = loader.token_text(m, tokens, pos) else { return none }
+            part = substitute(raw, current)
+        } else { return none }
+        let joined = text_util.text_cat(key, part) else { return none }
+        key = joined
+        if depth == 0 { return some(key) }
+        pos = skip_type_lines(m, tokens, syntax_expr.advance(pos))
+    }
+}
+
+fn interned_name(m: loader.Module, index: usize, names: ref Name[]): text? {
+    for i in 0..names.len() {
+        let name = names.get(i) else { return none }
+        if name.owner == m.id and name.index == index { return some(name.value) }
+    }
+    return none
+}
+
+fn declared_type(m: loader.Module, item: syntax_expr.Node, current: Instance?,
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], first: usize, end: usize, depth: u16, names: ref Name[]): text? {
+    if depth >= 64 { return none }
+    if item.tag == 26 {
+        if item.op == 2 {
+            let source = loader.mod_node(m, nodes, item.a) else { return none }
+            let evidence = region_evidence(m, source, first, end, current, tokens, nodes, depth, names) else { return none }
+            return some(evidence.name)
+        }
+        let left = inference_evidence(m, item.a, first, end, current, tokens, nodes, depth, names) else { return none }
+        let right = inference_evidence(m, item.b, first, end, current, tokens, nodes, depth, names) else { return none }
+        let merged = merge_evidence(left, right) else { return none }
+        return some(merged.name)
+    }
+    if item.a != 0 {
+        let ty = loader.mod_node(m, nodes, item.a) else { return none }
+        if ty.tag == 12 and ty.op == 32 { return annotation_spelling(m, item.a, current, tokens, nodes, depth) }
+        if ty.tag != 12 or (ty.op & 239) != 0 or ty.label != ty.c { return none }
+        let created = interned_name(m, ty.label, names)
+        let name = created else {
+            let raw = loader.token_text(m, tokens, ty.label) else { return none }
+            let actual = substitute(raw, current)
+            if not concrete(m, actual, tokens, nodes) { return none }
+            return some(actual)
+        }
+        return some(name)
+    }
+    if item.tag == 21 or item.tag == 22 {
+        if item.tag == 21 and (item.op & 8) == 0 and item.c != 0 {
+            let source = loader.mod_node(m, nodes, item.b) else { return none }
+            let payload = optional_evidence(m, source, first, end, current, tokens, nodes, depth + 1, names) else { return none }
+            if (item.op & 4) != 0 {
+                let fallback = inference_evidence(m, item.c, first, end, current, tokens, nodes, depth + 1, names) else { return none }
+                let merged = merge_evidence(payload, fallback) else { return none }
+                return some(merged.name)
+            }
+            return some(payload.name)
+        }
+        let evidence = inference_evidence(m, item.b, first, end, current, tokens, nodes, depth, names) else { return none }
+        return some(evidence.name)
+    }
+    return none
+}
+
+// Find only a visible lexical binding. An unknown nearer binding shadows
+// the outer type rather than letting inference guess. Source spans belong
+// to the same declaration/clone; block and control-body containment
+// represent lexical scope, not merely textual order.
+fn has_instance(current: Instance?): bool {
+    let _instance = current else { return false }
+    return true
+}
+
+fn binding_declaration(m: loader.Module, use_node: syntax_expr.Node, name: text, first: usize,
+    end: usize, current: Instance?, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[]): syntax_expr.Node? {
+    mut selected: syntax_expr.Node? = none
+    mut best_scope: usize = 0
+    mut best_start: usize = 0
+    mut in_function = false
+    for i in first..end {
+        let item = array_get(nodes, i) else { return none }
+        if item.tag == 42 and contains(item, use_node) { in_function = true }
+    }
+    // A specialized body omits its enclosing function node until expansion
+    // finishes, but its parameter nodes are present in this arena interval.
+    if not in_function and not has_instance(current) {
+            let program = loader.mod_node(m, nodes, m.prog_node) else { return none }
+            mut next = program.a
+            while next != 0 {
+                let link = loader.mod_node(m, nodes, next) else { return none }
+                let item = loader.mod_node(m, nodes, link.a) else { return none }
+                if (item.tag == 21 or item.tag == 22) and item.end <= use_node.start and
+                    item.start >= best_start and lexer.spelling(m.source, loader.mod_token(m, tokens, item.label), name) {
+                    selected = some(item)
+                    best_start = item.start
+                }
+                next = link.b
+            }
+    }
+    for i in first..end {
+        let item = array_get(nodes, i) else { return none }
+        if item.tag != 21 and item.tag != 22 and item.tag != 26 and item.tag != 32 and item.tag != 44 { continue }
+        if not lexer.spelling(m.source, loader.mod_token(m, tokens, item.label), name) { continue }
+        mut scope_start: usize = 0
+        mut visible = false
+        if item.tag == 26 or item.tag == 32 {
+            let body = loader.mod_node(m, nodes, if item.tag == 26 { item.c } else { item.a }) else { return none }
+            if contains(body, use_node) {
+                visible = true
+                scope_start = body.start
+            }
+        } elif item.end <= use_node.start {
+            visible = true
+            for j in first..end {
+                let block = array_get(nodes, j) else { return none }
+                if block.tag == 20 and contains(block, item) and block.start >= scope_start {
+                    scope_start = block.start
+                    visible = contains(block, use_node)
+                }
+            }
+        }
+        if visible and (scope_start > best_scope or (scope_start == best_scope and item.start >= best_start)) {
+            best_scope = scope_start
+            best_start = item.start
+            selected = some(item)
+        }
+    }
+    return selected
+}
+
+fn binding_type(m: loader.Module, use_node: syntax_expr.Node, name: text, first: usize,
+    end: usize, current: Instance?, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], depth: u16, names: ref Name[]): text? {
+    let item = binding_declaration(m, use_node, name, first, end, current, tokens, nodes) else { return none }
+    return declared_type(m, item, current, tokens, nodes, first, end, depth, names)
+}
+
+fn region_evidence(m: loader.Module, node: syntax_expr.Node, first: usize, end: usize,
+    current: Instance?, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], depth: u16, names: ref Name[]): Evidence? {
+    if depth >= 64 { return none }
+    if node.tag == 19 {
+        let base = loader.mod_node(m, nodes, node.a) else { return none }
+        return region_evidence(m, base, first, end, current, tokens, nodes, depth + 1, names)
+    }
+    if node.tag == 16 {
+        return region_literal_evidence(m, node, first, end, current, tokens, nodes, depth + 1, names)
+    }
+    if node.tag == 6 and node.c != node.label and node.b == 2 and
+        lexer.spelling(m.source, loader.mod_token(m, tokens, node.c), "slice") {
+        let base = syntax_expr.Node(2, 0, node.start, node.end, 0, 0, 0, node.label)
+        return region_evidence(m, base, first, end, current, tokens, nodes, depth + 1, names)
+    }
+    if node.tag != 2 { return none }
+    let name = loader.token_text(m, tokens, node.label) else { return none }
+    let item = binding_declaration(m, node, name, first, end, current, tokens, nodes) else { return none }
+    if item.a != 0 {
+        let ty = loader.mod_node(m, nodes, item.a) else { return none }
+        if ty.tag != 12 or (ty.op & 140) == 0 or (ty.op & 33) != 0 or ty.label != ty.c { return none }
+        let interned = interned_name(m, ty.label, names)
+        let actual = interned else {
+            let type_name = loader.token_text(m, tokens, ty.label) else { return none }
+            let real = substitute(type_name, current)
+            if not concrete(m, real, tokens, nodes) { return none }
+            return some(Evidence(real, true))
+        }
+        return some(Evidence(actual, true))
+    }
+    if item.tag != 21 and item.tag != 22 { return none }
+    let initializer = loader.mod_node(m, nodes, item.b) else { return none }
+    return region_evidence(m, initializer, first, end, current, tokens, nodes, depth + 1, names)
+}
+
+fn region_literal_evidence(m: loader.Module, initializer: syntax_expr.Node, first: usize, end: usize,
+    current: Instance?, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], depth: u16, names: ref Name[]): Evidence? {
+    if depth >= 64 or initializer.tag != 16 { return none }
+    mut evidence = Evidence("", false)
+    mut next = initializer.a
+    while next != 0 {
+        let link = loader.mod_node(m, nodes, next) else { return none }
+        let inferred = inference_evidence(m, link.a, first, end, current, tokens, nodes, depth + 1, names) else { return none }
+        let merged = merge_evidence(evidence, inferred) else { return none }
+        evidence = merged
+        next = link.b
+    }
+    if text_len(evidence.name) == 0 { return none }
+    return some(Evidence(evidence.name, true))
+}
+
+fn optional_evidence(m: loader.Module, node: syntax_expr.Node, first: usize, end: usize,
+    current: Instance?, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], depth: u16, names: ref Name[]): Evidence? {
+    if depth >= 64 { return none }
+    if node.tag == 6 and node.label == node.c and node.b == 1 and node.op == 0 {
+        if lexer.spelling(m.source, loader.mod_token(m, tokens, node.label), "some") {
+            let link = loader.mod_node(m, nodes, node.a) else { return none }
+            return inference_evidence(m, link.a, first, end, current, tokens, nodes, depth + 1, names)
+        }
+    }
+    if node.tag == 6 and node.label == node.c {
+        let interned = interned_name(m, node.label, names)
+        let name = interned else {
+            let raw = loader.token_text(m, tokens, node.label) else { return none }
+            let decl = simple_declaration(m, tokens, nodes, raw) else { return none }
+            if decl.tag != 42 or decl.b == 0 { return none }
+            if (decl.op & 16) == 0 { return optional_annotation(m, decl.b, none, tokens, nodes, names) }
+            let key = explicit_spelling(m, node, current, tokens) else { return none }
+            let instance = shape_instance(m, key, tokens, nodes) else { return none }
+            return optional_annotation(m, decl.b, some(instance), tokens, nodes, names)
+        }
+        let instance = shape_instance(m, name, tokens, nodes) else { return none }
+        let decl = simple_declaration(m, tokens, nodes, instance.definition.name) else { return none }
+        if decl.tag != 42 or decl.b == 0 { return none }
+        return optional_annotation(m, decl.b, some(instance), tokens, nodes, names)
+    }
+    if node.tag != 2 { return none }
+    let name = loader.token_text(m, tokens, node.label) else { return none }
+    let item = binding_declaration(m, node, name, first, end, current, tokens, nodes) else { return none }
+    if item.a != 0 { return optional_annotation(m, item.a, current, tokens, nodes, names) }
+    if item.tag != 21 and item.tag != 22 { return none }
+    let initializer = loader.mod_node(m, nodes, item.b) else { return none }
+    let value = optional_evidence(m, initializer, first, end, current, tokens, nodes, depth + 1, names) else { return none }
+    return some(Evidence(value.name, true))
+}
+
+fn optional_annotation(m: loader.Module, id: usize, current: Instance?,
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], names: ref Name[]): Evidence? {
+    let ty = loader.mod_node(m, nodes, id) else { return none }
+    if ty.tag != 12 or ty.op != 1 or ty.label != ty.c { return none }
+    let interned = interned_name(m, ty.label, names)
+    let name = interned else {
+        let raw = loader.token_text(m, tokens, ty.label) else { return none }
+        return some(Evidence(substitute(raw, current), true))
+    }
+    return some(Evidence(name, true))
+}
+
+fn simple_declaration(m: loader.Module, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], name: text): syntax_expr.Node? {
+    let root = loader.mod_node(m, nodes, m.prog_node) else { return none }
+    mut next = root.a
+    while next != 0 {
+        let link = loader.mod_node(m, nodes, next) else { return none }
+        let item = loader.mod_node(m, nodes, link.a) else { return none }
+        if (item.tag == 42 or item.tag == 43 or item.tag == 45 or item.tag == 46) and
+            lexer.spelling(m.source, loader.mod_token(m, tokens, item.label), name) { return some(item) }
+        next = link.b
+    }
+    return none
+}
+
+fn instance_name(value: Instance?): text {
+    let instance = value else { return "" }
+    return instance.definition.name
+}
+
+fn shape_instance(m: loader.Module, key: text, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[]): Instance? {
+    for i in 0..text_len(key) {
+        if (text_byte(key, i) else 0) != 60 { continue }
+        let name = text_util.text_slice(key, 0, i) else { return none }
+        let decl = simple_declaration(m, tokens, nodes, name) else { return none }
+        if (decl.op & 16) == 0 { return none }
+        let first = argument(m, tokens, decl.label, false) else { return none }
+        let parameters = parameter_tail(m, tokens, decl.label) else { return none }
+        let parts = shape_parts(key, name) else { return none }
+        let left = tuple_at(parts, 0) else { return none }
+        if tuple_count(parts) != (checked_add(tuple_count(parameters), usize(1)) else 0) { return none }
+        mut right = ""
+        for j in 1..tuple_count(parts) {
+            let part = tuple_at(parts, j) else { return none }
+            let joined = tuple_append(right, part) else { return none }
+            right = joined
+        }
+        return some(Instance(Template(m.id, name, 0, 0, first, parameters), left, right, key))
+    }
+    return none
+}
+
+fn inferred_call(m: loader.Module, node: syntax_expr.Node, first: usize, end: usize, current: Instance?,
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], depth: u16, names: ref Name[]): Evidence? {
+    if node.label != node.c { return none }
+    let created = interned_name(m, node.label, names)
+    let key = created else {
+        return inferred_original_call(m, node, first, end, current, tokens, nodes, depth, names)
+    }
+    let instance = shape_instance(m, key, tokens, nodes) else { return none }
+    let decl = simple_declaration(m, tokens, nodes, instance.definition.name) else { return none }
+    if decl.tag == 43 { return some(Evidence(key, true)) }
+    if decl.tag != 42 or decl.b == 0 { return none }
+    let result = annotation_spelling(m, decl.b, some(instance), tokens, nodes, depth) else { return none }
+    return some(Evidence(result, true))
+}
+
+fn inferred_original_call(m: loader.Module, node: syntax_expr.Node, first: usize, end: usize, current: Instance?,
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], depth: u16, names: ref Name[]): Evidence? {
+    let name = loader.token_text(m, tokens, node.label) else { return none }
+    if scalar(name) and not text_util.text_eq(name, "text") and not text_util.text_eq(name, "bool") {
+        return some(Evidence(name, true))
+    }
+    let decl = simple_declaration(m, tokens, nodes, name) else { return none }
+    if decl.tag != 43 and (decl.tag != 42 or decl.b == 0) { return none }
+    if (decl.op & 16) == 0 {
+        if decl.tag == 43 { return some(Evidence(name, true)) }
+        let resolved = annotation_spelling(m, decl.b, current, tokens, nodes, depth) else { return none }
+        return some(Evidence(resolved, true))
+    }
+    if (node.op & 16) != 0 {
+        let key = explicit_spelling(m, node, current, tokens) else { return none }
+        if decl.tag == 43 { return some(Evidence(key, true)) }
+        let instance = shape_instance(m, key, tokens, nodes) else { return none }
+        let result = annotation_spelling(m, decl.b, some(instance), tokens, nodes, depth) else { return none }
+        return some(Evidence(result, true))
+    }
+    let left = argument(m, tokens, decl.label, false) else { return none }
+    let right = parameter_tail(m, tokens, decl.label) else { return none }
+    let def = Template(m.id, name, 0, 0, left, right)
+    let count = checked_add(tuple_count(right), usize(1)) else { return none }
+    mut slots: Evidence[] = []
+    for i in 0..count {
+        if not slots.push(Evidence("", false)) { return none }
+    }
+    mut arg = node.a
+    mut positional = decl.a
+    while arg != 0 {
+        let link = loader.mod_node(m, nodes, arg) else { return none }
+        mut param = positional
+        if link.op != 0 {
+            let label = loader.token_text(m, tokens, link.label) else { return none }
+            param = decl.a
+            while param != 0 {
+                let step = loader.mod_node(m, nodes, param) else { return none }
+                let field = loader.mod_node(m, nodes, step.a) else { return none }
+                if lexer.spelling(m.source, loader.mod_token(m, tokens, field.label), label) { break }
+                param = step.b
+            }
+        }
+        if param == 0 { return none }
+        let step = loader.mod_node(m, nodes, param) else { return none }
+        let packed = decl.tag == 42 and (decl.op & 32) != 0 and step.b == 0
+        if link.op == 0 and not packed { positional = step.b }
+        let field = loader.mod_node(m, nodes, step.a) else { return none }
+        let item = loader.mod_node(m, nodes, field.a) else { return none }
+        let region = not packed and item.tag == 12 and (item.op & 140) != 0 and (item.op & 33) == 0 and item.label == item.c
+        let optional = not packed and item.tag == 12 and item.op == 1 and item.label == item.c
+        let value_node = loader.mod_node(m, nodes, link.a) else { return none }
+        let actual = if region { region_evidence(m, value_node, first, end, current, tokens, nodes, depth, names) }
+            elif optional { optional_evidence(m, value_node, first, end, current, tokens, nodes, depth, names) }
+            else { inference_evidence(m, link.a, first, end, current, tokens, nodes, depth, names) }
+        let evidence = actual else {
+            arg = link.b
+            continue
+        }
+        if region or optional or (packed and item.tag == 12 and item.op == 4 and item.label == item.c) {
+            let parameter = loader.token_text(m, tokens, item.label) else { return none }
+            if not merge_parameter(def, parameter, evidence, slots) { return none }
+        } elif not unify_shape(m, field.a, evidence, def, slots, tokens, nodes, depth) { return none }
+        arg = link.b
+    }
+    let first_type = slots.get(0) else { return none }
+    if text_len(first_type.name) == 0 { return none }
+    mut tail = ""
+    mut key = text_util.text_cat3(name, "<", first_type.name) else { return none }
+    for i in 1..count {
+        let evidence = slots.get(i) else { return none }
+        if text_len(evidence.name) == 0 { return none }
+        let appended = tuple_append(tail, evidence.name) else { return none }
+        tail = appended
+        let joined = text_util.text_cat3(key, ",", evidence.name) else { return none }
+        key = joined
+    }
+    let full = text_util.text_cat(key, ">") else { return none }
+    if decl.tag == 43 { return some(Evidence(full, true)) }
+    let instance = Instance(def, first_type.name, tail, full)
+    let result = annotation_spelling(m, decl.b, some(instance), tokens, nodes, depth) else { return none }
+    return some(Evidence(result, true))
+}
+
+fn inference_evidence(m: loader.Module, id: usize, first: usize, end: usize, current: Instance?,
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], depth: u16, names: ref Name[]): Evidence? {
+    if depth >= 64 { return none }
+    let next = depth + 1
+    let node = loader.mod_node(m, nodes, id) else { return none }
+    if node.tag == 2 {
+        let name = loader.token_text(m, tokens, node.label) else { return none }
+        let ty = binding_type(m, node, name, first, end, current, tokens, nodes, next, names) else { return none }
+        return some(Evidence(ty, true))
+    }
+    if node.tag == 18 {
+        let base = loader.mod_node(m, nodes, node.a) else { return none }
+        return region_evidence(m, base, first, end, current, tokens, nodes, next, names)
+    }
+    if node.tag == 17 {
+        let source = loader.mod_node(m, nodes, node.a) else { return none }
+        let payload = optional_evidence(m, source, first, end, current, tokens, nodes, next, names) else { return none }
+        let fallback = inference_evidence(m, node.b, first, end, current, tokens, nodes, next, names) else { return none }
+        return merge_evidence(payload, fallback)
+    }
+    if node.tag == 6 { return inferred_call(m, node, first, end, current, tokens, nodes, next, names) }
+    if node.tag == 7 {
+        let record = inference_evidence(m, node.a, first, end, current, tokens, nodes, next, names) else { return none }
+        let instance = shape_instance(m, record.name, tokens, nodes)
+        let record_name = if has_instance(instance) { instance_name(instance) } else { record.name }
+        let decl = simple_declaration(m, tokens, nodes, record_name) else { return none }
+        if decl.tag != 43 or ((decl.op & 16) != 0 and not has_instance(instance)) { return none }
+        let member = loader.token_text(m, tokens, node.label) else { return none }
+        mut field = decl.a
+        while field != 0 {
+            let link = loader.mod_node(m, nodes, field) else { return none }
+            let item = loader.mod_node(m, nodes, link.a) else { return none }
+            if lexer.spelling(m.source, loader.mod_token(m, tokens, item.label), member) {
+                let ty = if has_instance(instance) { annotation_spelling(m, item.a, instance, tokens, nodes, next) } else { declared_type(m, item, current, tokens, nodes, first, end, next, names) }
+                let value = ty else { return none }
+                return some(Evidence(value, true))
+            }
+            field = link.b
+        }
+        return none
+    }
+    if node.tag == 8 {
+        if node.op == 33 { return some(Evidence("bool", true)) }
+        return inference_evidence(m, node.a, first, end, current, tokens, nodes, next, names)
+    }
+    if node.tag == 9 or node.tag == 10 {
+        if node.tag == 9 and ((node.op >= 164 and node.op <= 169) or node.op == 60 or node.op == 62) {
+            return some(Evidence("bool", true))
+        }
+        let a = if node.tag == 10 { node.b } else { node.a }
+        let b = if node.tag == 10 { node.c } else { node.b }
+        let left = inference_evidence(m, a, first, end, current, tokens, nodes, next, names) else { return none }
+        let right = inference_evidence(m, b, first, end, current, tokens, nodes, next, names) else { return none }
+        return merge_evidence(left, right)
+    }
+    let ty = literal_type(m, nodes, id) else { return none }
+    return some(Evidence(ty, false))
+}
+
+fn compatible_literal(typed: text, value: text): bool {
+    if text_util.text_eq(typed, value) { return true }
+    if text_util.text_eq(value, "i32") {
+        let _integer = semantic.integer_type(typed, 64) else { return false }
+        return true
+    }
+    return text_util.text_eq(value, "f64") and text_util.text_eq(typed, "f32")
+}
+
+fn merge_evidence(prior: Evidence, next: Evidence): Evidence? {
+    if text_len(prior.name) == 0 { return some(next) }
+    if text_util.text_eq(prior.name, next.name) { return some(Evidence(prior.name, prior.typed or next.typed)) }
+    if prior.typed and not next.typed and compatible_literal(prior.name, next.name) { return some(prior) }
+    if next.typed and not prior.typed and compatible_literal(next.name, prior.name) { return some(next) }
+    return none
+}
+
+fn shadowed(m: loader.Module, name: text, first: usize, end: usize,
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[]): bool {
     // Conservatively leave possibly shadowed calls to ordinary resolution.
     for i in first..end {
         let item = array_get(nodes, i) else { return true }
-        if (item.tag == 21 || item.tag == 22 || item.tag == 26 || item.tag == 32 || item.tag == 44) &&
-            lexer::spelling(m.source, loader::mod_token(m, tokens, item.label), name) { return true }
+        if (item.tag == 21 or item.tag == 22 or item.tag == 26 or item.tag == 32 or item.tag == 44) and
+            lexer.spelling(m.source, loader.mod_token(m, tokens, item.label), name) { return true }
     }
     // Top-level statements are lowered together in the implicit main.
-    let root = loader::mod_node(m, nodes, m.prog_node) else { return true }
-    let mut next = root.a
+    let root = loader.mod_node(m, nodes, m.prog_node) else { return true }
+    mut next = root.a
     while next != 0 {
-        let link = loader::mod_node(m, nodes, next) else { return true }
-        let item = loader::mod_node(m, nodes, link.a) else { return true }
-        if (item.tag == 21 || item.tag == 22 || ((item.tag == 42 || item.tag == 43 || item.tag == 45) && (item.op & 16) == 0)) &&
-            lexer::spelling(m.source, loader::mod_token(m, tokens, item.label), name) { return true }
+        let link = loader.mod_node(m, nodes, next) else { return true }
+        let item = loader.mod_node(m, nodes, link.a) else { return true }
+        if (item.tag == 21 or item.tag == 22 or ((item.tag == 42 or item.tag == 43 or item.tag == 45 or item.tag == 46) and (item.op & 16) == 0)) and
+            lexer.spelling(m.source, loader.mod_token(m, tokens, item.label), name) { return true }
         next = link.b
     }
     return false
 }
 
-fn infer_call(m: loader::Module, at: usize, first: usize, end: usize, limit: usize,
-    modules: loader::Module[], imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[],
-    nodes: mut syntax_expr::Node[], definitions: Template[], jobs: mut Instance[], names: mut Name[]): diag::Diag? {
-    let n = array_get(nodes, at) else { return some(diag::make(m.id, "E_GENERIC", 0, 0, "missing call syntax")) }
-    let invalid = fail(m, n, "cannot infer generic arguments; use explicit type arguments")
-    let name = loader::token_text(m, tokens, n.c) else { return invalid }
-    let mut owner = m.id
-    if n.label != n.c {
-        let qualifier = loader::token_text(m, tokens, n.label) else { return invalid }
-        let target = loader::find_import(imports, m.id, qualifier) else { return none }
-        if semantic::next_path_token(m, tokens, semantic::next_path_token(m, tokens, n.label)) != n.c { return none }
-        owner = target
+// Split the immediate arguments of a canonical name, retaining nested
+// angle groups intact. A pipe is reserved only for this internal tuple.
+fn shape_parts(key: text, name: text): text? {
+    let open = text_len(name)
+    if not text_util.text_starts_with(key, name) or (text_byte(key, open) else 0) != 60 { return none }
+    mut first = checked_add(open, usize(1)) else { return none }
+    let start = first
+    mut depth: usize = 1
+    mut parts = ""
+    for i in start..text_len(key) {
+        let ch = text_byte(key, i) else { return none }
+        if ch == 60 {
+            let increased = checked_add(depth, usize(1)) else { return none }
+            depth = increased
+        } elif ch == 62 {
+            let decreased = checked_sub(depth, usize(1)) else { return none }
+            depth = decreased
+            if depth == 0 {
+                let end = checked_add(i, usize(1)) else { return none }
+                if end != text_len(key) { return none }
+                let part = text_util.text_slice(key, first, i) else { return none }
+                return tuple_append(parts, part)
+            }
+        } elif ch == 44 and depth == 1 {
+            let part = text_util.text_slice(key, first, i) else { return none }
+            let joined = tuple_append(parts, part) else { return none }
+            parts = joined
+            let next = checked_add(i, usize(1)) else { return none }
+            first = next
+        }
     }
-    let mut selected: Template? = none
-    for i in 0..array_len(definitions) {
-        let def = array_get(definitions, i) else { return invalid }
-        if def.owner == owner && text_util::text_eq(def.name, name) { selected = some(def) }
+    return none
+}
+
+fn merge_parameter(def: Template, parameter: text, evidence: Evidence, slots: ref mut Evidence[]): bool {
+    mut index: usize = 0
+    mut found = text_util.text_eq(parameter, def.left)
+    for i in 0..tuple_count(def.right) {
+        let name = tuple_at(def.right, i) else { return false }
+        if text_util.text_eq(parameter, name) {
+            index = checked_add(i, usize(1)) else usize(0)
+            found = true
+            break
+        }
     }
-    let def = selected else { return none }
-    if owner == m.id && n.label == n.c && shadowed(m, name, first, end, tokens, nodes) { return none }
-    let source = array_get(modules, owner) else { return invalid }
-    let decl = loader::mod_node(source, nodes, def.last) else { return invalid }
-    if owner != m.id && (decl.op & 1) == 0 {
-        return some(semantic::report(m.id, n, "E_MODULE_PRIVATE", "generic declaration is private"))
+    if not found { return true }
+    let prior = slots.get(index) else { return false }
+    let merged = merge_evidence(prior, evidence) else { return false }
+    return array_set(slots, index, merged)
+}
+
+fn unify_shape(m: loader.Module, id: usize, evidence: Evidence, def: Template, slots: ref mut Evidence[],
+    tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], depth: u16): bool {
+    if depth >= 64 { return false }
+    let node = loader.mod_node(m, nodes, id) else { return false }
+    if node.tag != 12 { return true }
+    if node.op == 0 and node.label == node.c {
+        let name = loader.token_text(m, tokens, node.label) else { return false }
+        return merge_parameter(def, name, evidence, slots)
     }
-    let mut left = ""
-    let mut right = ""
-    let mut arg = n.a
-    let mut positional = decl.a
+    if node.op != 32 { return true }
+    let type = loader.mod_node(m, nodes, node.c) else { return false }
+    if type.label != type.c { return true }
+    let name = loader.token_text(m, tokens, type.label) else { return false }
+    mut actual = evidence.name
+    let identity = text_util.type_identity(actual)
+    if identity != none {
+        let exact = identity else { return false }
+        if exact.owner != m.id { return false }
+        actual = exact.name
+    }
+    let parts = shape_parts(actual, name) else { return false }
+    let first = tuple_at(parts, 0) else { return false }
+    if not unify_shape(m, type.a, Evidence(first, true), def, slots, tokens, nodes, depth + 1) { return false }
+    if type.op == 0 {
+        if type.b == 0 { return tuple_count(parts) == 1 }
+        if tuple_count(parts) != 2 { return false }
+        let second = tuple_at(parts, 1) else { return false }
+        return unify_shape(m, type.b, Evidence(second, true), def, slots, tokens, nodes, depth + 1)
+    }
+    mut cursor = type.b
+    mut index: usize = 1
+    while cursor != 0 {
+        let link = loader.mod_node(m, nodes, cursor) else { return false }
+        let part = tuple_at(parts, index) else { return false }
+        if not unify_shape(m, link.a, Evidence(part, true), def, slots, tokens, nodes, depth + 1) { return false }
+        let next = checked_add(index, usize(1)) else { return false }
+        index = next
+        cursor = link.b
+    }
+    return index == tuple_count(parts)
+}
+
+// Preserve the declaration owner when a concrete type crosses a module.
+fn qualify_evidence(m: loader.Module, value: Evidence, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[]): Evidence? {
+    if scalar(value.name) or text_util.type_identity(value.name) != none { return some(value) }
+    mut base = value.name
+    for i in 0..text_len(value.name) {
+        if (text_byte(value.name, i) else 0) == 60 {
+            let name = text_util.text_slice(value.name, 0, i) else { return none }
+            base = name
+            break
+        }
+    }
+    let decl = simple_declaration(m, tokens, nodes, base) else { return none }
+    if decl.tag != 43 and decl.tag != 45 and decl.tag != 46 { return none }
+    let exact = text_util.qualified_type(m.id, value.name) else { return none }
+    return some(Evidence(exact, value.typed))
+}
+
+fn result_evidence(source: loader.Module, result: text, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[]): Evidence? {
+    return qualify_evidence(source, Evidence(result, true), tokens, nodes)
+}
+
+// Resolve declared imported types without confusing equal names from different modules.
+fn qualified_annotation(m: loader.Module, ty: syntax_expr.Node, current: Instance?,
+    modules: ref loader.Module[], imports: ref loader.ImportEdge[], tokens: ref lexer.Lexeme[],
+    nodes: ref syntax_expr.Node[], names: ref Name[], depth: u16): Evidence? {
+    if ty.tag != 12 or depth >= 64 { return none }
+    let type = (if ty.op == 32 { loader.mod_node(m, nodes, ty.c) } else { some(ty) }) else { return none }
+    if type.label == type.c { return none }
+    let qualifier = loader.token_text(m, tokens, type.label) else { return none }
+    let owner = loader.find_import(imports, m.id, qualifier) else { return none }
+    let source = array_get(modules, owner) else { return none }
+    let token = interned_name(m, type.c, names)
+    let local_name = if token != none { token } else { loader.token_text(m, tokens, type.c) }
+    let base = local_name else { return none }
+    if ty.op != 32 { return result_evidence(source, base, tokens, nodes) }
+    let first = annotation_spelling(m, type.a, current, tokens, nodes, depth + 1) else { return none }
+    let exact = qualify_evidence(m, Evidence(first, true), tokens, nodes) else { return none }
+    mut key = text_util.text_cat3(base, "<", exact.name) else { return none }
+    if type.op == 0 {
+        if type.b != 0 {
+            let part = annotation_spelling(m, type.b, current, tokens, nodes, depth + 1) else { return none }
+            let arg = qualify_evidence(m, Evidence(part, true), tokens, nodes) else { return none }
+            let joined = text_util.text_cat3(key, ",", arg.name) else { return none }
+            key = joined
+        }
+    } else {
+        mut cursor = type.b
+        while cursor != 0 {
+            let link = loader.mod_node(m, nodes, cursor) else { return none }
+            let part = annotation_spelling(m, link.a, current, tokens, nodes, depth + 1) else { return none }
+            let arg = qualify_evidence(m, Evidence(part, true), tokens, nodes) else { return none }
+            let joined = text_util.text_cat3(key, ",", arg.name) else { return none }
+            key = joined
+            cursor = link.b
+        }
+    }
+    let full = text_util.text_cat(key, ">") else { return none }
+    return result_evidence(source, full, tokens, nodes)
+}
+
+fn annotation_evidence(m: loader.Module, id: usize, current: Instance?,
+    modules: ref loader.Module[], imports: ref loader.ImportEdge[], tokens: ref lexer.Lexeme[],
+    nodes: ref syntax_expr.Node[], names: ref Name[], depth: u16): Evidence? {
+    let ty = loader.mod_node(m, nodes, id) else { return none }
+    let remote = qualified_annotation(m, ty, current, modules, imports, tokens, nodes, names, depth)
+    if remote != none { return remote }
+    let name = annotation_spelling(m, id, current, tokens, nodes, depth) else { return none }
+    return result_evidence(m, name, tokens, nodes)
+}
+
+fn imported_call_evidence(m: loader.Module, node: syntax_expr.Node, first: usize, end: usize, current: Instance?,
+    modules: ref loader.Module[], imports: ref loader.ImportEdge[], tokens: ref lexer.Lexeme[],
+    nodes: ref syntax_expr.Node[], names: ref Name[], depth: u16): Evidence? {
+    if depth >= 64 { return none }
+    if node.tag == 2 {
+        let binding_name = loader.token_text(m, tokens, node.label) else { return none }
+        let item = binding_declaration(m, node, binding_name, first, end, current, tokens, nodes) else { return none }
+        if item.a != 0 {
+            let ty = loader.mod_node(m, nodes, item.a) else { return none }
+            let declared = qualified_annotation(m, ty, current, modules, imports, tokens, nodes, names, depth + 1)
+            if declared != none { return declared }
+        }
+        if item.tag != 21 and item.tag != 22 { return none }
+        let init = loader.mod_node(m, nodes, item.b) else { return none }
+        return imported_call_evidence(m, init, first, end, current, modules, imports, tokens, nodes, names, depth + 1)
+    }
+    if node.tag == 7 {
+        let base = loader.mod_node(m, nodes, node.a) else { return none }
+        let actual = inference_evidence(m, node.a, first, end, current, tokens, nodes, depth + 1, names)
+        let found = if actual != none { actual } else { imported_call_evidence(m, base, first, end, current, modules, imports, tokens, nodes, names, depth + 1) }
+        let record = found else { return none }
+        let identity = text_util.type_identity(record.name) else { return none }
+        let source = array_get(modules, identity.owner) else { return none }
+        let instance = shape_instance(source, identity.name, tokens, nodes)
+        let record_name = if has_instance(instance) { instance_name(instance) } else { identity.name }
+        let decl = simple_declaration(source, tokens, nodes, record_name) else { return none }
+        if decl.tag != 43 { return none }
+        let member = loader.token_text(m, tokens, node.label) else { return none }
+        mut field = decl.a
+        while field != 0 {
+            let link = loader.mod_node(source, nodes, field) else { return none }
+            let item = loader.mod_node(source, nodes, link.a) else { return none }
+            if lexer.spelling(source.source, loader.mod_token(source, tokens, item.label), member) {
+                if source.id != m.id and item.op != 1 { return none }
+                return annotation_evidence(source, item.a, instance, modules, imports, tokens, nodes, names, depth + 1)
+            }
+            field = link.b
+        }
+        return none
+    }
+    if node.tag != 6 or node.label == node.c { return none }
+    let qualifier = loader.token_text(m, tokens, node.label) else { return none }
+    let owner = loader.find_import(imports, m.id, qualifier) else { return none }
+    if semantic.next_path_token(m, tokens, semantic.next_path_token(m, tokens, node.label)) != node.c { return none }
+    let source = array_get(modules, owner) else { return none }
+    let name = loader.token_text(m, tokens, node.c) else { return none }
+    let decl = simple_declaration(source, tokens, nodes, name) else { return none }
+    if (decl.tag != 43 and (decl.tag != 42 or decl.b == 0)) or (decl.op & 1) == 0 { return none }
+    if (decl.op & 16) == 0 {
+        if decl.tag == 43 { return result_evidence(source, name, tokens, nodes) }
+        return annotation_evidence(source, decl.b, none, modules, imports, tokens, nodes, names, depth)
+    }
+    if (node.op & 16) != 0 {
+        let local = syntax_expr.Node(node.tag, node.op, node.start, node.end, node.a, node.b, node.c, node.c)
+        let raw_key = explicit_spelling(m, local, current, tokens) else { return none }
+        let arguments = shape_parts(raw_key, name) else { return none }
+        mut key = text_util.text_cat(name, "<") else { return none }
+        for index in 0..tuple_count(arguments) {
+            let part = tuple_at(arguments, index) else { return none }
+            let exact = qualify_evidence(m, Evidence(part, true), tokens, nodes) else { return none }
+            let prefix = (if index == 0 { some(key) } else { text_util.text_cat(key, ",") }) else { return none }
+            let joined = text_util.text_cat(prefix, exact.name) else { return none }
+            key = joined
+        }
+        let full_key = text_util.text_cat(key, ">") else { return none }
+        if decl.tag == 43 { return result_evidence(source, full_key, tokens, nodes) }
+        let instance = shape_instance(source, full_key, tokens, nodes) else { return none }
+        return annotation_evidence(source, decl.b, some(instance), modules, imports, tokens, nodes, names, depth)
+    }
+    let left = argument(source, tokens, decl.label, false) else { return none }
+    let right = parameter_tail(source, tokens, decl.label) else { return none }
+    let def = Template(owner, name, 0, 0, left, right)
+    let count = checked_add(tuple_count(right), usize(1)) else { return none }
+    mut slots: Evidence[] = []
+    for i in 0..count {
+        if not slots.push(Evidence("", false)) { return none }
+    }
+    mut arg = node.a
+    mut positional = decl.a
     while arg != 0 {
-        let link = loader::mod_node(m, nodes, arg) else { return invalid }
-        let mut param = positional
+        let link = loader.mod_node(m, nodes, arg) else { return none }
+        mut param = positional
         if link.op != 0 {
-            let label = loader::token_text(m, tokens, link.label) else { return invalid }
+            let label = loader.token_text(m, tokens, link.label) else { return none }
             param = decl.a
             while param != 0 {
-                let step = loader::mod_node(source, nodes, param) else { return invalid }
-                let field = loader::mod_node(source, nodes, step.a) else { return invalid }
-                if lexer::spelling(source.source, loader::mod_token(source, tokens, field.label), label) { break }
+                let step = loader.mod_node(source, nodes, param) else { return none }
+                let field = loader.mod_node(source, nodes, step.a) else { return none }
+                if lexer.spelling(source.source, loader.mod_token(source, tokens, field.label), label) { break }
+                param = step.b
+            }
+        }
+        if param == 0 { return none }
+        let step = loader.mod_node(source, nodes, param) else { return none }
+        let packed = (decl.op & 32) != 0 and step.b == 0
+        if link.op == 0 and not packed { positional = step.b }
+        let field = loader.mod_node(source, nodes, step.a) else { return none }
+        let item = loader.mod_node(source, nodes, field.a) else { return none }
+        let value_node = loader.mod_node(m, nodes, link.a) else { return none }
+        let region = not packed and item.tag == 12 and (item.op & 140) != 0 and (item.op & 33) == 0 and item.label == item.c
+        let optional = not packed and item.tag == 12 and item.op == 1 and item.label == item.c
+        let ordinary = if region { region_evidence(m, value_node, first, end, current, tokens, nodes, depth + 1, names) }
+            elif optional { optional_evidence(m, value_node, first, end, current, tokens, nodes, depth + 1, names) }
+            else { inference_evidence(m, link.a, first, end, current, tokens, nodes, depth + 1, names) }
+        let actual = ordinary else {
+            let remote = imported_call_evidence(m, value_node, first, end, current, modules, imports, tokens, nodes, names, depth + 1) else {
+                arg = link.b
+                continue
+            }
+            if not unify_shape(source, field.a, remote, def, slots, tokens, nodes, depth + 1) { return none }
+            arg = link.b
+            continue
+        }
+        let qualified = qualify_evidence(m, actual, tokens, nodes) else { return none }
+        if region or optional or (packed and item.tag == 12 and item.op == 4 and item.label == item.c) {
+            let parameter = loader.token_text(source, tokens, item.label) else { return none }
+            if not merge_parameter(def, parameter, qualified, slots) { return none }
+        } elif not unify_shape(source, field.a, qualified, def, slots, tokens, nodes, depth + 1) { return none }
+        arg = link.b
+    }
+    let first_type = slots.get(0) else { return none }
+    if text_len(first_type.name) == 0 { return none }
+    mut tail = ""
+    for i in 1..count {
+        let item = slots.get(i) else { return none }
+        let joined = tuple_append(tail, item.name) else { return none }
+        tail = joined
+    }
+    if decl.tag == 43 {
+        mut key = text_util.text_cat3(name, "<", first_type.name) else { return none }
+        for i in 0..tuple_count(tail) {
+            let part = tuple_at(tail, i) else { return none }
+            let next = text_util.text_cat3(key, ",", part) else { return none }
+            key = next
+        }
+        let full = text_util.text_cat(key, ">") else { return none }
+        return result_evidence(source, full, tokens, nodes)
+    }
+    let instance = Instance(def, first_type.name, tail, "")
+    return annotation_evidence(source, decl.b, some(instance), modules, imports, tokens, nodes, names, depth)
+}
+
+fn infer_call(m: loader.Module, at: usize, first: usize, end: usize, current: Instance?, limit: usize,
+    modules: ref loader.Module[], imports: ref loader.ImportEdge[], tokens: ref mut lexer.Lexeme[],
+    nodes: ref mut syntax_expr.Node[], definitions: ref Template[], jobs: ref mut Instance[], names: ref mut Name[]): diag.Diag? {
+    let n = array_get(nodes, at) else { return some(diag.make(m.id, "E_GENERIC", 0, 0, "missing call syntax")) }
+    let invalid = fail(m, n, "cannot infer generic arguments; use explicit type arguments")
+    let name = loader.token_text(m, tokens, n.c) else { return invalid }
+    mut owner = m.id
+    if n.label != n.c {
+        let qualifier = loader.token_text(m, tokens, n.label) else { return invalid }
+        let target = loader.find_import(imports, m.id, qualifier) else { return none }
+        if semantic.next_path_token(m, tokens, semantic.next_path_token(m, tokens, n.label)) != n.c { return none }
+        owner = target
+    }
+    mut selected: Template? = none
+    for i in 0..array_len(definitions) {
+        let def = array_get(definitions, i) else { return invalid }
+        if def.owner == owner and text_util.text_eq(def.name, name) { selected = some(def) }
+    }
+    let def = selected else { return none }
+    if owner == m.id and n.label == n.c and shadowed(m, name, first, end, tokens, nodes) { return none }
+    let source = array_get(modules, owner) else { return invalid }
+    let decl = loader.mod_node(source, nodes, def.last) else { return invalid }
+    if owner != m.id and (decl.op & 1) == 0 {
+        return some(semantic.report(m.id, n, "E_MODULE_PRIVATE", "generic declaration is private"))
+    }
+    mut slots: Evidence[] = []
+    let count = checked_add(tuple_count(def.right), usize(1)) else { return invalid }
+    for i in 0..count {
+        if not slots.push(Evidence("", false)) { return invalid }
+    }
+    mut arg = n.a
+    mut positional = decl.a
+    while arg != 0 {
+        let link = loader.mod_node(m, nodes, arg) else { return invalid }
+        mut param = positional
+        if link.op != 0 {
+            let label = loader.token_text(m, tokens, link.label) else { return invalid }
+            param = decl.a
+            while param != 0 {
+                let step = loader.mod_node(source, nodes, param) else { return invalid }
+                let field = loader.mod_node(source, nodes, step.a) else { return invalid }
+                if lexer.spelling(source.source, loader.mod_token(source, tokens, field.label), label) { break }
                 param = step.b
             }
         }
         if param == 0 { return invalid }
-        let step = loader::mod_node(source, nodes, param) else { return invalid }
-        if link.op == 0 { positional = step.b }
-        let field = loader::mod_node(source, nodes, step.a) else { return invalid }
-        let ty = type_arg(source, tokens, nodes, field.a)
-        let actual = literal_type(m, nodes, link.a)
+        let step = loader.mod_node(source, nodes, param) else { return invalid }
+        let packed = decl.tag == 42 and (decl.op & 32) != 0 and step.b == 0
+        if packed and link.op != 0 { return fail(m, n, "variadic values must be positional") }
+        if link.op == 0 and not packed { positional = step.b }
+        let field = loader.mod_node(source, nodes, step.a) else { return invalid }
+        mut ty = type_arg(source, tokens, nodes, field.a)
+        let item = loader.mod_node(source, nodes, field.a) else { return invalid }
+        let region = not packed and item.tag == 12 and (item.op & 140) != 0 and (item.op & 33) == 0 and item.label == item.c
+        let optional = not packed and item.tag == 12 and item.op == 1 and item.label == item.c
+        if region or optional or (packed and item.tag == 12 and item.op == 4 and item.label == item.c) {
+            ty = loader.token_text(source, tokens, item.label)
+        }
+        let value_node = loader.mod_node(m, nodes, link.a) else { return invalid }
+        let actual = if region { region_evidence(m, value_node, first, end, current, tokens, nodes, 0, names) } elif optional { optional_evidence(m, value_node, first, end, current, tokens, nodes, 0, names) } else { inference_evidence(m, link.a, first, end, current, tokens, nodes, 0, names) }
+        let raw = actual else {
+            let remote = imported_call_evidence(m, value_node, first, end, current, modules, imports, tokens, nodes, names, 0) else {
+                arg = link.b
+                continue
+            }
+            if not unify_shape(source, field.a, remote, def, slots, tokens, nodes, 0) { return fail(m, n, "conflicting inferred types") }
+            arg = link.b
+            continue
+        }
+        let evidence = (if owner != m.id { qualify_evidence(m, raw, tokens, nodes) } else { some(raw) }) else { return invalid }
         let parameter = ty else {
+            if not unify_shape(source, field.a, evidence, def, slots, tokens, nodes, 0) { return fail(m, n, "conflicting inferred types") }
             arg = link.b
             continue
         }
-        let evidence = actual else {
-            arg = link.b
-            continue
-        }
-        if text_util::text_eq(parameter, def.left) {
-            if text_len(left) != 0 && !text_util::text_eq(left, evidence) { return fail(m, n, "conflicting inferred types") }
-            left = evidence
-        } else if text_util::text_eq(parameter, def.right) {
-            if text_len(right) != 0 && !text_util::text_eq(right, evidence) { return fail(m, n, "conflicting inferred types") }
-            right = evidence
-        }
+        if not merge_parameter(def, parameter, evidence, slots) { return fail(m, n, "conflicting inferred types") }
         arg = link.b
     }
-    if text_len(left) == 0 || (text_len(def.right) != 0 && text_len(right) == 0) { return invalid }
-    let key = request(owner, name, left, right, limit, definitions, jobs) else error message { return fail(m, n, message) }
+    let left = slots.get(0) else { return invalid }
+    if text_len(left.name) == 0 { return invalid }
+    mut right = ""
+    for i in 1..slots.len() {
+        let evidence = slots.get(i) else { return invalid }
+        if text_len(evidence.name) == 0 { return invalid }
+        let updated_right = tuple_append(right, evidence.name) else { return invalid }
+        right = updated_right
+    }
+    let key = request(owner, name, left.name, right, limit, definitions, jobs) else error message { return fail(m, n, message) }
     let id = intern(m, key, tokens, names) else { return invalid }
     let label = if n.label == n.c { id } else { n.label }
-    if !array_set(nodes, at, syntax_expr::Node(n.tag, n.op, n.start, n.end, n.a, n.b, id, label)) { return invalid }
+    if not array_set(nodes, at, syntax_expr.Node(n.tag, n.op, n.start, n.end, n.a, n.b, id, label)) { return invalid }
     return none
 }
 
-fn body(m: loader::Module, skipped: target::Span[], first: usize, end: usize, current: Instance?, limit: usize, modules: loader::Module[], imports: loader::ImportEdge[],
-    tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[], definitions: Template[],
-    jobs: mut Instance[], names: mut Name[]): diag::Diag? {
-    let invalid = some(diag::make(m.id, "E_GENERIC", 0, 0, "invalid generic body"))
+fn body(m: loader.Module, skipped: ref target.Span[], first: usize, end: usize, current: Instance?, limit: usize, modules: ref loader.Module[], imports: ref loader.ImportEdge[],
+    tokens: ref mut lexer.Lexeme[], nodes: ref mut syntax_expr.Node[], definitions: ref Template[],
+    jobs: ref mut Instance[], names: ref mut Name[]): diag.Diag? {
+    let invalid = some(diag.make(m.id, "E_GENERIC", 0, 0, "invalid generic body"))
     // Visit outer types before their arguments to read the original spelling.
-    let mut cursor = end
+    mut cursor = end
     while cursor > first {
         cursor = cursor - 1
         let n = array_get(nodes, cursor) else { return invalid }
-        if n.tag == 12 || n.tag == 6 {
-            let mut inactive = false
+        if n.tag == 12 or n.tag == 6 {
+            mut inactive = false
             for i in 0..array_len(skipped) {
                 let span = array_get(skipped, i) else { return invalid }
-                if span.owner == m.id && n.start >= span.start && n.end <= span.end {
+                if span.owner == m.id and n.start >= span.start and n.end <= span.end {
                     inactive = true
                     break
                 }
             }
             if inactive { continue }
-            let error = if n.tag == 6 && (n.op & 16) == 0 {
-                infer_call(m, cursor, first, end, limit, modules, imports, tokens, nodes, definitions, jobs, names)
+            let error = if n.tag == 6 and (n.op & 16) == 0 {
+                infer_call(m, cursor, first, end, current, limit, modules, imports, tokens, nodes, definitions, jobs, names)
             } else { rewrite(m, cursor, current, limit, imports, tokens, nodes, definitions, jobs, names) }
-            if semantic::has_error(error) { return error }
+            if semantic.has_error(error) { return error }
         }
     }
     return none
 }
 
-pub fn expand(windows: bool, small: bool, arm: bool, cpu_name: text, limit: usize, modules: mut loader::Module[], imports: loader::ImportEdge[], tokens: mut lexer::Lexeme[],
-    nodes: mut syntax_expr::Node[]): diag::Diag? {
-    let mut definitions: Template[] = array_new()
-    let mut jobs: Instance[] = array_new()
-    let mut names: Name[] = array_new()
-    let invalid = some(diag::make(0, "E_GENERIC", 0, 0, "generic expansion storage or index exhausted"))
+public fn expand(windows: bool, small: bool, arm: bool, cpu_name: text, limit: usize, modules: ref mut loader.Module[], imports: ref loader.ImportEdge[], tokens: ref mut lexer.Lexeme[],
+    nodes: ref mut syntax_expr.Node[]): diag.Diag? {
+    mut definitions: Template[] = array_new()
+    mut jobs: Instance[] = array_new()
+    mut names: Name[] = array_new()
+    let invalid = some(diag.make(0, "E_GENERIC", 0, 0, "generic expansion storage or index exhausted"))
     for i in 0..array_len(modules) {
         let m = array_get(modules, i) else { return invalid }
         let error = collect(m, tokens, nodes, definitions)
-        if semantic::has_error(error) { return error }
+        if semantic.has_error(error) { return error }
     }
     if array_len(definitions) == 0 { return none }
-    let mut skipped: target::Span[] = array_new()
+    mut skipped: target.Span[] = array_new()
     for i in 0..array_len(modules) {
         let m = array_get(modules, i) else { return invalid }
-        if !target::inactive_branches(m, windows, if small { 32 } else { 64 }, !small && !arm, cpu_name, tokens, nodes, skipped) { return invalid }
-        let program = loader::mod_node(m, nodes, m.prog_node) else { return invalid }
-        let mut next = program.a
-        let mut first = checked_add(m.node_start, usize(1)) else { return invalid }
+        if not target.inactive_branches(m, windows, if small { 32 } else { 64 }, not small and not arm, cpu_name, tokens, nodes, skipped) { return invalid }
+        let program = loader.mod_node(m, nodes, m.prog_node) else { return invalid }
+        mut next = program.a
+        mut first = checked_add(m.node_start, usize(1)) else { return invalid }
         while next != 0 {
-            let link = loader::mod_node(m, nodes, next) else { return invalid }
-            let n = loader::mod_node(m, nodes, link.a) else { return invalid }
+            let link = loader.mod_node(m, nodes, next) else { return invalid }
+            let n = loader.mod_node(m, nodes, link.a) else { return invalid }
             let end = checked_add(m.node_start, next) else { return invalid }
-            if (n.tag != 42 && n.tag != 43) || (n.op & 16) == 0 {
+            if (n.tag != 42 and n.tag != 43) or (n.op & 16) == 0 {
                 let error = body(m, skipped, first, end, none, limit, modules, imports, tokens, nodes, definitions, jobs, names)
-                if semantic::has_error(error) { return error }
+                if semantic.has_error(error) { return error }
             }
             let after = checked_add(end, usize(1)) else { return invalid }
             first = after
             next = link.b
         }
     }
-    let mut index: usize = 0
+    mut index: usize = 0
     while index < array_len(jobs) {
         let job = array_get(jobs, index) else { return invalid }
         let def = job.definition
@@ -434,28 +1504,28 @@ pub fn expand(windows: bool, small: bool, arm: bool, cpu_name: text, limit: usiz
         let delta = checked_sub(local, def.first) else { return invalid }
         let name = intern(m, job.name, tokens, names) else { return invalid }
         for j in def.first..def.last {
-            let original = loader::mod_node(m, nodes, j) else { return invalid }
+            let original = loader.mod_node(m, nodes, j) else { return invalid }
             let n = rebase(original, delta) else { return invalid }
-            if !array_push(nodes, n) { return invalid }
+            if not array_push(nodes, n) { return invalid }
         }
         let error = body(m, skipped, first, array_len(nodes), some(job), limit, modules, imports, tokens, nodes, definitions, jobs, names)
-        if semantic::has_error(error) { return error }
-        let original = loader::mod_node(m, nodes, def.last) else { return invalid }
+        if semantic.has_error(error) { return error }
+        let original = loader.mod_node(m, nodes, def.last) else { return invalid }
         let n = rebase(original, delta) else { return invalid }
-        let root = loader::mod_node(m, nodes, m.prog_node) else { return invalid }
+        let root = loader.mod_node(m, nodes, m.prog_node) else { return invalid }
         let at = checked_add(m.node_start, m.prog_node) else { return invalid }
         let id = checked_sub(array_len(nodes), m.node_start) else { return invalid }
         let link = checked_add(id, usize(1)) else { return invalid }
         let count = checked_add(root.b, usize(1)) else { return invalid }
-        if !array_push(nodes, syntax_expr::Node(n.tag, n.op & 239, n.start, n.end, n.a, n.b, n.c, name)) ||
-            !array_push(nodes, syntax_expr::Node(11, 0, n.start, n.end, id, root.a, 0, 0)) ||
-            !array_set(nodes, at, syntax_expr::Node(40, 0, 0, root.end, link, count, 0, 0)) { return invalid }
+        if not array_push(nodes, syntax_expr.Node(n.tag, n.op & 239, n.start, n.end, n.a, n.b, n.c, name)) or
+            not array_push(nodes, syntax_expr.Node(11, 0, n.start, n.end, id, root.a, 0, 0)) or
+            not array_set(nodes, at, syntax_expr.Node(40, 0, 0, root.end, link, count, 0, 0)) { return invalid }
         let following = checked_add(index, usize(1)) else { return invalid }
         index = following
     }
     for i in 0..array_len(modules) {
         let m = array_get(modules, i) else { return invalid }
-        if !finish(m, modules, names, tokens) { return invalid }
+        if not finish(m, modules, names, tokens) { return invalid }
     }
     return none
 }

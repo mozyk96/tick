@@ -17,7 +17,7 @@ for src in stdlib/*.tk bootstrap/*.tk examples/*.tk tests/*.tk; do
     "$compiler" fmt --check "$src"
 done
 cat > "$work/escape.tk" <<'TK'
-use lib(std(file)) as fs
+use std.file as fs
 fn main(): i32 {
     let mut stream = fs.open("data.txt") else error cause { return 1 }
     let copy = stream
@@ -40,14 +40,21 @@ for target in linux windows; do
         http=(--wine "$(command -v "$WINE")" --curl "$WIN_CURL")
         suffix=.exe
     fi
-    for src in examples/*.tk bootstrap/stdlib_http_conformance.tk; do
+    # GUI runners require a linked native backend and a desktop session;
+    # verify_tlgp_wayland/directx cover them separately.
+    for src in examples/{generics,glide,glide_check,hello,http,inspect,methods,streams}.tk bootstrap/stdlib_http_conformance.tk; do
         binary="$work/$(basename "$src" .tk)$suffix"
         "$compiler" build "$src" --release "${flags[@]}" -o "$binary"
         case $src in
             examples/http.tk|bootstrap/stdlib_http_conformance.tk) ;;
             examples/streams.tk) "${runner[@]}" "$binary" examples/hello.tk ;;
+            examples/glide.tk) "${runner[@]}" "$binary" examples/interface.gld "$work/glide-$target.ppm" ;;
+            examples/glide_check.tk) "${runner[@]}" "$binary" examples/window.gld ;;
             *) "${runner[@]}" "$binary" ;;
         esac
+    done
+    for src in examples/{freestanding,raw_freestanding}.tk; do
+        "$compiler" emit-library-object "$src" "$work/$(basename "$src" .tk)-$target.o" "${flags[@]}"
     done
     python3 bootstrap/verify_http.py "$work/stdlib_http_conformance$suffix" \
         --example "$work/http$suffix" --stunnel "$stunnel" "${http[@]}"

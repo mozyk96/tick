@@ -1,120 +1,120 @@
 // Module loader, import resolver, and source map.
-use module(diag)
-use module(digest)
-use module(source_package)
-use module(host_io)
-use module(lexer)
-use module(source_loader)
-use module(syntax_expr)
-use module(syntax_program)
-use module(text_util)
-use module(tkl)
+use project.diag
+use project.digest
+use project.source_package
+use project.host_io
+use project.lexer
+use project.source_loader
+use project.syntax_expr
+use project.syntax_program
+use project.text_util
+use project.tkl
 
-pub struct Limits {
-    modules: usize
-    source_bytes: usize
-    file_bytes: usize
-    generic_instances: usize
-    frame_bytes: usize
+public struct Limits {
+    public modules: usize
+    public source_bytes: usize
+    public file_bytes: usize
+    public generic_instances: usize
+    public frame_bytes: usize
 }
 
-pub fn default_limits(): Limits = Limits(4096, 268435456, 16777216, 65536, 65536)
+public fn default_limits(): Limits { return Limits(4096, 268435456, 16777216, 65536, 65536) }
 
-pub struct Module {
-    id: usize
-    name: text
-    path: text
-    source: text
-    tok_start: usize
-    tok_count: usize
-    node_start: usize
-    node_count: usize
-    prog_node: usize
+public struct Module {
+    public id: usize
+    public name: text
+    public path: text
+    public source: text
+    public tok_start: usize
+    public tok_count: usize
+    public node_start: usize
+    public node_count: usize
+    public prog_node: usize
 }
 
-pub struct ImportEdge {
-    from_mod: usize
-    name: text
-    to_mod: usize
-    visible: bool
-    sdk_name: text
+public struct ImportEdge {
+    public from_mod: usize
+    public name: text
+    public to_mod: usize
+    public visible: bool
+    public sdk_name: text
 }
 
 struct ImportDecl {
-    name: text
-    qualifier: text
-    start: usize
-    end: usize
-    kind: u8
-    visible: bool
+    public name: text
+    public qualifier: text
+    public start: usize
+    public end: usize
+    public kind: u8
+    public visible: bool
 }
 
-pub fn mod_token(m: Module, tokens: lexer::Lexeme[], idx: usize): lexer::Lexeme {
-    let pos = checked_add(m.tok_start, idx) else { return lexer::next_lexeme("", 0) }
-    let t = array_get(tokens, pos) else { return lexer::next_lexeme("", 0) }
+public fn mod_token(m: Module, tokens: ref lexer.Lexeme[], idx: usize): lexer.Lexeme {
+    let pos = checked_add(m.tok_start, idx) else { return lexer.next_lexeme("", 0) }
+    let t = array_get(tokens, pos) else { return lexer.next_lexeme("", 0) }
     return t
 }
 
-pub fn mod_node(m: Module, nodes: syntax_expr::Node[], id: usize): syntax_expr::Node? {
+public fn mod_node(m: Module, nodes: ref syntax_expr.Node[], id: usize): syntax_expr.Node? {
     if id == 0 { return none }
     let pos = checked_add(m.node_start, id) else { return none }
     return array_get(nodes, pos)
 }
 
-pub fn token_text(m: Module, tokens: lexer::Lexeme[], idx: usize): text? {
+public fn token_text(m: Module, tokens: ref lexer.Lexeme[], idx: usize): text? {
     let tok = mod_token(m, tokens, idx)
-    return text_util::text_slice(m.source, tok.start, lexer::token_end(tok.token))
+    return text_util.text_slice(m.source, tok.start, lexer.token_end(tok.token))
 }
 
-pub fn find_import(imports: ImportEdge[], from_mod: usize, name: text): usize? {
+public fn find_import(imports: ref ImportEdge[], from_mod: usize, name: text): usize? {
     return find_namespace(imports, from_mod, name, false)
 }
 
-pub fn find_namespace(imports: ImportEdge[], from_mod: usize, name: text, public_only: bool): usize? {
+public fn find_namespace(imports: ref ImportEdge[], from_mod: usize, name: text, public_only: bool): usize? {
     let n = array_len(imports)
     for i in 0..n {
         let edge = array_get(imports, i) else { return none }
-        if edge.from_mod == from_mod && (!public_only || edge.visible) && text_util::text_eq(edge.name, name) {
+        if edge.from_mod == from_mod and (not public_only or edge.visible) and text_util.text_eq(edge.name, name) {
             return some(edge.to_mod)
         }
     }
     return none
 }
 
-pub fn render_diag(d: diag::Diag, modules: Module[]): text? {
+public fn render_diag(d: diag.Diag, modules: ref Module[]): text? {
     let m = array_get(modules, d.module_id) else {
-        return diag::render(d, "<source>", "")
+        return diag.render(d, "<source>", "")
     }
-    return diag::render(d, m.path, m.source)
+    return diag.render(d, m.path, m.source)
 }
 
-fn find_module_by_path(modules: Module[], path: text): usize? {
+fn find_module_by_path(modules: ref Module[], path: text): usize? {
     let n = array_len(modules)
     for i in 0..n {
         let m = array_get(modules, i) else { return none }
-        if m.id != 0 && text_util::text_eq(m.path, path) {
+        if m.id != 0 and text_util.text_eq(m.path, path) {
             return some(m.id)
         }
     }
     return none
 }
 
-fn already_loaded(modules: Module[], path: text): bool {
+fn already_loaded(modules: ref Module[], path: text): bool {
     let _id = find_module_by_path(modules, path) else { return false }
     return true
 }
 
-fn has_error(value: diag::Diag?): bool {
+fn has_error(value: diag.Diag?): bool {
     let _error = value else { return false }
     return true
 }
 
-fn has_source(read: source_loader::SourceRead): bool {
-    let _source = read.source else { return read.exceeded != 0 || read.exhausted }
+fn has_source(read: source_loader.SourceRead): bool {
+    let _source = read.source else { return read.exceeded != 0 or read.exhausted }
     return true
 }
 
-fn stack_contains(stack: usize[], depth: usize, mod_id: usize): bool {
+fn stack_contains(stack: ref usize[], depth: usize, mod_id: usize): bool {
     for i in 0..depth {
         let id = array_get(stack, i) else { return false }
         if id == mod_id { return true }
@@ -127,25 +127,25 @@ fn valid_module_name(name: text): bool {
     if n == 0 { return false }
     for i in 0..n {
         let b = text_byte(name, i) else { return false }
-        let is_alpha = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
-        let is_digit = b >= 48 && b <= 57
-        if i == 0 && !is_alpha { return false }
-        if !is_alpha && !is_digit { return false }
+        let is_alpha = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+        let is_digit = b >= 48 and b <= 57
+        if i == 0 and not is_alpha { return false }
+        if not is_alpha and not is_digit { return false }
     }
     return true
 }
 
 // Canonical SDK namespaces map to the existing flat SDK filenames during
 // migration. Project paths are relative to the entry source directory.
-fn import_name(m: Module, tokens: lexer::Lexeme[], node: syntax_expr::Node): text? {
+fn import_name(m: Module, tokens: ref lexer.Lexeme[], node: syntax_expr.Node): text? {
     if node.c == 0 { return token_text(m, tokens, node.label) }
-    let mut path = ""
-    let mut pos = node.c
-    loop {
+    mut path = ""
+    mut pos = node.c
+    while true {
         let component = token_text(m, tokens, pos) else { return none }
-        if !valid_module_name(component) { return none }
+        if not valid_module_name(component) { return none }
         let joined = if text_len(path) == 0 { some(component) } else {
-            text_util::text_cat3(path, if node.op == 3 { "/" } else { "_" }, component)
+            text_util.text_cat3(path, if node.op == 3 { "/" } else { "_" }, component)
         }
         let value = joined else { return none }
         path = value
@@ -159,67 +159,69 @@ fn import_name(m: Module, tokens: lexer::Lexeme[], node: syntax_expr::Node): tex
 // Reject directory symlinks on explicit project imports, under the same
 // stable-project-tree assumption as manifest entry validation.
 fn project_module_path(root: text, file_name: text): text? {
-    let mut actual = root
-    let mut start: usize = 0
+    mut actual = root
+    mut start: usize = 0
     let size = text_len(file_name)
     for i in 0..size {
         let byte = text_byte(file_name, i) else { return none }
         if byte != 47 { continue }
-        let component = text_util::text_slice(file_name, start, i) else { return none }
-        let joined = text_util::path_join(actual, component) else { return none }
-        if host_io::path_test("-L", joined) || !host_io::path_test("-d", joined) { return none }
+        let component = text_util.text_slice(file_name, start, i) else { return none }
+        let joined = text_util.path_join(actual, component) else { return none }
+        if host_io.path_test("-L", joined) or not host_io.path_test("-d", joined) { return none }
         actual = joined
-        start = syntax_expr::advance(i)
+        start = syntax_expr.advance(i)
     }
-    let name = text_util::text_slice(file_name, start, size) else { return none }
-    let path = text_util::path_join(actual, name) else { return none }
-    if host_io::path_test("-L", path) { return none }
+    let name = text_util.text_slice(file_name, start, size) else { return none }
+    let path = text_util.path_join(actual, name) else { return none }
+    if host_io.path_test("-L", path) { return none }
     return some(path)
 }
 
-fn syntax_diag(mod_id: usize, parsed: syntax_expr::Parsed): diag::Diag {
+fn syntax_diag(mod_id: usize, parsed: syntax_expr.Parsed): diag.Diag {
     let code = parsed.error
-    if code == 1 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an expression") }
-    if code == 2 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a closing parenthesis") }
-    if code == 3 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a member name") }
-    if code == 4 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an opening parenthesis") }
-    if code == 5 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an opening brace") }
-    if code == 6 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a closing brace") }
-    if code == 7 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an else branch") }
-    if code == 8 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "unexpected postfix operator") }
-    if code == 9 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "syntax nesting limit is 256, observed at least 257") }
-    if code == 10 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "could not allocate a syntax node") }
-    if code == 11 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "invalid syntax arena entry") }
-    if code == 16 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a type name") }
-    if code == 17 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a numeric bound") }
-    if code == 18 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a numeric range separator") }
-    if code == 19 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a closing bracket") }
-    if code == 20 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "mutability requires an array parameter") }
-    if code == 21 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a closing angle bracket") }
-    if code == 22 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a comma between Result payload types") }
-    if code == 32 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an identifier") }
-    if code == 33 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an assignment") }
-    if code == 34 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a literal constant") }
-    if code == 35 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected in after the loop variable") }
-    if code == 36 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a loop range separator") }
-    if code == 37 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a newline or end of block") }
-    if code == 48 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a declaration") }
-    if code == 49 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a module import path") }
-    if code == 50 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a colon before the type") }
-    if code == 51 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expression-bodied functions require a result type") }
-    if code == 56 { return diag::make(mod_id, "E_FFI", parsed.start, parsed.end, "only the C ABI is supported for foreign declarations") }
-    if code == 55 { return diag::make(mod_id, "E_BORROW", parsed.start, parsed.end, "ref and ref mut currently require an array parameter; escaping loans are unsupported") }
-    if code == 54 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected = after type alias name") }
-    if code == 53 { return diag::make(mod_id, "E_GENERIC", parsed.start, parsed.end, "C ABI declarations require concrete types") }
-    if code == 52 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "ellipsis requires an extern function with fixed parameters") }
-    if code == 230 { return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "comment nesting limit is 256, observed at least 257") }
-    return diag::make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "invalid syntax")
+    if code == 1 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an expression") }
+    if code == 2 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a closing parenthesis") }
+    if code == 3 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a member name") }
+    if code == 4 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an opening parenthesis") }
+    if code == 5 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an opening brace") }
+    if code == 6 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a closing brace") }
+    if code == 7 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an else branch") }
+    if code == 8 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "unexpected postfix operator") }
+    if code == 9 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "syntax nesting limit is 256, observed at least 257") }
+    if code == 10 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "could not allocate a syntax node") }
+    if code == 11 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "invalid syntax arena entry") }
+    if code == 16 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a type name") }
+    if code == 17 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a numeric bound") }
+    if code == 18 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a numeric range separator") }
+    if code == 19 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a closing bracket") }
+    if code == 20 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "mutability requires an array parameter") }
+    if code == 21 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a closing angle bracket") }
+    if code == 22 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a comma between Result payload types") }
+    if code == 32 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an identifier") }
+    if code == 33 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected an assignment") }
+    if code == 34 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a literal constant") }
+    if code == 35 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected in after the loop variable") }
+    if code == 36 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a loop range separator") }
+    if code == 37 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a newline or end of block") }
+    if code == 48 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a declaration") }
+    if code == 49 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a module import path") }
+    if code == 50 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a colon before the type") }
+    if code == 51 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expression-bodied functions require a result type") }
+    if code == 58 { return diag.make(mod_id, "E_UNSUPPORTED", parsed.start, parsed.end, "closures and asynchronous functions are not supported") }
+    if code == 57 { return diag.make(mod_id, "E_ATTRIBUTE", parsed.start, parsed.end, "unknown, conflicting, or malformed declaration attribute") }
+    if code == 56 { return diag.make(mod_id, "E_FFI", parsed.start, parsed.end, "only the C ABI is supported for foreign declarations") }
+    if code == 55 { return diag.make(mod_id, "E_BORROW", parsed.start, parsed.end, "ref and ref mut currently require an array parameter; escaping loans are unsupported") }
+    if code == 54 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected = after type alias name") }
+    if code == 53 { return diag.make(mod_id, "E_GENERIC", parsed.start, parsed.end, "C ABI declarations require concrete types") }
+    if code == 52 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "ellipsis requires an extern function with fixed parameters") }
+    if code == 230 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "comment nesting limit is 256, observed at least 257") }
+    return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "invalid syntax")
 }
 
-fn read_dependency(path: text, limit: usize): source_loader::SourceRead {
-    let fd = host_io::open_regular(path) else { return source_loader::SourceRead(none, 0, false) }
-    let result = source_loader::read_limited(fd, limit)
-    if !file_close(fd) { return source_loader::SourceRead(none, 0, false) }
+fn read_dependency(path: text, limit: usize): source_loader.SourceRead {
+    let fd = host_io.open_regular(path) else { return source_loader.SourceRead(none, 0, false) }
+    let result = source_loader.read_limited(fd, limit)
+    if not file_close(fd) { return source_loader.SourceRead(none, 0, false) }
     return result
 }
 
@@ -228,25 +230,25 @@ fn has_library_path(root: text?): bool {
     return text_len(directory) != 0
 }
 
-fn interface_ok(m: Module, nodes: syntax_expr::Node[]): bool {
+fn interface_ok(m: Module, nodes: ref syntax_expr.Node[]): bool {
     let program = mod_node(m, nodes, m.prog_node) else { return false }
-    let mut next = program.a
+    mut next = program.a
     if next == 0 { return false }
     while next != 0 {
         let link = mod_node(m, nodes, next) else { return false }
         let item = mod_node(m, nodes, link.a) else { return false }
         if item.tag == 42 {
             if (item.op & 3) != 3 { return false }
-        } else if (item.tag != 43 && item.tag != 45) || (item.op & 1) == 0 { return false }
+        } elif (item.tag != 43 and item.tag != 45 and item.tag != 46) or (item.op & 1) == 0 { return false }
         next = link.b
     }
     return true
 }
 
-pub fn validate_interface(source: text): bool {
-    let mut modules: Module[] = array_new()
-    let mut tokens: lexer::Lexeme[] = array_new()
-    let mut nodes: syntax_expr::Node[] = array_new()
+public fn validate_interface(source: text): bool {
+    mut modules: Module[] = array_new()
+    mut tokens: lexer.Lexeme[] = array_new()
+    mut nodes: syntax_expr.Node[] = array_new()
     let error = parse_into(0, "", "<library interface>", source, modules, tokens, nodes)
     let _error = error else {
         let m = array_get(modules, 0) else { return false }
@@ -255,54 +257,54 @@ pub fn validate_interface(source: text): bool {
     return false
 }
 
-pub fn library_source(modules: Module[], tokens: lexer::Lexeme[], nodes: syntax_expr::Node[]): bool {
+public fn library_source(modules: ref Module[], tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[]): bool {
     let m = array_get(modules, 0) else { return false }
     let program = mod_node(m, nodes, m.prog_node) else { return false }
-    let mut found_export = false
-    let mut next = program.a
+    mut found_export = false
+    mut next = program.a
     while next != 0 {
         let link = mod_node(m, nodes, next) else { return false }
         let item = mod_node(m, nodes, link.a) else { return false }
         if item.tag == 42 {
             let name = token_text(m, tokens, item.label) else { return false }
-            if text_util::text_eq(name, "main") { return false }
+            if text_util.text_eq(name, "main") { return false }
             if (item.op & 4) != 0 { found_export = true }
-        } else if item.tag != 41 && item.tag != 43 && item.tag != 45 && item.tag != 22 { return false }
+        } elif item.tag != 41 and item.tag != 43 and item.tag != 45 and item.tag != 46 and item.tag != 22 { return false }
         next = link.b
     }
     return found_export
 }
 
-fn dependency(named: text, packages: tkl::Dependency[]): tkl::Dependency? {
+fn dependency(named: text, packages: ref tkl.Dependency[]): tkl.Dependency? {
     for i in 0..array_len(packages) {
         let dep = array_get(packages, i) else { return none }
-        if text_util::text_eq(named, dep.name) { return some(dep) }
+        if text_util.text_eq(named, dep.name) { return some(dep) }
     }
     return none
 }
 
-fn limit_error(option: text, limit: usize, observed: usize, mod_id: usize, start: usize, end: usize): diag::Diag {
-    return diag::make(mod_id, "E_MODULE_LIMIT", start, end, diag::limit_message(option, limit, observed))
+fn limit_error(option: text, limit: usize, observed: usize, mod_id: usize, start: usize, end: usize): diag.Diag {
+    return diag.make(mod_id, "E_MODULE_LIMIT", start, end, diag.limit_message(option, limit, observed))
 }
 
-fn module_limit_error(limit: usize, loaded: usize, mod_id: usize, decl: ImportDecl): diag::Diag {
+fn module_limit_error(limit: usize, loaded: usize, mod_id: usize, decl: ImportDecl): diag.Diag {
     let observed = checked_add(loaded, 1) else {
-        return diag::make(mod_id, "E_MODULE_LIMIT", decl.start, decl.end, "limits.modules count overflow")
+        return diag.make(mod_id, "E_MODULE_LIMIT", decl.start, decl.end, "limits.modules count overflow")
     }
     return limit_error("limits.modules", limit, observed, mod_id, decl.start, decl.end)
 }
 
-pub fn source_allowance(limits: Limits, used: usize): usize {
+public fn source_allowance(limits: Limits, used: usize): usize {
     let remaining = checked_sub(limits.source_bytes, used) else { return 0 }
     return if remaining < limits.file_bytes { remaining } else { limits.file_bytes }
 }
 
-fn source_total(size: usize, limits: Limits, used: usize, mod_id: usize, start: usize, end: usize): Result<usize, diag::Diag> {
-    if size > limits.file_bytes && source_allowance(limits, used) == limits.file_bytes {
+fn source_total(size: usize, limits: Limits, used: usize, mod_id: usize, start: usize, end: usize): Result<usize, diag.Diag> {
+    if size > limits.file_bytes and source_allowance(limits, used) == limits.file_bytes {
         return error(limit_error("limits.file-bytes", limits.file_bytes, size, mod_id, start, end))
     }
     let total = checked_add(used, size) else {
-        return error(diag::make(mod_id, "E_MODULE_LIMIT", start, end, "limits.source-bytes count overflow"))
+        return error(diag.make(mod_id, "E_MODULE_LIMIT", start, end, "limits.source-bytes count overflow"))
     }
     if total > limits.source_bytes {
         return error(limit_error("limits.source-bytes", limits.source_bytes, total, mod_id, start, end))
@@ -310,9 +312,9 @@ fn source_total(size: usize, limits: Limits, used: usize, mod_id: usize, start: 
     return total
 }
 
-pub fn source_read_error(read: source_loader::SourceRead, limits: Limits, used: usize, mod_id: usize,
-    start: usize, end: usize): diag::Diag? {
-    if read.exhausted { return some(diag::make(mod_id, "E_MODULE_LIMIT", start, end, "source storage exhausted")) }
+public fn source_read_error(read: source_loader.SourceRead, limits: Limits, used: usize, mod_id: usize,
+    start: usize, end: usize): diag.Diag? {
+    if read.exhausted { return some(diag.make(mod_id, "E_MODULE_LIMIT", start, end, "source storage exhausted")) }
     if read.exceeded == 0 { return none }
     let _total = source_total(read.exceeded, limits, used, mod_id, start, end) else error failure {
         return some(failure)
@@ -320,58 +322,58 @@ pub fn source_read_error(read: source_loader::SourceRead, limits: Limits, used: 
     return none
 }
 
-fn charge_source(size: usize, limits: Limits, used: mut usize[1], mod_id: usize, start: usize, end: usize): diag::Diag? {
-    let before = array_get(used, 0) else { return some(diag::make(mod_id, "E_INTERNAL", start, end, "missing source budget")) }
+fn charge_source(size: usize, limits: Limits, used: ref mut usize[1], mod_id: usize, start: usize, end: usize): diag.Diag? {
+    let before = array_get(used, 0) else { return some(diag.make(mod_id, "E_INTERNAL", start, end, "missing source budget")) }
     let total = source_total(size, limits, before, mod_id, start, end) else error failure { return some(failure) }
-    if !array_set(used, 0, total) { return some(diag::make(mod_id, "E_INTERNAL", start, end, "missing source budget")) }
+    if not array_set(used, 0, total) { return some(diag.make(mod_id, "E_INTERNAL", start, end, "missing source budget")) }
     return none
 }
 
 struct LoadOptions {
-    sdk_root: text?
-    target: u8
-    lto: bool
-    limits: Limits
+    public sdk_root: text?
+    public target: u8
+    public lto: bool
+    public limits: Limits
 }
 
-fn package_import(mod_id: usize, decl: ImportDecl, stack: mut usize[], depth: usize, options: LoadOptions, used: mut usize[1], packages: tkl::Dependency[],
-    library_data: mut u8[], link_inputs: mut tkl::LinkInput[], modules: mut Module[],
-    imports: mut ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[]): diag::Diag? {
-    let missing = diag::make(mod_id, "E_PACKAGE", decl.start, decl.end, "library is absent from the project dependencies")
+fn package_import(mod_id: usize, decl: ImportDecl, stack: ref mut usize[], depth: usize, options: LoadOptions, used: ref mut usize[1], packages: ref tkl.Dependency[],
+    library_data: ref mut u8[], link_inputs: ref mut tkl.LinkInput[], modules: ref mut Module[],
+    imports: ref mut ImportEdge[], tokens: ref mut lexer.Lexeme[], nodes: ref mut syntax_expr.Node[]): diag.Diag? {
+    let missing = diag.make(mod_id, "E_PACKAGE", decl.start, decl.end, "library is absent from the project dependencies")
     let dep = dependency(decl.name, packages) else { return some(missing) }
     let previous = find_module_by_path(modules, dep.path)
     let existing = previous else {
         let id = array_len(modules)
         if id >= options.limits.modules { return some(module_limit_error(options.limits.modules, id, mod_id, decl)) }
-        let invalid = diag::make(mod_id, "E_PACKAGE", decl.start, decl.end, "invalid or mismatched installed library")
-        let mut bytes: u8[] = array_new()
-        if !tkl::read_path(dep.path, bytes) { return some(invalid) }
-        if text_len(dep.hash) != 0 && !digest::matches(bytes, dep.hash) {
-            return some(diag::make(mod_id, "E_PACKAGE_HASH", decl.start, decl.end, "installed package differs from tick.lock"))
+        let invalid = diag.make(mod_id, "E_PACKAGE", decl.start, decl.end, "invalid or mismatched installed library")
+        mut bytes: u8[] = array_new()
+        if not tkl.read_path(dep.path, bytes) { return some(invalid) }
+        if text_len(dep.hash) != 0 and not digest.matches(bytes, dep.hash) {
+            return some(diag.make(mod_id, "E_PACKAGE_HASH", decl.start, decl.end, "installed package differs from tick.lock"))
         }
-        let mut objects: tkl::Object[] = array_new()
-        let mut unit_tokens: lexer::Lexeme[] = array_new()
-        let mut unit_nodes: syntax_expr::Node[] = array_new()
-        let header = tkl::decode_into(bytes, objects, unit_tokens, unit_nodes) else { return some(invalid) }
-        if !text_util::text_eq(header.name, dep.name) || !text_util::text_eq(header.version, dep.version) {
+        mut objects: tkl.Object[] = array_new()
+        mut unit_tokens: lexer.Lexeme[] = array_new()
+        mut unit_nodes: syntax_expr.Node[] = array_new()
+        let header = tkl.decode_into(bytes, objects, unit_tokens, unit_nodes) else { return some(invalid) }
+        if not text_util.text_eq(header.name, dep.name) or not text_util.text_eq(header.version, dep.version) {
             return some(invalid)
         }
-        if tkl::source_archive(bytes) {
+        if tkl.source_archive(bytes) {
             let charge = charge_source(text_len(header.unit), options.limits, used, mod_id, decl.start, decl.end)
             if has_error(charge) { return charge }
-            if text_len(dep.hash) == 0 || !source_package::valid(header.unit) { return some(invalid) }
+            if text_len(dep.hash) == 0 or not source_package.valid(header.unit) { return some(invalid) }
             let parsed = parse_into(id, dep.name, dep.path, header.unit, modules, tokens, nodes)
             let _failed = parsed else {
-                if !array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible, "")) { return some(invalid) }
+                if not array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible, "")) { return some(invalid) }
                 return load_module_recursive(id, false, "", false, depth, options, modules, imports, tokens, nodes,
                     stack, used, packages, library_data, link_inputs)
             }
             return parsed
         }
-        let payload = tkl::selected(objects, options.target) else {
-            return some(diag::make(mod_id, "E_PACKAGE_TARGET", decl.start, decl.end, "library has no object for the selected target"))
+        let payload = tkl.selected(objects, options.target) else {
+            return some(diag.make(mod_id, "E_PACKAGE_TARGET", decl.start, decl.end, "library has no object for the selected target"))
         }
-        if options.lto && text_len(header.unit) != 0 {
+        if options.lto and text_len(header.unit) != 0 {
             let charge = charge_source(text_len(header.unit), options.limits, used, mod_id, decl.start, decl.end)
             if has_error(charge) { return charge }
             let parsed = attach(id, dep.name, dep.path, header.unit, header.root,
@@ -381,18 +383,18 @@ fn package_import(mod_id: usize, decl: ImportDecl, stack: mut usize[], depth: us
                 // Only the validated exported definitions are visible through
                 // the import edge. This unit replaces its entire native object.
                 let root = mod_node(m, nodes, m.prog_node) else { return some(invalid) }
-                let mut next = root.a
+                mut next = root.a
                 while next != 0 {
                     let link = mod_node(m, nodes, next) else { return some(invalid) }
                     let n = mod_node(m, nodes, link.a) else { return some(invalid) }
-                    if n.tag == 42 && (n.op & 4) != 0 {
+                    if n.tag == 42 and (n.op & 4) != 0 {
                         let at = checked_add(m.node_start, link.a) else { return some(invalid) }
-                        if !array_set(nodes, at, syntax_expr::Node(n.tag, n.op | 1, n.start, n.end,
+                        if not array_set(nodes, at, syntax_expr.Node(n.tag, n.op | 1, n.start, n.end,
                             n.a, n.b, n.c, n.label)) { return some(invalid) }
                     }
                     next = link.b
                 }
-                if !array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible, "")) { return some(invalid) }
+                if not array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible, "")) { return some(invalid) }
                 return none
             }
             return parsed
@@ -402,20 +404,20 @@ fn package_import(mod_id: usize, decl: ImportDecl, stack: mut usize[], depth: us
         let error = parse_into(id, dep.name, dep.path, header.interface, modules, tokens, nodes)
         let _error = error else {
             let library = array_get(modules, id) else { return some(invalid) }
-            if !interface_ok(library, nodes) { return some(invalid) }
+            if not interface_ok(library, nodes) { return some(invalid) }
             let start = array_len(library_data)
             let end = checked_add(start, payload.len) else { return some(invalid) }
-            if end > tkl::size_limit() || !tkl::copy(bytes, payload.start, payload.len, library_data) ||
-                !array_push(link_inputs, tkl::LinkInput(start, payload.len)) ||
-                !array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible, "")) { return some(invalid) }
+            if end > tkl.size_limit() or not tkl.copy(bytes, payload.start, payload.len, library_data) or
+                not array_push(link_inputs, tkl.LinkInput(start, payload.len)) or
+                not array_push(imports, ImportEdge(mod_id, decl.qualifier, id, decl.visible, "")) { return some(invalid) }
             return none
         }
         return error
     }
     if stack_contains(stack, depth, existing) {
-        return some(diag::make(mod_id, "E_MODULE_CYCLE", decl.start, decl.end, "package dependency cycle"))
+        return some(diag.make(mod_id, "E_MODULE_CYCLE", decl.start, decl.end, "package dependency cycle"))
     }
-    if !array_push(imports, ImportEdge(mod_id, decl.qualifier, existing, decl.visible, "")) { return some(missing) }
+    if not array_push(imports, ImportEdge(mod_id, decl.qualifier, existing, decl.visible, "")) { return some(missing) }
     return none
 }
 
@@ -426,58 +428,58 @@ fn load_module_recursive(
     sdk: bool,
     depth: usize,
     options: LoadOptions,
-    modules: mut Module[],
-    imports: mut ImportEdge[],
-    tokens: mut lexer::Lexeme[],
-    nodes: mut syntax_expr::Node[],
-    stack: mut usize[],
-    used: mut usize[1],
-    packages: tkl::Dependency[],
-    library_data: mut u8[],
-    link_inputs: mut tkl::LinkInput[]
-): diag::Diag? {
+    modules: ref mut Module[],
+    imports: ref mut ImportEdge[],
+    tokens: ref mut lexer.Lexeme[],
+    nodes: ref mut syntax_expr.Node[],
+    stack: ref mut usize[],
+    used: ref mut usize[1],
+    packages: ref tkl.Dependency[],
+    library_data: ref mut u8[],
+    link_inputs: ref mut tkl.LinkInput[]
+): diag.Diag? {
     if depth > 256 {
         return some(limit_error("module import depth", 256, depth, mod_id, 0, 0))
     }
     let m = array_get(modules, mod_id) else {
-        return some(diag::make(mod_id, "E_MODULE_IO", 0, 0, "internal module index error"))
+        return some(diag.make(mod_id, "E_MODULE_IO", 0, 0, "internal module index error"))
     }
     let prog = mod_node(m, nodes, m.prog_node) else {
-        return some(diag::make(mod_id, "E_SYNTAX", 0, 0, "missing program node"))
+        return some(diag.make(mod_id, "E_SYNTAX", 0, 0, "missing program node"))
     }
 
-    let mut declarations: ImportDecl[] = array_new()
-    let mut link_id = prog.a
-    let mut count: usize = 0
-    while link_id != 0 && count < prog.b {
+    mut declarations: ImportDecl[] = array_new()
+    mut link_id = prog.a
+    mut count: usize = 0
+    while link_id != 0 and count < prog.b {
         let link = mod_node(m, nodes, link_id) else { break }
         let item = mod_node(m, nodes, link.a) else { break }
         if item.tag == 41 {
             let iname = import_name(m, tokens, item) else {
-                return some(diag::make(mod_id, "E_MODULE_NAME", item.start, item.end, "invalid module name"))
+                return some(diag.make(mod_id, "E_MODULE_NAME", item.start, item.end, "invalid module name"))
             }
             let qualifier = token_text(m, tokens, if item.a == 0 { item.label } else { item.a }) else {
-                return some(diag::make(mod_id, "E_MODULE_NAME", item.start, item.end, "invalid module qualifier"))
+                return some(diag.make(mod_id, "E_MODULE_NAME", item.start, item.end, "invalid module qualifier"))
             }
             for j in 0..array_len(declarations) {
                 let prev = array_get(declarations, j) else { break }
-                if text_util::text_eq(prev.qualifier, qualifier) {
-                    return some(diag::make(mod_id, "E_MODULE_DUPLICATE", item.start, item.end, "duplicate module qualifier"))
+                if text_util.text_eq(prev.qualifier, qualifier) {
+                    return some(diag.make(mod_id, "E_MODULE_DUPLICATE", item.start, item.end, "duplicate module qualifier"))
                 }
             }
-            if !array_push(declarations, ImportDecl(iname, qualifier, item.start, item.end, item.op, item.b != 0)) {
-                return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
+            if not array_push(declarations, ImportDecl(iname, qualifier, item.start, item.end, item.op, item.b != 0)) {
+                return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
             }
-        } else if !is_entry {
+        } elif not is_entry {
             if item.tag == 42 {
                 let fname = token_text(m, tokens, item.label) else {
-                    return some(diag::make(mod_id, "E_MODULE_BODY", item.start, item.end, "invalid function name"))
+                    return some(diag.make(mod_id, "E_MODULE_BODY", item.start, item.end, "invalid function name"))
                 }
-                if text_util::text_eq(fname, "main") {
-                    return some(diag::make(mod_id, "E_MODULE_BODY", item.start, item.end, "only the entry file can declare `main`"))
+                if text_util.text_eq(fname, "main") {
+                    return some(diag.make(mod_id, "E_MODULE_BODY", item.start, item.end, "only the entry file can declare `main`"))
                 }
-            } else if item.tag != 43 && item.tag != 45 && item.tag != 22 {
-                return some(diag::make(mod_id, "E_MODULE_BODY", item.start, item.end, "imported modules cannot contain executable top-level statements"))
+            } elif item.tag != 43 and item.tag != 45 and item.tag != 46 and item.tag != 22 {
+                return some(diag.make(mod_id, "E_MODULE_BODY", item.start, item.end, "imported modules cannot contain executable top-level statements"))
             }
         }
         link_id = link.b
@@ -486,16 +488,16 @@ fn load_module_recursive(
     }
 
     if depth < array_len(stack) {
-        if !array_set(stack, depth, mod_id) {
-            return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
+        if not array_set(stack, depth, mod_id) {
+            return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
         }
     } else {
-        if !array_push(stack, mod_id) {
-            return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
+        if not array_push(stack, mod_id) {
+            return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
         }
     }
     let active_depth = checked_add(depth, 1) else {
-        return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "depth overflow"))
+        return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "depth overflow"))
     }
 
     for i in 0..array_len(declarations) {
@@ -503,8 +505,8 @@ fn load_module_recursive(
         let iname = declaration.name
         let istart = declaration.start
         let iend = declaration.end
-        if declaration.kind != 3 && !valid_module_name(iname) {
-            return some(diag::make(mod_id, "E_MODULE_NAME", istart, iend, "a module name must be a single identifier"))
+        if declaration.kind != 3 and not valid_module_name(iname) {
+            return some(diag.make(mod_id, "E_MODULE_NAME", istart, iend, "a module name must be a single identifier"))
         }
         if declaration.kind == 2 {
             let error = package_import(mod_id, declaration, stack, active_depth, options, used, packages, library_data, link_inputs,
@@ -512,46 +514,46 @@ fn load_module_recursive(
             let _error = error else { continue }
             return error
         }
-        let file_name = text_util::text_cat(iname, ".tk") else {
-            return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
+        let file_name = text_util.text_cat(iname, ".tk") else {
+            return some(diag.make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
         }
         let entry = array_get(modules, 0) else {
-            return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing entry module"))
+            return some(diag.make(mod_id, "E_INTERNAL", istart, iend, "missing entry module"))
         }
         let local_path = if declaration.kind == 3 {
-            project_module_path(text_util::path_dir(entry.path), file_name)
-        } else { text_util::path_join(dir, file_name) } else {
-            return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
+            project_module_path(text_util.path_dir(entry.path), file_name)
+        } else { text_util.path_join(dir, file_name) } else {
+            return some(diag.make(mod_id, "E_MODULE_IO", istart, iend, "invalid module path"))
         }
-        if declaration.kind == 3 || (!sdk && declaration.kind == 0) {
-            if text_util::text_eq(entry.path, local_path) || (declaration.kind == 0 && text_util::text_eq(text_util::path_base(entry.path), file_name)) {
-                return some(diag::make(mod_id, "E_MODULE_CYCLE", istart, iend, "module import cycle"))
+        if declaration.kind == 3 or (not sdk and declaration.kind == 0) {
+            if text_util.text_eq(entry.path, local_path) or (declaration.kind == 0 and text_util.text_eq(text_util.path_base(entry.path), file_name)) {
+                return some(diag.make(mod_id, "E_MODULE_CYCLE", istart, iend, "module import cycle"))
             }
         }
-        let mut dep_path = local_path
-        let mut dep_sdk = sdk && declaration.kind != 3
+        mut dep_path = local_path
+        mut dep_sdk = sdk and declaration.kind != 3
         // A local module needs no existence probes when there is no SDK
         // fallback. Only fall back on absence, never on a failed read or link.
-        let spent = array_get(used, 0) else { return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing source budget")) }
+        let spent = array_get(used, 0) else { return some(diag.make(mod_id, "E_INTERNAL", istart, iend, "missing source budget")) }
         let allowance = source_allowance(options.limits, spent)
-        let mut local = source_loader::SourceRead(none, 0, false)
-        if declaration.kind == 0 && !sdk && has_library_path(options.sdk_root) {
-            if !already_loaded(modules, local_path) {
+        mut local = source_loader.SourceRead(none, 0, false)
+        if declaration.kind == 0 and not sdk and has_library_path(options.sdk_root) {
+            if not already_loaded(modules, local_path) {
                 local = read_dependency(local_path, allowance)
-                if !has_source(local) && !host_io::path_test("-L", local_path) &&
-                    !host_io::path_test("-e", local_path) { dep_sdk = true }
+                if not has_source(local) and not host_io.path_test("-L", local_path) and
+                    not host_io.path_test("-e", local_path) { dep_sdk = true }
             }
         }
-        if declaration.kind == 1 || (!sdk && dep_sdk) {
+        if declaration.kind == 1 or (not sdk and dep_sdk) {
             if has_library_path(options.sdk_root) {
-                let directory = options.sdk_root else { return some(diag::make(mod_id, "E_INTERNAL", istart, iend, "missing SDK root")) }
-                let resolved = text_util::path_join(directory, file_name) else {
-                    return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "invalid SDK module path"))
+                let directory = options.sdk_root else { return some(diag.make(mod_id, "E_INTERNAL", istart, iend, "missing SDK root")) }
+                let resolved = text_util.path_join(directory, file_name) else {
+                    return some(diag.make(mod_id, "E_MODULE_IO", istart, iend, "invalid SDK module path"))
                 }
                 dep_path = resolved
                 dep_sdk = true
-            } else if declaration.kind == 1 {
-                return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "TICK_STDLIB is required for an explicit SDK import"))
+            } elif declaration.kind == 1 {
+                return some(diag.make(mod_id, "E_MODULE_IO", istart, iend, "TICK_STDLIB is required for an explicit SDK import"))
             }
         }
         let sdk_name = if dep_sdk { iname } else { "" }
@@ -562,22 +564,22 @@ fn load_module_recursive(
             let read_error = source_read_error(read, options.limits, spent, mod_id, istart, iend)
             if has_error(read_error) { return read_error }
             let dep_source = read.source else {
-                let msg = text_util::text_cat3("cannot read module `", dep_path, "`") else {
-                    return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, "cannot read module"))
+                let msg = text_util.text_cat3("cannot read module `", dep_path, "`") else {
+                    return some(diag.make(mod_id, "E_MODULE_IO", istart, iend, "cannot read module"))
                 }
-                return some(diag::make(mod_id, "E_MODULE_IO", istart, iend, msg))
+                return some(diag.make(mod_id, "E_MODULE_IO", istart, iend, msg))
             }
             let charge = charge_source(text_len(dep_source), options.limits, used, mod_id, istart, iend)
             if has_error(charge) { return charge }
             let err = parse_into(new_id, iname, dep_path, dep_source, modules, tokens, nodes)
             let _has_err = err else {
-                if !array_push(imports, ImportEdge(mod_id, declaration.qualifier, new_id, declaration.visible, sdk_name)) {
-                    return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
+                if not array_push(imports, ImportEdge(mod_id, declaration.qualifier, new_id, declaration.visible, sdk_name)) {
+                    return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
                 }
                 let next_depth = checked_add(depth, 1) else {
-                    return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "depth overflow"))
+                    return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "depth overflow"))
                 }
-                let rec_err = load_module_recursive(new_id, false, text_util::path_dir(dep_path), dep_sdk, next_depth, options,
+                let rec_err = load_module_recursive(new_id, false, text_util.path_dir(dep_path), dep_sdk, next_depth, options,
                     modules, imports, tokens, nodes, stack, used, packages, library_data, link_inputs)
                 let _has_rec = rec_err else { continue }
                 return rec_err
@@ -585,49 +587,49 @@ fn load_module_recursive(
             return err
         }
         if stack_contains(stack, active_depth, dep_id) {
-            return some(diag::make(mod_id, "E_MODULE_CYCLE", istart, iend, "module import cycle"))
+            return some(diag.make(mod_id, "E_MODULE_CYCLE", istart, iend, "module import cycle"))
         }
-        if !array_push(imports, ImportEdge(mod_id, declaration.qualifier, dep_id, declaration.visible, sdk_name)) {
-            return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
+        if not array_push(imports, ImportEdge(mod_id, declaration.qualifier, dep_id, declaration.visible, sdk_name)) {
+            return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "out of memory"))
         }
     }
 
     return none
 }
 
-pub fn parse_into(
+public fn parse_into(
     mod_id: usize,
     name: text,
     path: text,
     source: text,
-    modules: mut Module[],
-    tokens: mut lexer::Lexeme[],
-    nodes: mut syntax_expr::Node[]
-): diag::Diag? {
+    modules: ref mut Module[],
+    tokens: ref mut lexer.Lexeme[],
+    nodes: ref mut syntax_expr.Node[]
+): diag.Diag? {
     let size = text_len(source)
     if size > 4294967295 {
         let _stored = array_push(modules, Module(mod_id, name, path, "", 0, 0, 0, 0, 0))
         return some(limit_error("32-bit token offset", 4294967295, size, mod_id, 0, 0))
     }
-    let mut local_tokens: lexer::Lexeme[] = array_new()
-    if !lexer::collect(source, local_tokens) {
+    mut local_tokens: lexer.Lexeme[] = array_new()
+    if not lexer.collect(source, local_tokens) {
         let count = array_len(local_tokens)
         let index = checked_sub(count, 1) else {
-            return some(diag::make(mod_id, "E_SYNTAX", 0, 0, "lexical analysis failed"))
+            return some(diag.make(mod_id, "E_SYNTAX", 0, 0, "lexical analysis failed"))
         }
         let last = array_get(local_tokens, index) else {
-            return some(diag::make(mod_id, "E_SYNTAX", 0, 0, "lexical analysis failed"))
+            return some(diag.make(mod_id, "E_SYNTAX", 0, 0, "lexical analysis failed"))
         }
         if last.token.kind >= 224 {
             let _stored = array_push(modules, Module(mod_id, name, path, source, 0, 0, 0, 0, 0))
-            return some(syntax_diag(mod_id, syntax_expr::diagnostic(last.token.kind, last)))
+            return some(syntax_diag(mod_id, syntax_expr.diagnostic(last.token.kind, last)))
         }
-        return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "token allocation failed"))
+        return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "token allocation failed"))
     }
-    let mut local_nodes: syntax_expr::Node[] = array_new()
-    let parsed = syntax_program::parse(source, local_tokens, local_nodes)
+    mut local_nodes: syntax_expr.Node[] = array_new()
+    let parsed = syntax_program.parse(source, local_tokens, local_nodes)
     if parsed.error != 0 {
-        let mut m_tmp = Module(mod_id, name, path, source, 0, 0, 0, 0, 0)
+        mut m_tmp = Module(mod_id, name, path, source, 0, 0, 0, 0, 0)
         // Temporarily push module so render_diag can display the syntax error
         let _ = array_push(modules, m_tmp)
         return some(syntax_diag(mod_id, parsed))
@@ -636,57 +638,57 @@ pub fn parse_into(
 }
 
 fn attach(mod_id: usize, name: text, path: text, source: text, root: usize,
-    local_tokens: lexer::Lexeme[], local_nodes: syntax_expr::Node[], modules: mut Module[],
-    tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[]): diag::Diag? {
+    local_tokens: ref lexer.Lexeme[], local_nodes: ref syntax_expr.Node[], modules: ref mut Module[],
+    tokens: ref mut lexer.Lexeme[], nodes: ref mut syntax_expr.Node[]): diag.Diag? {
     let tok_start = array_len(tokens)
     let tok_count = array_len(local_tokens)
     for i in 0..tok_count {
         let t = array_get(local_tokens, i) else { break }
-        if !array_push(tokens, t) {
-            return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "token allocation failed"))
+        if not array_push(tokens, t) {
+            return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "token allocation failed"))
         }
     }
     let node_start = array_len(nodes)
     let node_count = array_len(local_nodes)
     for i in 0..node_count {
         let nd = array_get(local_nodes, i) else { break }
-        if !array_push(nodes, nd) {
-            return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "node allocation failed"))
+        if not array_push(nodes, nd) {
+            return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "node allocation failed"))
         }
     }
     let m = Module(mod_id, name, path, source, tok_start, tok_count, node_start, node_count, root)
-    if !array_push(modules, m) {
-        return some(diag::make(mod_id, "E_MODULE_LIMIT", 0, 0, "module allocation failed"))
+    if not array_push(modules, m) {
+        return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "module allocation failed"))
     }
     return none
 }
 
-pub fn load_project(
+public fn load_project(
     entry_path: text,
     entry_source: text,
-    modules: mut Module[],
-    imports: mut ImportEdge[],
-    tokens: mut lexer::Lexeme[],
-    nodes: mut syntax_expr::Node[]
-): diag::Diag? {
-    let mut packages: tkl::Dependency[] = array_new()
-    let mut library_data: u8[] = array_new()
-    let mut link_inputs: tkl::LinkInput[] = array_new()
+    modules: ref mut Module[],
+    imports: ref mut ImportEdge[],
+    tokens: ref mut lexer.Lexeme[],
+    nodes: ref mut syntax_expr.Node[]
+): diag.Diag? {
+    mut packages: tkl.Dependency[] = array_new()
+    mut library_data: u8[] = array_new()
+    mut link_inputs: tkl.LinkInput[] = array_new()
     return load_with_packages(entry_path, entry_source, modules, imports, tokens, nodes,
         0, false, default_limits(), packages, library_data, link_inputs)
 }
 
-pub fn load_with_packages(entry_path: text, entry_source: text, modules: mut Module[],
-    imports: mut ImportEdge[], tokens: mut lexer::Lexeme[], nodes: mut syntax_expr::Node[],
-    target: u8, lto: bool, limits: Limits, packages: tkl::Dependency[], library_data: mut u8[], link_inputs: mut tkl::LinkInput[]): diag::Diag? {
-    let mut used = array_fill(usize(0), 1)
+public fn load_with_packages(entry_path: text, entry_source: text, modules: ref mut Module[],
+    imports: ref mut ImportEdge[], tokens: ref mut lexer.Lexeme[], nodes: ref mut syntax_expr.Node[],
+    target: u8, lto: bool, limits: Limits, packages: ref tkl.Dependency[], library_data: ref mut u8[], link_inputs: ref mut tkl.LinkInput[]): diag.Diag? {
+    mut used = array_fill(usize(0), 1)
     let charge = charge_source(text_len(entry_source), limits, used, 0, 0, 0)
     if has_error(charge) { return charge }
     let err = parse_into(0, "", entry_path, entry_source, modules, tokens, nodes)
     let _has_err = err else {
-        let dir = text_util::path_dir(entry_path)
-        let mut stack: usize[] = array_new()
-        let options = LoadOptions(host_io::environment("TICK_STDLIB"), target, lto, limits)
+        let dir = text_util.path_dir(entry_path)
+        mut stack: usize[] = array_new()
+        let options = LoadOptions(host_io.environment("TICK_STDLIB"), target, lto, limits)
         return load_module_recursive(0, true, dir, false, 0, options, modules, imports, tokens, nodes, stack,
             used, packages, library_data, link_inputs)
     }

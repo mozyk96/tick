@@ -1,0 +1,20 @@
+// Hosted PPM export, separate from the portable rasterizer.
+use std.tlgp
+use std.file
+
+public fn save_ppm(pixels: ref u8[], size: tlgp.Size, path: text): bool {
+    if not tlgp.valid(pixels, size) { return false }
+    let mut slot: usize[1] = [0]
+    let _ = file.open(path, slot, file.truncate()) else error cause { return false }
+    let header = "P6\n{size.width} {size.height}\n255\n"
+    let mut ok = write_ppm(pixels, slot, header)
+    let _ = file.close(slot) else error cause { return false }
+    return ok
+}
+
+fn write_ppm(pixels: ref u8[], slot: ref mut usize[1], header: text): bool {
+    let _ = file.write_text(slot, header) else error cause { return false }
+    let _ = file.write_region(slot, pixels, 0, pixels.len()) else error cause { return false }
+    return true
+}
+

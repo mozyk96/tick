@@ -17,7 +17,7 @@ for target in i686-unknown-linux-gnu i686-pc-windows-gnu aarch64-unknown-linux-g
     file "$d/$target.o"
 done
 cat > "$d/negative.tk" <<'TK'
-fn duplicate<T>(a: mut T[], b: T[]) {}
+fn duplicate<T>(a: ref mut T[], b: ref T[]) {}
 fn main() {
     let mut items: i32[] = array_new()
     duplicate<i32>(items, items)
@@ -36,8 +36,8 @@ printf 'struct Box<T> { value: T }\nlet x = Box<u8>(256)\n' > "$d/negative.tk"
 if "$c" check "$d/negative.tk"; then exit 1; fi
 printf 'struct A { x: i32 }\nfn f(n: i32) {}\nlet a = A(1)\na.f()\n' > "$d/negative.tk"
 reject E_METHOD
-printf 'pub struct A { x: i32 }\nfn f(a: A) {}\n' > "$d/a.tk"
-printf 'use module(a)\nlet value = a::A(1)\nvalue.f()\n' > "$d/negative.tk"
+printf 'public struct A { x: i32 }\nfn f(a: A) {}\n' > "$d/a.tk"
+printf 'use project.a\nlet value = a.A(1)\nvalue.f()\n' > "$d/negative.tk"
 reject E_MODULE_PRIVATE
 bootstrap/verify_source_packages.sh "$c"
 bootstrap/verify_smart_build.sh "$c"

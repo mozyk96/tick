@@ -1,0 +1,25 @@
+extern "C" fn c_read(bytes: ref u8[8]): u32
+extern "C" fn c_write(bytes: ref mut u8[8]): i32
+extern "C" fn c_callback(callback: extern fn(ref mut u8[8]): i32): i32
+extern "C" fn c_get_writer(): extern fn(ref mut u8[8]): i32
+extern "C" fn c_tail(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, bytes: ref mut u8[8]): i32
+
+export "C" fn tick_fill(bytes: ref mut u8[8]): i32 {
+    if not buffer_set(bytes, 0, 91) or not buffer_set(bytes, 7, 37) { return 1 }
+    if buffer_set(bytes, 8, 255) { return 2 }
+    return 0
+}
+
+fn main(): i32 {
+    let mut bytes = zero_bytes(8)
+    if not buffer_set(bytes, 0, 7) { return 1 }
+    if c_read(bytes) != 7 { return 2 }
+    if c_write(bytes) != 0 or (buffer_byte(bytes, 0) else u8(0)) != 42 { return 3 }
+    if c_callback(tick_fill) != 0 { return 4 }
+    let writer = c_get_writer()
+    if writer(bytes) != 0 or (buffer_byte(bytes, 7) else u8(0)) != 23 { return 5 }
+    if c_tail(1,2,3,4,5,6,bytes) != 0 or (buffer_byte(bytes, 3) else u8(0)) != 73 { return 6 }
+    let callback: extern fn(ref mut u8[8]): i32 = tick_fill
+    if callback(bytes) != 0 or (buffer_byte(bytes, 0) else u8(0)) != 91 { return 7 }
+    return 0
+}

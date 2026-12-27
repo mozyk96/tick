@@ -1,0 +1,13 @@
+use std.sys
+use std.hw
+
+public type Info = hw.Cpu
+public type Error = hw.Error
+
+public fn architecture(): text {
+    return sys.architecture()
+}
+
+public fn info(): Result<Info, Error> {
+    return hw.cpu()
+}

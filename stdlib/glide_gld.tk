@@ -1,0 +1,757 @@
+// A strict subset of Glide 1.0 .gld: Row/Column, Text, Button and named actions.
+use std.glide
+use std.glide.theme as theme
+use std.tlgp
+use std.text as strings
+use std.json
+
+public struct Error {
+    public offset: usize
+    public code: u8
+}
+
+public struct Action {
+    public id: usize
+    public name: text
+}
+
+struct Token {
+    public kind: u8
+    public value: text
+    public next: usize
+}
+
+fn name_byte(b: u8): bool {
+    return (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 95 or b == 35 or b == 36 or b == 46
+}
+
+fn token(source: text, start: usize): Token? {
+    let mut pos = start
+    while pos < text_len(source) {
+        let b = text_byte(source, pos) else { return none }
+        if b == 32 or b == 9 or b == 10 or b == 13 {
+            let next = checked_add(pos, usize(1)) else { return none }
+            pos = next
+            continue
+        }
+        if b == 47 {
+            let next = checked_add(pos, usize(1)) else { return none }
+            let c = text_byte(source, next) else { return none }
+            if c != 47 { return none }
+            while pos < text_len(source) {
+                let ch = text_byte(source, pos) else { return none }
+                if ch == 10 { break }
+                let n = checked_add(pos, usize(1)) else { return none }
+                pos = n
+            }
+            continue
+        }
+        break
+    }
+    if pos == text_len(source) { return some(Token(0, "", pos)) }
+    let b = text_byte(source, pos) else { return none }
+    let begin = pos
+    let next = checked_add(pos, usize(1)) else { return none }
+    pos = next
+    if b == 123 or b == 125 or b == 58 or b == 59 { return some(Token(b, "", pos)) }
+    if b == 34 {
+        let mut escaped = false
+        while pos < text_len(source) {
+            let c = text_byte(source, pos) else { return none }
+            let n = checked_add(pos, usize(1)) else { return none }
+            pos = n
+            if c == 34 and not escaped {
+                let raw = strings.slice_bytes(source, begin, pos) else { return none }
+                let parsed = json.parse(raw) else error cause { return none }
+                let value = json.string(parsed) else error cause { return none }
+                return some(Token(2, value, pos))
+            }
+            if c == 92 and not escaped { escaped = true } else { escaped = false }
+        }
+        return none
+    }
+    if not name_byte(b) { return none }
+    while pos < text_len(source) {
+        let c = text_byte(source, pos) else { return none }
+        if not name_byte(c) { break }
+        let n = checked_add(pos, usize(1)) else { return none }
+        pos = n
+    }
+    let name = strings.slice_bytes(source, begin, pos) else { return none }
+    return some(Token(1, name, pos))
+}
+
+public struct Binding {
+    public name: text
+    public value: text
+}
+
+struct Node {
+    public kind: u8
+    public label: text
+    public action: text
+    public name: text
+    public binding: text
+    public enabled: bool
+    public visible: bool
+    public padding: usize
+    public gap: usize
+    public width: usize
+    public height: usize
+    public grow: usize
+    public align: u8
+    public justify: u8
+    public columns: usize
+    public scroll_start: usize
+    public row_height: usize
+    public text_align: u8
+    public full: bool
+    public visual: glide.Visual
+    public progress: u8
+    public children: usize
+    public end: usize
+}
+
+fn eq(a: text,b: text): bool { return strings.equal(a,b) }
+
+fn kind(name: text): u8? {
+    if eq(name,"Heading") or eq(name,"Caption") or eq(name,"Badge") or eq(name,"Notice") { return some(u8(0)) }
+    if eq(name,"PrimaryButton") or eq(name,"SecondaryButton") or eq(name,"DangerButton") or eq(name,"MenuItem") or eq(name,"Tab") { return some(u8(1)) }
+    if eq(name,"Card") or eq(name,"Menu") or eq(name,"Sidebar") or eq(name,"StatusBar") or eq(name,"Dialog") { return some(u8(2)) }
+    if eq(name,"Toolbar") or eq(name,"MenuBar") or eq(name,"TabBar") { return some(u8(4)) }
+    if eq(name,"Switch") { return some(u8(9)) }
+    if eq(name,"Text") { return some(u8(0)) }
+    if eq(name,"Button") { return some(u8(1)) }
+    if eq(name,"Panel") { return some(u8(2)) }
+    if eq(name,"Column") { return some(u8(3)) }
+    if eq(name,"Row") { return some(u8(4)) }
+    if eq(name,"Glass") { return some(u8(5)) }
+    if eq(name,"Spacer") { return some(u8(6)) }
+    if eq(name,"Separator") { return some(u8(7)) }
+    if eq(name,"Progress") { return some(u8(8)) }
+    if eq(name,"Checkbox") { return some(u8(9)) }
+    if eq(name,"Slider") { return some(u8(10)) }
+    if eq(name,"Grid") { return some(u8(11)) }
+    if eq(name,"Stack") { return some(u8(12)) }
+    if eq(name,"Input") { return some(u8(13)) }
+    if eq(name,"ScrollList") { return some(u8(14)) }
+    return none
+}
+
+fn container(kind: u8): bool { return (kind >= 2 and kind <= 5) or kind == 11 or kind == 12 or kind == 14 }
+
+fn integer(value: Token): usize? {
+    if value.kind != 1 { return none }
+    let n = strings.parse_u64(value.value) else error cause { return none }
+    if n > 4096 { return none }
+    return some(usize(n))
+}
+
+fn boolean(value: Token): bool? {
+    if value.kind != 1 { return none }
+    if eq(value.value,"true") { return some(true) }
+    if eq(value.value,"false") { return some(false) }
+    return none
+}
+
+fn nibble(b: u8): u8? {
+    if b >= 48 and b <= 57 { return checked_sub(b,u8(48)) }
+    if b >= 65 and b <= 70 { return checked_sub(b,u8(55)) }
+    if b >= 97 and b <= 102 { return checked_sub(b,u8(87)) }
+    return none
+}
+
+fn hex_byte(value: text, index: usize): u8? {
+    let next = checked_add(index,usize(1)) else { return none }
+    let a = text_byte(value,index) else { return none }
+    let b = text_byte(value,next) else { return none }
+    let hi = nibble(a) else { return none }
+    let lo = nibble(b) else { return none }
+    return some(((hi & 15) << 4)|(lo & 15))
+}
+
+public fn color(value: text): tlgp.Color? {
+    if eq(value,"transparent") { return some(tlgp.Color(0,0,0,0)) }
+    if eq(value,"white") { return some(tlgp.rgb(255,255,255)) }
+    if eq(value,"black") { return some(tlgp.rgb(0,0,0)) }
+    if eq(value,"red") { return some(tlgp.rgb(255,0,0)) }
+    if eq(value,"green") { return some(tlgp.rgb(0,128,0)) }
+    if eq(value,"blue") { return some(tlgp.rgb(0,0,255)) }
+    if eq(value,"yellow") { return some(tlgp.rgb(255,255,0)) }
+    if eq(value,"gray") or eq(value,"grey") { return some(tlgp.rgb(128,128,128)) }
+    if eq(value,"cyan") { return some(tlgp.rgb(0,255,255)) }
+    if eq(value,"magenta") { return some(tlgp.rgb(255,0,255)) }
+    let n = text_len(value)
+    if n != 7 and n != 9 { return none }
+    if (text_byte(value,0) else 0) != 35 { return none }
+    let r = hex_byte(value,1) else { return none }
+    let g = hex_byte(value,3) else { return none }
+    let b = hex_byte(value,5) else { return none }
+    let a = if n == 9 { hex_byte(value,7) } else { some(u8(255)) }
+    let alpha = a else { return none }
+    return some(tlgp.Color(r,g,b,alpha))
+}
+
+fn resolve(value: Token, bindings: ref Binding[]): text? {
+    if value.kind == 2 { return some(value.value) }
+    if value.kind != 1 { return none }
+    if not strings.starts_with(value.value,"$") { return some(value.value) }
+    let key = strings.slice_bytes(value.value,1,text_len(value.value)) else { return none }
+    for i in usize(0)..bindings.len() {
+        let binding = bindings.get(i) else { return none }
+        if eq(binding.name,key) { return some(binding.value) }
+    }
+    return none
+}
+
+// Opacity uses decimal 0..1; fixed-point conversion avoids floating parser dependencies.
+fn opacity(value: text): u8? {
+    if eq(value,"1") { return some(u8(255)) }
+    if eq(value,"0") { return some(u8(0)) }
+    if eq(value,"1.0") { return some(u8(255)) }
+    if not strings.starts_with(value,"0.") { return none }
+    let n = text_len(value)
+    if n < 3 or n > 5 { return none }
+    let mut number: u32 = 0
+    let mut divisor: u32 = 1
+    for i in usize(2)..n {
+        let b = text_byte(value,i) else { return none }
+        if b < 48 or b > 57 { return none }
+        let digit = checked_sub(b,u8(48)) else { return none }
+        let product = checked_mul(number,u32(10)) else { return none }
+        let next = checked_add(product,u32(digit)) else { return none }
+        number = next
+        let scale = checked_mul(divisor,u32(10)) else { return none }
+        divisor = scale
+    }
+    let product = checked_mul(number,u32(255)) else { return none }
+    let bias = checked_add(product,divisor/2) else { return none }
+    return checked_cast<u8>(bias/divisor)
+}
+
+// Every property is validated; unknown keys and invalid values reject the document.
+fn property(node: Node, key: text, value: Token, bindings: ref Binding[]): Node? {
+    let mut next = node
+    let text_value = resolve(value,bindings) else { return none }
+    let resolved = Token(value.kind,text_value,value.next)
+    if eq(key,"text") and (node.kind == 0 or node.kind == 1 or node.kind == 9 or node.kind == 13) { next.label = text_value }
+    elif eq(key,"on-click") and node.kind == 1 and value.kind == 2 { next.action = text_value }
+    elif eq(key,"on-change") and (node.kind == 9 or node.kind == 10 or node.kind == 13) and value.kind == 2 { next.action = text_value }
+    elif eq(key,"bind") and (node.kind == 9 or node.kind == 10 or node.kind == 13 or node.kind == 14) and value.kind == 2 { next.binding = text_value }
+    elif eq(key,"visible") {
+        let visible = boolean(resolved) else { return none }
+        next.visible = visible
+    }
+    elif eq(key,"id") { next.name = text_value }
+    elif eq(key,"disabled") and (node.kind == 1 or node.kind == 9 or node.kind == 10 or node.kind == 13) {
+        let disabled = boolean(resolved) else { return none }
+        next.enabled = not disabled
+    } elif eq(key,"padding") {
+        let n = integer(resolved) else { return none }
+        next.padding = n
+        next.visual.padding = n
+    } elif eq(key,"gap") and container(node.kind) {
+        let n = integer(resolved) else { return none }
+        next.gap = n
+    } elif eq(key,"row-height") and node.kind == 14 {
+        let n = integer(resolved) else { return none }
+        if n == 0 { return none }
+        next.row_height = n
+    } elif eq(key,"columns") and node.kind == 11 {
+        let n = integer(resolved) else { return none }
+        if n == 0 or n > 128 { return none }
+        next.columns = n
+    } elif eq(key,"width") {
+        let n = integer(resolved) else { return none }
+        next.width = n
+    } elif eq(key,"height") {
+        let n = integer(resolved) else { return none }
+        next.height = n
+    } elif eq(key,"grow") {
+        if eq(text_value,"true") { next.grow = 1 }
+        elif eq(text_value,"false") { next.grow = 0 }
+        else {
+            let n = integer(resolved) else { return none }
+            next.grow = n
+        }
+    } elif eq(key,"full") {
+        let v = boolean(resolved) else { return none }
+        next.full = v
+    } elif eq(key,"align") and container(node.kind) {
+        if eq(text_value,"start") or eq(text_value,"left") or eq(text_value,"top") { next.align = 0 }
+        elif eq(text_value,"center") { next.align = 1 }
+        elif eq(text_value,"end") or eq(text_value,"right") or eq(text_value,"bottom") { next.align = 2 }
+        else { return none }
+    } elif eq(key,"justify") and container(node.kind) {
+        if eq(text_value,"start") { next.justify = 0 }
+        elif eq(text_value,"center") { next.justify = 1 }
+        elif eq(text_value,"end") { next.justify = 2 }
+        elif eq(text_value,"space-between") { next.justify = 3 }
+        else { return none }
+    } elif eq(key,"text-align") and node.kind == 0 {
+        if eq(text_value,"start") or eq(text_value,"left") { next.text_align = 0 }
+        elif eq(text_value,"center") { next.text_align = 1 }
+        elif eq(text_value,"end") or eq(text_value,"right") { next.text_align = 2 }
+        else { return none }
+    } elif eq(key,"background") {
+        let c = color(text_value) else { return none }
+        next.visual.background = some(c)
+    } elif eq(key,"color") {
+        let c = color(text_value) else { return none }
+        next.visual.foreground = some(c)
+    } elif eq(key,"gradient-end") {
+        let c = color(text_value) else { return none }
+        next.visual.gradient_end = some(c)
+    } elif eq(key,"gradient-angle") {
+        let n = integer(resolved) else { return none }
+        if n > 360 { return none }
+        next.visual.gradient_angle = n
+    } elif eq(key,"radius") {
+        let n = integer(resolved) else { return none }
+        next.visual.radius = n
+    } elif eq(key,"font-size") {
+        let n = integer(resolved) else { return none }
+        if n < 7 or n > 112 { return none }
+        next.visual.font_size = n
+    } elif eq(key,"font") or eq(key,"font-family") {
+        if text_len(text_value) == 0 or text_len(text_value) > 255 { return none }
+        next.visual.font_family = text_value
+    } elif eq(key,"shadow") {
+        let v = boolean(resolved) else { return none }
+        next.visual.shadow = v
+    } elif eq(key,"opacity") {
+        let v = opacity(text_value) else { return none }
+        next.visual.opacity = v
+    } elif eq(key,"effect") {
+        next.visual.effect = text_value
+    } elif eq(key,"blur") or eq(key,"effect-param") {
+        let n = integer(resolved) else { return none }
+        if n > 128 { return none }
+        next.visual.parameter = n
+    } elif eq(key,"fade-in-ms") {
+        let n = integer(resolved) else { return none }
+        next.visual.fade_ms = n
+    } elif eq(key,"checked") and node.kind == 9 {
+        let b = boolean(resolved) else { return none }
+        next.progress = if b { u8(100) } else { u8(0) }
+    } elif eq(key,"value") and (node.kind == 8 or node.kind == 10) {
+        let n = integer(resolved) else { return none }
+        if n > 100 { return none }
+        next.progress = u8(n & 255)
+    } else { return none }
+    return some(next)
+}
+
+fn parse_node(source: text, start: usize, depth: usize, bindings: ref Binding[], palette: theme.Palette, nodes: ref mut Node[], failure: ref mut usize[1]): usize? {
+    if not array_set(failure,0,start) { return none }
+    if depth > 32 or nodes.len() >= 4096 { return none }
+    let key = token(source,start) else { return none }
+    let node_kind = kind(key.value) else { return none }
+    if key.kind != 1 { return none }
+    let open = token(source,key.next) else { return none }
+    if open.kind != 123 { return none }
+    let id = nodes.len()
+    let mut style = glide.visual()
+    if container(node_kind) { style.padding = 0 }
+    if node_kind == 5 { style.effect = "glass"
+        style.radius = 12
+        style.background = some(tlgp.Color(200,220,255,64)) }
+    let mut padding: usize = 0
+    let mut gap: usize = 0
+    let mut height: usize = 0
+    let mut width: usize = 0
+    if eq(key.value,"PrimaryButton") or eq(key.value,"SecondaryButton") or eq(key.value,"DangerButton") or eq(key.value,"MenuItem") or eq(key.value,"Tab") {
+        style.background = some(if eq(key.value,"PrimaryButton") { palette.accent } elif eq(key.value,"DangerButton") { palette.danger } else { palette.panel })
+        style.foreground = some(if eq(key.value,"PrimaryButton") or eq(key.value,"DangerButton") { palette.on_accent } else { palette.text_color })
+        style.radius = palette.radius
+        height = 36
+    } elif eq(key.value,"Card") or eq(key.value,"Menu") or eq(key.value,"Sidebar") or eq(key.value,"StatusBar") or eq(key.value,"Toolbar") or eq(key.value,"MenuBar") or eq(key.value,"TabBar") or eq(key.value,"Dialog") {
+        style.background = some(palette.panel)
+        style.radius = palette.radius
+        padding = 8
+        gap = 6
+        if eq(key.value,"Card") or eq(key.value,"Dialog") { padding = 14 }
+        if eq(key.value,"Sidebar") { width = 200 }
+        if eq(key.value,"Toolbar") or eq(key.value,"MenuBar") or eq(key.value,"TabBar") { height = 52 }
+        if eq(key.value,"StatusBar") { height = 38 }
+    } elif eq(key.value,"Heading") { style.font_size = 24
+        style.foreground = some(palette.text_color)
+        height = 40 }
+    elif eq(key.value,"Caption") { style.font_size = 12
+        style.foreground = some(palette.muted)
+        height = 26 }
+    elif eq(key.value,"Badge") { style.background = some(palette.accent)
+        style.foreground = some(palette.on_accent)
+        style.radius = palette.radius
+        height = 30 }
+    elif eq(key.value,"Notice") { style.background = some(palette.panel)
+        style.foreground = some(palette.text_color)
+        style.radius = palette.radius
+        height = 36 }
+    elif eq(key.value,"Input") { style.background = some(palette.panel)
+        style.foreground = some(palette.text_color)
+        style.radius = palette.radius
+        height = 36 }
+    elif eq(key.value,"Switch") { style.background = some(palette.panel)
+        style.foreground = some(palette.text_color)
+        style.radius = palette.radius
+        height = 36 }
+    let mut node = Node(node_kind,"","","","",true,true,padding,gap,width,height,1,0,0,2,0,36,0,true,style,0,0,0)
+    if not nodes.push(node) { return none }
+    let mut pos = open.next
+    let mut seen: text[] = array_new()
+    while true {
+        if not array_set(failure,0,pos) { return none }
+        let name = token(source,pos) else { return none }
+        if name.kind == 125 {
+            if (node.kind == 13 or node.kind == 14) and text_len(node.binding) == 0 { return none }
+            if text_len(node.binding) != 0 {
+                let bound = binding_value(bindings,node.binding) else { return none }
+                if node.kind == 13 { node.label = bound }
+                elif node.kind == 14 {
+                    let offset = integer(Token(1,bound,0)) else { return none }
+                    node.scroll_start = offset
+                }
+                elif node.kind == 9 {
+                    if not eq(bound,"true") and not eq(bound,"false") { return none }
+                    node.progress = if eq(bound,"true") { u8(100) } else { u8(0) }
+                } else {
+                    let n = integer(Token(1,bound,0)) else { return none }
+                    if n > 100 { return none }
+                    node.progress = u8(n&255)
+                }
+            }
+            node.end = nodes.len()
+            if not array_set(nodes,id,node) { return none }
+            return some(name.next)
+        }
+        if name.kind == 59 { pos = name.next
+            continue }
+        if name.kind != 1 { return none }
+        let after = token(source,name.next) else { return none }
+        if after.kind == 123 {
+            if not container(node_kind) { return none }
+            let new_depth = checked_add(depth,usize(1)) else { return none }
+            let end = parse_node(source,pos,new_depth,bindings,palette,nodes,failure) else { return none }
+            let count = checked_add(node.children,usize(1)) else { return none }
+            node.children = count
+            pos = end
+            continue
+        }
+        if after.kind != 58 { return none }
+        for i in usize(0)..seen.len() {
+            let old = seen.get(i) else { return none }
+            if eq(old,name.value) { return none }
+        }
+        if not seen.push(name.value) { return none }
+        let value = token(source,after.next) else { return none }
+        let revised = property(node,name.value,value,bindings) else { return none }
+        node = revised
+        pos = value.next
+    }
+}
+
+fn append_widget(node: Node, bounds: tlgp.Rect, widgets: ref mut glide.Widget[], actions: ref mut Action[]): bool {
+    if node.kind == 6 { return true }
+    // Row/Column are transparent by default; children still lay out.
+    if (node.kind == 3 or node.kind == 4 or node.kind == 11 or node.kind == 12) and node.visual.background == none and text_len(node.visual.effect) == 0 and node.visual.gradient_end == none and not node.visual.shadow { return true }
+    if text_len(node.name) != 0 {
+        for i in usize(0)..widgets.len() {
+            let existing = widgets.get(i) else { return false }
+            if eq(existing.name,node.name) { return false }
+        }
+    }
+    let id = checked_add(widgets.len(),usize(1)) else { return false }
+    let widget_kind = if node.kind == 0 { if node.text_align == 1 { u8(7) } elif node.text_align == 2 { u8(8) } else { u8(0) } } elif node.kind == 1 { u8(1) } elif node.kind == 7 { u8(3) } elif node.kind == 8 { u8(4) } elif node.kind == 9 { u8(5) } elif node.kind == 10 { u8(6) } elif node.kind == 13 { u8(9) } else { u8(2) }
+    if not widgets.push(glide.Widget(id,bounds,node.label,widget_kind,(node.kind == 1 or node.kind == 9 or node.kind == 10 or node.kind == 13) and node.enabled,node.name,node.binding,node.visual,node.progress)) { return false }
+    if (node.kind == 1 or node.kind == 9 or node.kind == 10 or node.kind == 13) and text_len(node.action) != 0 { return actions.push(Action(id,node.action)) }
+    return true
+}
+
+fn natural(node: Node, vertical: bool): usize {
+    let double_pad = checked_mul(node.visual.padding,usize(2)) else { return 0 }
+    if vertical {
+        let h = checked_add(node.visual.font_size,double_pad) else { return 0 }
+        return h
+    }
+    let units = strings.scalar_count(node.label)
+    let width = checked_mul(units,node.visual.font_size) else { return 0 }
+    let padded = checked_add(width/2,double_pad) else { return 0 }
+    return padded
+}
+
+fn preferred(node: Node, vertical: bool): usize {
+    let explicit = if vertical { node.height } else { node.width }
+    if explicit != 0 { return explicit }
+    if not node.full and not container(node.kind) { return natural(node,vertical) }
+    if node.grow == 0 and not container(node.kind) { return natural(node,vertical) }
+    return 0
+}
+
+fn own_size(bounds: tlgp.Rect,node: Node): tlgp.Rect {
+    let w = if node.width != 0 and node.width < bounds.width { node.width } else { bounds.width }
+    let h = if node.height != 0 and node.height < bounds.height { node.height } else { bounds.height }
+    return tlgp.Rect(bounds.x,bounds.y,w,h)
+}
+
+fn layout(nodes: ref Node[], index: usize, bounds: tlgp.Rect, widgets: ref mut glide.Widget[], actions: ref mut Action[]): bool {
+    let node = nodes.get(index) else { return false }
+    if not node.visible { return true }
+    let rect = own_size(bounds,node)
+    if node.kind != 14 and not append_widget(node,rect,widgets,actions) { return false }
+    if node.children == 0 { return true }
+    let vertical = node.kind != 4
+    let inset = checked_mul(node.padding,usize(2)) else { return false }
+    let inner_w = checked_sub(rect.width,inset) else { return false }
+    let inner_h = checked_sub(rect.height,inset) else { return false }
+    let origin_x = checked_add(rect.x,node.padding) else { return false }
+    let origin_y = checked_add(rect.y,node.padding) else { return false }
+    let first = checked_add(index,usize(1)) else { return false }
+    let mut child_index = first
+    let mut visible: usize = 0
+    while child_index < node.end {
+        let child = nodes.get(child_index) else { return false }
+        if child.visible {
+            let n = checked_add(visible,usize(1)) else { return false }
+            visible = n
+        }
+        child_index = child.end
+    }
+    if node.kind == 14 {
+        let stride = checked_add(node.row_height,node.gap) else { return false }
+        if stride == 0 { return false }
+        let total = checked_add(inner_h,node.gap) else { return false }
+        let capacity = total/stride
+        let maximum = if capacity < visible { checked_sub(visible,capacity) else 0 } else { usize(0) }
+        let start = if node.scroll_start < maximum { node.scroll_start } else { maximum }
+        let end = checked_add(start,capacity) else { return false }
+        let label = strings.format_u64(u64(maximum)) else error cause { return false }
+        let id = checked_add(widgets.len(),usize(1)) else { return false }
+        // Non-focusable region; label carries the scroll bound, never painted as text.
+        if not widgets.push(glide.Widget(id,rect,label,10,false,node.name,node.binding,node.visual,0)) { return false }
+        let mut cursor = first
+        let mut ordinal: usize = 0
+        while cursor < node.end {
+            let child = nodes.get(cursor) else { return false }
+            if child.visible {
+                if ordinal >= start and ordinal < end {
+                    let row = checked_sub(ordinal,start) else { return false }
+                    let offset = checked_mul(row,stride) else { return false }
+                    let y = checked_add(origin_y,offset) else { return false }
+                    if not layout(nodes,cursor,tlgp.Rect(origin_x,y,inner_w,node.row_height),widgets,actions) { return false }
+                }
+                ordinal = checked_add(ordinal,usize(1)) else 0
+            }
+            cursor = child.end
+        }
+        return true
+    }
+    if visible == 0 { return true }
+    if node.kind == 11 or node.kind == 12 {
+        let area = tlgp.Rect(origin_x,origin_y,inner_w,inner_h)
+        let columns = if node.kind == 11 { node.columns } else { usize(1) }
+        if columns == 0 { return false }
+        let excess = checked_sub(columns,usize(1)) else { return false }
+        let total = checked_add(visible,excess) else { return false }
+        let rows = if node.kind == 11 { total/columns } else { usize(1) }
+        if rows == 0 { return false }
+        let mut cursor = first
+        let mut ordinal: usize = 0
+        while cursor < node.end {
+            let child = nodes.get(cursor) else { return false }
+            if child.visible {
+                let mut cell = area
+                if node.kind == 11 {
+                    let line = glide.cell(area,rows,ordinal/columns,true,0,node.gap) else { return false }
+                    let slot = glide.cell(line,columns,ordinal%columns,false,0,node.gap) else { return false }
+                    cell = slot
+                }
+                let w = if child.width != 0 and child.width < cell.width { child.width } else { cell.width }
+                let h = if child.height != 0 and child.height < cell.height { child.height } else { cell.height }
+                let spare_x = checked_sub(cell.width,w) else { return false }
+                let spare_y = checked_sub(cell.height,h) else { return false }
+                let x = checked_add(cell.x,if node.align == 1 { spare_x/2 } elif node.align == 2 { spare_x } else { 0 }) else { return false }
+                let y = checked_add(cell.y,if node.justify == 1 { spare_y/2 } elif node.justify == 2 { spare_y } else { 0 }) else { return false }
+                if not layout(nodes,cursor,tlgp.Rect(x,y,w,h),widgets,actions) { return false }
+                let next = checked_add(ordinal,usize(1)) else { return false }
+                ordinal = next
+            }
+            cursor = child.end
+        }
+        return true
+    }
+    let gap_count = checked_sub(visible,usize(1)) else { return false }
+    let gaps = checked_mul(gap_count,node.gap) else { return false }
+    let main = if vertical { inner_h } else { inner_w }
+    let cross = if vertical { inner_w } else { inner_h }
+    let available = checked_sub(main,gaps) else { return false }
+    let mut cursor = first
+    let mut fixed: usize = 0
+    let mut weight: usize = 0
+    while cursor < node.end {
+        let child = nodes.get(cursor) else { return false }
+        if not child.visible { cursor = child.end
+            continue }
+        let preferred = preferred(child,vertical)
+        if preferred != 0 {
+            let sum = checked_add(fixed,preferred) else { return false }
+            fixed = sum
+        } else {
+            let sum = checked_add(weight,child.grow) else { return false }
+            weight = sum
+        }
+        cursor = child.end
+    }
+    let remaining = checked_sub(available,fixed) else { return false }
+    let mut previous: usize = 0
+    let mut cumulative: usize = 0
+    let free = if weight == 0 { remaining } else { usize(0) }
+    let mut position = if node.justify == 1 { free/2 } elif node.justify == 2 { free } else { usize(0) }
+    let mut ordinal: usize = 0
+    cursor = first
+    while cursor < node.end {
+        let child = nodes.get(cursor) else { return false }
+        if not child.visible { cursor = child.end
+            continue }
+        let preferred = preferred(child,vertical)
+        let mut length = preferred
+        if preferred == 0 and weight != 0 {
+            let sum = checked_add(cumulative,child.grow) else { return false }
+            cumulative = sum
+            let product = checked_mul(remaining,cumulative) else { return false }
+            let edge = product / weight
+            let span = checked_sub(edge,previous) else { return false }
+            length = span
+            previous = edge
+        }
+        let cross_explicit = if vertical { child.width } else { child.height }
+        let desired = if cross_explicit != 0 { cross_explicit } elif not child.full and not container(child.kind) { natural(child,not vertical) } else { usize(0) }
+        let cross_size = if desired != 0 and desired < cross { desired } else { cross }
+        let spare = checked_sub(cross,cross_size) else { return false }
+        let offset = if node.align == 1 { spare/2 } elif node.align == 2 { spare } else { usize(0) }
+        let x = checked_add(origin_x,if vertical { offset } else { position }) else { return false }
+        let y = checked_add(origin_y,if vertical { position } else { offset }) else { return false }
+        let child_rect = if vertical { tlgp.Rect(x,y,cross_size,length) } else { tlgp.Rect(x,y,length,cross_size) }
+        if not layout(nodes,cursor,child_rect,widgets,actions) { return false }
+        let n = checked_add(position,length) else { return false }
+        let next = checked_add(n,node.gap) else { return false }
+        position = next
+        if node.justify == 3 and gap_count != 0 and ordinal < gap_count {
+            let k = checked_add(ordinal,usize(1)) else { return false }
+            let hi = checked_mul(free,k) else { return false }
+            let lo = checked_mul(free,ordinal) else { return false }
+            let extra = checked_sub(hi/gap_count,lo/gap_count) else { return false }
+            let shifted = checked_add(position,extra) else { return false }
+            position = shifted
+        }
+        let next_ordinal = checked_add(ordinal,usize(1)) else { return false }
+        ordinal = next_ordinal
+        cursor = child.end
+    }
+    return true
+}
+
+fn rollback(widgets: ref mut glide.Widget[], actions: ref mut Action[]) {
+    while widgets.len() != 0 { let _ = widgets.pop() }
+    while actions.len() != 0 { let _ = actions.pop() }
+}
+
+public fn resolve_themed(source: text, bounds: tlgp.Rect, bindings: ref Binding[], widgets: ref mut glide.Widget[], actions: ref mut Action[], palette: theme.Palette): Result<usize, Error> {
+    if widgets.len() != 0 or actions.len() != 0 { return error(Error(0,4)) }
+    if text_len(source) > 1048576 { return error(Error(0,5)) }
+    let mut nodes: Node[] = array_new()
+    let mut failure: usize[1] = [0]
+    let end = parse_node(source,0,0,bindings,palette,nodes,failure) else { return error(Error(failure.get(0) else 0,2)) }
+    let last = token(source,end) else { return error(Error(end,1)) }
+    if last.kind != 0 { return error(Error(end,1)) }
+    if not layout(nodes,0,bounds,widgets,actions) {
+        rollback(widgets,actions)
+        return error(Error(0,3))
+    }
+    return widgets.len()
+}
+
+public fn resolve_document(source: text, bounds: tlgp.Rect, bindings: ref Binding[], widgets: ref mut glide.Widget[], actions: ref mut Action[]): Result<usize, Error> {
+    let count = resolve_themed(source,bounds,bindings,widgets,actions,theme.dark()) else error cause { return error(cause) }
+    return count
+}
+
+public fn parse(source: text, bounds: tlgp.Rect, widgets: ref mut glide.Widget[], actions: ref mut Action[]): Result<usize, Error> {
+    let bindings: Binding[] = array_new()
+    let count = resolve_document(source,bounds,bindings,widgets,actions) else error cause { return error(cause) }
+    return count
+}
+
+public fn action(actions: ref Action[], id: usize): text? {
+    for i in usize(0)..actions.len() {
+        let item = actions.get(i) else { return none }
+        if item.id == id { return some(item.name) }
+    }
+    return none
+}
+
+public fn widget_named(widgets: ref glide.Widget[], name: text): glide.Widget? {
+    for i in usize(0)..widgets.len() {
+        let item = widgets.get(i) else { return none }
+        if eq(item.name,name) { return some(item) }
+    }
+    return none
+}
+
+fn binding_value(bindings: ref Binding[], name: text): text? {
+    for i in usize(0)..bindings.len() {
+        let b = bindings.get(i) else { return none }
+        if eq(b.name,name) { return some(b.value) }
+    }
+    return none
+}
+
+public fn set_binding(bindings: ref mut Binding[], name: text, value: text): bool {
+    for i in usize(0)..bindings.len() {
+        let b = bindings.get(i) else { return false }
+        if eq(b.name,name) { return array_set(bindings,i,Binding(name,value)) }
+    }
+    return bindings.push(Binding(name,value))
+}
+
+public fn widget_id(widgets: ref glide.Widget[], id: usize): glide.Widget? {
+    for i in usize(0)..widgets.len() {
+        let w = widgets.get(i) else { return none }
+        if w.id == id { return some(w) }
+    }
+    return none
+}
+
+public fn apply_value(bindings: ref mut Binding[], widget: glide.Widget, value: u8): bool {
+    if text_len(widget.binding) == 0 { return true }
+    if widget.kind == 5 { return set_binding(bindings,widget.binding,if value != 0 { "true" } else { "false" }) }
+    if widget.kind != 6 or value > 100 { return false }
+    let formatted = strings.format_u64(u64(value)) else error cause { return false }
+    return set_binding(bindings,widget.binding,formatted)
+}
+
+
+// Input state is text, not the numeric checkbox/slider value domain.
+public fn apply_text(bindings: ref mut Binding[],widget: glide.Widget,value: text): bool {
+    if widget.kind != 9 or not widget.enabled or text_len(widget.binding) == 0 { return false }
+    return set_binding(bindings,widget.binding,value)
+}
+
+// ScrollList moves by whole rows, so no invisible children receive input.
+public fn scroll_list(widgets: ref glide.Widget[],bindings: ref mut Binding[],x: usize,y: usize,down: bool): bool {
+    let mut i = widgets.len()
+    while i > 0 {
+        i = checked_sub(i,usize(1)) else 0
+        let w = widgets.get(i) else { return false }
+        if w.kind != 10 or not tlgp.contains(w.rect,x,y) { continue }
+        let current = binding_value(bindings,w.binding) else { return false }
+        let offset = integer(Token(1,current,0)) else { return false }
+        let maximum = integer(Token(1,w.label,0)) else { return false }
+        let clamped = if offset > maximum { maximum } else { offset }
+        let next = if down { if clamped < maximum { checked_add(clamped,usize(1)) else maximum } else { maximum } } else { checked_sub(clamped,usize(1)) else 0 }
+        if offset == next { return false }
+        let formatted = strings.format_u64(u64(next)) else error cause { return false }
+        return set_binding(bindings,w.binding,formatted)
+    }
+    return false
+}

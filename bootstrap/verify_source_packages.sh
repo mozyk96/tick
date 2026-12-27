@@ -4,10 +4,10 @@ c=$(realpath "$1")
 d=$(mktemp -d)
 trap 'rm -rf -- "$d"' EXIT
 cd "$d"
-echo 'pub fn identity<T>(x: T): T { return x }' > base.tk
+echo 'public fn identity<T>(x: T): T { return x }' > base.tk
 cat > top.tk <<'TK'
-use lib(base) as helper
-pub fn answer(): i32 {
+use base as helper
+public fn answer(): i32 {
     return helper.identity<i32>(42)
 }
 TK
@@ -19,7 +19,7 @@ zstd -tq base.tkl
 cat base.tkl top.tkl > extra.tkl
 "$c" new app
 cd app
-echo 'use lib(top)
+echo 'use top
 fn main(): i32 { return if top.answer() == 42 { 0 } else { 1 } }' > src/main.tk
 if "$c" add ../extra.tkl; then exit 1; fi
 "$c" add ../top.tkl

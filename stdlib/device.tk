@@ -1,0 +1,31 @@
+use std.hw
+
+public type Error = hw.Error
+public type Memory = hw.Memory
+public type Storage = hw.Storage
+public type Gpu = hw.Gpu
+public type Battery = hw.Battery
+
+public fn memory(): Result<Memory, Error> {
+    return hw.memory()
+}
+
+public fn storage(path: text = "."): Result<Storage, Error> {
+    return hw.storage(path)
+}
+
+public fn gpu(index: u32 = 0): Gpu? {
+    return hw.gpu(index)
+}
+
+public fn gpu_list(destination: ref mut Gpu[], maximum_index: u32 = 63): Result<usize, Error> {
+    return hw.gpu_list(destination, maximum_index)
+}
+
+public fn battery(): Battery? {
+    return hw.battery()
+}
+
+public fn cpu_temperature_millicelsius(): i64? {
+    return hw.cpu_temperature_millicelsius()
+}

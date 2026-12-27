@@ -1,6 +1,6 @@
 fn read(i: usize[0..=3]): i32 {
     let mut a: i32[4] = array_fill(7, 4)
-    if !array_set(a, i, 19) || array_set(a, 4, 0) { return -1 }
+    if not array_set(a, i, 19)  or  array_set(a, 4, 0) { return -1 }
     let n = array_get(a, i) else { return -2 }
     return n
 }
@@ -44,11 +44,11 @@ fn loop_join(limit: usize[0..=7]): bool {
 
 fn main(): i32 {
     let mut a: u8[] = array_new()
-    if !array_push(a, 9) { return 1 }
+    if not array_push(a, 9) { return 1 }
     let n = array_pop(a) else { return 2 }
-    if array_set(a, 0, 3) || n != 9 { return 3 }
-    if read(3) != 19 || copies(23) != 23 { return 4 }
-    if !uncertain(true) || !uncertain(false) || !loop_join(7) { return 5 }
+    if array_set(a, 0, 3)  or  n != 9 { return 3 }
+    if read(3) != 19  or  copies(23) != 23 { return 4 }
+    if not uncertain(true)  or  not uncertain(false)  or  not loop_join(7) { return 5 }
     print("ok")
     return 0
 }

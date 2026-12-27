@@ -1,0 +1,15 @@
+use std.compress.deflate as deflate
+use std.file
+use std.bytes
+fn main(): i32 {
+    let source = arg_at(0) else { return 1 }
+    let target = arg_at(1) else { return 2 }
+    let mut data: u8[] = array_new()
+    let _ = file.bytes(source,data) else error cause { return 3 }
+    let mut compressed: u8[] = array_new()
+    if not deflate.compress(data,compressed) { return 4 }
+    let mut out: u8[] = array_new()
+    if not deflate.decompress(compressed,0,compressed.len(),out,data.len()) or not bytes.equal(data,out) { return 5 }
+    let _ = file.write_bytes(target,compressed) else error cause { return 6 }
+    return 0
+}

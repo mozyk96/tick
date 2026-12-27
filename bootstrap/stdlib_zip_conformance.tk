@@ -1,0 +1,27 @@
+use std.archive.zip as zip
+use std.file
+fn main(): i32 {
+    let mut data: u8[] = array_new()
+    for i in usize(0)..9 {
+        let b = text_byte("123456789",i) else { return 1 }
+        if not data.push(b) { return 2 }
+    }
+    if zip.crc32(data) != 3421780262 { return 3 }
+    let mut archive: u8[] = array_new()
+    let mut entries: zip.Entry[] = array_new()
+    if not zip.add(archive,entries,"folder/test.txt",data) or zip.add(archive,entries,"../evil",data) { return 4 }
+    if not zip.finish(archive,entries) { return 5 }
+    let mut decoded: zip.Entry[] = array_new()
+    if not zip.read(archive,decoded) { return 6 }
+    let entry = decoded.get(0) else { return 7 }
+    let mut result: u8[] = array_new()
+    if not zip.extract(archive,entry,result) or result.len() != 9 { return 8 }
+    let output = arg_at(0) else ""
+    if text_len(output) != 0 {
+        let _ = file.write_bytes(output,archive) else error cause { return 9 }
+    }
+    if not array_set(archive,entry.offset,u8(0)) { return 10 }
+    let mut invalid: zip.Entry[] = array_new()
+    if zip.read(archive,invalid) or invalid.len() != 0 { return 11 }
+    return 0
+}

@@ -1,0 +1,191 @@
+// Explicitly trusted mapped-memory and Linux syscall boundary.
+// Link native/system/x86_64_raw.S. No system runtime is required.
+// A Region does NOT prove that an address is mapped, owned or accessible.
+extern "C" fn tick_raw_load8(address: usize): u8
+extern "C" fn tick_raw_load16(address: usize): u16
+extern "C" fn tick_raw_load32(address: usize): u32
+extern "C" fn tick_raw_load64(address: usize): u64
+extern "C" fn tick_raw_store8(address: usize, value: u8)
+extern "C" fn tick_raw_store16(address: usize, value: u16)
+extern "C" fn tick_raw_store32(address: usize, value: u32)
+extern "C" fn tick_raw_store64(address: usize, value: u64)
+extern "C" fn tick_raw_atomic_exchange32(address: usize, value: u32): u32
+extern "C" fn tick_raw_atomic_exchange64(address: usize, value: u64): u64
+extern "C" fn tick_raw_atomic_add32(address: usize, value: u32): u32
+extern "C" fn tick_raw_atomic_add64(address: usize, value: u64): u64
+extern "C" fn tick_raw_atomic_cas32(address: usize, expected: u32, desired: u32): u32
+extern "C" fn tick_raw_atomic_cas64(address: usize, expected: u64, desired: u64): u64
+extern "C" fn tick_raw_fence()
+extern "C" fn tick_raw_syscall6(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize): i64
+
+public struct Region {
+    base: usize
+    size: usize
+    writable: bool
+}
+
+public fn supported(): bool { return target.arch == x86_64 }
+
+// Caller must establish mapping, lifetime, access rights, memory type,
+// device ordering and exclusive access for writes. Reject malformed ranges.
+public fn assume_mapped(base: usize, size: usize, writable: bool = false): Region? {
+    if not supported() or base == 0 or size == 0 { return none }
+    let _end = checked_add(base,size) else { return none }
+    return some(Region(base,size,writable))
+}
+
+public fn length(region: Region): usize { return region.size }
+
+fn address(region: Region, offset: usize, width: usize, write: bool): usize? {
+    if write and not region.writable { return none }
+    let end = checked_add(offset,width) else { return none }
+    if end > region.size { return none }
+    let position = checked_add(region.base,offset) else { return none }
+    if width == 0 { return none }
+    if position % width != 0 { return none }
+    return some(position)
+}
+
+public fn subregion(region: Region, offset: usize, size: usize, writable: bool = false): Region? {
+    if size == 0 or (writable and not region.writable) { return none }
+    let end = checked_add(offset,size) else { return none }
+    if end > region.size { return none }
+    let position = checked_add(region.base,offset) else { return none }
+    return assume_mapped(position,size,writable)
+}
+
+public fn read8(region: Region, offset: usize): u8? {
+    let position = address(region,offset,1,false) else { return none }
+    return some(tick_raw_load8(position))
+}
+public fn read16(region: Region, offset: usize): u16? {
+    let position = address(region,offset,2,false) else { return none }
+    return some(tick_raw_load16(position))
+}
+public fn read32(region: Region, offset: usize): u32? {
+    let position = address(region,offset,4,false) else { return none }
+    return some(tick_raw_load32(position))
+}
+public fn read64(region: Region, offset: usize): u64? {
+    let position = address(region,offset,8,false) else { return none }
+    return some(tick_raw_load64(position))
+}
+public fn write8(region: Region, offset: usize, value: u8): bool {
+    let position = address(region,offset,1,true) else { return false }
+    tick_raw_store8(position,value)
+    return true
+}
+public fn write16(region: Region, offset: usize, value: u16): bool {
+    let position = address(region,offset,2,true) else { return false }
+    tick_raw_store16(position,value)
+    return true
+}
+public fn write32(region: Region, offset: usize, value: u32): bool {
+    let position = address(region,offset,4,true) else { return false }
+    tick_raw_store32(position,value)
+    return true
+}
+public fn write64(region: Region, offset: usize, value: u64): bool {
+    let position = address(region,offset,8,true) else { return false }
+    tick_raw_store64(position,value)
+    return true
+}
+
+// Atomic operations require naturally aligned ordinary cacheable RAM, not
+// MMIO. All concurrent access to the location must use compatible atomics.
+// The caller proves mapping, lifetime and synchronization. RMW operations
+// return the observed old value; addition wraps at the word width.
+public fn atomic_load32(region: Region, offset: usize): u32? {
+    let position = address(region,offset,4,false) else { return none }
+    tick_raw_fence()
+    return some(tick_raw_load32(position))
+}
+public fn atomic_load64(region: Region, offset: usize): u64? {
+    let position = address(region,offset,8,false) else { return none }
+    tick_raw_fence()
+    return some(tick_raw_load64(position))
+}
+public fn atomic_exchange32(region: Region, offset: usize, value: u32): u32? {
+    let position = address(region,offset,4,true) else { return none }
+    return some(tick_raw_atomic_exchange32(position,value))
+}
+public fn atomic_exchange64(region: Region, offset: usize, value: u64): u64? {
+    let position = address(region,offset,8,true) else { return none }
+    return some(tick_raw_atomic_exchange64(position,value))
+}
+public fn atomic_add32(region: Region, offset: usize, value: u32): u32? {
+    let position = address(region,offset,4,true) else { return none }
+    return some(tick_raw_atomic_add32(position,value))
+}
+public fn atomic_add64(region: Region, offset: usize, value: u64): u64? {
+    let position = address(region,offset,8,true) else { return none }
+    return some(tick_raw_atomic_add64(position,value))
+}
+// Compare/exchange succeeded exactly when the returned value equals expected.
+public fn atomic_cas32(region: Region, offset: usize, expected: u32, desired: u32): u32? {
+    let position = address(region,offset,4,true) else { return none }
+    return some(tick_raw_atomic_cas32(position,expected,desired))
+}
+public fn atomic_cas64(region: Region, offset: usize, expected: u64, desired: u64): u64? {
+    let position = address(region,offset,8,true) else { return none }
+    return some(tick_raw_atomic_cas64(position,expected,desired))
+}
+
+// Fetch-and/or/xor use the same locked compare/exchange as the other
+// atomics. A failed CAS refreshes the observed word before retrying.
+// They are lock-free on the supported hardware, not wait-free.
+fn atomic_bits32(region: Region, offset: usize, value: u32, operation: u8): u32? {
+    let position = address(region,offset,4,true) else { return none }
+    tick_raw_fence()
+    mut old = tick_raw_load32(position)
+    while true {
+        let next = if operation == 0 { old & value } elif operation == 1 { old | value } else { old ^ value }
+        let observed = tick_raw_atomic_cas32(position,old,next)
+        if observed == old { return some(old) }
+        old = observed
+    }
+    return none
+}
+
+public fn atomic_and32(region: Region, offset: usize, value: u32): u32? {
+    return atomic_bits32(region,offset,value,0)
+}
+public fn atomic_or32(region: Region, offset: usize, value: u32): u32? {
+    return atomic_bits32(region,offset,value,1)
+}
+public fn atomic_xor32(region: Region, offset: usize, value: u32): u32? {
+    return atomic_bits32(region,offset,value,2)
+}
+
+fn atomic_bits64(region: Region, offset: usize, value: u64, operation: u8): u64? {
+    let position = address(region,offset,8,true) else { return none }
+    tick_raw_fence()
+    mut old = tick_raw_load64(position)
+    while true {
+        let next = if operation == 0 { old & value } elif operation == 1 { old | value } else { old ^ value }
+        let observed = tick_raw_atomic_cas64(position,old,next)
+        if observed == old { return some(old) }
+        old = observed
+    }
+    return none
+}
+
+public fn atomic_and64(region: Region, offset: usize, value: u64): u64? {
+    return atomic_bits64(region,offset,value,0)
+}
+public fn atomic_or64(region: Region, offset: usize, value: u64): u64? {
+    return atomic_bits64(region,offset,value,1)
+}
+public fn atomic_xor64(region: Region, offset: usize, value: u64): u64? {
+    return atomic_bits64(region,offset,value,2)
+}
+
+// x86 memory fence; device-specific requirements still apply.
+public fn fence() { tick_raw_fence() }
+
+// Raw Linux user-mode syscall ABI; negative results are kernel errno values.
+// The caller is responsible for every syscall-specific pointer and argument.
+public fn syscall6(number: usize, a: usize = 0, b: usize = 0, c: usize = 0,
+    d: usize = 0, e: usize = 0, f: usize = 0): i64? {
+    return if target.os == linux and target.arch == x86_64 { some(tick_raw_syscall6(number,a,b,c,d,e,f)) } else { none }
+}

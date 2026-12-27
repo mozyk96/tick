@@ -1,49 +1,49 @@
 // SHA-256 and OS-backed random bytes.
-use module(entropy)
-use module(bytes)
-use module(mem)
-use module(sha512) as wide_hash
-pub use module(base64)
-pub use module(hex)
-pub use module(aes_gcm)
+use std.entropy
+use std.bytes
+use std.mem
+use std.sha512 as wide_hash
+public use std.base64
+public use std.hex
+public use std.aes_gcm
 
-pub struct Error {
-    code: u8
+public struct Error {
+    public code: u8
 }
 
-pub struct Sha256 {
-    a: u32
-    b: u32
-    c: u32
-    d: u32
-    e: u32
-    f: u32
-    g: u32
-    h: u32
+public struct Sha256 {
+    public a: u32
+    public b: u32
+    public c: u32
+    public d: u32
+    public e: u32
+    public f: u32
+    public g: u32
+    public h: u32
 }
 
-pub fn random_bytes(destination: mut u8[256]): bool {
-    return entropy::fill(destination)
+public fn random_bytes(destination: ref mut u8[256]): bool {
+    return entropy.fill(destination)
 }
 
-pub fn sha512(input: u8[]): Result<wide_hash::Digest, Error> {
-    let digest = wide_hash::digest(input) else { return error(Error(2)) }
+public fn sha512(input: ref u8[]): Result<wide_hash.Digest, Error> {
+    let digest = wide_hash.digest(input) else { return error(Error(2)) }
     return digest
 }
 
-pub fn write_sha512(digest: wide_hash::Digest, destination: mut u8[64]): Result<void, Error> {
-    if !wide_hash::write(digest, destination) { return error(Error(2)) }
+public fn write_sha512(digest: wide_hash.Digest, destination: ref mut u8[64]): Result<void, Error> {
+    if not wide_hash.write(digest, destination) { return error(Error(2)) }
     return
 }
 
-fn word(value: u64): u32 = u32(value & 4294967295)
+fn word(value: u64): u32 { return u32(value & 4294967295) }
 
 fn rotate(value: u32, shift: u32[1..=31]): u32 {
     return (value >> shift) | word(u64(value) << u64(32 - shift))
 }
 
 fn hex_nibble(ascii: u8): u32 {
-    let value = hex::digit(ascii) else { return 0 }
+    let value = hex.digit(ascii) else { return 0 }
     return u32(value)
 }
 
@@ -59,7 +59,7 @@ fn constant_group(group: usize): text {
     return "748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2"
 }
 
-fn constants(numbers: mut u32[64]): bool {
+fn constants(numbers: ref mut u32[64]): bool {
     for i in 0..usize(64) {
         let mut value: u32 = 0
         let hex = constant_group(i / 8)
@@ -69,24 +69,24 @@ fn constants(numbers: mut u32[64]): bool {
             let ascii = text_byte(hex, position) else { return false }
             value = word(u64(value) << 4) | hex_nibble(ascii)
         }
-        if !array_set(numbers, i, value) { return false }
+        if not array_set(numbers, i, value) { return false }
     }
     return true
 }
 
-fn message_word(input: u8[], length: usize, bits: u64, padded: usize, start: usize): u32? {
+fn message_word(input: ref u8[], length: usize, bits: u64, padded: usize, start: usize): u32? {
     let mut value: u32 = 0
     for i in 0..usize(4) {
         let position = checked_add(start, i) else { return none }
         let mut byte: u8 = 0
         if position < length {
-            let raw = array_get(input, position) else { return none }
+            let raw = input.get(position) else { return none }
             byte = raw
-        } else if position == length {
+        } elif position == length {
             byte = 128
         } else {
             let tail = checked_sub(padded, 8) else { return none }
-            if position >= tail && position < padded {
+            if position >= tail and position < padded {
                 let distance = checked_sub(padded - 1, position) else { return none }
                 if distance > 7 { return none }
                 byte = u8((bits >> (distance * 8)) & 255)
@@ -97,7 +97,7 @@ fn message_word(input: u8[], length: usize, bits: u64, padded: usize, start: usi
     return some(value)
 }
 
-fn compress(state: Sha256, schedule: mut u32[64], numbers: u32[64]): Sha256? {
+fn compress(state: Sha256, schedule: ref mut u32[64], numbers: ref u32[64]): Sha256? {
     let mut a = state.a
     let mut b = state.b
     let mut c = state.c
@@ -108,17 +108,17 @@ fn compress(state: Sha256, schedule: mut u32[64], numbers: u32[64]): Sha256? {
     let mut h = state.h
     for i in 0..usize(64) {
         if i >= 16 {
-            let p = array_get(schedule, i - 15) else { return none }
-            let q = array_get(schedule, i - 2) else { return none }
-            let earlier = array_get(schedule, i - 16) else { return none }
-            let middle = array_get(schedule, i - 7) else { return none }
+            let p = schedule.get(i - 15) else { return none }
+            let q = schedule.get(i - 2) else { return none }
+            let earlier = schedule.get(i - 16) else { return none }
+            let middle = schedule.get(i - 7) else { return none }
             let small0 = rotate(p, 7) ^ rotate(p, 18) ^ (p >> 3)
             let small1 = rotate(q, 17) ^ rotate(q, 19) ^ (q >> 10)
             let expanded = word(u64(earlier) + u64(small0) + u64(middle) + u64(small1))
-            if !array_set(schedule, i, expanded) { return none }
+            if not array_set(schedule, i, expanded) { return none }
         }
-        let constant = array_get(numbers, i) else { return none }
-        let current = array_get(schedule, i) else { return none }
+        let constant = numbers.get(i) else { return none }
+        let current = schedule.get(i) else { return none }
         let large1 = rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)
         let choose = (e & f) ^ (~e & g)
         let first = word(u64(h) + u64(large1) + u64(choose) + u64(constant) + u64(current))
@@ -145,14 +145,14 @@ fn iv256(): Sha256 {
         0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19)
 }
 
-pub fn sha256(input: u8[]): Sha256? {
+public fn sha256(input: ref u8[]): Sha256? {
     let mut numbers: u32[64] = array_fill(0, 64)
-    if !constants(numbers) { return none }
+    if not constants(numbers) { return none }
     return sha256_from(input, iv256(), 0, numbers)
 }
 
-fn sha256_from(input: u8[], initial: Sha256, prefix: usize, numbers: u32[64]): Sha256? {
-    let length = array_len(input)
+fn sha256_from(input: ref u8[], initial: Sha256, prefix: usize, numbers: ref u32[64]): Sha256? {
+    let length = input.len()
     let total = checked_add(length, prefix) else { return none }
     let bits = checked_mul(u64(total), 8) else { return none }
     let with_padding = checked_add(length, 72) else { return none }
@@ -165,7 +165,7 @@ fn sha256_from(input: u8[], initial: Sha256, prefix: usize, numbers: u32[64]): S
             let word_offset = checked_mul(i, 4) else { return none }
             let start = checked_add(offset, word_offset) else { return none }
             let part = message_word(input, length, bits, padded, start) else { return none }
-            if !array_set(schedule, i, part) { return none }
+            if not array_set(schedule, i, part) { return none }
         }
         let result = compress(state, schedule, numbers) else { return none }
         state = result
@@ -175,21 +175,21 @@ fn sha256_from(input: u8[], initial: Sha256, prefix: usize, numbers: u32[64]): S
     return some(state)
 }
 
-fn write_word(destination: mut u8[32], start: usize, value: u32): bool {
+fn write_word(destination: ref mut u8[32], start: usize, value: u32): bool {
     for i in 0..usize(4) {
         if i > 3 { return false }
         let shift = (3 - i) * 8
         let position = checked_add(start, i) else { return false }
-        if !buffer_set(destination, position, u8((value >> u32(shift)) & 255)) { return false }
+        if not buffer_set(destination, position, u8((value >> u32(shift)) & 255)) { return false }
     }
     return true
 }
 
-pub fn write_sha256(digest: Sha256, destination: mut u8[32]): bool {
-    return write_word(destination, 0, digest.a) && write_word(destination, 4, digest.b) &&
-        write_word(destination, 8, digest.c) && write_word(destination, 12, digest.d) &&
-        write_word(destination, 16, digest.e) && write_word(destination, 20, digest.f) &&
-        write_word(destination, 24, digest.g) && write_word(destination, 28, digest.h)
+public fn write_sha256(digest: Sha256, destination: ref mut u8[32]): bool {
+    return write_word(destination, 0, digest.a) and write_word(destination, 4, digest.b) and
+        write_word(destination, 8, digest.c) and write_word(destination, 12, digest.d) and
+        write_word(destination, 16, digest.e) and write_word(destination, 20, digest.f) and
+        write_word(destination, 24, digest.g) and write_word(destination, 28, digest.h)
 }
 
 struct Hmac256 {
@@ -213,7 +213,7 @@ fn digest_byte(value: Sha256, index: usize): u8 {
     return u8((digest_word(value, index / 4) >> u32(shift)) & 255)
 }
 
-fn pad_key(key: u8[], length: usize, digest: Sha256?, mask: u8, numbers: u32[64]): Sha256? {
+fn pad_key(key: ref u8[], length: usize, digest: Sha256?, mask: u8, numbers: ref u32[64]): Sha256? {
     let mut schedule: u32[64] = array_fill(0, 64)
     for i in usize(0)..usize(16) {
         let mut chunk: u32 = 0
@@ -226,19 +226,19 @@ fn pad_key(key: u8[], length: usize, digest: Sha256?, mask: u8, numbers: u32[64]
                     let reduced = digest else { return none }
                     byte = digest_byte(reduced, index)
                 }
-            } else if index < length {
-                let item = array_get(key, index) else { return none }
+            } elif index < length {
+                let item = key.get(index) else { return none }
                 byte = item
             }
             chunk = word(u64(chunk) << 8) | u32(byte ^ mask)
         }
-        if !array_set(schedule, i, chunk) { return none }
+        if not array_set(schedule, i, chunk) { return none }
     }
     return compress(iv256(), schedule, numbers)
 }
 
-fn prepare_hmac(key: u8[], numbers: u32[64]): Hmac256? {
-    let length = array_len(key)
+fn prepare_hmac(key: ref u8[], numbers: ref u32[64]): Hmac256? {
+    let length = key.len()
     let digest = if length > 64 { sha256_from(key, iv256(), 0, numbers) } else { none }
     let inner = pad_key(key, length, digest, 0x36, numbers) else { return none }
     let outer = pad_key(key, length, digest, 0x5c, numbers) else { return none }
@@ -246,65 +246,65 @@ fn prepare_hmac(key: u8[], numbers: u32[64]): Hmac256? {
 }
 
 // Hash a 32-byte digest after one already-compressed HMAC pad block.
-fn hash_digest(initial: Sha256, value: Sha256, numbers: u32[64]): Sha256? {
+fn hash_digest(initial: Sha256, value: Sha256, numbers: ref u32[64]): Sha256? {
     let mut schedule: u32[64] = array_fill(0, 64)
     for i in usize(0)..usize(8) {
-        if !array_set(schedule, i, digest_word(value, i)) { return none }
+        if not array_set(schedule, i, digest_word(value, i)) { return none }
     }
-    if !array_set(schedule, 8, 0x80000000) || !array_set(schedule, 15, 768) { return none }
+    if not array_set(schedule, 8, 0x80000000) or not array_set(schedule, 15, 768) { return none }
     return compress(initial, schedule, numbers)
 }
 
-fn hmac_prepared(key: Hmac256, message: u8[], numbers: u32[64]): Sha256? {
+fn hmac_prepared(key: Hmac256, message: ref u8[], numbers: ref u32[64]): Sha256? {
     let digest = sha256_from(message, key.inner, 64, numbers) else { return none }
     return hash_digest(key.outer, digest, numbers)
 }
 
-pub fn hmac_sha256(key: u8[], message: u8[]): Sha256? {
+public fn hmac_sha256(key: ref u8[], message: ref u8[]): Sha256? {
     let mut numbers: u32[64] = array_fill(0, 64)
-    if !constants(numbers) { return none }
+    if not constants(numbers) { return none }
     let prepared = prepare_hmac(key, numbers) else { return none }
     return hmac_prepared(prepared, message, numbers)
 }
 
-fn append_digest(destination: mut u8[], digest: Sha256, count: usize): bool {
+fn append_digest(destination: ref mut u8[], digest: Sha256, count: usize): bool {
     for i in usize(0)..count {
-        if !array_push(destination, digest_byte(digest, i)) { return false }
+        if not destination.push(digest_byte(digest, i)) { return false }
     }
     return true
 }
 
 // RFC 5869 HKDF-SHA-256. A zero-length salt uses the RFC's default.
-pub fn hkdf_sha256(input: u8[], salt: u8[], info: u8[], destination: mut u8[], count: usize): Result<void, Error> {
+public fn hkdf_sha256(input: ref u8[], salt: ref u8[], info: ref u8[], destination: ref mut u8[], count: usize): Result<void, Error> {
     if count > 8160 { return error(Error(1)) }
-    let initial = array_len(destination)
-    if !hkdf(input, salt, info, destination, count) {
-        let _restored = mem::truncate(destination, initial)
+    let initial = destination.len()
+    if not hkdf(input, salt, info, destination, count) {
+        let _restored = mem.truncate(destination, initial)
         return error(Error(2))
     }
     return
 }
 
-fn hkdf(input: u8[], salt: u8[], info: u8[], destination: mut u8[], count: usize): bool {
+fn hkdf(input: ref u8[], salt: ref u8[], info: ref u8[], destination: ref mut u8[], count: usize): bool {
     let mut numbers: u32[64] = array_fill(0, 64)
-    if !constants(numbers) { return false }
+    if not constants(numbers) { return false }
     let salt_key = prepare_hmac(salt, numbers) else { return false }
     let extracted = hmac_prepared(salt_key, input, numbers) else { return false }
     let mut key_bytes: u8[] = array_new()
-    if !append_digest(key_bytes, extracted, 32) { return false }
+    if not append_digest(key_bytes, extracted, 32) { return false }
     let key = prepare_hmac(key_bytes, numbers) else { return false }
     let mut message: u8[] = array_new()
     let mut block: usize = 1
     let mut left = count
     let mut last = extracted
     while left > 0 {
-        if block > 255 || !mem::truncate(message, 0) { return false }
-        if (block > 1 && !append_digest(message, last, 32)) ||
-            !bytes::append(message, info, 0, array_len(info)) || !array_push(message, u8(block)) { return false }
+        if block > 255 or not mem.truncate(message, 0) { return false }
+        if (block > 1 and not append_digest(message, last, 32)) or
+            not bytes.append(message, info, 0, info.len()) or not message.push(u8(block)) { return false }
         let digest = hmac_prepared(key, message, numbers) else { return false }
         last = digest
         let take = if left < 32 { left } else { usize(32) }
-        if !append_digest(destination, last, take) { return false }
+        if not append_digest(destination, last, take) { return false }
         let pending = checked_sub(left, take) else { return false }
         left = pending
         block = block + 1
@@ -312,12 +312,12 @@ fn hkdf(input: u8[], salt: u8[], info: u8[], destination: mut u8[], count: usize
     return true
 }
 
-pub fn pbkdf2_sha256(password: u8[], salt: u8[], iterations: u32,
+public fn pbkdf2_sha256(password: u8[], salt: u8[], iterations: u32,
     destination: mut u8[], count: usize): Result<void, Error> {
-    if iterations == 0 || u64(count) > 137438953440 { return error(Error(1)) }
-    let initial = array_len(destination)
-    if !pbkdf2(password, salt, iterations, destination, count) {
-        let _restored = mem::truncate(destination, initial)
+    if iterations == 0 or u64(count) > 137438953440 { return error(Error(1)) }
+    let initial = destination.len()
+    if not pbkdf2(password, salt, iterations, destination, count) {
+        let _restored = mem.truncate(destination, initial)
         return error(Error(2))
     }
     return
@@ -327,14 +327,14 @@ fn digest_xor(a: Sha256, b: Sha256): Sha256 {
     return Sha256(a.a ^ b.a, a.b ^ b.b, a.c ^ b.c, a.d ^ b.d, a.e ^ b.e, a.f ^ b.f, a.g ^ b.g, a.h ^ b.h)
 }
 
-fn pbkdf2(password: u8[], salt: u8[], iterations: u32, destination: mut u8[], count: usize): bool {
+fn pbkdf2(password: ref u8[], salt: ref u8[], iterations: u32, destination: ref mut u8[], count: usize): bool {
     let mut numbers: u32[64] = array_fill(0, 64)
-    if !constants(numbers) { return false }
+    if not constants(numbers) { return false }
     let key = prepare_hmac(password, numbers) else { return false }
     let mut message: u8[] = array_new()
-    let start = array_len(salt)
+    let start = salt.len()
     let end = checked_add(start, usize(4)) else { return false }
-    if !bytes::append(message, salt, 0, start) || !mem::resize(message, end) { return false }
+    if not bytes.append(message, salt, 0, start) or not mem.resize(message, end) { return false }
     let mut block: u32 = 1
     let mut left = count
     while left > 0 {
@@ -342,7 +342,7 @@ fn pbkdf2(password: u8[], salt: u8[], iterations: u32, destination: mut u8[], co
             let index = checked_add(start, i) else { return false }
             if i > 3 { return false }
             let shift = (3 - i) * 8
-            if !array_set(message, index, u8((block >> u32(shift)) & 255)) { return false }
+            if not array_set(message, index, u8((block >> u32(shift)) & 255)) { return false }
         }
         let first = hmac_prepared(key, message, numbers) else { return false }
         let mut last = first
@@ -354,7 +354,7 @@ fn pbkdf2(password: u8[], salt: u8[], iterations: u32, destination: mut u8[], co
             last = digest
         }
         let take = if left < 32 { left } else { usize(32) }
-        if !append_digest(destination, result, take) { return false }
+        if not append_digest(destination, result, take) { return false }
         let pending = checked_sub(left, take) else { return false }
         left = pending
         if left > 0 {
@@ -366,24 +366,24 @@ fn pbkdf2(password: u8[], salt: u8[], iterations: u32, destination: mut u8[], co
 }
 
 // Equal-length comparisons visit every byte. Length is public.
-pub fn constant_time_equal(left: u8[], right: u8[]): bool {
-    let length = array_len(left)
-    if length != array_len(right) { return false }
+public fn constant_time_equal(left: ref u8[], right: ref u8[]): bool {
+    let length = left.len()
+    if length != right.len() { return false }
     let mut differences: u8 = 0
     for i in usize(0)..length {
-        let a = array_get(left, i) else { return false }
-        let b = array_get(right, i) else { return false }
+        let a = left.get(i) else { return false }
+        let b = right.get(i) else { return false }
         differences = differences | (a ^ b)
     }
     return differences == 0
 }
 
 // RFC 8439 section 2.3. Words and serialized bytes are little-endian.
-fn quarter_round(state: mut u32[16], i: usize, j: usize, k: usize, l: usize): bool {
-    let a0 = array_get(state, i) else { return false }
-    let b0 = array_get(state, j) else { return false }
-    let c0 = array_get(state, k) else { return false }
-    let d0 = array_get(state, l) else { return false }
+fn quarter_round(state: ref mut u32[16], i: usize, j: usize, k: usize, l: usize): bool {
+    let a0 = state.get(i) else { return false }
+    let b0 = state.get(j) else { return false }
+    let c0 = state.get(k) else { return false }
+    let d0 = state.get(l) else { return false }
     let a1 = word(u64(a0) + u64(b0))
     let d1 = rotate(d0 ^ a1, 16)
     let c1 = word(u64(c0) + u64(d1))
@@ -392,63 +392,63 @@ fn quarter_round(state: mut u32[16], i: usize, j: usize, k: usize, l: usize): bo
     let d2 = rotate(d1 ^ a2, 24)
     let c2 = word(u64(c1) + u64(d2))
     let b2 = rotate(b1 ^ c2, 25)
-    return array_set(state, i, a2) && array_set(state, j, b2) &&
-        array_set(state, k, c2) && array_set(state, l, d2)
+    return array_set(state, i, a2) and array_set(state, j, b2) and
+        array_set(state, k, c2) and array_set(state, l, d2)
 }
 
-fn chacha_state(key: u8[32], nonce: u8[12], state: mut u32[16]): bool {
-    if !array_set(state, 0, 0x61707865) || !array_set(state, 1, 0x3320646e) ||
-        !array_set(state, 2, 0x79622d32) || !array_set(state, 3, 0x6b206574) { return false }
+fn chacha_state(key: ref u8[32], nonce: ref u8[12], state: ref mut u32[16]): bool {
+    if not array_set(state, 0, 0x61707865) or not array_set(state, 1, 0x3320646e) or
+        not array_set(state, 2, 0x79622d32) or not array_set(state, 3, 0x6b206574) { return false }
     for i in usize(0)..usize(32) {
         let byte = buffer_byte(key, i) else { return false }
         let slot = i / 4 + 4
-        let previous = array_get(state, slot) else { return false }
-        if !array_set(state, slot, previous | (u32(byte) << u32((i % 4) * 8))) { return false }
+        let previous = state.get(slot) else { return false }
+        if not array_set(state, slot, previous | (u32(byte) << u32((i % 4) * 8))) { return false }
     }
     for i in usize(0)..usize(12) {
         let byte = buffer_byte(nonce, i) else { return false }
         let slot = i / 4 + 13
-        let previous = array_get(state, slot) else { return false }
-        if !array_set(state, slot, previous | (u32(byte) << u32((i % 4) * 8))) { return false }
+        let previous = state.get(slot) else { return false }
+        if not array_set(state, slot, previous | (u32(byte) << u32((i % 4) * 8))) { return false }
     }
     return true
 }
 
-fn chacha_block(state: u32[16], counter: u32, block: mut u32[16]): bool {
+fn chacha_block(state: ref u32[16], counter: u32, block: ref mut u32[16]): bool {
     for i in usize(0)..usize(16) {
-        let value = array_get(state, i) else { return false }
-        if !array_set(block, i, value) { return false }
+        let value = state.get(i) else { return false }
+        if not array_set(block, i, value) { return false }
     }
-    if !array_set(block, 12, counter) { return false }
+    if not array_set(block, 12, counter) { return false }
     for _round in 0..10 {
-        if !quarter_round(block, 0, 4, 8, 12) || !quarter_round(block, 1, 5, 9, 13) ||
-            !quarter_round(block, 2, 6, 10, 14) || !quarter_round(block, 3, 7, 11, 15) ||
-            !quarter_round(block, 0, 5, 10, 15) || !quarter_round(block, 1, 6, 11, 12) ||
-            !quarter_round(block, 2, 7, 8, 13) || !quarter_round(block, 3, 4, 9, 14) { return false }
+        if not quarter_round(block, 0, 4, 8, 12) or not quarter_round(block, 1, 5, 9, 13) or
+            not quarter_round(block, 2, 6, 10, 14) or not quarter_round(block, 3, 7, 11, 15) or
+            not quarter_round(block, 0, 5, 10, 15) or not quarter_round(block, 1, 6, 11, 12) or
+            not quarter_round(block, 2, 7, 8, 13) or not quarter_round(block, 3, 4, 9, 14) { return false }
     }
     for i in usize(0)..usize(16) {
-        let initial = array_get(state, i) else { return false }
-        let value = array_get(block, i) else { return false }
+        let initial = state.get(i) else { return false }
+        let value = block.get(i) else { return false }
         let start = if i == 12 { counter } else { initial }
-        if !array_set(block, i, word(u64(value) + u64(start))) { return false }
+        if not array_set(block, i, word(u64(value) + u64(start))) { return false }
     }
     return true
 }
 
-fn chacha_xor(state: u32[16], data: mut u8[]): bool {
-    let length = array_len(data)
+fn chacha_xor(state: ref u32[16], data: ref mut u8[]): bool {
+    let length = data.len()
     let mut offset: usize = 0
     let mut block: u32[16] = array_fill(0, 16)
     while offset < length {
         let counter = checked_u32(offset / 64 + 1) else { return false }
-        if !chacha_block(state, counter, block) { return false }
+        if not chacha_block(state, counter, block) { return false }
         let remaining = checked_sub(length, offset) else { return false }
         let count = if remaining < 64 { remaining } else { usize(64) }
         for i in 0..count {
             let index = checked_add(offset, i) else { return false }
-            let byte = array_get(data, index) else { return false }
-            let stream = array_get(block, i / 4) else { return false }
-            if !array_set(data, index, byte ^ u8((stream >> u32((i % 4) * 8)) & 255)) { return false }
+            let byte = data.get(index) else { return false }
+            let stream = block.get(i / 4) else { return false }
+            if not array_set(data, index, byte ^ u8((stream >> u32((i % 4) * 8)) & 255)) { return false }
         }
         let next = checked_add(offset, count) else { return false }
         offset = next
@@ -509,8 +509,8 @@ fn poly_block(hash: Limbs, key: Limbs, block: Words): Limbs {
         p2 & 0x3ffffff, p3 & 0x3ffffff, p4 & 0x3ffffff)
 }
 
-fn poly_data(hash: Limbs, key: Limbs, data: u8[]): Limbs? {
-    let length = array_len(data)
+fn poly_data(hash: Limbs, key: Limbs, data: ref u8[]): Limbs? {
+    let length = data.len()
     let mut offset: usize = 0
     let mut result = hash
     let mut block: u32[4] = array_fill(0, 4)
@@ -518,18 +518,18 @@ fn poly_data(hash: Limbs, key: Limbs, data: u8[]): Limbs? {
         let remaining = checked_sub(length, offset) else { return none }
         let count = if remaining < 16 { remaining } else { usize(16) }
         for j in usize(0)..usize(4) {
-            if !array_set(block, j, 0) { return none }
+            if not array_set(block, j, 0) { return none }
         }
         for i in 0..count {
             let index = checked_add(offset, i) else { return none }
-            let byte = array_get(data, index) else { return none }
-            let part = array_get(block, i / 4) else { return none }
-            if !array_set(block, i / 4, part | (u32(byte) << u32((i % 4) * 8))) { return none }
+            let byte = data.get(index) else { return none }
+            let part = block.get(i / 4) else { return none }
+            if not array_set(block, i / 4, part | (u32(byte) << u32((i % 4) * 8))) { return none }
         }
-        let a = array_get(block, 0) else { return none }
-        let b = array_get(block, 1) else { return none }
-        let c = array_get(block, 2) else { return none }
-        let d = array_get(block, 3) else { return none }
+        let a = block.get(0) else { return none }
+        let b = block.get(1) else { return none }
+        let c = block.get(2) else { return none }
+        let d = block.get(3) else { return none }
         result = poly_block(result, key, Words(a, b, c, d))
         let next = checked_add(offset, count) else { return none }
         offset = next
@@ -560,25 +560,25 @@ fn poly_reduce(hash: Limbs): Limbs {
         (e0 & keep) | (g4 & select))
 }
 
-fn poly_tag(state: u32[16], aad: u8[], ciphertext: u8[]): Words? {
+fn poly_tag(state: ref u32[16], aad: ref u8[], ciphertext: ref u8[]): Words? {
     let mut block: u32[16] = array_fill(0, 16)
-    if !chacha_block(state, 0, block) { return none }
-    let r0 = array_get(block, 0) else { return none }
-    let r1 = array_get(block, 1) else { return none }
-    let r2 = array_get(block, 2) else { return none }
-    let r3 = array_get(block, 3) else { return none }
+    if not chacha_block(state, 0, block) { return none }
+    let r0 = block.get(0) else { return none }
+    let r1 = block.get(1) else { return none }
+    let r2 = block.get(2) else { return none }
+    let r3 = block.get(3) else { return none }
     let key = limbs(Words(r0 & 0x0fffffff, r1 & 0x0ffffffc, r2 & 0x0ffffffc, r3 & 0x0ffffffc))
     let header = poly_data(Limbs(0, 0, 0, 0, 0), key, aad) else { return none }
     let body = poly_data(header, key, ciphertext) else { return none }
-    let aad_size = u64(array_len(aad))
-    let body_size = u64(array_len(ciphertext))
+    let aad_size = u64(aad.len())
+    let body_size = u64(ciphertext.len())
     let hash = poly_reduce(poly_block(body, key,
         Words(word(aad_size), u32(aad_size >> 32), word(body_size), u32(body_size >> 32))))
 
-    let s0 = array_get(block, 4) else { return none }
-    let s1 = array_get(block, 5) else { return none }
-    let s2 = array_get(block, 6) else { return none }
-    let s3 = array_get(block, 7) else { return none }
+    let s0 = block.get(4) else { return none }
+    let s1 = block.get(5) else { return none }
+    let s2 = block.get(6) else { return none }
+    let s3 = block.get(7) else { return none }
     let a = u64(word(hash.a) | word((hash.b & 63) << 26)) + u64(s0)
     let b = u64((word(hash.b) >> 6) | word((hash.c & 4095) << 20)) + u64(s1) + (a >> 32)
     let c = u64((word(hash.c) >> 12) | word((hash.d & 262143) << 14)) + u64(s2) + (b >> 32)
@@ -595,24 +595,24 @@ fn tag_byte(words: Words, position: usize): u8 {
 
 // Encrypt in place. The caller must use a unique nonce for every seal with
 // the same key. The authentication tag is written as 16 little-endian bytes.
-pub fn chacha20_poly1305_seal(key: u8[32], nonce: u8[12], aad: u8[],
+public fn chacha20_poly1305_seal(key: u8[32], nonce: u8[12], aad: u8[],
     data: mut u8[], tag: mut u8[16]): bool {
-    if u64(array_len(data)) > 274877906880 { return false }
+    if u64(data.len()) > 274877906880 { return false }
     let mut state: u32[16] = array_fill(0, 16)
-    if !chacha_state(key, nonce, state) || !chacha_xor(state, data) { return false }
+    if not chacha_state(key, nonce, state) or not chacha_xor(state, data) { return false }
     let expected = poly_tag(state, aad, data) else { return false }
     for i in usize(0)..usize(16) {
-        if !buffer_set(tag, i, tag_byte(expected, i)) { return false }
+        if not buffer_set(tag, i, tag_byte(expected, i)) { return false }
     }
     return true
 }
 
 // Authenticate before decrypting in place. An invalid tag leaves data intact.
-pub fn chacha20_poly1305_open(key: u8[32], nonce: u8[12], aad: u8[],
+public fn chacha20_poly1305_open(key: u8[32], nonce: u8[12], aad: u8[],
     data: mut u8[], tag: u8[16]): bool {
-    if u64(array_len(data)) > 274877906880 { return false }
+    if u64(data.len()) > 274877906880 { return false }
     let mut state: u32[16] = array_fill(0, 16)
-    if !chacha_state(key, nonce, state) { return false }
+    if not chacha_state(key, nonce, state) { return false }
     let expected = poly_tag(state, aad, data) else { return false }
     let mut differences: u8 = 0
     for i in usize(0)..usize(16) {

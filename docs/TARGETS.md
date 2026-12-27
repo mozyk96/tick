@@ -1,14 +1,17 @@
-# Targets — 1.0.0-rc.1
+# Targets — 1.0.0
 
 RC.1 ran Linux x86-64 natively and Windows x86-64 under Wine. The
 Windows-hosted compiler emitted the same Linux hello object as the Linux
 compiler and linked an ELF executable that ran on Linux. Native Windows
 validation remains open. RC.1 checked object emission for both i686
-targets and Linux AArch64. Their execution results below are historical.
+targets and Linux AArch64. RC.2 additionally checks native object emission
+for aggregate ABI, ownership, function values and typed units. Only Linux
+x86-64 execution and native fixed-point bootstrap are verified for the new
+compiler here; the other execution results in the table are historical.
 
 | Target | Object / linked format | Execution verified on | Default linker driver from Linux |
 |---|---|---|---|
-| `x86_64-unknown-linux-gnu` | ELF64 / ELF64 | Native AMD Ryzen 5 5600H | `cc` on an x86-64 GNU/Linux host, otherwise `x86_64-linux-gnu-gcc` |
+| `x86_64-unknown-linux-gnu` | ELF64 / ELF64 | Native Linux x86-64 | `cc` on an x86-64 GNU/Linux host, otherwise `x86_64-linux-gnu-gcc` |
 | `i686-unknown-linux-gnu` | ELF32 / ELF32 | QEMU i386 | `i686-linux-gnu-gcc` |
 | `aarch64-unknown-linux-gnu` | ELF64 / ELF64 | QEMU AArch64 | `aarch64-linux-gnu-gcc` |
 | `x86_64-pc-windows-gnu` | AMD64 COFF / PE32+ | Wine x86-64 | `x86_64-w64-mingw32-gcc` |
@@ -49,8 +52,7 @@ targets and pending compatibility work.
   `f32`, `bool`, `text`, and supported integer/text options are implemented.
   Explicit `i64`, `u64`, their optional forms, and `f64` are diagnosed.
   Managed/owned text (argv, `text_from_utf8`, text in records or
-  arrays) is not implemented and those programs are rejected with
-  `E_BACKEND`.
+  arrays) emits objects; hosted execution remains unverified for the current compiler.
   `isize`/`usize` are 32-bit, as are the pointer and length in a text view.
   On x86 compiler hosts, `native` can select BMI1/BMI2 32-bit forms.
   `--simd` is not available on i686.

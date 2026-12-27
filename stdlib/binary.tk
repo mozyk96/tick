@@ -1,0 +1,56 @@
+// Bounds-checked fixed-width endian serialization over caller-owned regions.
+public fn read_u16_le(bytes: ref u8[], offset: usize): u16? {
+    let last = checked_add(offset, usize(1)) else { return none }
+    let a = bytes.get(offset) else { return none }
+    let b = bytes.get(last) else { return none }
+    return some(u16(a) | (u16(b) << 8))
+}
+
+public fn read_u16_be(bytes: ref u8[], offset: usize): u16? {
+    let last = checked_add(offset, usize(1)) else { return none }
+    let a = bytes.get(offset) else { return none }
+    let b = bytes.get(last) else { return none }
+    return some((u16(a) << 8) | u16(b))
+}
+
+public fn read_u32_le(bytes: ref u8[], offset: usize): u32? {
+    let middle = checked_add(offset, usize(2)) else { return none }
+    let lo = read_u16_le(bytes, offset) else { return none }
+    let hi = read_u16_le(bytes, middle) else { return none }
+    return some(u32(lo) | (u32(hi) << 16))
+}
+
+public fn read_u32_be(bytes: ref u8[], offset: usize): u32? {
+    let middle = checked_add(offset, usize(2)) else { return none }
+    let hi = read_u16_be(bytes, offset) else { return none }
+    let lo = read_u16_be(bytes, middle) else { return none }
+    return some((u32(hi) << 16) | u32(lo))
+}
+
+public fn write_u16_le(bytes: ref mut u8[], offset: usize, value: u16): bool {
+    let end = checked_add(offset, usize(2)) else { return false }
+    if end > bytes.len() { return false }
+    let next = checked_add(offset, usize(1)) else { return false }
+    return array_set(bytes, offset, u8(value & 255)) and array_set(bytes, next, u8(value >> 8))
+}
+
+public fn write_u16_be(bytes: ref mut u8[], offset: usize, value: u16): bool {
+    let end = checked_add(offset, usize(2)) else { return false }
+    if end > bytes.len() { return false }
+    let next = checked_add(offset, usize(1)) else { return false }
+    return array_set(bytes, offset, u8(value >> 8)) and array_set(bytes, next, u8(value & 255))
+}
+
+public fn write_u32_le(bytes: ref mut u8[], offset: usize, value: u32): bool {
+    let end = checked_add(offset, usize(4)) else { return false }
+    if end > bytes.len() { return false }
+    let middle = checked_add(offset, usize(2)) else { return false }
+    return write_u16_le(bytes, offset, u16(value & 65535)) and write_u16_le(bytes, middle, u16(value >> 16))
+}
+
+public fn write_u32_be(bytes: ref mut u8[], offset: usize, value: u32): bool {
+    let end = checked_add(offset, usize(4)) else { return false }
+    if end > bytes.len() { return false }
+    let middle = checked_add(offset, usize(2)) else { return false }
+    return write_u16_be(bytes, offset, u16(value >> 16)) and write_u16_be(bytes, middle, u16(value & 65535))
+}

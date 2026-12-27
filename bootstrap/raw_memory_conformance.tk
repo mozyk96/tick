@@ -1,0 +1,84 @@
+use std.mem.raw
+use std.sync
+extern "C" fn fixture_address(): usize
+extern "C" fn fixture_verify(): i32
+export "C" fn atomic_worker(base: usize): u32 {
+    let region = raw.assume_mapped(base,32,true) else { return 1 }
+    for i in usize(0)..2000 {
+        let _old32 = raw.atomic_add32(region,0,1) else { return 2 }
+        let _old64 = raw.atomic_add64(region,8,1) else { return 3 }
+        let _xor32 = raw.atomic_xor32(region,16,0x80000001) else { return 4 }
+        let _xor64 = raw.atomic_xor64(region,24,0x8000000000000001) else { return 5 }
+    }
+    let _xor32 = raw.atomic_xor32(region,16,0x80000001) else { return 6 }
+    let _xor64 = raw.atomic_xor64(region,24,0x8000000000000001) else { return 7 }
+    return 0
+}
+
+fn atomic_contention(base: usize): bool {
+    let mut first: usize[1] = [0]
+    let mut second: usize[1] = [0]
+    let _ = sync.spawn(atomic_worker,base,first) else error cause { return false }
+    defer sync.join_if_open(first)
+    let _ = sync.spawn(atomic_worker,base,second) else error cause { return false }
+    defer sync.join_if_open(second)
+    if atomic_worker(base) != 0 { return false }
+    let a = sync.join(first) else error cause { return false }
+    let b = sync.join(second) else error cause { return false }
+    let region = raw.assume_mapped(base,32) else { return false }
+    return a == 0 and b == 0 and (raw.atomic_load32(region,0) else 0) == 6000 and
+        (raw.atomic_load64(region,8) else 0) == 6000 and
+        (raw.atomic_load32(region,16) else 0) == 0x80000001 and
+        (raw.atomic_load64(region,24) else 0) == 0x8000000000000001
+}
+
+fn main(): i32 {
+    let region = raw.assume_mapped(fixture_address(),32,true) else { return 1 }
+    if raw.length(region) != 32 { return 2 }
+    if not raw.write8(region,0,0xaa) or not raw.write16(region,2,0x1234) or
+       not raw.write32(region,4,0x12345678) or not raw.write64(region,8,0x0123456789abcdef) { return 3 }
+    raw.fence()
+    if (raw.read8(region,0) else 0) != 0xaa or (raw.read16(region,2) else 0) != 0x1234 or
+       (raw.read32(region,4) else 0) != 0x12345678 or (raw.read64(region,8) else 0) != 0x0123456789abcdef { return 4 }
+    if raw.write64(region,28,1) or raw.write32(region,3,1) { return 5 }
+    let shared = raw.subregion(region,8,8) else { return 6 }
+    if raw.write64(shared,0,1) { return 7 }
+    if (raw.read64(shared,0) else 0) != 0x0123456789abcdef { return 8 }
+    let pid = raw.syscall6(39) else { return 9 }
+    if pid <= 0 { return 10 }
+    let invalid = raw.assume_mapped(18446744073709551614,4)
+    if invalid != none { return 11 }
+    let mapped = raw.syscall6(9,0,4096,3,34,18446744073709551615,0) else { return 14 }
+    if mapped <= 0 { return 15 }
+    let base = checked_cast<usize>(mapped) else { return 16 }
+    let page = raw.assume_mapped(base,4096,true) else { return 17 }
+    let stored = raw.write64(page,4088,0xfedcba9876543210)
+    let loaded = raw.read64(page,4088) else 0
+    if (raw.atomic_exchange32(page,0,4294967295) else 1) != 0 { return 20 }
+    if (raw.atomic_add32(page,0,1) else 0) != 4294967295 { return 21 }
+    if (raw.atomic_cas32(page,0,0,42) else 1) != 0 { return 22 }
+    if (raw.atomic_cas32(page,0,0,43) else 0) != 42 { return 23 }
+    if (raw.atomic_load32(page,0) else 0) != 42 { return 24 }
+    if (raw.atomic_exchange64(page,8,18446744073709551615) else 1) != 0 { return 25 }
+    if (raw.atomic_add64(page,8,1) else 0) != 18446744073709551615 { return 26 }
+    if (raw.atomic_cas64(page,8,0,123456789) else 1) != 0 { return 27 }
+    if (raw.atomic_cas64(page,8,0,1) else 0) != 123456789 { return 28 }
+    if (raw.atomic_load64(page,8) else 0) != 123456789 { return 29 }
+    if raw.atomic_add64(page,1,1) != none or raw.atomic_add32(shared,0,1) != none { return 30 }
+    if (raw.atomic_or32(page,0,0x80000000) else 0) != 42 { return 33 }
+    if (raw.atomic_and32(page,0,0x8000000f) else 0) != 0x8000002a { return 34 }
+    if (raw.atomic_xor32(page,0,0x80000000) else 0) != 0x8000000a { return 35 }
+    if (raw.atomic_load32(page,0) else 0) != 10 { return 36 }
+    if (raw.atomic_or64(page,8,0x8000000000000000) else 0) != 123456789 { return 37 }
+    if (raw.atomic_and64(page,8,0x80000000000000ff) else 0) != 0x80000000075bcd15 { return 38 }
+    if (raw.atomic_xor64(page,8,0x8000000000000000) else 0) != 0x8000000000000015 { return 39 }
+    if (raw.atomic_load64(page,8) else 0) != 21 { return 40 }
+    if raw.atomic_or32(shared,0,0) != none or raw.atomic_and64(page,4096,0) != none or
+        raw.atomic_xor64(page,9,0) != none { return 41 }
+    let counter_base = checked_add(base,usize(16)) else { return 31 }
+    let contention = atomic_contention(counter_base)
+    let unmapped = raw.syscall6(11,base,4096) else { return 18 }
+    if not contention { return 32 }
+    if not stored or loaded != 0xfedcba9876543210 or unmapped != 0 { return 19 }
+    return fixture_verify()
+}

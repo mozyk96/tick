@@ -1,15 +1,15 @@
 // AMD64 lowering of rounded-reciprocal unsigned division.
-use module(division)
-use module(ir)
-use module(x86_code)
+use project.division
+use project.ir
+use project.x86_code
 
-pub fn emit(code: mut u8[], op: u8, divisor: u64, rule: division::Magic): bool {
-    let remainder = op == ir::bin_rem()
-    if remainder && !x86_code::reg_to_xmm(code, 5, 0, true) { return false }
-    if !x86_code::imm(code, 1, rule.multiplier) || !x86_code::group(code, 247, 1, 4) ||
-        !x86_code::mov(code, 0, 2) || !x86_code::group(code, 193, 0, 5) ||
-        !array_push(code, rule.shift) { return false }
-    if !remainder { return true }
-    return x86_code::imm(code, 1, divisor) && x86_code::imul(code, 0, 1) &&
-        x86_code::xmm_to_reg(code, 1, 5, true) && x86_code::alu(code, 41, 1, 0) && x86_code::mov(code, 0, 1)
+public fn emit(code: ref mut u8[], op: u8, divisor: u64, rule: division.Magic): bool {
+    let remainder = op == ir.bin_rem()
+    if remainder and not x86_code.reg_to_xmm(code, 5, 0, true) { return false }
+    if not x86_code.imm(code, 1, rule.multiplier) or not x86_code.group(code, 247, 1, 4) or
+        not x86_code.mov(code, 0, 2) or not x86_code.group(code, 193, 0, 5) or
+        not array_push(code, rule.shift) { return false }
+    if not remainder { return true }
+    return x86_code.imm(code, 1, divisor) and x86_code.imul(code, 0, 1) and
+        x86_code.xmm_to_reg(code, 1, 5, true) and x86_code.alu(code, 41, 1, 0) and x86_code.mov(code, 0, 1)
 }

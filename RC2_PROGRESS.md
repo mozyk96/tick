@@ -4,11 +4,154 @@ Read `RC2_DESIGN.md` first. This file is the short, always-current checkpoint.
 
 ## Current milestone
 
+Owner schedule updated 2026-12-20: RC.2 syntax/system mechanisms, RC.3
+libraries including TLGP and Glide, RC.4 final TSS and all-target build,
+then 1.0.0. Phys and AI are deferred to 1.1. The original milestone table
+below remains technical tracking, not the release allocation. See revised
+schedule in RC2_DESIGN.md.
+
 M1–M3 are complete (M3: `1c20486`). **M4–M6 are in progress, not complete.**
 M7 and M8 can advance on independent work packages while the remaining
 language and ownership dependencies are implemented. See the execution
 plan below for the order and completion gates. Passing an increment's tests
 is not equivalent to completing a milestone.
+
+## Checkpoint 02 — compiler language implementation
+
+- Migrated the 80 transitively reachable native compiler modules to the
+  canonical public declaration, mutable binding, boolean, conditional, loop,
+  import and dotted qualification syntax. Array parameters use explicit
+  `ref` / `ref mut`. Compatibility is retained for the RC.3 libraries.
+- Implemented mutable record field paths and compound assignment, including
+  nested records with managed fields.
+- Implemented typed Result propagation in `let value = try call()` and
+  void-success discard. Incompatible error types are rejected.
+- Extended generic inference to visible scalar-typed local bindings and
+  parameters (including contextual literals and specialized generic bodies).
+  Implemented explicit nested local record specialization in annotations and
+  calls. Full expression-based inference remains open.
+- Implemented enum declarations, public/imported variants, positional/named
+  payload initialization, exhaustive statement matches, scoped payload
+  binding, duplicate and missing case rejection, and layout verification.
+  Enums use a tag and typed storage for all variants, not a compact union.
+- Updated the parser newline/position regression: it previously used
+  unsupported `match` as its invalid token; now it uses a missing binding
+  name, preserving the Unicode/newline position assertion.
+- Fixed probe test project roots for canonical project imports.
+
+This is a development checkpoint, not a released RC.2. Remaining RC.2
+language work includes slice views and their loans, complete sequence methods,
+record receiver declarations, cross-target general text interpolation,
+full generic inference, typed function values and variadics, layout controls,
+and any additional low-level constructs still not implemented. Closure/async
+support must be either fully implemented or explicitly documented as rejected.
+Full safety/optimization and final build gates are allocated to RC.4, but
+existing safety semantics remain mandatory throughout.
+
+## Checkpoint 03 — visibility, owned interpolation, deferred calls
+
+- Canonical `public` record fields now have module visibility; unmarked
+  fields are private. Reads, construction, nested assignment and text
+  interpolation enforce visibility. Compiler schema fields migrated to
+  explicit visibility; legacy `pub struct` remains compatible with RC.3 SDK.
+- General text interpolation now constructs owned text on AMD64 Linux and
+  Windows, using the same integer, boolean, float and text formatting as
+  print. It evaluates each part once, checks allocation size and failure,
+  copies bytes before releasing inputs, and verifies the new IR representation.
+  Direct print interpolation remains available on other native targets;
+  general interpolation values there return E_TARGET.
+- `defer call()` registers a checked void-returning call in its lexical
+  scope. Scope markers group LIFO deferred calls before owned destructors.
+  The CFG inserts cleanup on normal scope exit, return, break, continue and
+  Result error propagation. Return values are materialized first when
+  necessary. Deferred blocks and non-void calls are rejected.
+- The old fixture expecting non-print interpolation to fail now checks
+  an invalid dotted interpolation syntax instead.
+
+RC.2 still has pending slices/loans, declared receiver methods, general
+generic inference, safe callable types, typed variadics and layout controls.
+Existing compiler and SDK compatibility is retained until RC.3. Full
+ownership and proof obligations remain scheduled for RC.4.
+
+## Checkpoint 04 — sequence insertion, deletion and capacity
+
+- Added canonical `array.insert(index, value)`, `array.remove(index)` and
+  `array.capacity()` methods. The AMD64 implementation uses checked
+  allocation growth, validated indices and overlapping storage movement.
+  Managed elements transfer ownership without duplicate destruction.
+  Invalid insertion returns false, invalid removal returns none;
+  immutable and fixed-size receivers cannot be resized.
+- Extended IR traversal, effect tracking, TSS representation and loan
+  checks for both new operations. Windows x86-64 object emission passed.
+  Other backends diagnose unsupported growable insert/remove.
+- Grouped native integration: 75 passed, 0 failed, 4 skipped.
+  Refreshed the Linux x86-64 seed and verified seed == stage1 == stage2.
+  Cross seeds remain unchanged. Logs: `checkpoints/2026-12-20-04/`.
+
+## Checkpoint 05 — safe typed function values
+
+- Implemented `fn(T): R` as a distinct canonical Tick callable type.
+  Concrete ordinary functions can be inferred or explicitly annotated as
+  values, passed to typed parameters and called indirectly with the native
+  Tick ABI. Supported signatures include scalar, text and record values.
+- Separates Tick callables from C ABI function pointers in type interning,
+  native layout and IR verification; checks exact argument/result types,
+  null targets and forwarding of the optional native argument vector.
+  Constrained results/parameters and borrowed region signatures are not
+  addressable as safe function values yet. Hosted AMD64 only.
+- Native integration: 76 passed, zero failed, four skipped. Strict Linux
+  seed == stage1 == stage2 verification passed. Windows object emission
+  passed. Logs: `checkpoints/2026-12-20-05/`.
+
+## Checkpoint 06 — typed variadics
+
+- Implemented trailing typed parameters (`values: i32...`) and positional
+  calls with zero or more values after the fixed arguments. The native
+  AMD64 implementation builds a temporary read-only descriptor and stack
+  storage in the caller; no array heap allocator is used for the pack.
+- Typed IR checks enforce element representation and non-escaping call-only
+  view; the caller releases managed elements after the call. Tail-call
+  reuse cannot invalidate the temporary storage. C variadics unchanged.
+- Prefix arguments cannot be omitted or named in typed-variadic calls yet.
+  Generic inference for variadic packs remains incomplete; other target
+  backends diagnose unsupported calls. Windows object emission passed.
+- Grouped native integration: 77 passed, 0 failed, 4 skipped.
+  Strict Linux seed == stage1 == stage2 verification passed.
+  Logs: `checkpoints/2026-12-20-06/`.
+
+## Checkpoint 07 — lexical slice views
+
+- Implemented `T[...]`, `array[start..end]`, inclusive `..=`, and
+  `array.slice(start, end)` on hosted AMD64. Views use a non-owning
+  three-word descriptor, never allocate, and cannot resize or escape.
+- Shared views permit shared reads; explicitly typed `ref mut T[...]`
+  views permit element updates and exclusively borrow their source.
+  Shared subviews are supported. Exclusive subviews remain rejected.
+  Scope exits release loans before destroying source storage.
+- Slice parameters have a checked borrowed descriptor ABI. TSS now tracks
+  slice roots and rejects conflicting writes, invalid cleanup and escaping
+  initializers. Runtime range construction traps on reversed/out-of-bounds
+  endpoints. Cross-target slice construction is rejected, not emulated.
+- Native integration: 78 passed, 0 failed, 4 skipped. Linux x86-64 seed
+  reproduced stage1 and stage2 exactly. Logs: `checkpoints/2026-12-20-07/`.
+
+## Checkpoint 08 — Unicode scalars and declared methods
+
+- Added the distinct `char` type with single-quoted scalar literals,
+  Unicode escapes, exact comparison and collection/optional support.
+  AMD64 prints and interpolates all UTF-8 widths without locale dependence.
+  `text_char(text, scalar_index)` returns `char?` and rejects an index
+  beyond the scalar count, without conflating UTF-8 bytes and scalars.
+- Structures now declare actual type-namespaced methods, with `self`,
+  `ref self`, or `ref mut self` receiver. Borrowed methods use a native
+  pointer to a checked record region on AMD64. Shared receivers are
+  immutable; exclusive receivers require writable storage. Record reads
+  and updates preserve managed-text ownership, including nested calls.
+  Mutable field replacement is evaluated before reconstructing the record.
+- Generic-structure methods and non-AMD64 borrowed receiver calls remain
+  rejected. Legacy free-function receiver resolution remains for RC.3 SDK.
+- Native integration: 80 passed, 0 failed, 4 skipped. Linux x86-64
+  seed == stage1 == stage2. Logs: `checkpoints/2026-12-20-08/`.
 
 ## Completed changes
 
@@ -473,6 +616,59 @@ in `build/rc2/m3/`.
   Linux seed == stage1 == stage2; both cross object and executable pairs match.
 - Next: default expressions referencing earlier parameters in the callee.
 
+### M4/M5/M6 — dependent defaults, optional fallback and array traversal
+
+- Omitted arguments use a generated entry per call site. Explicit operands
+  run once in source order. Missing values are initialized in declaration
+  order with earlier parameters and module constants in scope. Declaration
+  checks also cover unused defaults. Entries reuse return cleanup, preserve
+  region indirection and forward hidden process arguments.
+- Optional expression fallback is right-associative and lazy. The verifier
+  checks payload types and merges possible ranges. All native emitters
+  branch on the tag of one evaluated temporary, including wide payloads.
+- Array bindings support checked reads with `a[i]`, recoverable `a.get(i)`,
+  `a.len()` and dynamic `push` / `pop` on supported targets. Failed bracket
+  reads trap. The fallback edge is effectful even when the result is unused.
+  Methods currently resolve to the existing region operations during migration.
+- `for item in a` supports fixed and dynamic array bindings. The length is
+  captured once and the source is read-only during traversal. Item cleanup
+  uses normal loop exits. Arbitrary sequence expressions and slices are pending.
+- Verified with Zig 0.17.1. Refreshed all three seeds. Linux x86-64 and
+  QEMU AArch64 fixed points match byte for byte. Two Linux generations
+  produced identical Win64 objects and linked PE files (SOURCE_DATE_EPOCH=1).
+  Windows execution remains unverified because wineserver cannot create a
+  socket in this environment. The Win32 and Win64 runner groups were skipped.
+- 65 integration groups passed, 0 failed, 2 skipped, including AArch64 and
+  i686 Linux under emulation. Linux bootstrap, compiler phase, 46 memory
+  diagnostics, 54 guarded allocations, randomized traces, 8 safety model tests
+  and offline reference regeneration passed. The
+  archived 239-case replay needs local checkpoints absent from a fresh clone.
+  This is not a release gate pass.
+
+### M4/M5 — checked indexed assignments and zero-initialized fixed arrays
+
+- Added indexed writes for writable fixed and dynamic array bindings,
+  including packed bytes, exclusive array parameters and compound
+  assignments. The index is evaluated once; compound assignments read
+  the old value before the right operand. Failed stores trap via the
+  existing bounds-trap IR; immutable/shared regions and bad types diagnose.
+- `mut buffer: u8[N]` and `mut numbers: i32[N]` initialize all elements
+  to zero, including through aliases. Dynamic arrays, scalars and
+  noninteger-element arrays require explicit initialization.
+- Rebased both expression references for generic fallback/index AST nodes
+  and the new indexed assignment node during specialization. Fixed literal
+  count is not rebased.
+- Added three integration groups with runtime results, error cases,
+  invalid-index traps, generic bodies, and four cross-target object checks.
+  Full native suite: 66 passed, 0 failed, 4 skipped (target runners absent).
+- Linux seed refreshed with Debian 13 GCC 14.2.0-19, using the existing
+  stripped seed linker wrapper. The two compiler generations matched
+  byte-for-byte. Strict `bootstrap/bootstrap.sh` also passed (seed ==
+  stage1 == stage2). Full compiler objects emitted for AArch64 and Win64;
+  cross seeds remain the prior generation because configured cross linkers
+  and runners are absent. Not a cross release gate or complete RC.2.
+  Rendered documentation matches its Markdown source.
+
 ## Historical RC.1 baseline (verified 2026-12-16, x86-64 Linux, rustc 1.100.1)
 
 - `cargo test --locked --offline`: 72 passed (5 suites).
@@ -496,12 +692,12 @@ in `build/rc2/m3/`.
 ## Known bugs, limitations and blockers
 
 - Full RC.2 language redesign (design §3) is not implemented yet. The first
-  canonical spellings work alongside rc.1 syntax; the compiler itself has
-  not been migrated. Cross-host seed execution and the full release gate are
+  canonical spellings work alongside rc.1 syntax; the reachable native compiler sources have
+  been migrated; conformance examples and SDK compatibility are still staged. Windows seed execution and the full release gate are
   pending for this increment.
 - Array parameter loans and basic transparent aliases are implemented; no general
   ownership/borrow value tracking, no full move analysis, no closures,
-  no `async`, no enums/`match`, no attributes, no general text
+  no `async`, no attributes, no general text
   interpolation.
 
 ## Execution plan and milestone gates
@@ -563,12 +759,14 @@ semantics, verifier, backend, fixture), rather than adding syntax stubs.
 
 ## Exact next actionable step
 
-M4: finish default expressions referencing earlier parameters and remaining
-canonical declaration/expression grammar (including general optional fallback). Then close M5, M6, M7 and M8 in milestone order, using the
-completion gates. Do not restart completed increments or mark partial
-features complete.
-Keep legacy_syntax until M9/M10. Hosted cross execution is still unavailable
-in this environment; distinguish cross object verification from execution.
+M4/M5: finish full generic inference, explicit layout controls, generic
+record methods and cross-target interpolation, slices and borrowed receivers.
+AMD64 lexical slices, sequence methods, Unicode char and concrete declared
+receiver methods are implemented. Exhaustive enum matches
+are now implemented; extend as needed without rebuilding the existing path. Keep legacy_syntax until canonical migration (including RC.3 SDK). Follow the milestone gates above
+for M6–M11. Before release, run Windows hosted verification and restore
+the frozen safety checkpoints and SDK corpora. Keep VERSION at RC.1 until
+the RC.2 acceptance criteria have been demonstrated.
 
 ## Resuming
 
@@ -577,3 +775,258 @@ in this environment; distinguish cross object verification from execution.
 2. Recreate the compiler with `sh bootstrap/bootstrap.sh` (see `bootstrap/README.md`).
 3. Never commit `experiments/build/`, `target/`, `build/` or untracked audit
    files.
+
+### Checkpoint 02 verification
+
+The grouped native suite reported 70 passing, one obsolete parser fixture
+failing and four skipped; the corrected Unicode/newline diagnostic fixture
+subsequently passed against the same compiler without changing its source.
+Linux x86-64 seed refreshed with the host GCC linker; strict
+seed == stage1 == stage2 verification passed. Logs are in
+`checkpoints/2026-12-20-02/`. Existing AArch64 and Windows seeds are
+unchanged; no hosted execution claim is made for them.
+
+### Checkpoint 03 verification
+
+Grouped native integration suite: 74 passed, 0 failed, 4 skipped. The
+updated Linux x86-64 seed reproduced stage1 and stage2 byte for byte.
+AArch64 and Windows seeds remain unchanged; Windows x86-64 interpolation
+object emission passed, but hosted execution was not tested. Logs and
+checksums are under `checkpoints/2026-12-20-03/`.
+
+### Checkpoint 09 verification
+
+AMD64 C ABI record layout attributes (packed, explicit alignments 1/2/4/8),
+inference for scalar expressions/local fields/nested calls, generic record
+receiver methods, and function attributes implemented. C roundtrip and
+symbol tests included. Native integration: 84 passed, 0 failed, 4 skipped.
+Linux x86-64 strict bootstrap: seed == stage1 == stage2. Other seeds not
+refreshed. Remaining: exclusive slice reborrowing, more generic forms,
+remaining ABI/target gaps and the language acceptance audit. No release tag.
+
+### Checkpoint 10 verification
+
+- Lexical exclusive and shared reborrowing of exclusive slices. Parent
+  identity is tracked in the abstract state; live children block conflicting
+  access and prevent early release.
+- Typed variadics now support named fixed arguments and omitted defaults
+  when the variadic pack is empty; positional packs retain evaluation order.
+- Added AMD64 compile-time `native_size<T>()` and `native_align<T>()` for
+  concrete C ABI layouts, including generic specializations. These are not
+  queries of Tick storage layout.
+- Native integration: 84 passed, 0 failed, 4 skipped. Linux strict bootstrap
+  seed == stage1 == stage2. Cross seeds unchanged.
+- Next: generalize generic parameter tuples and finish remaining syntax
+  acceptance gaps. RC.2 remains unreleased.
+
+### Checkpoint 11 verification
+
+- Generic parameter tuples are no longer restricted to two types. Parser,
+  nested type annotations, specialization keys, substitution and inference
+  handle arbitrary tuples subject to the existing resource budgets.
+- Generic inference now handles typed variadic packs, explicit typed array
+  arguments, inferred array-literal bindings, and indexed element values.
+- New regression includes four type parameters, nested record annotations,
+  specialized methods, inference, duplicate and wrong-arity diagnostics.
+- Native integration: 85 passed, 0 failed, 4 skipped. Linux strict bootstrap
+  seed == stage1 == stage2. Cross seeds unchanged.
+- Remaining gaps include deeper structural inference and target coverage;
+  release criteria are not all established.
+
+### Checkpoint 12 verification
+
+- Structural generic inference now unifies nested record arguments and
+  resolves compiler-interned type names during inference. Generic record
+  member and already-specialized function result evidence is supported.
+- Fixed native layout queries in projects without generic declarations,
+  enabled queries and Unicode character literals in constants, and emit
+  deprecated-function reference warnings.
+- Native integration: 87 passed, 0 failed, 4 skipped. Linux strict bootstrap
+  seed == stage1 == stage2. Cross seeds unchanged.
+- Next: safe borrowed-region function values and remaining canonical
+  syntax/target acceptance gaps. Release is not yet certified.
+
+### Checkpoint 13 verification
+
+- Safe Tick function values now accept shared/exclusive borrowed sequence
+  parameters, with IR signature and alias checks for indirect calls. Scoped
+  fixed arrays, dynamic arrays, and slices use the Tick calling convention.
+- Generic inference includes optional payloads and sequence/range loop
+  bindings. Optional comparison to none lowers to a single presence check.
+- Native integration: 89 passed, 0 failed, 4 skipped. Linux strict bootstrap
+  seed == stage1 == stage2. Cross seeds unchanged.
+- Remaining: broader target implementations, canonical syntax audit,
+  compiler mechanisms not explicitly specified (typed units), and the
+  separately scheduled safety and full release verification.
+
+
+### Checkpoint 14 — retained previous working tree
+
+- Added cross-target slice object emission, native symbol preservation,
+  and checked character conversions. The previous native integration log
+  recorded 91 passed, zero failed and four skipped; Linux seed reproduced
+  both stages. This is historical evidence, not a test run of checkpoint 15.
+
+### Checkpoint 15 — implementation-only continuation
+
+- Extended generic evidence for local sequence literals, slice expressions
+  and slice methods, optional fallback bindings/expressions, ordinary
+  function record results, and optional results from concrete and explicitly
+  specialized functions. The explicit recursion limit remains enforced.
+- Added native ARM64 and i686 checked integer/character conversion emitters:
+  destination bounds and Unicode surrogate exclusion, tagged optional
+  success/failure, and no unchecked narrowing.
+- Added locale-free UTF-8 scalar printing and scalar-indexed text access in
+  the ARM64 and i686 emitter paths. Missing or truncated scalar input
+  produces an absent result. Existing AMD64 paths are unchanged.
+- Extended layout-query lowering beyond AMD64 to C-compatible layouts.
+- Added caller-owned scalar typed variadic packs on ARM64 and i686, reserving
+  descriptor and element storage around the call and disabling tail-frame
+  replacement for pack arguments. Managed packs remain AMD64-only.
+- Added cross-target scalar array pop and capacity-query instruction emission.
+- Sequence loops can materialize a local array literal or shared view once,
+  keeping the temp in the lexical cleanup chain across the body and
+  ending its lifetime at normal or break exit and on function return.
+- Reserved async/await and added explicit unsupported-feature diagnostics
+  for anonymous/capturing functions and async as permitted by design §3.11.
+  No partial closure or future implementation is advertised.
+- Updated the implemented grammar documentation. No full integration or
+  runtime tests were run at the owner's request. The compiler itself was
+  rebuilt; the new target paths must be verified before release.
+
+Remaining RC.2 work (not certified complete): target parity for general
+owned interpolation, managed typed variadic packs, typed indirect calls,
+borrowed record receivers, array insert/remove and managed pop, other AMD64-only mechanisms; remaining
+structural/imported generic and canonical grammar gaps, full constant
+evaluation, exact ABI/layout coverage and the language acceptance audit.
+Typed units have no approved detailed grammar or semantics in the design;
+do not silently invent them. Retain legacy library compatibility until
+RC.3; full TSS/Smart Memory and release verification are RC.4. Keep VERSION
+at rc.1 while the remaining RC.2 implementation gates are open.
+
+Linux compiler build: two successive generations matched byte for byte.
+SHA-256: `fbc599b49b3909a2f50e64c348335a40f8ed794da38ad5da0f6f0b73c2d8bfa8`. The Linux seed was refreshed from this binary.
+Cross seeds are unchanged. The HTML documentation was not regenerated because
+the local Markdown renderer dependency is missing; Markdown is current.
+
+### Continuation after checkpoint 15 — cross-target compiler parity
+
+- ARM64 and i686 emit scalar growable array insertion and removal, using
+  checked capacity growth, bounds checks, one evaluation of each argument,
+  overlapping storage movement, and failure without mutation. ARM64 also
+  emits managed element insertion, pop and removal with ownership transfer.
+- Scoped borrowed record receiver reads, writes and address passing are
+  emitted on ARM64 and i686, including nested method calls and wide records.
+- Typed Tick function addresses and indirect calls now emit on ARM64 and
+  i686 ELF/COFF. New relocation kinds preserve the function symbol address;
+  indirect calls retain signature checks, null traps, value argument order,
+  borrowed region handling and wide-result calling conventions. C function
+  pointers remain AMD64-only.
+- ARM64 managed variadic packs use caller-owned storage and release the
+  owned elements after the call, preserving return registers.
+- ARM64 can emit general owned text interpolation with checked allocation,
+  UTF-8 scalar encoding, numeric and boolean formatting, and managed
+  temporary cleanup. The existing reference-counted text representation is
+  reused. i686 owned interpolation and managed variadic/array operations
+  remain unsupported.
+- Added six cross-target regression cases (native execution plus
+  cross-target object emission), and updated the obsolete pre-checkpoint-15
+  checked-cast negative fixture: confirmed that it already failed in the
+  original checkpoint because integer checked casts had since been
+  implemented. The negative floating-conversion check remains.
+- Complete native integration suite: 97 passed, 0 failed, 4 skipped.
+  The skipped cases require AArch64, Win64, i686 Linux and Win32 execution
+  runners. Object emission is not equivalent to executing those targets.
+  The environment cannot run a linked i686 binary (Exec format error).
+- No new public syntax or dependency. The version remains RC.1; this is
+  still unreleased RC.2 development. The normative revised schedule puts
+  SDK, TLGP and Glide work in RC.3, and final safety/proof work in RC.4.
+
+Remaining implementation gates: i686 owned text and managed sequence/packs;
+remaining C ABI parity, deeper structural/imported generic inference and
+canonical acceptance audit. Typed units still require an approved detailed
+design; do not silently invent it. RC.3 library modernization and TLGP/Glide
+have not been implemented by this continuation.
+- Strict Linux bootstrap with the refreshed compressed seed and seed linker
+  passed: seed == stage1 == stage2. Seed SHA-256:
+  `44100941ff2da248e718b5afdb971b1fc8d2ccd2f9db2601bea5ae336592d9d4`.
+
+### Continuation — i686 ownership, cross-target C scalar ABI and generic result inference
+
+- i686 now emits an owned UTF-8 representation with a reference count,
+  immortal literal headers, temporary release, record/optional projection,
+  assignment and scope cleanup. General interpolation allocates and copies
+  UTF-8 with checked lengths. The UTF-8 validator and argument-vector adapters
+  now emit on both 32-bit targets.
+- Managed array reads, assignment, fill, insertion, pop/removal and destruction
+  emit on i686. Insert/remove move element storage; allocation/bounds failure
+  releases staged values without changing the sequence. Typed variadic packs
+  support managed elements and preserve return registers during release.
+- ARM64/i686 emit scalar C imports, exports, indirect calls and library
+  objects. Win32 cdecl exports have the required symbol prefix; no_mangle
+  retains its raw spelling. i686 f32 return values bridge C x87 and Tick SSE
+  conventions. Unsupported aggregate C signatures and unrepresentable
+  variadic values are diagnosed rather than silently miscompiled.
+- Generic inference now derives return evidence from structural argument
+  unification, inferred constructors, nested calls and scalar direct-import
+  results, including named and explicitly specialized calls. Imported
+  aggregate result identities remain a limitation.
+- Updated SPEC and known issues, and regression coverage for cross-target
+  object emission, UTF-8 arguments, C scalar ABI (including f32), generic
+  nested results, plus symbol spelling.
+- Native integration: 101 passed, 0 failed, 4 skipped. The four runners are
+  unavailable here. The new ARM64/i686 paths have object-level coverage,
+  not hosted execution or allocation instrumentation. No new public syntax
+  or dependencies.
+
+This does not certify RC.2 completion. C aggregate ABI parity and qualified
+aggregate generic-result inference remain open, typed units have no approved
+grammar/semantics, and the canonical acceptance audit is incomplete. The
+revised schedule still defers full TSS/Smart Memory verification to RC.4.
+VERSION stays at RC.1 until the applicable implementation gates are satisfied.
+
+Strict native bootstrap after this continuation passed byte-for-byte:
+seed == stage1 == stage2, with SHA-256
+`ee4d250a9e1268e8d8ccec6571dd05e7b83079c026d8d57221bf98e0a8a35206`.
+The Linux compressed seed and bin/tick are updated. Cross seeds remain
+historical, and HTML documentation has not been regenerated.
+
+### RC.2 compiler milestone — native ABI, nominal generic identities, units and syntax
+
+- AArch64 emits C aggregate arguments and results, homogeneous floating-point
+  aggregate register groups, stack overflow arguments, hidden large-result
+  storage, callbacks and exports. Both i686 backends emit representable C
+  aggregate calls and exports, including indirect calls and target-specific
+  structure-return conventions. Native pointer widths are target-correct.
+- Generic inference preserves the module identity of aggregate results,
+  including explicit caller-local arguments, inferred generic constructors,
+  imported annotations, field evidence and transitively imported return
+  types. Same-name declarations do not silently unify.
+- Chained `elif` is the only accepted spelling, including expression chains.
+  Active Tick source files were migrated. The canonical grammar was audited
+  against the source and the remaining legacy SDK compatibility is documented
+  for removal after RC.3 migration.
+- The owner approved choosing the typed-units design. `@unit struct` adds a
+  nominal single-field numeric type, explicit construction and extraction,
+  same-unit addition/subtraction/comparison, scalar multiplication/division,
+  and same-unit ratios. Ordinary integer proof obligations remain active.
+  Other dimension combinations and implicit conversions are rejected.
+  No automatic unit algebra, conversion factors or C ABI bypasses are added.
+- The revised schedule is used for this RC.2 compiler milestone: existing
+  SDK compatibility and library migration go to RC.3; full TSS verification,
+  Smart Memory proof audit, compilation benchmarks and hosted platform
+  verification go to RC.4. General float constant folding and more advanced
+  generic signatures remain documented restrictions, not silently accepted
+  behavior. RC.2 is a release candidate, not a stable 1.0 certification.
+
+Final RC.2 verification (Linux x86-64):
+- Native integration suite: **106 passed, 0 failed, 4 skipped**. The skipped
+  cases require the unavailable hosted ARM64/Win64/i686/Win32 runners.
+- Strict native bootstrap: seed == stage1 == stage2, byte for byte.
+- SHA-256: `c9f4bb9bf3ad1d8ebf2346b4b7b4a9a9ccea0f2a567a93f86e6f943bd684756c`.
+- VERSION, CLI version, Linux seed filename and object cache namespace are
+  RC.2. Historical Windows x86-64 and AArch64 seeds are retained for
+  recovery only; their refresh requires a configured cross toolchain.
+- No Rust compiler or new native dependency was added. Markdown
+  documentation is up to date; offline HTML remains historical because
+  markdown-it-py is unavailable.

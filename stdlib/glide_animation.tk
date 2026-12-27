@@ -1,0 +1,195 @@
+// Time-based animation, independent of OS event loops and render rate.
+use std.math
+use std.phys
+use std.glide
+use std.tlgp
+
+public fn linear(): u8 { return 0 }
+public fn ease_in(): u8 { return 1 }
+public fn ease_out(): u8 { return 2 }
+public fn ease_in_out(): u8 { return 3 }
+public fn smooth(): u8 { return 4 }
+
+public fn easing(kind: u8,fraction: f64): f64? {
+    if kind > 4 or not math.finite_f64(fraction) { return none }
+    let t = math.clamp_f64(fraction,0.0,1.0) else { return none }
+    if kind == 0 { return some(t) }
+    if kind == 1 { return some(t*t*t) }
+    if kind == 2 {
+        let inv = 1.0-t
+        return some(1.0-inv*inv*inv)
+    }
+    if kind == 3 {
+        if t < 0.5 { return some(4.0*t*t*t) }
+        let inv = 2.0-2.0*t
+        return some(1.0-inv*inv*inv/2.0)
+    }
+    return some(t*t*(3.0-2.0*t))
+}
+
+public struct Keyframe {
+    public seconds: f64
+    public value: f64
+    public curve: u8
+}
+
+// Keyframe curve describes the interval arriving at that keyframe.
+public fn sample(frames: ref Keyframe[],seconds: f64): f64? {
+    if frames.len() == 0 or not math.finite_f64(seconds) { return none }
+    let first = frames.get(0) else { return none }
+    if not math.finite_f64(first.seconds) or first.seconds < 0.0 or not math.finite_f64(first.value) or first.curve > 4 { return none }
+    let mut previous = first
+    for i in usize(1)..frames.len() {
+        let current = frames.get(i) else { return none }
+        if not math.finite_f64(current.seconds) or current.seconds <= previous.seconds or not math.finite_f64(current.value) or current.curve > 4 { return none }
+        previous = current
+    }
+    if seconds <= first.seconds { return some(first.value) }
+    previous = first
+    for i in usize(1)..frames.len() {
+        let current = frames.get(i) else { return none }
+        if seconds <= current.seconds {
+            let t = easing(current.curve,(seconds-previous.seconds)/(current.seconds-previous.seconds)) else { return none }
+            let value = math.lerp(previous.value,current.value,t)
+            if not math.finite_f64(value) { return none }
+            return some(value)
+        }
+        previous = current
+    }
+    return some(previous.value)
+}
+
+public struct Playback {
+    public time: f64
+    public duration: f64
+    public speed: f64
+    public mode: u8
+    public running: bool
+}
+
+public fn once(): u8 { return 0 }
+public fn repeat(): u8 { return 1 }
+public fn ping_pong(): u8 { return 2 }
+
+public fn playback(duration: f64,mode: u8 = 0,speed: f64 = 1.0): Playback? {
+    if not math.finite_f64(duration) or duration <= 0.0 or not math.finite_f64(speed) or speed <= 0.0 or mode > 2 { return none }
+    if mode == 2 and not math.finite_f64(duration*2.0) { return none }
+    return some(Playback(0.0,duration,speed,mode,true))
+}
+
+public fn tick(clock: Playback,seconds: f64): Playback? {
+    if not math.finite_f64(seconds) or seconds < 0.0 or not math.finite_f64(clock.time) or clock.time < 0.0 or playback(clock.duration,clock.mode,clock.speed) == none { return none }
+    if not clock.running { return some(clock) }
+    let mut next = clock
+    let elapsed = clock.time+seconds*clock.speed
+    if not math.finite_f64(elapsed) { return none }
+    if clock.mode == 0 {
+        next.time = math.fmin(elapsed,clock.duration)
+        next.running = elapsed < clock.duration
+    } else {
+        let period = if clock.mode == 2 { clock.duration*2.0 } else { clock.duration }
+        let cycle = elapsed/period
+        if not math.finite_f64(cycle) { return none }
+        let wrapped = elapsed-math.floor(cycle)*period
+        if not math.finite_f64(wrapped) or wrapped < 0.0 or wrapped >= period { return none }
+        next.time = wrapped
+    }
+    return some(next)
+}
+
+public fn playhead(clock: Playback): f64 {
+    return if clock.mode == 2 and clock.time > clock.duration { clock.duration*2.0-clock.time } else { clock.time }
+}
+
+public struct Transform {
+    public scale_x: f64
+    public scale_y: f64
+    public offset_x: f64
+    public offset_y: f64
+    public opacity: f64
+}
+
+public fn identity(): Transform { return Transform(1.0,1.0,0.0,0.0,1.0) }
+
+// The visual bounds are independent of the layout and logical hit rectangle.
+public fn apply(widget: glide.Widget,t: Transform): glide.Widget? {
+    if not math.finite_f64(t.scale_x) or not math.finite_f64(t.scale_y) or not math.finite_f64(t.offset_x) or not math.finite_f64(t.offset_y) or not math.finite_f64(t.opacity) or t.scale_x < 0.0 or t.scale_y < 0.0 or t.opacity < 0.0 or t.opacity > 1.0 { return none }
+    let rect = widget.rect
+    let w = math.round(f64(rect.width)*t.scale_x)
+    let h = math.round(f64(rect.height)*t.scale_y)
+    let x = math.fmax(0.0,math.round(f64(rect.x)+(f64(rect.width)-w)*0.5+t.offset_x))
+    let y = math.fmax(0.0,math.round(f64(rect.y)+(f64(rect.height)-h)*0.5+t.offset_y))
+    let width = checked_cast<usize>(w) else { return none }
+    let height = checked_cast<usize>(h) else { return none }
+    let left = checked_cast<usize>(x) else { return none }
+    let top = checked_cast<usize>(y) else { return none }
+    let opacity = checked_cast<u8>(math.round(f64(widget.visual.opacity)*t.opacity)) else { return none }
+    let mut result = widget
+    result.rect = tlgp.Rect(left,top,width,height)
+    result.visual.opacity = opacity
+    return some(result)
+}
+
+public struct Interaction {
+    public id: usize
+    public scale_x: phys.Spring
+    public scale_y: phys.Spring
+    public offset_x: phys.Spring
+    public offset_y: phys.Spring
+}
+
+public struct Drag {
+    public captured: usize?
+    public start_x: f64
+    public start_y: f64
+    public current_x: f64
+    public current_y: f64
+}
+
+public fn pointer(): Drag { return Drag(none,0.0,0.0,0.0,0.0) }
+public fn pointer_update(old: Drag,state: glide.State,x: f64,y: f64): Drag {
+    if not math.finite_f64(x) or not math.finite_f64(y) { return old }
+    let captured = state.captured else { return Drag(none,x,y,x,y) }
+    let previous = old.captured else { return Drag(some(captured),x,y,x,y) }
+    if previous != captured { return Drag(some(captured),x,y,x,y) }
+    return Drag(some(captured),old.start_x,old.start_y,x,y)
+}
+
+public fn idle(id: usize): Interaction {
+    return Interaction(id,phys.spring(1.0),phys.spring(1.0),phys.spring(0.0),phys.spring(0.0))
+}
+
+fn active(value: usize?,id: usize): bool {
+    let n = value else { return false }
+    return n == id
+}
+
+public fn interaction(widget: glide.Widget,state: glide.State,drag: Drag,old: Interaction,seconds: f64): Interaction {
+    if not widget.enabled or widget.kind != 1 { return idle(widget.id) }
+    let initial = if old.id == widget.id { old } else { idle(widget.id) }
+    let pressed = state.down and active(state.captured,widget.id)
+    let hover = active(state.hovered,widget.id)
+    let dx = if pressed and active(drag.captured,widget.id) { math.clamp_f64((drag.current_x-drag.start_x)*0.12,-12.0,12.0) else 0.0 } else { 0.0 }
+    let dy = if pressed and active(drag.captured,widget.id) { math.clamp_f64((drag.current_y-drag.start_y)*0.12,-12.0,12.0) else 0.0 } else { 0.0 }
+    let scale = if pressed { 1.065 } elif hover { 1.025 } else { 1.0 }
+    let sx = scale+math.abs_f64(dx)*0.003-math.abs_f64(dy)*0.001
+    let sy = scale+math.abs_f64(dy)*0.003-math.abs_f64(dx)*0.001
+    return Interaction(widget.id,phys.spring_step(initial.scale_x,sx,28.0,0.78,seconds) else initial.scale_x,phys.spring_step(initial.scale_y,sy,28.0,0.78,seconds) else initial.scale_y,phys.spring_step(initial.offset_x,dx,28.0,0.78,seconds) else initial.offset_x,phys.spring_step(initial.offset_y,dy,28.0,0.78,seconds) else initial.offset_y)
+}
+
+public fn transform(value: Interaction): Transform {
+    return Transform(value.scale_x.position,value.scale_y.position,value.offset_x.position,value.offset_y.position,1.0)
+}
+
+public fn advance(widgets: ref glide.Widget[],state: glide.State,drag: Drag,items: ref mut Interaction[],seconds: f64): bool {
+    while items.len() > widgets.len() { let _ = items.pop() }
+    for i in usize(0)..widgets.len() {
+        let widget = widgets.get(i) else { return false }
+        let old = items.get(i) else idle(widget.id)
+        let next = interaction(widget,state,drag,old,seconds)
+        if i < items.len() {
+            if not array_set(items,i,next) { return false }
+        } elif not items.push(next) { return false }
+    }
+    return true
+}

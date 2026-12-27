@@ -1,0 +1,22 @@
+use std.math
+
+fn main(): i32 {
+    if (math.rectangle_area(3.0, 4.0) else -1.0) != 12.0 { return 1 }
+    if (math.triangle_area(3.0, 4.0) else -1.0) != 6.0 { return 2 }
+    if math.circle_area(-1.0) != none { return 3 }
+    if (math.circle_area(2.0) else -1.0) != math.pi() * 4.0 { return 4 }
+    if (math.circle_perimeter(2.0) else -1.0) != math.pi() * 4.0 { return 5 }
+    if (math.percentage_of(200.0, 25.0) else -1.0) != 50.0 { return 6 }
+    if (math.percent_change(100.0, 150.0) else -1.0) != 50.0 { return 7 }
+    if math.percent_change(0.0, 2.0) != none { return 8 }
+    if (math.distance_2d(0.0, 0.0, 3.0, 4.0) else -1.0) != 5.0 { return 9 }
+    if (math.smoothstep(0.0, 1.0, 0.5) else -1.0) != 0.5 { return 10 }
+    if math.smoothstep(1.0, 1.0, 1.0) != none { return 11 }
+    if math.rectangle_area(1.0e308, 2.0) != none { return 12 }
+    let mut samples: f64[] = array_new()
+    if math.statistics(samples) != none { return 13 }
+    if not samples.push(1.0) or not samples.push(3.0) { return 14 }
+    let stats = math.statistics(samples) else { return 15 }
+    if stats.count != 2 or stats.mean != 2.0 or stats.variance != 1.0 { return 16 }
+    return 0
+}

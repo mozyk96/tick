@@ -1,0 +1,44 @@
+use std.glide
+use std.tlgp
+
+public fn rounded(widget: glide.Widget, radius: usize): glide.Widget {
+    let mut result = widget
+    result.visual.radius = if radius > 4096 { usize(4096) } else { radius }
+    return result
+}
+
+public fn shadow(widget: glide.Widget, enabled: bool = true): glide.Widget {
+    let mut result = widget
+    result.visual.shadow = enabled
+    return result
+}
+
+public fn gradient(widget: glide.Widget, end: tlgp.Color, angle: usize = 90): glide.Widget {
+    let mut result = widget
+    result.visual.gradient_end = some(end)
+    result.visual.gradient_angle = angle % 360
+    return result
+}
+
+public fn glass(widget: glide.Widget, blur: usize = 6): glide.Widget {
+    let mut result = widget
+    result.visual.effect = "glass"
+    result.visual.parameter = if blur > 128 { usize(128) } else { blur }
+    return result
+}
+
+public fn custom(widget: glide.Widget, name: text, parameter: usize = 0): glide.Widget {
+    let mut result = widget
+    result.visual.effect = name
+    result.visual.parameter = if parameter > 128 { usize(128) } else { parameter }
+    return result
+}
+
+
+// Tint alpha controls the material's matteness; blur is in pixels.
+public fn liquid_glass(widget: glide.Widget,tint: tlgp.Color,blur: usize = 8): glide.Widget {
+    let mut result = glass(widget,blur)
+    result.visual.effect = "liquid-glass"
+    result.visual.background = some(tint)
+    return result
+}

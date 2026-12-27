@@ -1,21 +1,21 @@
-use module(sha256)
-use module(text_util)
+use project.sha256
+use project.text_util
 
-pub fn hex(input: u8[]): text? {
-    let digest = sha256::sha256(input) else { return none }
-    let mut bytes = zero_bytes(32)
-    if !sha256::write_sha256(digest, bytes) { return none }
-    let mut result: u8[] = array_new()
+public fn hex(input: ref u8[]): text? {
+    let digest = sha256.sha256(input) else { return none }
+    mut bytes = zero_bytes(32)
+    if not sha256.write_sha256(digest, bytes) { return none }
+    mut result: u8[] = array_new()
     for i in usize(0)..usize(32) {
         let value = buffer_byte(bytes, i) else { return none }
         let high = text_byte("0123456789abcdef", usize(value >> 4)) else { return none }
         let low = text_byte("0123456789abcdef", usize(value & 15)) else { return none }
-        if !array_push(result, high) || !array_push(result, low) { return none }
+        if not array_push(result, high) or not array_push(result, low) { return none }
     }
     return text_from_utf8(result)
 }
 
-pub fn matches(input: u8[], expected: text): bool {
+public fn matches(input: ref u8[], expected: text): bool {
     let hash = hex(input) else { return false }
-    return text_util::text_eq(hash, expected)
+    return text_util.text_eq(hash, expected)
 }

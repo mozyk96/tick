@@ -4,24 +4,61 @@ from html import escape
 from pathlib import Path
 import re
 
-from markdown_it import MarkdownIt
 
 DOCS = Path(__file__).resolve().parent
 ROOT = DOCS.parent
 VERSION = (ROOT / "VERSION").read_text().strip()
 MODULES = {
     "sys": "Arguments, environment, working directory and child processes",
+    "sys_kernel": "Explicit trusted x86-64 kernel primitives",
     "file": "UTF-8 files, paths, directories and owned streams",
     "files": "Compatible whole-file helpers",
     "io": "Standard input, output and error streams",
+    "stream": "Internal checked descriptor transfer helpers",
+    "phys": "SI quantities, physical formulas and analytic spring motion",
+    "phys_world": "Planar and spatial translational collision simulation",
+    "phys_rigid2": "Angular planar rigid bodies and distance joints",
+    "phys_rigid3": "Spatial angular rigid bodies and distance joints",
+    "compress_deflate": "Raw DEFLATE compression and decompression",
+    "archive_zip": "Bounded ZIP32 stored and compressed entries, CRC-32",
+    "glide_animation": "Keyframes, easing, playback, transforms and elastic interactions",
+    "glide_focus": "Keyboard focus traversal and activation",
+    "glide_input": "Bounded Unicode scalar text editing",
+    "tlgp_scene": "Indexed lit meshes, CPU and native GPU depth testing",
+    "glide_motion": "Time-based spring animation of Glide widget interactions",
     "math": "Numeric functions and checked integer arithmetic",
+    "math_formula": "Exact integer polynomial identities and symbolic derivatives",
     "text": "UTF-8 bytes, Unicode scalars and decimal conversion",
     "time": "Monotonic time, durations and UTC",
     "collections": "Integer sequences, sorted sets and ordered text maps",
     "sequence": "Generic operations on growable arrays",
     "sync": "Native workers, ordered batches, stream transfer and counting semaphores",
     "random": "Reproducible draws and OS randomness",
+    "mem_raw": "Explicitly trusted mapped memory and Linux syscall boundary",
+    "mem_mapping": "Owned anonymous virtual memory slots on Linux and Windows x86-64",
     "mem": "Byte array operations and checked layout",
+    "bits": "Checked 32-bit bit operations",
+    "bits_wide": "Checked 64-bit bit operations",
+    "binary": "Checked 16/32-bit endian serialization",
+    "binary_wide": "Checked 64-bit endian serialization",
+    "cpu": "CPU architecture and host processor information",
+    "cpu_native": "Explicit AMD64 CPUID, XCR0 and timestamp counter interface",
+    "tlgp": "Portable software raster graphics",
+    "tlgp_gpu": "Native GPU windows, drawing, shader effects and text",
+    "glide_runner": "Shared Linux and Win64 GLD application runner",
+    "glide_theme": "Custom Glide palettes and named light/dark themes",
+    "glide_layout": "Row, column and grid geometry helpers",
+    "glide_navigation": "Ready-made navigation widgets",
+    "glide_effects": "Composable widget effect styling",
+    "glide_dialogs": "Inline dialog and notice components",
+    "glide_widgets": "Ready-made Glide controls and cards",
+    "glide_gpu": "GPU UI rendering, controls and event dispatch",
+    "tlgp_image": "Hosted binary PPM image export",
+    "tlgp_font": "Bitmap glyph rendering",
+    "tlgp_terminal": "Truecolor terminal presentation",
+    "glide": "UI layout, rendering and pointer dispatch",
+    "glide_gld": "Glide declarative layout subset and named actions",
+    "device": "Host memory, storage, graphics and battery information",
     "bytes": "Byte search, comparison and append",
     "crypto": "Hashes, key derivation and authenticated encryption",
     "sha512": "SHA-512 digest representation",
@@ -34,10 +71,13 @@ MODULES = {
     "toml_value": "TOML scalar types and error offsets",
     "net": "Networking namespaces and compatible IPv4 operations",
     "net_addr": "net.address",
+    "net_core": "Shared network implementation helpers",
     "net_dns": "net.dns",
     "net_tcp": "net.tcp",
     "net_udp": "net.udp",
+    "net_scoped": "Non-escaping TCP and UDP socket slots with explicit cleanup",
     "net_http": "net.http",
+    "net_http_fields": "HTTP field parsing and validation",
     "net_http_server": "net.http.server",
     "hw": "CPU, RAM, storage, display adapters and sensors",
     "testing": "Assertions and elapsed time",
@@ -49,14 +89,14 @@ def declarations(source):
     """Keep record layouts and full parameter lists, including nested callbacks."""
     lines = iter(source.splitlines())
     for line in lines:
-        if line.startswith("pub use "):
+        if line.startswith(("pub use ", "public use ", "public type ", "pub type ")):
             yield line
-        elif line.startswith("pub struct "):
+        elif line.startswith(("pub struct ", "public struct ")):
             record = [line]
             while record[-1] != "}":
                 record.append(next(lines))
             yield "\n".join(record)
-        elif line.startswith(("pub fn ", "pub extern fn ")):
+        elif line.startswith(("pub fn ", "pub extern fn ", "public fn ", 'public extern "C" fn ')):
             while line.count("(") > line.count(")") and " {" not in line:
                 line += " " + next(lines).strip()
             # Defaults after nested callbacks belong to the parameter list.
@@ -66,7 +106,7 @@ def declarations(source):
                     depth += 1
                 elif char == ")":
                     depth -= 1
-                elif depth == 0 and char in "={":
+                elif depth == 0 and (char == "{" or (char == "=" and (i == 0 or line[i - 1] != "."))):
                     line = line[:i].rstrip()
                     break
             if depth:
@@ -79,9 +119,9 @@ def reference():
         f"# Tick {VERSION} standard library",
         "Use the [SDK guide](SDK.md) for error codes, limits, platform support and "
         "resource lifetimes. Set `TICK_STDLIB` to the absolute path of `stdlib`. "
-        "Each section names the module for `use lib(std(name))`. "
+        "Each section names its canonical `use std.name` import. "
         "A public `call` also accepts the import qualifier as its function name. "
-        "Qualified record types use `::`. The signatures below omit implementation bodies.",
+        "Qualified record types use `.`. The signatures below omit implementation bodies.",
         " · ".join(f"[{name}](#{name})" for name in MODULES),
         "## Examples",
     ]
@@ -90,6 +130,7 @@ def reference():
         ("methods", "Read examples/hello.tk from the repository root and check a document prefix."),
         ("streams", "Read a UTF-8 path supplied as the first argument and compare the stream length."),
         ("inspect", "Inspect host resources, enumerate files and convert a configuration label to JSON."),
+        ("glide", "Render a Glide declaration to a PPM image or truecolor terminal."),
         ("http", "Run without arguments to serve one request. Pass a URL to run the client."),
     ):
         path = f"examples/{example}.tk"
@@ -98,13 +139,12 @@ def reference():
     for name, title in MODULES.items():
         path = f"stdlib/{name}.tk"
         source = (ROOT / path).read_text()
-        aliases = re.findall(r"^use module\((\w+)\) as (\w+)", source, re.M)
         names = "\n".join(declarations(source))
-        for module, alias in aliases:
-            names = re.sub(rf"\b{alias}::", f"{module}::", names)
-        if names.count("pub ") != len(re.findall("^pub ", source, re.M)):
+        imports = "\n".join(re.findall(r"^use .+$", source, re.M))
+        if len(list(declarations(source))) != len(re.findall(r"^(?:pub|public) ", source, re.M)):
             raise ValueError(path)
-        sections += [f"## {name}", f"{title} · [Source](../{path})", "```tick\n" + names + "\n```"]
+        namespace = name.replace("_", ".") if name.startswith("net_") or name in {"sys_kernel", "cpu_native", "mem_raw", "mem_mapping", "glide_runner", "bits_wide", "binary_wide", "tlgp_font", "tlgp_image", "tlgp_terminal", "tlgp_gpu", "glide_gld", "glide_gpu", "glide_theme", "glide_widgets", "glide_layout", "glide_navigation", "glide_effects", "glide_dialogs", "glide_motion", "glide_animation", "glide_focus", "glide_input", "phys_world", "phys_rigid2", "phys_rigid3", "math_formula", "compress_deflate", "archive_zip", "tlgp_scene"} else name
+        sections += [f"## {name}", f"{title} · `use std.{namespace}` · [Source](../{path})", "```tick\n" + (imports + "\n\n" if imports else "") + names + "\n```"]
     return "\n\n".join(sections) + "\n"
 
 
@@ -123,6 +163,7 @@ p,li{overflow-wrap:anywhere}main{padding-bottom:6em}h2:target{color:#007361}
 
 
 def render(page, source):
+    from markdown_it import MarkdownIt
     md = MarkdownIt("commonmark", {"html": False}).enable("table")
     tokens = md.parse(source)
     for i, token in enumerate(tokens):
@@ -148,9 +189,10 @@ def render(page, source):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--check", action="store_true")
+    cli.add_argument("--reference-only", action="store_true", help="Generate API Markdown without the optional HTML renderer")
     args = cli.parse_args()
     files = {"API.md": reference()}
-    for page in PAGES:
+    for page in (() if args.reference_only else PAGES):
         name = f"{page}.md"
         files[f"{page}.html"] = render(page, files.get(name) or (DOCS / name).read_text())
     for filename, value in files.items():

@@ -1,6 +1,6 @@
 // Text and path utilities for the self-hosted Tick compiler.
 
-pub fn text_eq(a: text, b: text): bool {
+public fn text_eq(a: text, b: text): bool {
     let la = text_len(a)
     let lb = text_len(b)
     if la != lb { return false }
@@ -12,7 +12,7 @@ pub fn text_eq(a: text, b: text): bool {
     return true
 }
 
-pub fn text_starts_with(s: text, prefix: text): bool {
+public fn text_starts_with(s: text, prefix: text): bool {
     let ls = text_len(s)
     let lp = text_len(prefix)
     if lp > ls { return false }
@@ -24,7 +24,7 @@ pub fn text_starts_with(s: text, prefix: text): bool {
     return true
 }
 
-pub fn text_ends_with(s: text, suffix: text): bool {
+public fn text_ends_with(s: text, suffix: text): bool {
     let ls = text_len(s)
     let lf = text_len(suffix)
     if lf > ls { return false }
@@ -38,67 +38,67 @@ pub fn text_ends_with(s: text, suffix: text): bool {
     return true
 }
 
-pub fn bytes_push_text(buf: mut u8[], s: text): bool {
+public fn bytes_push_text(buf: ref mut u8[], s: text): bool {
     let n = text_len(s)
     for i in 0..n {
         let b = text_byte(s, i) else { return false }
-        if !array_push(buf, b) { return false }
+        if not array_push(buf, b) { return false }
     }
     return true
 }
 
-pub fn text_slice(s: text, start: usize, end: usize): text? {
+public fn text_slice(s: text, start: usize, end: usize): text? {
     let n = text_len(s)
-    if start > end || end > n { return none }
-    let mut buf: u8[] = array_new()
+    if start > end or end > n { return none }
+    mut buf: u8[] = array_new()
     for i in start..end {
         let b = text_byte(s, i) else { return none }
-        if !array_push(buf, b) { return none }
+        if not array_push(buf, b) { return none }
     }
     return text_from_utf8(buf)
 }
 
-pub fn text_cat(a: text, b: text): text? {
-    let mut buf: u8[] = array_new()
-    if !bytes_push_text(buf, a) { return none }
-    if !bytes_push_text(buf, b) { return none }
+public fn text_cat(a: text, b: text): text? {
+    mut buf: u8[] = array_new()
+    if not bytes_push_text(buf, a) { return none }
+    if not bytes_push_text(buf, b) { return none }
     return text_from_utf8(buf)
 }
 
-pub fn text_cat3(a: text, b: text, c: text): text? {
-    let mut buf: u8[] = array_new()
-    if !bytes_push_text(buf, a) { return none }
-    if !bytes_push_text(buf, b) { return none }
-    if !bytes_push_text(buf, c) { return none }
+public fn text_cat3(a: text, b: text, c: text): text? {
+    mut buf: u8[] = array_new()
+    if not bytes_push_text(buf, a) { return none }
+    if not bytes_push_text(buf, b) { return none }
+    if not bytes_push_text(buf, c) { return none }
     return text_from_utf8(buf)
 }
 
-pub fn bytes_push_u64(buf: mut u8[], value: u64): bool {
+public fn bytes_push_u64(buf: ref mut u8[], value: u64): bool {
     if value == 0 {
         return array_push(buf, 48)
     }
-    let mut digits: u8[] = array_new()
-    let mut v = value
+    mut digits: u8[] = array_new()
+    mut v = value
     while v > 0 {
         let rem = v % 10
         let d = u8(48 + rem)
-        if !array_push(digits, d) { return false }
+        if not array_push(digits, d) { return false }
         v = v / 10
     }
     let count = array_len(digits)
-    let mut i = count
+    mut i = count
     while i > 0 {
         let idx = checked_sub(i, 1) else { return false }
         i = idx
         let d = array_get(digits, i) else { return false }
-        if !array_push(buf, d) { return false }
+        if not array_push(buf, d) { return false }
     }
     return true
 }
 
-pub fn bytes_push_i64(buf: mut u8[], value: i64): bool {
+public fn bytes_push_i64(buf: ref mut u8[], value: i64): bool {
     if value < 0 {
-        if !array_push(buf, 45) { return false }
+        if not array_push(buf, 45) { return false }
         let neg = checked_sub(0, value) else {
             return bytes_push_text(buf, "9223372036854775808")
         }
@@ -109,41 +109,41 @@ pub fn bytes_push_i64(buf: mut u8[], value: i64): bool {
     return bytes_push_u64(buf, pos)
 }
 
-pub fn u64_to_text(value: u64): text? {
-    let mut buf: u8[] = array_new()
-    if !bytes_push_u64(buf, value) { return none }
+public fn u64_to_text(value: u64): text? {
+    mut buf: u8[] = array_new()
+    if not bytes_push_u64(buf, value) { return none }
     return text_from_utf8(buf)
 }
 
-pub fn i64_to_text(value: i64): text? {
-    let mut buf: u8[] = array_new()
-    if !bytes_push_i64(buf, value) { return none }
+public fn i64_to_text(value: i64): text? {
+    mut buf: u8[] = array_new()
+    if not bytes_push_i64(buf, value) { return none }
     return text_from_utf8(buf)
 }
 
 fn path_separator(byte: u8): bool {
-    return byte == 47 || (__tick_host_win64() && byte == 92)
+    return byte == 47 or (__tick_host_win64() and byte == 92)
 }
 
-pub fn path_absolute(path: text): bool {
+public fn path_absolute(path: text): bool {
     let first = text_byte(path, 0) else { return false }
     if path_separator(first) { return true }
-    if !__tick_host_win64() { return false }
-    if !((first >= 65 && first <= 90) || (first >= 97 && first <= 122)) { return false }
+    if not __tick_host_win64() { return false }
+    if not ((first >= 65 and first <= 90) or (first >= 97 and first <= 122)) { return false }
     let colon = text_byte(path, 1) else { return false }
     let separator = text_byte(path, 2) else { return false }
-    return colon == 58 && path_separator(separator)
+    return colon == 58 and path_separator(separator)
 }
 
-pub fn path_dir(path: text): text {
+public fn path_dir(path: text): text {
     let n = text_len(path)
-    let mut i = n
+    mut i = n
     while i > 0 {
         let idx = checked_sub(i, 1) else { return "." }
         i = idx
         let b = text_byte(path, i) else { return "." }
         if path_separator(b) {
-            let end = if i == 0 || (__tick_host_win64() && i == 2 && path_absolute(path)) { i + 1 } else { i }
+            let end = if i == 0 or (__tick_host_win64() and i == 2 and path_absolute(path)) { i + 1 } else { i }
             let d = text_slice(path, 0, end) else { return "." }
             return d
         }
@@ -151,9 +151,9 @@ pub fn path_dir(path: text): text {
     return "."
 }
 
-pub fn path_base(path: text): text {
+public fn path_base(path: text): text {
     let n = text_len(path)
-    let mut i = n
+    mut i = n
     while i > 0 {
         let idx = checked_sub(i, 1) else { return path }
         i = idx
@@ -166,25 +166,58 @@ pub fn path_base(path: text): text {
     return path
 }
 
-pub fn path_join(dir: text, file: text): text? {
+public fn path_join(dir: text, file: text): text? {
     let ld = text_len(dir)
-    if ld == 0 || text_eq(dir, ".") { return some(file) }
+    if ld == 0 or text_eq(dir, ".") { return some(file) }
     let last = text_byte(dir, ld - 1) else { return none }
     if path_separator(last) { return text_cat(dir, file) }
     return text_cat3(dir, "/", file)
 }
 
-pub fn bytes_push_scalar(buf: mut u8[], code: u32): bool {
+public fn bytes_push_scalar(buf: ref mut u8[], code: u32): bool {
     if code <= 127 { return array_push(buf, u8(code)) }
     if code <= 2047 {
-        return array_push(buf, 192 | u8(code >> 6)) && array_push(buf, 128 | u8(code & 63))
+        return array_push(buf, 192 | u8(code >> 6)) and array_push(buf, 128 | u8(code & 63))
     }
-    if code >= 55296 && code <= 57343 { return false }
+    if code >= 55296 and code <= 57343 { return false }
     if code <= 65535 {
-        return array_push(buf, 224 | u8(code >> 12)) && array_push(buf, 128 | u8((code >> 6) & 63)) &&
+        return array_push(buf, 224 | u8(code >> 12)) and array_push(buf, 128 | u8((code >> 6) & 63)) and
             array_push(buf, 128 | u8(code & 63))
     }
     if code > 1114111 { return false }
-    return array_push(buf, 240 | u8(code >> 18)) && array_push(buf, 128 | u8((code >> 12) & 63)) &&
-        array_push(buf, 128 | u8((code >> 6) & 63)) && array_push(buf, 128 | u8(code & 63))
+    return array_push(buf, 240 | u8(code >> 18)) and array_push(buf, 128 | u8((code >> 12) & 63)) and
+        array_push(buf, 128 | u8((code >> 6) & 63)) and array_push(buf, 128 | u8(code & 63))
+}
+
+// A generated type token can carry an exact module identity. '$' and ':'
+// cannot form a source-language identifier, so this spelling is internal.
+public struct TypeIdentity {
+    public owner: usize
+    public name: text
+}
+
+public fn qualified_type(owner: usize, name: text): text? {
+    let number = u64_to_text(u64(owner)) else { return none }
+    let prefix = text_cat3("$", number, ":") else { return none }
+    return text_cat(prefix, name)
+}
+
+public fn type_identity(value: text): TypeIdentity? {
+    if (text_byte(value, 0) else 0) != 36 { return none }
+    mut number: usize = 0
+    for i in 1..text_len(value) {
+        let ch = text_byte(value, i) else { return none }
+        if ch == 58 {
+            if i == 1 { return none }
+            let start = checked_add(i, usize(1)) else { return none }
+            let name = text_slice(value, start, text_len(value)) else { return none }
+            if text_len(name) == 0 { return none }
+            return some(TypeIdentity(number, name))
+        }
+        if ch < 48 or ch > 57 { return none }
+        let part = checked_mul(number, usize(10)) else { return none }
+        let next = checked_add(part, usize(ch - 48)) else { return none }
+        number = next
+    }
+    return none
 }

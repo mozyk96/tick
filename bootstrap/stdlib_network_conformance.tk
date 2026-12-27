@@ -1,6 +1,6 @@
-use lib(std(net))
-use lib(std(net_tcp))
-use lib(std(text))
+use std.net
+use std.net.tcp as net_tcp
+use std.text
 
 fn main(): i32 {
     let resolve = net.dns.resolve("localhost", 4) else error cause { return 1 }
@@ -28,16 +28,16 @@ fn tcp(bind: text): i32 {
     return result
 }
 
-fn exchange(client: net_tcp::Socket, server: net_tcp::Socket): i32 {
+fn exchange(client: net_tcp.Socket, server: net_tcp.Socket): i32 {
     let mut bytes = zero_bytes(4096)
-    if !buffer_set(bytes, 0, 255) || !buffer_set(bytes, 1, 42) { return 74 }
+    if not buffer_set(bytes, 0, 255)  or  not buffer_set(bytes, 1, 42) { return 74 }
     let _ = net.tcp.send_all(client, bytes, 2) else error cause { return 75 }
-    if !buffer_set(bytes, 0, 0) || !buffer_set(bytes, 1, 0) { return 76 }
+    if not buffer_set(bytes, 0, 0)  or  not buffer_set(bytes, 1, 0) { return 76 }
     let first = net.tcp.receive(server, bytes, count: 1) else error cause { return 77 }
     let second = net.tcp.receive(server, bytes, offset: 1, count: 1) else error cause { return 78 }
     let a = buffer_byte(bytes, 0) else { return 79 }
     let b = buffer_byte(bytes, 1) else { return 80 }
-    return if first == 1 && second == 1 && a == 255 && b == 42 { 0 } else { 81 }
+    return if first == 1  and  second == 1  and  a == 255  and  b == 42 { 0 } else { 81 }
 }
 
 fn udp(): i32 {
@@ -46,12 +46,12 @@ fn udp(): i32 {
     let address = net.udp.local(second) else error cause { return 100 + i32(cause.code) }
     let _ = net.udp.timeout(second, 1000) else error cause { return 105 + i32(cause.code) }
     let mut bytes = zero_bytes(4096)
-    if !buffer_set(bytes, 0, 17) { return 110 }
+    if not buffer_set(bytes, 0, 17) { return 110 }
     let _ = net.udp.send_to(first, address, bytes, 1) else error cause { return 111 }
     let datagram = net.udp.receive_from(second, bytes) else error cause { return 112 }
     let origin = net.udp.local(first) else error cause { return 113 }
     let byte = buffer_byte(bytes, 0) else { return 114 }
-    if datagram.count != 1 || byte != 17 || origin.port != datagram.source.port { return 115 }
+    if datagram.count != 1  or  byte != 17  or  origin.port != datagram.source.port { return 115 }
     let _ = net.udp.send_to(first, address, bytes, 2) else error cause { return 116 }
     let _truncated = net.udp.receive_from(second, bytes, 1) else error expected {
         let _ = net.udp.close(first) else error cause { return 117 }

@@ -1,1 +1,1 @@
-pub use module(alias_leaf_namespace) as nested
+public use project.alias_leaf_namespace as nested

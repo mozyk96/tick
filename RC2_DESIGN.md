@@ -8,6 +8,24 @@ Baseline: `82dcc09` (`1.0.0-rc.1`), master. The native compiler written in Tick
 (`bootstrap/*.tk`) is the authoritative implementation. The baseline's
 recovery compiler is archived in the RC.1 tag. RC.2 bootstraps from native seeds.
 
+## Revised release schedule (2026-12-20)
+
+The owner revised the release sequence. This supersedes earlier milestone
+release allocation, not the technical design below.
+
+- RC.2: finish canonical language syntax and compiler mechanisms, including
+  convenient low-level constructs. Keep existing safety checks active.
+  Migrate compiler sources where supported; legacy library compatibility
+  may remain until RC.3 migration, then reject legacy public syntax.
+- RC.3: migrate and improve all existing libraries and their APIs, add math
+  formulas, complete TLGP and Glide. No phys or AI engine in 1.0.
+- RC.4: finish TSS v2, safety and proof-driven optimizations, audit the
+  compiler, run full bootstrap/build and target verification. Only then 1.0.0.
+- 1.1: phys and AI.
+
+Features requiring safety infrastructure must not be exposed as working
+before their required checks exist. No placeholders to satisfy a gate.
+
 ## 1. Scope
 
 RC.2 delivers:
@@ -334,6 +352,7 @@ items.filter(fn(value) {
 | `{name}` only in `print` | general interpolation |
 | `array_get(a, i)` | `a.get(i)` / `a[i]` |
 
+For the revised schedule, library migration may continue during RC.3.
 During staged migration both spellings are accepted by one parser and
 dispatched internally. The acceptance of a legacy spelling is a single
 internal predicate, so removing it is one change (§11).
@@ -520,6 +539,40 @@ elif target.os == windows { initialize_windows() }
 - RC.2 defines the compiler mechanisms (attributes, layout control, ABI
   validation, target selection, typed units) and the memory foundations. The
   `mem`, `bits`, `binary`, `cpu` and `device` libraries are RC.3.
+
+### 8.1 Typed units (approved by the owner, 2026-12-20)
+
+Use an existing attributed structure declaration rather than a new keyword:
+
+```tick
+@unit
+struct Seconds { public value: f64 }
+
+@unit
+struct Meters { public value: f64 }
+
+let elapsed = Seconds(1.25) + Seconds(2.75)
+let doubled = elapsed * 2.0
+let ratio = doubled / elapsed
+```
+
+A unit has exactly one public numeric field named `value`, of a supported
+integer or floating type. The declaration is nominal and module-qualified,
+not an alias. Construction and extraction are explicit; there is no
+implicit conversion between a unit and its representation, or between
+different units. Same-unit addition, subtraction and comparison are allowed;
+multiplication by a matching dimensionless scalar (either order) and division
+by a matching scalar preserve the unit. Dividing two values of the same unit
+returns their scalar ratio. Other combinations are errors. Derived or scaled
+dimensions are expressed with explicitly named types and functions; no
+implicit conversion factors or physical-dimension algebra are introduced.
+Integer operations retain the existing proof obligations; explicit scalar
+checked arithmetic is available through `value`. Units are normal nominal
+values for storage, calls, generics and collections. Foreign boundaries
+require explicitly extracting the representation; unit layouts cannot be
+declared as packed or C-compatible. These rules use existing record and
+scalar IR, including normal checked arithmetic and target support.
+
 
 ## 9. Standard library, configuration, diagnostics
 

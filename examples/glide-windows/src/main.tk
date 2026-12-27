@@ -1,0 +1,3 @@
+use std.glide.runner
+
+fn main(): i32 { return runner.run() }

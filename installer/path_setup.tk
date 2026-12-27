@@ -1,0 +1,167 @@
+use project.backend
+use std.file
+use std.sys
+use std.stream
+use std.text as strings
+
+extern "C" fn setup_windows_path(prefix: ref u8[4096], enable: u32): u32
+
+fn windows(prefix: text, enable: bool): bool {
+    let mut path = zero_bytes(4096)
+    if not stream.encode_path(prefix,path) { return false }
+    return setup_windows_path(path,if enable { u32(1) } else { u32(0) }) != 0
+}
+
+fn quote(value: text): text? {
+    let safe = strings.replace(value,"'","'\"'\"'") else { return none }
+    let start = strings.concat("'",safe) else { return none }
+    return strings.concat(start,"'")
+}
+
+fn launcher(prefix: text, name: text): text? {
+    let current = backend.join(prefix,"current") else { return none }
+    let sdk = backend.join(current,"stdlib") else { return none }
+    let bin = backend.join(current,"bin") else { return none }
+    let exe = backend.join(bin,name) else { return none }
+    let tick = backend.join(bin,"tick") else { return none }
+    let q_sdk = quote(sdk) else { return none }
+    let q_exe = quote(exe) else { return none }
+    let q_tick = quote(tick) else { return none }
+    let mut parts: text[] = array_new()
+    let fixed = ["#!/bin/sh\n# Managed by Tick Setup 1.0\nexport TICK_STDLIB=",q_sdk,"\nexport TICK=",q_tick,"\nexec ",q_exe," \"$@\"\n"]
+    for i in usize(0)..fixed.len() {
+        if not parts.push(fixed[i]) { return none }
+    }
+    let value = strings.join(parts,"") else error cause { return none }
+    return some(value)
+}
+
+fn bin_path(): text? {
+    let home = sys.environment("HOME") else { return none }
+    return backend.join(home,".local/bin")
+}
+
+fn configure_one(prefix: text, directory: text, name: text): bool {
+    let path = backend.join(directory,name) else { return false }
+    let contents = launcher(prefix,name) else { return false }
+    let kind = backend.kind(path)
+    if kind != 0 {
+        if kind != 1 { return false }
+        let previous = file(path,16384) else error cause { return false }
+        return strings.equal(previous,contents)
+    }
+    let _ = file.write(path,contents) else error cause { return false }
+    return backend.make_executable(path)
+}
+
+fn remove_one(prefix: text, directory: text, name: text): bool {
+    let path = backend.join(directory,name) else { return false }
+    let expected = launcher(prefix,name) else { return false }
+    if backend.kind(path) == 0 { return true }
+    if backend.kind(path) != 1 { return false }
+    let contents = file(path,16384) else error cause { return false }
+    if not strings.equal(expected,contents) { return false }
+    let _ = file.remove(path) else error cause { return false }
+    return true
+}
+
+fn fish_file(): text? {
+    let home = sys.environment("HOME") else { return none }
+    let default = backend.join(home,".config") else { return none }
+    let config = sys.environment("XDG_CONFIG_HOME") else default
+    let dir = backend.join(config,"fish/conf.d") else { return none }
+    if not backend.directory(dir) { return none }
+    return backend.join(dir,"tick-setup.fish")
+}
+
+fn fish_contents(): text { return "# Managed by Tick Setup 1.0\nfish_add_path --path $HOME/.local/bin\n" }
+
+fn shell_file(shell: text): text? {
+    let home = sys.environment("HOME") else { return none }
+    return backend.join(home,if strings.ends_with(shell,"/zsh") { ".zshrc" } elif strings.ends_with(shell,"/bash") { ".bashrc" } else { ".profile" })
+}
+
+fn shell_block(): text { return "\n# BEGIN TICK SETUP 1.0\ncase :$PATH: in *:\"$HOME/.local/bin\":*) ;; *) export PATH=\"$HOME/.local/bin:$PATH\" ;; esac\n# END TICK SETUP 1.0\n" }
+
+fn configure_shell(shell: text): bool {
+    let path = shell_file(shell) else { return false }
+    let block = shell_block()
+    if backend.kind(path) == 0 {
+        let _ = file.write(path,block) else error cause { return false }
+        return true
+    }
+    if backend.kind(path) != 1 { return false }
+    let contents = file(path,1048576) else error cause { return false }
+    if strings.find(contents,block) != none { return true }
+    if strings.find(contents,"# BEGIN TICK SETUP") != none { return false }
+    let _ = file.append(path,block) else error cause { return false }
+    return true
+}
+
+fn remove_shell(shell: text): bool {
+    let path = shell_file(shell) else { return false }
+    if backend.kind(path) == 0 { return true }
+    if backend.kind(path) != 1 { return false }
+    let contents = file(path,1048576) else error cause { return false }
+    if strings.find(contents,shell_block()) == none { return strings.find(contents,"# BEGIN TICK SETUP") == none }
+    let changed = strings.replace(contents,shell_block(),"") else { return false }
+    let _ = file.write(path,changed) else error cause { return false }
+    return true
+}
+
+fn linux_path(directory: text): bool {
+    let shell = sys.environment("SHELL") else ""
+    let path = sys.environment("PATH") else ""
+    let mut entries: text[] = []
+    let _ = strings.split(path,":",entries) else error cause { return false }
+    for i in usize(0)..entries.len() {
+        let item = entries.get(i) else { return false }
+        if strings.equal(item,directory) { return true }
+    }
+    if strings.ends_with(shell,"/fish") {
+        let config = fish_file() else { return false }
+        if backend.kind(config) == 0 {
+            let _ = file.write(config,fish_contents()) else error cause { return false }
+            print("PATH configured for future fish sessions.")
+            return true
+        }
+        let value = file(config,16384) else error cause { return false }
+        return strings.equal(value,fish_contents())
+    }
+    if not configure_shell(shell) { return false }
+    print("PATH configured for future shell sessions.")
+    return true
+}
+
+public fn configure(prefix: text, graphics: bool): bool {
+    if target.os == windows { return windows(prefix,true) }
+    else {
+        let dir = bin_path() else { return false }
+        if not backend.directory(dir) or not configure_one(prefix,dir,"tick") or not configure_one(prefix,dir,"tick-setup") { return false }
+        if graphics and not configure_one(prefix,dir,"glide") { return false }
+        return linux_path(dir)
+    }
+}
+
+public fn remove(prefix: text): bool {
+    if target.os == windows { return windows(prefix,false) }
+    else {
+        let dir = bin_path() else { return false }
+        let tick = remove_one(prefix,dir,"tick")
+        let glide = remove_one(prefix,dir,"glide")
+        let setup = remove_one(prefix,dir,"tick-setup")
+        let shell = sys.environment("SHELL") else ""
+        if strings.ends_with(shell,"/fish") {
+            let config = fish_file() else { return false }
+            if backend.kind(config) == 1 {
+                let value = file(config,16384) else error cause { return false }
+                if not strings.equal(value,fish_contents()) { return false }
+                let _ = file.remove(config) else error cause { return false }
+            }
+        }
+        let bash = remove_shell("/bin/bash")
+        let zsh = remove_shell("/bin/zsh")
+        let profile = remove_shell("/bin/sh")
+        return tick and glide and setup and bash and zsh and profile
+    }
+}

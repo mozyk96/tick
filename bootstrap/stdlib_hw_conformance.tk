@@ -1,16 +1,16 @@
-use lib(std(hw))
-use lib(std(text))
+use std.hw
+use std.text
 
 fn main(): i32 {
     let cpu = hw.cpu() else error cause { return 10 + i32(cause.code) }
     let vendor = cpu.vendor else { return 1 }
     let logical = cpu.logical_cores else { return 2 }
-    if text_len(vendor) != 12 || logical == 0 || !cpu.sse2 || !text.equal(cpu.architecture, "x86_64") { return 3 }
-    if (cpu.avx && !cpu.avx_hardware) || (cpu.avx2 && (!cpu.avx || !cpu.avx2_hardware)) { return 8 }
+    if text_len(vendor) != 12  or  logical == 0  or  not cpu.sse2  or  not text.equal(cpu.architecture, "x86_64") { return 3 }
+    if (cpu.avx  and  not cpu.avx_hardware)  or  (cpu.avx2  and  (not cpu.avx  or  not cpu.avx2_hardware)) { return 8 }
     let memory = hw.memory() else error cause { return 20 + i32(cause.code) }
     if memory.total == 0 { return 4 }
     let storage = hw.storage() else error cause { return 30 + i32(cause.code) }
-    if storage.total == 0 || storage.available > storage.free { return 5 }
+    if storage.total == 0  or  storage.available > storage.free { return 5 }
     let missing = hw.storage("tick-hardware-conformance-path-that-does-not-exist") else error cause {
         return optional_hardware()
     }
@@ -18,7 +18,7 @@ fn main(): i32 {
 }
 
 fn optional_hardware(): i32 {
-    let mut cards: hw::Gpu[] = array_new()
+    let mut cards: hw.Gpu[] = array_new()
     let count = hw.gpu_list(cards, 15) else error cause { return 9 }
     if count != array_len(cards) { return 10 }
     for i in usize(0)..count {

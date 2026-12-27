@@ -1,0 +1,23 @@
+use std.bits
+use std.binary
+
+fn main(): i32 {
+    let mut bytes: u8[] = []
+    for i in 0..6 { if not bytes.push(u8(0)) { return 17 } }
+    if not binary.write_u32_be(bytes, 1, 0x12345678) { return 1 }
+    let be = binary.read_u32_be(bytes, 1) else { return 2 }
+    let le = binary.read_u32_le(bytes, 1) else { return 3 }
+    if be != 0x12345678 or le != 0x78563412 { return 4 }
+    if binary.write_u32_le(bytes, 3, 0xffffffff) { return 5 }
+    if (binary.read_u32_be(bytes, 1) else 0) != be { return 6 }
+    if (binary.read_u16_le(bytes, 6) else 99) != 99 { return 7 }
+    if bits.count(0xffffffff) != 32 or bits.count(0) != 0 { return 8 }
+    if bits.rotate_left(0x80000001, 1) != 3 { return 9 }
+    if bits.rotate_right(3, 1) != 0x80000001 { return 10 }
+    if (bits.set(0, 31) else 0) != 0x80000000 { return 11 }
+    if (bits.toggle(0x80000000, 31) else 99) != 0 { return 12 }
+    if (bits.test(1, 0) else false) != true { return 13 }
+    if bits.test(1, 32) != none { return 14 }
+    if bits.reverse_bytes(0x12345678) != 0x78563412 { return 15 }
+    return 0
+}

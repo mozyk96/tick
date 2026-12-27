@@ -1,0 +1,58 @@
+use std.tlgp
+use std.tlgp.gpu as gpu
+use std.text as strings
+
+fn main(): i32 {
+    let mode = arg_at(0) else ""
+    let hardware = strings.equal(arg_at(1) else "", "hardware")
+    let options = gpu.config("vulkan","auto",hardware)
+    let result = if strings.equal(mode,"window") { gpu.open_configured("Vulkan conformance",64,64,options) }
+        else { gpu.headless_configured(64,64,options) }
+    let window = result else error cause {
+        print(gpu.last_error() else "Vulkan init failed")
+        return 2
+    }
+    let renderer = gpu.renderer(window) else { return 3 }
+    print(renderer)
+    if not strings.starts_with(renderer,"Vulkan:") { return 4 }
+    if not gpu.clear(window,tlgp.rgb(10,20,30)) { return 5 }
+    if not gpu.rectangle(window,tlgp.Rect(4,4,24,24),tlgp.rgb(255,0,0),4.0) { return 6 }
+    let pixel = gpu.sample(window,16,16) else { return 7 }
+    if pixel.r != 255 or pixel.g != 0 or pixel.b != 0 { return 8 }
+    let shader = gpu.compile_shader(window,"precision mediump float; varying vec2 uv; void main() {{ gl_FragColor=vec4(0.,1.,0.,1.); }}") else error cause {
+        print(gpu.shader_error(window) else "Vulkan shader failed")
+        return 9
+    }
+    if not gpu.effect(window,shader,tlgp.Rect(0,0,10,10)) { return 10 }
+    let green = gpu.sample(window,4,4) else { return 11 }
+    if green.g != 255 or green.r != 0 { return 12 }
+    if not gpu.delete_shader(window,shader) { return 13 }
+    if not gpu.paint(window,tlgp.Rect(0,0,64,64),tlgp.rgb(0,0,0),tlgp.rgb(0,0,255),0.0,90.0,gpu.gradient()) { return 14 }
+    let top = gpu.sample(window,32,4) else { return 15 }
+    let bottom = gpu.sample(window,32,60) else { return 16 }
+    if bottom.b <= top.b { return 17 }
+    if not gpu.paint(window,tlgp.Rect(4,4,30,30),tlgp.Color(255,255,255,50),tlgp.rgb(0,0,0),5.0,3.0,gpu.glass()) { return 18 }
+    if not gpu.clear(window,tlgp.rgb(0,0,0)) { return 19 }
+    if not gpu.text(window,tlgp.Rect(0,0,64,32),"Привіт",tlgp.rgb(255,255,255),18) { return 20 }
+    let mut found = false
+    for y in u32(0)..32 {
+        for x in u32(0)..64 {
+            let p = gpu.sample(window,x,y) else { return 21 }
+            if p.r > 150 { found = true }
+        }
+    }
+    if not found or not gpu.present(window) { return 22 }
+    if not gpu.mesh_supported(window) or not gpu.clear(window,tlgp.rgb(0,0,0)) { return 30 }
+    let a = gpu.ClipVertex(-0.7,-0.7,-0.5,1.0)
+    let b = gpu.ClipVertex(0.7,-0.7,-0.5,1.0)
+    let c = gpu.ClipVertex(0.0,0.7,-0.5,1.0)
+    if not gpu.clip_triangle(window,a,b,c,tlgp.rgb(255,0,0)) { return 31 }
+    if not gpu.clip_triangle(window,gpu.ClipVertex(-0.7,-0.7,0.5,1.0),gpu.ClipVertex(0.7,-0.7,0.5,1.0),gpu.ClipVertex(0.0,0.7,0.5,1.0),tlgp.rgb(0,255,0)) { return 32 }
+    let mesh_pixel = gpu.sample(window,32,32) else { return 33 }
+    if mesh_pixel.r != 255 or mesh_pixel.g != 0 { return 34 }
+    if not gpu.rectangle(window,tlgp.Rect(30,30,4,4),tlgp.rgb(0,0,255)) { return 35 }
+    let overlay = gpu.sample(window,32,32) else { return 36 }
+    if overlay.b != 255 { return 37 }
+    if not gpu.pump(window,0) or not gpu.present(window) or not gpu.close(window) { return 23 }
+    return 0
+}

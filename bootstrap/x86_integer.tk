@@ -1,133 +1,141 @@
 // Integer instruction selection. Operands are in RAX and RCX, result in RAX.
-use module(ir)
-use module(x86_code)
-use module(x86_frame)
+use project.ir
+use project.x86_code
+use project.x86_frame
 
-pub fn normalize(code: mut u8[], ty: ir::Ty): bool {
-    if ty.kind == ir::ty_kind_bool() { return true }
-    return ty.kind == ir::ty_kind_int() && x86_code::norm(code, 0, ty.bits, ty.signed)
+public fn normalize(code: ref mut u8[], ty: ir.Ty): bool {
+    if ty.kind == ir.ty_kind_bool() { return true }
+    return (ty.kind == ir.ty_kind_int() or ty.kind == ir.ty_kind_char()) and x86_code.norm(code, 0, ty.bits, ty.signed)
 }
 
-pub fn checked_convert(code: mut u8[], source: ir::Ty, target: ir::Ty, failures: mut usize[]): bool {
-    if source.kind != ir::ty_kind_int() || target.kind != ir::ty_kind_int() { return false }
-    let limits = ir::ty_bounds(target)
+public fn checked_convert(code: ref mut u8[], source: ir.Ty, target: ir.Ty, failures: ref mut usize[]): bool {
+    if (source.kind != ir.ty_kind_int() and source.kind != ir.ty_kind_char()) or (target.kind != ir.ty_kind_int() and target.kind != ir.ty_kind_char()) { return false }
+    let limits = ir.ty_bounds(target)
     if source.signed {
         if target.signed {
             let magnitude = checked_sub(limits.lo.magnitude, 1) else { return false }
-            if !x86_code::imm(code, 1, ~magnitude) || !x86_code::alu(code, 57, 0, 1) { return false }
-        } else if !x86_code::alu(code, 133, 0, 0) { return false }
+            if not x86_code.imm(code, 1, ~magnitude) or not x86_code.alu(code, 57, 0, 1) { return false }
+        } elif not x86_code.alu(code, 133, 0, 0) { return false }
         let low: u8[0..=15] = if target.signed { 12 } else { 8 }
-        let below = x86_code::jump(code, some(low)) else { return false }
-        if !array_push(failures, below) { return false }
+        let below = x86_code.jump(code, some(low)) else { return false }
+        if not array_push(failures, below) { return false }
     }
-    if !x86_code::imm(code, 1, limits.hi.magnitude) || !x86_code::alu(code, 57, 0, 1) { return false }
-    let high: u8[0..=15] = if source.signed && target.signed { 15 } else { 7 }
-    let above = x86_code::jump(code, some(high)) else { return false }
-    return array_push(failures, above) && normalize(code, target)
+    if not x86_code.imm(code, 1, limits.hi.magnitude) or not x86_code.alu(code, 57, 0, 1) { return false }
+    let high: u8[0..=15] = if source.signed and target.signed { 15 } else { 7 }
+    let above = x86_code.jump(code, some(high)) else { return false }
+    if not array_push(failures, above) { return false }
+    if target.kind == ir.ty_kind_char() {
+        if not x86_code.imm(code, 1, 55296) or not x86_code.alu(code, 57, 0, 1) { return false }
+        let before = x86_code.jump(code, some(u8(2))) else { return false }
+        if not x86_code.imm(code, 1, 57343) or not x86_code.alu(code, 57, 0, 1) { return false }
+        let surrogate = x86_code.jump(code, some(u8(6))) else { return false }
+        if not array_push(failures, surrogate) or not x86_code.patch_jump(code, before, array_len(code)) { return false }
+    }
+    return normalize(code, target)
 }
 
-pub fn divide(code: mut u8[], op: u8, signed: bool): bool {
+public fn divide(code: ref mut u8[], op: u8, signed: bool): bool {
     if signed {
-        if !array_push(code, 72) || !array_push(code, 153) || !x86_code::group(code, 247, 1, 7) {
+        if not array_push(code, 72) or not array_push(code, 153) or not x86_code.group(code, 247, 1, 7) {
             return false
         }
-    } else if !x86_code::alu(code, 49, 2, 2) || !x86_code::group(code, 247, 1, 6) {
+    } elif not x86_code.alu(code, 49, 2, 2) or not x86_code.group(code, 247, 1, 6) {
         return false
     }
-    return op != ir::bin_rem() || x86_code::mov(code, 0, 2)
+    return op != ir.bin_rem() or x86_code.mov(code, 0, 2)
 }
 
-pub fn binary(code: mut u8[], op: u8, ty: ir::Ty): bool {
-    if op == ir::bin_add() { return x86_code::alu(code, 1, 0, 1) }
-    if op == ir::bin_sub() { return x86_code::alu(code, 41, 0, 1) }
-    if op == ir::bin_mul() { return x86_code::imul(code, 0, 1) }
-    if op == ir::bin_div() || op == ir::bin_rem() { return divide(code, op, ty.signed) }
-    if op == ir::bin_bit_and() { return x86_code::alu(code, 33, 0, 1) }
-    if op == ir::bin_bit_or() { return x86_code::alu(code, 9, 0, 1) }
-    if op == ir::bin_bit_xor() { return x86_code::alu(code, 49, 0, 1) }
-    if op == ir::bin_shl() { return x86_code::group(code, 211, 0, 4) }
-    if op == ir::bin_shr() {
+public fn binary(code: ref mut u8[], op: u8, ty: ir.Ty): bool {
+    if op == ir.bin_add() { return x86_code.alu(code, 1, 0, 1) }
+    if op == ir.bin_sub() { return x86_code.alu(code, 41, 0, 1) }
+    if op == ir.bin_mul() { return x86_code.imul(code, 0, 1) }
+    if op == ir.bin_div() or op == ir.bin_rem() { return divide(code, op, ty.signed) }
+    if op == ir.bin_bit_and() { return x86_code.alu(code, 33, 0, 1) }
+    if op == ir.bin_bit_or() { return x86_code.alu(code, 9, 0, 1) }
+    if op == ir.bin_bit_xor() { return x86_code.alu(code, 49, 0, 1) }
+    if op == ir.bin_shl() { return x86_code.group(code, 211, 0, 4) }
+    if op == ir.bin_shr() {
         let digit: u8[0..=7] = if ty.signed { 7 } else { 5 }
-        return x86_code::group(code, 211, 0, digit)
+        return x86_code.group(code, 211, 0, digit)
     }
-    return x86_code::alu(code, 57, 0, 1) && comparison(code, op, ty)
+    return x86_code.alu(code, 57, 0, 1) and comparison(code, op, ty)
 }
 
 // Group 1 sign-extends imm8. Only select it for exact 64-bit matches.
-pub fn immediate_group(op: u8, value: u64): u8? {
-    if value > 127 && value < 18446744073709551488 { return none }
-    if op == ir::bin_add() { return some(u8(0)) }
-    if op == ir::bin_bit_or() { return some(u8(1)) }
-    if op == ir::bin_bit_and() { return some(u8(4)) }
-    if op == ir::bin_sub() { return some(u8(5)) }
-    if op == ir::bin_bit_xor() { return some(u8(6)) }
-    if op >= ir::bin_eq() && op <= ir::bin_ge() { return some(u8(7)) }
+public fn immediate_group(op: u8, value: u64): u8? {
+    if value > 127 and value < 18446744073709551488 { return none }
+    if op == ir.bin_add() { return some(u8(0)) }
+    if op == ir.bin_bit_or() { return some(u8(1)) }
+    if op == ir.bin_bit_and() { return some(u8(4)) }
+    if op == ir.bin_sub() { return some(u8(5)) }
+    if op == ir.bin_bit_xor() { return some(u8(6)) }
+    if op >= ir.bin_eq() and op <= ir.bin_ge() { return some(u8(7)) }
     return none
 }
 
-pub fn immediate(code: mut u8[], digit: u8, value: u64, op: u8, ty: ir::Ty): bool {
-    if digit > 7 || !x86_code::group(code, 131, 0, digit) || !array_push(code, u8(value & 255)) { return false }
-    return digit != 7 || comparison(code, op, ty)
+public fn immediate(code: ref mut u8[], digit: u8, value: u64, op: u8, ty: ir.Ty): bool {
+    if digit > 7 or not x86_code.group(code, 131, 0, digit) or not array_push(code, u8(value & 255)) { return false }
+    return digit != 7 or comparison(code, op, ty)
 }
 
-fn comparison(code: mut u8[], op: u8, ty: ir::Ty): bool {
-    let mut condition: u8[0..=15] = 4
-    if op == ir::bin_ne() { condition = 5 }
-    else if op == ir::bin_lt() { condition = if ty.signed { 12 } else { 2 } }
-    else if op == ir::bin_le() { condition = if ty.signed { 14 } else { 6 } }
-    else if op == ir::bin_gt() { condition = if ty.signed { 15 } else { 7 } }
-    else if op == ir::bin_ge() { condition = if ty.signed { 13 } else { 3 } }
-    else if op != ir::bin_eq() { return false }
-    return x86_code::set(code, condition, 0)
+fn comparison(code: ref mut u8[], op: u8, ty: ir.Ty): bool {
+    mut condition: u8[0..=15] = 4
+    if op == ir.bin_ne() { condition = 5 }
+    elif op == ir.bin_lt() { condition = if ty.signed { 12 } else { 2 } }
+    elif op == ir.bin_le() { condition = if ty.signed { 14 } else { 6 } }
+    elif op == ir.bin_gt() { condition = if ty.signed { 15 } else { 7 } }
+    elif op == ir.bin_ge() { condition = if ty.signed { 13 } else { 3 } }
+    elif op != ir.bin_eq() { return false }
+    return x86_code.set(code, condition, 0)
 }
 
-pub fn unary(code: mut u8[], op: u8, ty: ir::Ty): bool {
-    if op == ir::un_not() { return x86_code::alu(code, 133, 0, 0) && x86_code::set(code, 4, 0) }
-    if op == ir::un_neg() { return x86_code::group(code, 247, 0, 3) && normalize(code, ty) }
-    return op == ir::un_bit_not() && x86_code::group(code, 247, 0, 2) && normalize(code, ty)
+public fn unary(code: ref mut u8[], op: u8, ty: ir.Ty): bool {
+    if op == ir.un_not() { return x86_code.alu(code, 133, 0, 0) and x86_code.set(code, 4, 0) }
+    if op == ir.un_neg() { return x86_code.group(code, 247, 0, 3) and normalize(code, ty) }
+    return op == ir.un_bit_not() and x86_code.group(code, 247, 0, 2) and normalize(code, ty)
 }
 
-pub fn checked(code: mut u8[], op: u8, ty: ir::Ty, dest: i32): bool {
-    if ty.kind != ir::ty_kind_int() { return false }
-    let mut failures: usize[] = array_new()
-    if op == ir::bin_div() || op == ir::bin_rem() {
-        if !x86_code::alu(code, 133, 1, 1) { return false }
-        let zero = x86_code::jump(code, some(u8(4))) else { return false }
-        if !array_push(failures, zero) { return false }
+public fn checked(code: ref mut u8[], op: u8, ty: ir.Ty, dest: i32): bool {
+    if ty.kind != ir.ty_kind_int() { return false }
+    mut failures: usize[] = array_new()
+    if op == ir.bin_div() or op == ir.bin_rem() {
+        if not x86_code.alu(code, 133, 1, 1) { return false }
+        let zero = x86_code.jump(code, some(u8(4))) else { return false }
+        if not array_push(failures, zero) { return false }
         if ty.signed {
-            let mut minimum: u64 = 9223372036854775808
+            mut minimum: u64 = 9223372036854775808
             if ty.bits == 8 { minimum = 18446744073709551488 }
             if ty.bits == 16 { minimum = 18446744073709518848 }
             if ty.bits == 32 { minimum = 18446744071562067968 }
-            if !x86_code::imm(code, 2, minimum) || !x86_code::alu(code, 57, 0, 2) { return false }
-            let safe = x86_code::jump(code, some(u8(5))) else { return false }
-            if !x86_code::imm(code, 2, 18446744073709551615) || !x86_code::alu(code, 57, 1, 2) { return false }
-            let overflow = x86_code::jump(code, some(u8(4))) else { return false }
-            if !array_push(failures, overflow) || !x86_code::patch_jump(code, safe, array_len(code)) { return false }
+            if not x86_code.imm(code, 2, minimum) or not x86_code.alu(code, 57, 0, 2) { return false }
+            let safe = x86_code.jump(code, some(u8(5))) else { return false }
+            if not x86_code.imm(code, 2, 18446744073709551615) or not x86_code.alu(code, 57, 1, 2) { return false }
+            let overflow = x86_code.jump(code, some(u8(4))) else { return false }
+            if not array_push(failures, overflow) or not x86_code.patch_jump(code, safe, array_len(code)) { return false }
         }
-        if !divide(code, op, ty.signed) { return false }
-    } else if op == ir::bin_add() || op == ir::bin_sub() || op == ir::bin_mul() {
-        if op == ir::bin_mul() && !ty.signed && ty.bits == 64 {
-            if !x86_code::group(code, 247, 1, 4) { return false }
-        } else if !binary(code, op, ty) { return false }
-        let mut cc: u8 = if ty.signed { 0 } else { 2 }
+        if not divide(code, op, ty.signed) { return false }
+    } elif op == ir.bin_add() or op == ir.bin_sub() or op == ir.bin_mul() {
+        if op == ir.bin_mul() and not ty.signed and ty.bits == 64 {
+            if not x86_code.group(code, 247, 1, 4) { return false }
+        } elif not binary(code, op, ty) { return false }
+        mut cc: u8 = if ty.signed { 0 } else { 2 }
         if ty.bits != 64 {
-            if !x86_code::mov(code, 2, 0) || !normalize(code, ty) || !x86_code::alu(code, 57, 0, 2) {
+            if not x86_code.mov(code, 2, 0) or not normalize(code, ty) or not x86_code.alu(code, 57, 0, 2) {
                 return false
             }
             cc = 5
         }
-        let overflow = x86_code::jump(code, some(cc)) else { return false }
-        if !array_push(failures, overflow) { return false }
+        let overflow = x86_code.jump(code, some(cc)) else { return false }
+        if not array_push(failures, overflow) { return false }
     } else { return false }
-    let payload = x86_frame::part(dest, 1) else { return false }
-    if !x86_code::store(code, 5, payload, 0) || !x86_code::imm(code, 0, 1) { return false }
-    let done = x86_code::jump(code, none) else { return false }
+    let payload = x86_frame.part(dest, 1) else { return false }
+    if not x86_code.store(code, 5, payload, 0) or not x86_code.imm(code, 0, 1) { return false }
+    let done = x86_code.jump(code, none) else { return false }
     let absent = array_len(code)
     for i in 0..array_len(failures) {
         let field = array_get(failures, i) else { return false }
-        if !x86_code::patch_jump(code, field, absent) { return false }
+        if not x86_code.patch_jump(code, field, absent) { return false }
     }
-    return x86_code::alu(code, 49, 0, 0) && x86_code::store(code, 5, payload, 0) &&
-        x86_code::patch_jump(code, done, array_len(code)) && x86_code::store(code, 5, dest, 0)
+    return x86_code.alu(code, 49, 0, 0) and x86_code.store(code, 5, payload, 0) and
+        x86_code.patch_jump(code, done, array_len(code)) and x86_code.store(code, 5, dest, 0)
 }

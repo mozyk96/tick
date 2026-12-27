@@ -1,0 +1,30 @@
+// 64-bit endian access. The 16/32-bit API remains available on i686.
+use std.binary
+
+public fn read_u64_le(bytes: ref u8[], offset: usize): u64? {
+    let middle = checked_add(offset, usize(4)) else { return none }
+    let lo = binary.read_u32_le(bytes, offset) else { return none }
+    let hi = binary.read_u32_le(bytes, middle) else { return none }
+    return some(u64(lo) | (u64(hi) << 32))
+}
+
+public fn read_u64_be(bytes: ref u8[], offset: usize): u64? {
+    let middle = checked_add(offset, usize(4)) else { return none }
+    let hi = binary.read_u32_be(bytes, offset) else { return none }
+    let lo = binary.read_u32_be(bytes, middle) else { return none }
+    return some((u64(hi) << 32) | u64(lo))
+}
+
+public fn write_u64_le(bytes: ref mut u8[], offset: usize, value: u64): bool {
+    let end = checked_add(offset, usize(8)) else { return false }
+    if end > bytes.len() { return false }
+    let middle = checked_add(offset, usize(4)) else { return false }
+    return binary.write_u32_le(bytes, offset, u32(value & 0xffffffff)) and binary.write_u32_le(bytes, middle, u32(value >> 32))
+}
+
+public fn write_u64_be(bytes: ref mut u8[], offset: usize, value: u64): bool {
+    let end = checked_add(offset, usize(8)) else { return false }
+    if end > bytes.len() { return false }
+    let middle = checked_add(offset, usize(4)) else { return false }
+    return binary.write_u32_be(bytes, offset, u32(value >> 32)) and binary.write_u32_be(bytes, middle, u32(value & 0xffffffff))
+}

@@ -1,5 +1,5 @@
-use lib(std(file)) as fs
-use lib(std(text))
+use std.file as fs
+use std.text
 
 struct Document {
     contents: text
@@ -15,7 +15,7 @@ fn main(): i32 {
     let _ = document.close() else error cause { return 2 }
     let source = result else error cause { return 3 }
     let page = Document(source)
-    if page.starts_with() || !page.starts_with(prefix: "fn") { return 4 }
+    if page.starts_with()  or  not page.starts_with(prefix: "fn") { return 4 }
     let again = document.read() else error cause { return if cause.code == 6 { 0 } else { 5 } }
     return 6
 }

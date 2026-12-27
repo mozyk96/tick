@@ -1,14 +1,14 @@
-use module(source_loader)
-use module(lexer)
-use module(syntax_expr)
-use module(syntax_program)
+use project.source_loader
+use project.lexer
+use project.syntax_expr
+use project.syntax_program
 
 fn main(): i32 {
     let source = input() else { return 1 }
-    let mut tokens: lexer::Lexeme[] = array_new()
-    if !lexer::collect(source, tokens) { return 2 }
-    let mut nodes: syntax_expr::Node[] = array_new()
-    let program = syntax_program::parse(source, tokens, nodes)
+    let mut tokens: lexer.Lexeme[] = array_new()
+    if not lexer.collect(source, tokens) { return 2 }
+    let mut nodes: syntax_expr.Node[] = array_new()
+    let program = syntax_program.parse(source, tokens, nodes)
     if program.error != 0 {
         let code = program.error
         let start = program.start
@@ -22,8 +22,8 @@ fn main(): i32 {
 
 fn input(): text? {
     let count = arg_count()
-    if count == 0 { return source_loader::read_text(0) }
+    if count == 0 { return source_loader.read_text(0) }
     if count != 1 { return none }
     let path = arg_at(0) else { return none }
-    return source_loader::read_path(path)
+    return source_loader.read_path(path)
 }

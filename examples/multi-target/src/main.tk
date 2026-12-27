@@ -1,0 +1,15 @@
+use std.sys
+use std.time
+
+fn main(): i32 {
+    let seconds = time.unix_seconds() else { return 1 }
+    let stamp = time.format_utc(seconds) else error cause { return 2 }
+    print(sys.os())
+    print(stamp)
+    if target.os == windows {
+        print("Windows build")
+    } else {
+        print("Linux build")
+    }
+    return 0
+}

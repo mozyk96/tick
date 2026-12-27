@@ -8,15 +8,20 @@ different destination and `TICK_BOOTSTRAP_DIR` for the scratch directory.
 
 Install zstd, grep and GNU coreutils/diffutils. Reproducing this seed requires
 the same linker and startup objects. The script adds `-g0 -s` to exclude
-host-specific debug paths. The seed uses a `cc` shell wrapper running
-`zig cc "$@"` with Zig 0.17.1 (LLD 22.1.8). Set `TICK_LINUX64_LINKER`
-to the path of that wrapper if the system default differs. Another
+host-specific debug paths. The Linux checkpoint seed uses Debian 13 GCC 14.2.0-19 with its
+native GNU linker and startup objects. Set `TICK_LINUX64_LINKER`
+to the matching driver if the system default differs. Another
 linker can produce identical stages with a different final executable,
 which fails the seed check. For development, use the verified compiler
 to build changed sources directly into a new path, for example
 `build/tick build bootstrap/compiler.tk --release -o build/candidate`.
 
 ## Cross seeds
+
+The AArch64 and Windows binaries in this checkpoint are the previous
+seed generation, kept intact as recovery seeds. Their refresh is pending
+a configured target linker/runner. Current cross objects emit successfully;
+do not treat that as a target-hosted fixed point.
 
 Run `bootstrap/verify_cross_seed.sh win64` and
 `bootstrap/verify_cross_seed.sh aarch64` from the repository root after
@@ -65,7 +70,8 @@ that supports explicit PEM CA files. No external HTTP service is needed.
 
 Supply a directory containing [JSONTestSuite at 1ef36fa](https://github.com/nst/JSONTestSuite/tree/1ef36fa01286573e846ac449e8683f8833c5b26a)
 as `JSONTestSuite/` and [toml-test at 96fd088](https://github.com/toml-lang/toml-test/tree/96fd088448ec0f4d9f061c730ed7854399c46faf)
-as `toml-test/`. Replace the sample tool paths below with local paths.
+as `toml-test/`. Both must be clean Git checkouts at the listed commits.
+Replace the sample tool paths below with local paths.
 
 ```sh
 export TICK_LINUX64_LINKER=/path/to/zig-cc-wrapper
@@ -74,9 +80,24 @@ export WINE=/usr/bin/wine
 export WIN_TICK_LINKER='C:\llvm-mingw\bin\gcc.exe'
 export WIN_CURL=/opt/windows/curl.exe
 export STUNNEL=/usr/bin/stunnel
+export KDIR=/path/to/configured/x86-64/kernel/build
+python3 bootstrap/release_preflight.py /path/to/corpora
 bootstrap/verify_release.sh /path/to/corpora
 python3 docs/render.py --check
 ```
+
+The preflight reports missing tools, corpus inputs, original frozen TSS
+checkpoints, a configured Kbuild tree with `Module.symvers`, and a live
+Wayland session before the expensive bootstrap.
+It does not validate execution. The integrated runner calls it automatically
+and must still pass all strict runtime checks. It also requires Python
+Z3, the Z3 CLI, and `markdown-it-py`. Actual native Windows validation
+remains separate from Wine; use `verify_tlgp_directx.py --require-native-windows
+--require-runtime --require-hardware --window` on a Windows host with a
+current native Tick binary and MinGW-compatible C++ compiler. The Kbuild
+gate only builds and inspects the module. Its runtime gate must be tested
+in an appropriate disposable VM separately. The GitHub workflow only
+validates a Linux candidate and does not publish any tag or release.
 
 The integrated runner supplies the Win64 test pair from `WIN_CC` and
 `WINE`. Configure the remaining pairs above for all-target execution.
@@ -131,6 +152,9 @@ cursor backed by a complete growable token collection, not a parser.
 `source_loader.tk` reads a bounded source file into a growable `u8[]`.
 `text_from_utf8` validates and copies those bytes to an independently
 owned text value. Its validator is written in Tick in `source_utf8.tk`.
+Regenerate the embedded compiler copy after changing the validator with
+`python3 bootstrap/generate_utf8_runtime.py > bootstrap/utf8_runtime_source.tk`.
+The compiler-phase verification checks that the generated source matches.
 The source probe connects the loader to the lexer and parser. The
 `syntax_*.tk` modules build a source-spanned arena AST, which is exercised
 on entire Tick files, for example `./build/source-probe < bootstrap/lexer.tk`.

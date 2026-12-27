@@ -1,0 +1,18 @@
+use std.file
+fn main(): i32 {
+    let mut source: u8[] = array_new()
+    if not source.push(0) or not source.push(255) or not source.push(128) { return 1 }
+    let _ = file.write_bytes("binary.dat",source) else error cause { return 2 }
+    let _ = file.append_bytes("binary.dat",source) else error cause { return 3 }
+    let mut slot: usize[1] = [0]
+    let _ = file.open("binary.dat",slot) else error cause { return 4 }
+    let mut destination: u8[] = array_new()
+    if not destination.push(11) { return 5 }
+    let count = file.read_into(slot,destination,6) else error cause { return 6 }
+    if count != 6 or destination.len() != 7 { return 7 }
+    let value = destination.get(2) else { return 8 }
+    if value != 255 { return 9 }
+    let _ = file.close(slot) else error cause { return 10 }
+    let _ = file.remove("binary.dat") else error cause { return 11 }
+    return 0
+}

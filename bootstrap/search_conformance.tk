@@ -8,7 +8,7 @@ fn search(data: mut u8[601]): bool {
     let started = __tick_win_find_first(data) else { return false }
     if started != 1 { return false }
     for i in 0..8 {
-        if !buffer_set(data, usize(i), 255) { return false }
+        if not buffer_set(data, usize(i), 255) { return false }
     }
     let _next = __tick_win_find_next(data) else { return false }
     let _closed = __tick_win_find_close(data) else { return false }
@@ -19,13 +19,13 @@ fn main(): i32 {
     if target.os == windows {
         for i in 0..64 {
             let mut data = zero_bytes(601)
-            if !buffer_set(data, 0, 42) || !repeat_close(data) { return 1 }
+            if not buffer_set(data, 0, 42)  or  not repeat_close(data) { return 1 }
             if i < 32 {
                 let started = __tick_win_find_first(data) else { return 2 }
                 if started != 1 { return 3 }
                 continue
             }
-            if !search(data) { return 4 }
+            if not search(data) { return 4 }
         }
     }
     return 0

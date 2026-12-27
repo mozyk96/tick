@@ -1,19 +1,19 @@
 // Rounded-up reciprocal proof from the Stage 0 division selector. The
 // division of the two-word scale by a 64-bit divisor is performed one bit
 // at a time, keeping a single-word remainder strictly below the divisor.
-pub struct Magic {
-    multiplier: u64
-    shift: u8
+public struct Magic {
+    public multiplier: u64
+    public shift: u8
 }
 
-pub fn magic(divisor: u64, width: u8): Magic? {
-    if width != 32 && width != 64 { return none }
-    if divisor <= 1 || (width == 32 && divisor > 4294967295) { return none }
+public fn magic(divisor: u64, width: u8): Magic? {
+    if width != 32 and width != 64 { return none }
+    if divisor <= 1 or (width == 32 and divisor > 4294967295) { return none }
     let previous = divisor - 1
     if (divisor & previous) == 0 { return none }
-    let mut high: u64 = 1
-    let mut shift: u8 = 0
-    let mut cursor = divisor
+    mut high: u64 = 1
+    mut shift: u8 = 0
+    mut cursor = divisor
     while cursor > 1 {
         cursor = cursor >> 1
         let next = checked_add(shift, 1) else { return none }
@@ -21,8 +21,8 @@ pub fn magic(divisor: u64, width: u8): Magic? {
         shift = next
         high = doubled
     }
-    let mut remainder = high
-    let mut quotient: u64 = 0
+    mut remainder = high
+    mut quotient: u64 = 0
     for _i in 0..width {
         let complement = checked_sub(divisor, remainder) else { return none }
         let bit: u64 = if remainder >= complement { 1 } else { 0 }

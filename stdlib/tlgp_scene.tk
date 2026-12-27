@@ -1,0 +1,263 @@
+// Portable camera, clipped triangles and reciprocal-depth rasterization.
+// This is a CPU reference renderer, not the native GPU backends.
+use std.tlgp
+use std.tlgp.gpu as gpu
+use std.math
+
+public struct Camera {
+    public position: math.Vec3
+    public right: math.Vec3
+    public up: math.Vec3
+    public forward: math.Vec3
+    public focal: f64
+    public near: f64
+    public far: f64
+}
+
+public struct Triangle {
+    public a: math.Vec3
+    public b: math.Vec3
+    public c: math.Vec3
+    public color: tlgp.Color
+}
+
+public struct ScreenVertex {
+    public x: f64
+    public y: f64
+    public reciprocal_depth: f64
+}
+
+public fn look_at(position: math.Vec3,target_value: math.Vec3,up: math.Vec3,fov_degrees: f64 = 60.0,near: f64 = 0.1,far: f64 = 1000.0): Camera? {
+    if not math.vec3_finite(position) or not math.vec3_finite(target_value) or not math.vec3_finite(up) or not math.finite_f64(fov_degrees) or fov_degrees <= 1.0 or fov_degrees >= 179.0 or not math.finite_f64(near) or not math.finite_f64(far) or near <= 0.0 or far <= near { return none }
+    let forward = math.vec3_normalize(math.vec3_sub(target_value,position)) else { return none }
+    let right = math.vec3_normalize(math.vec3_cross(up,forward)) else { return none }
+    let vertical = math.vec3_normalize(math.vec3_cross(forward,right)) else { return none }
+    let focal = 1.0/math.tan(math.radians(fov_degrees)*0.5)
+    if not math.finite_f64(focal) or focal <= 0.0 { return none }
+    return some(Camera(position,right,vertical,forward,focal,near,far))
+}
+
+fn view(camera: Camera,point: math.Vec3): math.Vec3 {
+    let relative = math.vec3_sub(point,camera.position)
+    return math.Vec3(math.vec3_dot(relative,camera.right),math.vec3_dot(relative,camera.up),math.vec3_dot(relative,camera.forward))
+}
+
+fn screen(camera: Camera,size: tlgp.Size,point: math.Vec3): ScreenVertex? {
+    if not math.vec3_finite(point) or point.z <= 0.0 or not math.finite_f64(camera.focal) or camera.focal <= 0.0 { return none }
+    let reciprocal = 1.0/point.z
+    let half = f64(size.height)*0.5
+    let x = f64(size.width)*0.5+point.x*reciprocal*camera.focal*half
+    let y = half-point.y*reciprocal*camera.focal*half
+    if not math.finite_f64(x) or not math.finite_f64(y) or not math.finite_f64(reciprocal) { return none }
+    return some(ScreenVertex(x,y,reciprocal))
+}
+
+public fn project(camera: Camera,size: tlgp.Size,point: math.Vec3): ScreenVertex? {
+    if tlgp.byte_count(size) == none { return none }
+    let v = view(camera,point)
+    if v.z < camera.near or v.z > camera.far { return none }
+    return screen(camera,size,v)
+}
+
+public fn clear(pixels: ref mut u8[],depth: ref mut f64[],size: tlgp.Size,color: tlgp.Color): bool {
+    if not tlgp.valid(pixels,size) { return false }
+    let count = checked_mul(size.width,size.height) else { return false }
+    while depth.len() > count { let _ = depth.pop() }
+    while depth.len() < count { if not depth.push(0.0) { return false } }
+    for i in usize(0)..count { if not array_set(depth,i,0.0) { return false } }
+    return tlgp.clear(pixels,size,color)
+}
+
+fn edge(a: ScreenVertex,b: ScreenVertex,x: f64,y: f64): f64 {
+    return (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x)
+}
+
+fn raster(pixels: ref mut u8[],depth: ref mut f64[],size: tlgp.Size,a: ScreenVertex,b: ScreenVertex,c: ScreenVertex,color: tlgp.Color): bool {
+    let area = edge(a,b,c.x,c.y)
+    if not math.finite_f64(area) { return false }
+    if math.abs_f64(area) < 0.00000001 { return true }
+    let left = math.fmax(0.0,math.floor(math.fmin(a.x,math.fmin(b.x,c.x))))
+    let top = math.fmax(0.0,math.floor(math.fmin(a.y,math.fmin(b.y,c.y))))
+    let right = math.fmin(f64(size.width),math.ceil(math.fmax(a.x,math.fmax(b.x,c.x))))
+    let bottom = math.fmin(f64(size.height),math.ceil(math.fmax(a.y,math.fmax(b.y,c.y))))
+    if left >= right or top >= bottom { return true }
+    let x0 = checked_cast<usize>(left) else { return false }
+    let y0 = checked_cast<usize>(top) else { return false }
+    let x1 = checked_cast<usize>(right) else { return false }
+    let y1 = checked_cast<usize>(bottom) else { return false }
+    for y in y0..y1 {
+        let row = checked_mul(y,size.width) else { return false }
+        for x in x0..x1 {
+            let px = f64(x)+0.5
+            let py = f64(y)+0.5
+            let wa = edge(b,c,px,py)/area
+            let wb = edge(c,a,px,py)/area
+            let wc = edge(a,b,px,py)/area
+            if wa < 0.0 or wb < 0.0 or wc < 0.0 { continue }
+            let value = wa*a.reciprocal_depth+wb*b.reciprocal_depth+wc*c.reciprocal_depth
+            if not math.finite_f64(value) or value <= 0.0 { return false }
+            let index = checked_add(row,x) else { return false }
+            let old = depth.get(index) else { return false }
+            if value <= old { continue }
+            if not tlgp.pixel(pixels,size,x,y,color) or not array_set(depth,index,value) { return false }
+        }
+    }
+    return true
+}
+
+fn inside(p: math.Vec3,plane: f64,near: bool): bool { return if near { p.z >= plane } else { p.z <= plane } }
+
+fn clip(input: ref math.Vec3[],output: ref mut math.Vec3[],plane: f64,near: bool): bool {
+    if input.len() == 0 { return true }
+    let last = checked_sub(input.len(),usize(1)) else { return false }
+    let mut previous = input.get(last) else { return false }
+    for i in usize(0)..input.len() {
+        let current = input.get(i) else { return false }
+        let a = inside(previous,plane,near)
+        let b = inside(current,plane,near)
+        if a != b {
+            let t = (plane-previous.z)/(current.z-previous.z)
+            let crossing = math.Vec3(math.lerp(previous.x,current.x,t),math.lerp(previous.y,current.y,t),plane)
+            if not math.vec3_finite(crossing) or not output.push(crossing) { return false }
+        }
+        if b and not output.push(current) { return false }
+        previous = current
+    }
+    return true
+}
+
+public fn draw(pixels: ref mut u8[],depth: ref mut f64[],size: tlgp.Size,camera: Camera,triangle: Triangle): bool {
+    if not tlgp.valid(pixels,size) or not math.finite_f64(camera.near) or not math.finite_f64(camera.far) or camera.near <= 0.0 or camera.far <= camera.near or triangle.color.a != 255 { return false }
+    let count = checked_mul(size.width,size.height) else { return false }
+    if depth.len() != count { return false }
+    let a = view(camera,triangle.a)
+    let b = view(camera,triangle.b)
+    let c = view(camera,triangle.c)
+    if not math.vec3_finite(a) or not math.vec3_finite(b) or not math.vec3_finite(c) { return false }
+    let mut original: math.Vec3[] = array_new()
+    let mut clipped: math.Vec3[] = array_new()
+    let mut final_points: math.Vec3[] = array_new()
+    if not original.push(a) or not original.push(b) or not original.push(c) or not clip(original,clipped,camera.near,true) or not clip(clipped,final_points,camera.far,false) { return false }
+    if final_points.len() < 3 { return true }
+    let first = final_points.get(0) else { return false }
+    let origin = screen(camera,size,first) else { return false }
+    let end = checked_sub(final_points.len(),usize(1)) else { return false }
+    for i in usize(1)..end {
+        let j = checked_add(i,usize(1)) else { return false }
+        let p = final_points.get(i) else { return false }
+        let q = final_points.get(j) else { return false }
+        let u = screen(camera,size,p) else { return false }
+        let v = screen(camera,size,q) else { return false }
+        if not raster(pixels,depth,size,origin,u,v,triangle.color) { return false }
+    }
+    return true
+}
+
+public fn face_normal(triangle: Triangle): math.Vec3? {
+    return math.vec3_normalize(math.vec3_cross(math.vec3_sub(triangle.b,triangle.a),math.vec3_sub(triangle.c,triangle.a)))
+}
+
+// Homogeneous perspective projection lets the native graphics pipeline
+// clip against all six frustum planes and interpolate hardware depth.
+fn homogeneous(camera: Camera,size: tlgp.Size,point: math.Vec3): gpu.ClipVertex? {
+    let p = view(camera,point)
+    if not math.vec3_finite(p) or size.width == 0 or size.height == 0 or camera.near <= 0.0 or camera.far <= camera.near or not math.finite_f64(camera.focal) { return none }
+    let aspect = f64(size.width)/f64(size.height)
+    let x = p.x*camera.focal/aspect
+    let y = p.y*camera.focal
+    let z = (camera.far+camera.near)/(camera.far-camera.near)*p.z-2.0*camera.far*camera.near/(camera.far-camera.near)
+    if not math.finite_f64(x) or not math.finite_f64(y) or not math.finite_f64(z) { return none }
+    return some(gpu.ClipVertex(f32(x),f32(y),f32(z),f32(p.z)))
+}
+public fn draw_gpu(window: gpu.Window,camera: Camera,triangle: Triangle): bool {
+    if not gpu.mesh_supported(window) { return false }
+    let size = gpu.size(window)
+    let a = homogeneous(camera,size,triangle.a) else { return false }
+    let b = homogeneous(camera,size,triangle.b) else { return false }
+    let c = homogeneous(camera,size,triangle.c) else { return false }
+    return gpu.clip_triangle(window,a,b,c,triangle.color)
+}
+
+// Indexed geometry is independent of rendering backend. The mesh's storage
+// remains caller-owned, so the same data can be used for collision or graphics.
+public struct Face {
+    public a: usize
+    public b: usize
+    public c: usize
+    public color: tlgp.Color
+}
+public struct Transform {
+    public translation: math.Vec3
+    public rotation: math.Quaternion
+    public scale: math.Vec3
+}
+public struct Light {
+    public direction: math.Vec3
+    public ambient: f64
+    public intensity: f64
+}
+public fn identity(): Transform {
+    return Transform(math.Vec3(0.0,0.0,0.0),math.quaternion_identity(),math.Vec3(1.0,1.0,1.0))
+}
+public fn transform_point(t: Transform,v: math.Vec3): math.Vec3? {
+    if not math.vec3_finite(t.translation) or not math.vec3_finite(t.scale) { return none }
+    let p = math.Vec3(v.x*t.scale.x,v.y*t.scale.y,v.z*t.scale.z)
+    let rotated = math.quaternion_rotate(t.rotation,p) else { return none }
+    let result = math.vec3_add(rotated,t.translation)
+    if not math.vec3_finite(result) { return none }
+    return some(result)
+}
+public fn light(direction: math.Vec3,ambient: f64 = 0.2,intensity: f64 = 0.8): Light? {
+    let n = math.vec3_normalize(direction) else { return none }
+    if not math.finite_f64(ambient) or not math.finite_f64(intensity) or ambient < 0.0 or ambient > 1.0 or intensity < 0.0 or intensity > 1.0 { return none }
+    return some(Light(n,ambient,intensity))
+}
+fn shade(triangle: Triangle,sun: Light): Triangle {
+    let n = face_normal(triangle) else math.Vec3(0.0,0.0,0.0)
+    let dot = math.fmax(0.0,math.vec3_dot(n,sun.direction))
+    let value = math.fmin(1.0,sun.ambient+sun.intensity*dot)
+    let c = triangle.color
+    let r = checked_cast<u8>(f64(c.r)*value) else 0
+    let g = checked_cast<u8>(f64(c.g)*value) else 0
+    let b = checked_cast<u8>(f64(c.b)*value) else 0
+    return Triangle(triangle.a,triangle.b,triangle.c,tlgp.Color(r,g,b,c.a))
+}
+fn prepare(vertices: ref math.Vec3[],faces: ref Face[],transform: Transform,sun: Light,output: ref mut Triangle[]): bool {
+    if vertices.len() > 1048576 or faces.len() > 1048576 or light(sun.direction,sun.ambient,sun.intensity) == none { return false }
+    let direction = math.vec3_normalize(sun.direction) else { return false }
+    let actual = Light(direction,sun.ambient,sun.intensity)
+    let mut points: math.Vec3[] = array_new()
+    for i in usize(0)..vertices.len() {
+        let v = vertices.get(i) else { return false }
+        let p = transform_point(transform,v) else { return false }
+        if not points.push(p) { return false }
+    }
+    for i in usize(0)..faces.len() {
+        let face = faces.get(i) else { return false }
+        if face.color.a != 255 { return false }
+        let a = points.get(face.a) else { return false }
+        let b = points.get(face.b) else { return false }
+        let c = points.get(face.c) else { return false }
+        if not output.push(shade(Triangle(a,b,c,face.color),actual)) { return false }
+    }
+    return true
+}
+public fn draw_mesh_gpu(window: gpu.Window,camera: Camera,vertices: ref math.Vec3[],faces: ref Face[],transform: Transform,sun: Light): bool {
+    if not gpu.mesh_supported(window) { return false }
+    let mut triangles: Triangle[] = array_new()
+    if not prepare(vertices,faces,transform,sun,triangles) { return false }
+    for i in usize(0)..triangles.len() {
+        let t = triangles.get(i) else { return false }
+        if not draw_gpu(window,camera,t) { return false }
+    }
+    return true
+}
+public fn draw_mesh(pixels: ref mut u8[],depth: ref mut f64[],size: tlgp.Size,camera: Camera,vertices: ref math.Vec3[],faces: ref Face[],transform: Transform,sun: Light): bool {
+    let mut triangles: Triangle[] = array_new()
+    if not prepare(vertices,faces,transform,sun,triangles) { return false }
+    for i in usize(0)..triangles.len() {
+        let t = triangles.get(i) else { return false }
+        if not draw(pixels,depth,size,camera,t) { return false }
+    }
+    return true
+}

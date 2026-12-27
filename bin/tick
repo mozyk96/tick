@@ -1,0 +1,16 @@
+#!/bin/sh
+# Source checkout launcher. Installed SDKs contain the unpacked native ELF.
+set -eu
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+name=tick-1.0.0-x86_64-linux-gnu
+cache="$root/build/seed/$name"
+mkdir -p "$(dirname "$cache")"
+if [ ! -x "$cache" ] || ! printf '%s  %s\n' "$(awk -v name="$name" '$2==name{print $1}' "$root/bootstrap/seed/SHA256SUMS")" "$cache" | sha256sum -c --status; then
+    tmp=$(mktemp -d "$(dirname "$cache")/unpack.XXXXXXXX")
+    trap 'rm -rf -- "$tmp"' EXIT HUP INT TERM
+    (cd "$tmp" && sh "$root/bootstrap/unpack_seed.sh" "$name")
+    mv -f "$tmp/$name" "$cache"
+    rmdir "$tmp"
+    trap - EXIT HUP INT TERM
+fi
+exec "$cache" "$@"

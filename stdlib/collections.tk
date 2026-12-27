@@ -1,14 +1,14 @@
 // Ordered operations on growable integer arrays.
-use module(text) as strings
+use std.text as strings
 
 // Return the first position whose value is at least the key, or the length.
-pub fn lower_bound(values: i64[], key: i64): usize {
+public fn lower_bound(values: ref i64[], key: i64): usize {
     let mut low: usize = 0
-    let mut high = array_len(values)
+    let mut high = values.len()
     while low < high {
         let span = checked_sub(high, low) else { return low }
         let middle = checked_add(low, span / 2) else { return low }
-        let value = array_get(values, middle) else { return low }
+        let value = values.get(middle) else { return low }
         if value < key {
             let next = checked_add(middle, 1) else { return low }
             low = next
@@ -20,113 +20,113 @@ pub fn lower_bound(values: i64[], key: i64): usize {
 }
 
 // Search a sorted array, returning the first index of an exact match.
-pub fn binary_search(values: i64[], key: i64): usize? {
+public fn binary_search(values: ref i64[], key: i64): usize? {
     let index = lower_bound(values, key)
-    let value = array_get(values, index) else { return none }
+    let value = values.get(index) else { return none }
     return if value == key { some(index) } else { none }
 }
 
-fn sift_down(values: mut i64[], start: usize, length: usize): bool {
+fn sift_down(values: ref mut i64[], start: usize, length: usize): bool {
     if start >= length / 2 { return true }
-    let value = array_get(values, start) else { return false }
+    let value = values.get(start) else { return false }
     let mut root = start
     while root < length / 2 {
         let twice = checked_mul(root, 2) else { return false }
         let left = checked_add(twice, 1) else { return false }
         let right = checked_add(left, 1) else { return false }
         let mut child = left
-        let mut largest = array_get(values, left) else { return false }
+        let mut largest = values.get(left) else { return false }
         if right < length {
-            let candidate = array_get(values, right) else { return false }
+            let candidate = values.get(right) else { return false }
             if candidate > largest {
                 child = right
                 largest = candidate
             }
         }
         if value >= largest { break }
-        if !array_set(values, root, largest) { return false }
+        if not array_set(values, root, largest) { return false }
         root = child
     }
-    return root == start || array_set(values, root, value)
+    return root == start or array_set(values, root, value)
 }
 
 // In-place ascending heapsort with constant auxiliary storage.
-pub fn sort(values: mut i64[]): bool {
-    let length = array_len(values)
+public fn sort(values: ref mut i64[]): bool {
+    let length = values.len()
     let mut root = length / 2
     while root > 0 {
         root = root - 1
-        if !sift_down(values, root, length) { return false }
+        if not sift_down(values, root, length) { return false }
     }
 
     let mut end = length
     while end > 1 {
         end = end - 1
-        let largest = array_get(values, 0) else { return false }
-        let tail = array_get(values, end) else { return false }
-        if !array_set(values, 0, tail) || !array_set(values, end, largest) ||
-            !sift_down(values, 0, end) { return false }
+        let largest = values.get(0) else { return false }
+        let tail = values.get(end) else { return false }
+        if not array_set(values, 0, tail) or not array_set(values, end, largest) or
+            not sift_down(values, 0, end) { return false }
     }
     return true
 }
 
-pub struct Error {
-    code: u8
+public struct Error {
+    public code: u8
 }
 
 // Set operations require an ascending array of unique values.
-pub fn insert(values: mut i64[], key: i64): Result<bool, Error> {
+public fn insert(values: ref mut i64[], key: i64): Result<bool, Error> {
     let at = lower_bound(values, key)
-    let mut cursor = array_len(values)
+    let mut cursor = values.len()
     if at < cursor {
-        let value = array_get(values, at) else { return error(Error(1)) }
+        let value = values.get(at) else { return error(Error(1)) }
         if value == key { return false }
     }
-    if !array_push(values, key) { return error(Error(2)) }
+    if not values.push(key) { return error(Error(2)) }
     while cursor > at {
         let previous = checked_sub(cursor, usize(1)) else { return error(Error(1)) }
-        let item = array_get(values, previous) else { return error(Error(1)) }
-        if !array_set(values, cursor, item) { return error(Error(1)) }
+        let item = values.get(previous) else { return error(Error(1)) }
+        if not array_set(values, cursor, item) { return error(Error(1)) }
         cursor = previous
     }
-    if !array_set(values, at, key) { return error(Error(1)) }
+    if not array_set(values, at, key) { return error(Error(1)) }
     return true
 }
 
-pub fn remove(values: mut i64[], key: i64): Result<bool, Error> {
+public fn remove(values: ref mut i64[], key: i64): Result<bool, Error> {
     let at = binary_search(values, key) else { return false }
     let first = checked_add(at, usize(1)) else { return error(Error(1)) }
-    for i in first..array_len(values) {
-        let item = array_get(values, i) else { return error(Error(1)) }
+    for i in first..values.len() {
+        let item = values.get(i) else { return error(Error(1)) }
         let previous = checked_sub(i, usize(1)) else { return error(Error(1)) }
-        if !array_set(values, previous, item) { return error(Error(1)) }
+        if not array_set(values, previous, item) { return error(Error(1)) }
     }
-    let _last = array_pop(values) else { return error(Error(1)) }
+    let _last = values.pop() else { return error(Error(1)) }
     return true
 }
 
 // Collapse adjacent equal values in one pass. Return the remaining length.
-pub fn dedup(values: mut i64[]): Result<usize, Error> {
-    let mut prior = array_get(values, 0) else { return usize(0) }
+public fn dedup(values: ref mut i64[]): Result<usize, Error> {
+    let mut prior = values.get(0) else { return usize(0) }
     let mut length: usize = 1
-    for i in usize(1)..array_len(values) {
-        let item = array_get(values, i) else { return error(Error(1)) }
+    for i in usize(1)..values.len() {
+        let item = values.get(i) else { return error(Error(1)) }
         if item == prior { continue }
-        if !array_set(values, length, item) { return error(Error(1)) }
+        if not array_set(values, length, item) { return error(Error(1)) }
         let next = checked_add(length, usize(1)) else { return error(Error(1)) }
         length = next
         prior = item
     }
-    while array_len(values) > length {
-        let _tail = array_pop(values) else { return error(Error(1)) }
+    while values.len() > length {
+        let _tail = values.pop() else { return error(Error(1)) }
     }
     return length
 }
 
 // A compact ordered map. Initialize an empty Entry[] and mutate via put and erase.
-pub struct Entry {
-    key: text
-    value: text
+public struct Entry {
+    public key: text
+    public value: text
 }
 
 fn before(left: text, right: text): bool {
@@ -138,13 +138,13 @@ fn before(left: text, right: text): bool {
     return text_len(left) < text_len(right)
 }
 
-fn position(entries: Entry[], key: text): usize {
+fn position(entries: ref Entry[], key: text): usize {
     let mut low: usize = 0
-    let mut high = array_len(entries)
+    let mut high = entries.len()
     while low < high {
         let span = checked_sub(high, low) else { return low }
         let mid = checked_add(low, span / 2) else { return low }
-        let entry = array_get(entries, mid) else { return low }
+        let entry = entries.get(mid) else { return low }
         if before(entry.key, key) {
             let next = checked_add(mid, usize(1)) else { return low }
             low = next
@@ -153,43 +153,43 @@ fn position(entries: Entry[], key: text): usize {
     return low
 }
 
-pub fn get(entries: Entry[], key: text): text? {
-    let item = array_get(entries, position(entries, key)) else { return none }
-    return if strings::equal(item.key, key) { some(item.value) } else { none }
+public fn get(entries: ref Entry[], key: text): text? {
+    let item = entries.get(position(entries, key)) else { return none }
+    return if strings.equal(item.key, key) { some(item.value) } else { none }
 }
 
-pub fn put(entries: mut Entry[], key: text, value: text): Result<bool, Error> {
+public fn put(entries: ref mut Entry[], key: text, value: text): Result<bool, Error> {
     let at = position(entries, key)
-    let mut cursor = array_len(entries)
+    let mut cursor = entries.len()
     let item = Entry(key, value)
     if at < cursor {
-        let found = array_get(entries, at) else { return error(Error(1)) }
-        if strings::equal(found.key, key) {
-            if !array_set(entries, at, item) { return error(Error(1)) }
+        let found = entries.get(at) else { return error(Error(1)) }
+        if strings.equal(found.key, key) {
+            if not array_set(entries, at, item) { return error(Error(1)) }
             return false
         }
     }
-    if !array_push(entries, item) { return error(Error(2)) }
+    if not entries.push(item) { return error(Error(2)) }
     while cursor > at {
         let previous = checked_sub(cursor, usize(1)) else { return error(Error(1)) }
-        let moving = array_get(entries, previous) else { return error(Error(1)) }
-        if !array_set(entries, cursor, moving) { return error(Error(1)) }
+        let moving = entries.get(previous) else { return error(Error(1)) }
+        if not array_set(entries, cursor, moving) { return error(Error(1)) }
         cursor = previous
     }
-    if !array_set(entries, at, item) { return error(Error(1)) }
+    if not array_set(entries, at, item) { return error(Error(1)) }
     return true
 }
 
-pub fn erase(entries: mut Entry[], key: text): Result<bool, Error> {
+public fn erase(entries: ref mut Entry[], key: text): Result<bool, Error> {
     let at = position(entries, key)
-    let found = array_get(entries, at) else { return false }
-    if !strings::equal(found.key, key) { return false }
+    let found = entries.get(at) else { return false }
+    if not strings.equal(found.key, key) { return false }
     let first = checked_add(at, usize(1)) else { return error(Error(1)) }
-    for i in first..array_len(entries) {
-        let item = array_get(entries, i) else { return error(Error(1)) }
+    for i in first..entries.len() {
+        let item = entries.get(i) else { return error(Error(1)) }
         let previous = checked_sub(i, usize(1)) else { return error(Error(1)) }
-        if !array_set(entries, previous, item) { return error(Error(1)) }
+        if not array_set(entries, previous, item) { return error(Error(1)) }
     }
-    let _last = array_pop(entries) else { return error(Error(1)) }
+    let _last = entries.pop() else { return error(Error(1)) }
     return true
 }

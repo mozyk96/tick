@@ -1,0 +1,45 @@
+Column {
+    padding: 20
+    gap: 12
+    background: #101828
+
+    Row {
+        height: 42
+        gap: 8
+        align: center
+        Text { text: "Tick · Glide"; color: #f0f4fc; font-size: 22; grow: 4 }
+        Button { text: "Maximize"; on-click: "maximize"; radius: 8; background: #253752 }
+        Button { text: "Close"; on-click: "exit"; radius: 8; background: #9d3244 }
+    }
+    Panel {
+        padding: 18
+        gap: 8
+        radius: 18
+        effect: "aurora"
+        effect-param: $amount
+        fade-in-ms: 400
+        Text { text: "Нативний Wayland + GPU"; font-size: 26; color: white }
+        Text { text: "GLSL shader · GLSL-ефекти · Unicode"; color: #c6d8f5; font-size: 16 }
+    }
+    Row {
+        height: 40
+        gap: 8
+        Checkbox { text: "Анімація"; bind: "motion"; on-change: "motion"; background: #22314c; radius: 8 }
+        Slider { bind: "amount"; on-change: "amount"; background: #22314c; radius: 8 }
+    }
+    Glass {
+        height: 106
+        radius: 18
+        padding: 12
+        gap: 8
+        background: #233c6f65
+        blur: 6
+        Row {
+            gap: 8
+            Text { id: "counter"; text: $count; font-size: 23; color: white }
+            Button { text: "–"; on-click: "decrement"; background: #33465f; radius: 8 }
+            Button { text: "+"; on-click: "increment"; background: #2563eb; gradient-end: #5987ff; radius: 8 }
+        }
+        Progress { height: 8; radius: 4; value: $amount; background: #223049; color: #66c8ff }
+    }
+}

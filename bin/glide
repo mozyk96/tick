@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+export TICK_STDLIB="$root/stdlib"
+export TICK="${TICK:-$root/bin/tick}"
+managed=0
+if [[ -f "$root/setup.manifest" ]]; then managed=1; fi
+cmd=${1:-run}
+if (($#)); then shift; fi
+case "$cmd" in
+  gpus|run|check)
+    doc="${1:-$root/examples/window.gld}"
+    if [[ "$cmd" == gpus ]]; then doc=--list-gpus; fi
+    if (($#)); then shift; fi
+    shader="$root/examples/aurora.glsl"; name=aurora; mode=--hardware; fps=0
+    declare -a bindings=()
+    while (($#)); do
+      case "$1" in
+        --gpu) export TLGP_ADAPTER="$2"; shift 2;;
+        --backend) export TLGP_BACKEND="$2"; shift 2;;
+        --quality) export GLIDE_QUALITY="$2"; shift 2;;
+        --theme) export GLIDE_THEME="$2"; shift 2;;
+        --software) mode=--software; shift;;
+        --fps) fps=$2; shift 2;;
+        --effect) name=$2; shader=$3; shift 3;;
+        --bind) bindings+=("$2" "$3"); shift 3;;
+        *) echo "Unknown option: $1" >&2; exit 2;;
+      esac
+    done
+    if [[ "$cmd" == check ]]; then
+      exe="$root/build/glide/check"
+      bundled="$root/bin/glide-check"
+      if [[ -x "$bundled" ]] && { ((managed)) || [[ -z "$(find "$root/stdlib" "$root/examples/glide_check.tk" "$TICK" -newer "$bundled" -print -quit)" ]]; }; then
+        exec "$bundled" "$doc" "${bindings[@]}"
+      fi
+      if ((managed)); then echo "Missing installed Glide checker; repair your Tick installation." >&2; exit 1; fi
+      mkdir -p "$root/build/glide"
+      if [[ ! -x "$exe" ]] || [[ -n "$(find "$root/stdlib" "$root/examples/glide_check.tk" "$TICK" -newer "$exe" -print -quit)" ]]; then
+        rm -f "$exe"
+        "$TICK" build "$root/examples/glide_check.tk" --release -o "$exe"
+      fi
+      exec "$exe" "$doc" "${bindings[@]}"
+    fi
+    exe="$root/build/glide/wayland"
+    bundled="$root/bin/glide-native"
+    if [[ -x "$bundled" ]] && { ((managed)) || [[ -z "$(find "$root/stdlib" "$root/native/tlgp" "$root/examples/glide_wayland.tk" "$root/bootstrap/build_tlgp_wayland.sh" "$TICK" -newer "$bundled" -print -quit)" ]]; }; then
+      exec "$bundled" "$doc" "$shader" "$mode" "$name" "$fps" "${bindings[@]}"
+    fi
+    if ((managed)); then echo "Missing installed Glide runner; repair your Tick installation." >&2; exit 1; fi
+    mkdir -p "$root/build/glide"
+    if [[ ! -x "$exe" ]] || [[ -n "$(find "$root/stdlib" "$root/native/tlgp" "$root/examples/glide_wayland.tk" "$root/bootstrap/build_tlgp_wayland.sh" "$TICK" -newer "$exe" -print -quit)" ]]; then
+      rm -f "$exe"
+      sh "$root/bootstrap/build_tlgp_wayland.sh" "$root/examples/glide_wayland.tk" "$exe"
+    fi
+    exec "$exe" "$doc" "$shader" "$mode" "$name" "$fps" "${bindings[@]}"
+    ;;
+  build)
+    if (($# != 1)); then echo "Usage: glide build OUTPUT" >&2; exit 2; fi
+    sh "$root/bootstrap/build_tlgp_wayland.sh" "$root/examples/glide_wayland.tk" "$1"
+    ;;
+  *) echo 'Usage: glide run [FILE.gld] [--gpu auto|low|high|INDEX] [--backend auto|vulkan|opengl|gles] [--theme dark|light|lumios] [--quality low|high] [--software] [--fps N] [--effect NAME SHADER.glsl] [--bind NAME VALUE] | glide check [FILE.gld] [--bind NAME VALUE] | glide gpus | glide build OUTPUT' >&2; exit 2;;
+esac

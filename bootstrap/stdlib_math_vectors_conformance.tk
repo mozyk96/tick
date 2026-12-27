@@ -1,0 +1,19 @@
+use std.math
+fn main(): i32 {
+    let a = math.Vec3(1.0,0.0,0.0)
+    let b = math.Vec3(0.0,1.0,0.0)
+    let c = math.vec3_cross(a,b)
+    if c.z != 1.0 or math.vec3_dot(a,b) != 0.0 { return 1 }
+    let unit = math.vec3_normalize(math.Vec3(3.0,4.0,0.0)) else { return 2 }
+    if math.abs_f64(math.vec3_length(unit)-1.0) > 0.00000001 { return 3 }
+    let roots = math.solve_quadratic(1.0,-3.0,2.0) else { return 4 }
+    if math.abs_f64(roots.first-1.0) > 0.00000001 or math.abs_f64(roots.second-2.0) > 0.00000001 { return 5 }
+    let stable = math.solve_quadratic(1.0,100000000.0,1.0) else { return 6 }
+    if math.abs_f64(stable.second+0.00000001) > 0.000000000001 { return 7 }
+    if math.solve_quadratic(1.0,0.0,1.0) != none { return 8 }
+    if not math.quadratic_check(1.0,-3.0,2.0,roots.first) or math.quadratic_check(1.0,-3.0,2.0,5.0) { return 9 }
+    let mut coefficients: f64[] = array_new()
+    if not coefficients.push(1.0) or not coefficients.push(2.0) or not coefficients.push(3.0) { return 10 }
+    if (math.polynomial(coefficients,2.0) else 0.0) != 17.0 or (math.polynomial_derivative(coefficients,2.0) else 0.0) != 14.0 { return 11 }
+    return 0
+}

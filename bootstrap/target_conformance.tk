@@ -16,20 +16,20 @@ fn main(): i32 {
     let mut number: i32 = 0
     if target.os != linux {
         number = 41
-    } else if target.arch == x86_64 {
+    } elif target.arch == x86_64 {
         number = 40
     } else {
         let unsupported: UnknownType = 1
     }
     let value = if target.os == windows { 41 } elif target.arch == x86_64 { 40 } else { unknown_value() }
-    if number != value || selected() != value || platform() != value { return 1 }
-    if !(target.arch == i686 || target.arch == aarch64) && target.arch == x86_64 {
-        if number == 0 && target.os == linux { return 5 }
+    if number != value  or  selected() != value  or  platform() != value { return 1 }
+    if not (target.arch == i686  or  target.arch == aarch64)  and  target.arch == x86_64 {
+        if number == 0  and  target.os == linux { return 5 }
     } else {
         let ignored = arg_at(0)
         return unknown_arch()
     }
-    if target.arch == i686 && unsupported_guard() { return unsupported_body() }
-    if false { return 2 } elif value == 0 { return 3 } else if true { return 0 }
+    if target.arch == i686  and  unsupported_guard() { return unsupported_body() }
+    if false { return 2 } elif value == 0 { return 3 } elif true { return 0 }
     return 4
 }

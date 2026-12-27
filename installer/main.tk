@@ -1,0 +1,75 @@
+use project.backend
+use project.path_setup as paths
+use std.sys
+use std.text as strings
+
+fn help(): i32 {
+    print("Tick Setup 1.0 | LumiOS")
+    print("  install --source DIR [--prefix DIR] [--path]")
+    print("  repair  --source DIR [--prefix DIR] [--path]")
+    print("  verify  [--prefix DIR]")
+    print("  rollback [--prefix DIR]")
+    print("  uninstall [--prefix DIR] [--path]")
+    print("  Components: --no-docs --no-examples --no-graphics")
+    return 0
+}
+
+fn main(): i32 {
+    let cmd = arg_at(0) else { return help() }
+    if strings.equal(cmd,"--help") or strings.equal(cmd,"help") { return help() }
+    if strings.equal(cmd,"--version") { print("Tick Setup 1.0.0")
+        return 0 }
+    let install = strings.equal(cmd,"install")
+    let repair = strings.equal(cmd,"repair")
+    let remove = strings.equal(cmd,"uninstall")
+    if not install and not repair and not remove and not strings.equal(cmd,"verify") and not strings.equal(cmd,"rollback") { let _ = help()
+        return 2 }
+    let mut prefix = backend.default_prefix() else ""
+    let mut source = ""
+    let mut options = backend.all_components()
+    let mut configure = false
+    let mut i: usize = 1
+    while i < arg_count() {
+        let arg = arg_at(i) else { return 2 }
+        if strings.equal(arg,"--prefix") or strings.equal(arg,"--source") {
+            let next = checked_add(i,usize(1)) else { return 2 }
+            let value = arg_at(next) else { return 2 }
+            if strings.equal(arg,"--prefix") { prefix = value } else { source = value }
+            let after = checked_add(next,usize(1)) else { return 2 }
+            i = after
+            continue
+        }
+        if strings.equal(arg,"--no-docs") { options.docs = false }
+        elif strings.equal(arg,"--no-examples") { options.examples = false }
+        elif strings.equal(arg,"--no-graphics") { options.graphics = false }
+        elif strings.equal(arg,"--path") { configure = true }
+        elif strings.equal(arg,"--no-path") { configure = false }
+        else { print("Unknown setup argument: {arg}")
+            return 2 }
+        let after = checked_add(i,usize(1)) else { return 2 }
+        i = after
+    }
+    if text_len(prefix) == 0 { print("Set --prefix to an absolute directory")
+        return 2 }
+    if install or repair {
+        if text_len(source) == 0 { print("Set --source to the absolute payload directory")
+            return 2 }
+        let result = backend.install(source,prefix,options,repair)
+        if result != 0 { return result }
+        if configure and not paths.configure(prefix,options.graphics) {
+            print("Installation succeeded; PATH integration requires attention.")
+            return 8
+        }
+        return 0
+    }
+    if remove {
+        let result = backend.uninstall(prefix)
+        if result == 0 and configure and not paths.remove(prefix) {
+            print("Tick removed; PATH integration requires attention.")
+            return 8
+        }
+        return result
+    }
+    if strings.equal(cmd,"verify") { return backend.verify(prefix) }
+    return backend.rollback(prefix)
+}

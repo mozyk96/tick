@@ -1,137 +1,137 @@
 // Stack slots and integer parts of the Tick System V AMD64 ABI.
-use module(ir)
-use module(object_bytes)
-use module(x86_code)
-use module(x86_cpu)
+use project.ir
+use project.object_bytes
+use project.x86_code
+use project.x86_cpu
 
-pub struct Frame {
-    used: i32
-    high: i32
-    heap_text: bool
-    passes: u16
-    cpu: x86_cpu::Cpu
-    reused: usize
-    bounds: usize
-    fast_divisions: usize
-    windows: bool
-    outgoing: i32
+public struct Frame {
+    public used: i32
+    public high: i32
+    public heap_text: bool
+    public passes: u16
+    public cpu: x86_cpu.Cpu
+    public reused: usize
+    public bounds: usize
+    public fast_divisions: usize
+    public windows: bool
+    public outgoing: i32
 }
 
-pub fn slot(frame: mut Frame[], bytes: i32): i32? {
-    if bytes < 0 || bytes % 8 != 0 { return none }
+public fn slot(frame: ref mut Frame[], bytes: i32): i32? {
+    if bytes < 0 or bytes % 8 != 0 { return none }
     let current = array_get(frame, 0) else { return none }
     let used = checked_add(current.used, bytes) else { return none }
-    if used < 0 || used > 2147483632 { return none }
+    if used < 0 or used > 2147483632 { return none }
     let high = if used > current.high { used } else { current.high }
-    if !array_set(frame, 0, Frame(used, high, current.heap_text, current.passes, current.cpu, current.reused, current.bounds, current.fast_divisions, current.windows, current.outgoing)) { return none }
+    if not array_set(frame, 0, Frame(used, high, current.heap_text, current.passes, current.cpu, current.reused, current.bounds, current.fast_divisions, current.windows, current.outgoing)) { return none }
     return some(-used)
 }
 
-pub fn reset(frame: mut Frame[], mark: Frame): bool {
+public fn reset(frame: ref mut Frame[], mark: Frame): bool {
     let current = array_get(frame, 0) else { return false }
     return array_set(frame, 0, Frame(mark.used, current.high, current.heap_text, current.passes, current.cpu, current.reused, current.bounds, current.fast_divisions, current.windows, current.outgoing))
 }
 
-pub fn count_reuse(frame: mut Frame[]): bool {
+public fn count_reuse(frame: ref mut Frame[]): bool {
     let state = array_get(frame, 0) else { return false }
     let count = checked_add(state.reused, 1) else { return false }
     return array_set(frame, 0, Frame(state.used, state.high, state.heap_text, state.passes,
         state.cpu, count, state.bounds, state.fast_divisions, state.windows, state.outgoing))
 }
 
-pub fn count_bounds(frame: mut Frame[]): bool {
+public fn count_bounds(frame: ref mut Frame[]): bool {
     let state = array_get(frame, 0) else { return false }
     let count = checked_add(state.bounds, 1) else { return false }
     return array_set(frame, 0, Frame(state.used, state.high, state.heap_text, state.passes,
         state.cpu, state.reused, count, state.fast_divisions, state.windows, state.outgoing))
 }
 
-pub fn count_division(frame: mut Frame[]): bool {
+public fn count_division(frame: ref mut Frame[]): bool {
     let state = array_get(frame, 0) else { return false }
     let count = checked_add(state.fast_divisions, 1) else { return false }
     return array_set(frame, 0, Frame(state.used, state.high, state.heap_text, state.passes, state.cpu, state.reused, state.bounds, count, state.windows, state.outgoing))
 }
 
-pub fn reserve_outgoing(frame: mut Frame[], bytes: i32): bool {
+public fn reserve_outgoing(frame: ref mut Frame[], bytes: i32): bool {
     let state = array_get(frame, 0) else { return false }
     if bytes <= state.outgoing { return true }
     return array_set(frame, 0, Frame(state.used, state.high, state.heap_text, state.passes,
         state.cpu, state.reused, state.bounds, state.fast_divisions, state.windows, bytes))
 }
 
-pub fn stack_size(frame: Frame): i32? {
+public fn stack_size(frame: Frame): i32? {
     let full = checked_add(frame.high, frame.outgoing) else { return none }
     let padded = checked_add(full, 15) else { return none }
     return some(padded & -16)
 }
 
-pub fn patch_frame(code: mut u8[], header: usize, size: i32): bool {
-    return object_bytes::patch(code, header, x86_code::signed32(size), 4)
+public fn patch_frame(code: ref mut u8[], header: usize, size: i32): bool {
+    return object_bytes.patch(code, header, x86_code.signed32(size), 4)
 }
 
-pub fn a0(windows: bool): u8[0..=15] = if windows { 1 } else { 7 }
-pub fn a1(windows: bool): u8[0..=15] = if windows { 2 } else { 6 }
-pub fn a2(windows: bool): u8[0..=15] = if windows { 8 } else { 2 }
+public fn a0(windows: bool): u8[0..=15] { return if windows { 1 } else { 7 } }
+public fn a1(windows: bool): u8[0..=15] { return if windows { 2 } else { 6 } }
+public fn a2(windows: bool): u8[0..=15] { return if windows { 8 } else { 2 } }
 
-pub fn hidden(ty: ir::Ty, windows: bool): bool {
+public fn hidden(ty: ir.Ty, windows: bool): bool {
     return part_count(ty) > (if windows { 1 } else { 2 })
 }
 
-pub fn part(slot: i32, word: u16): i32? {
+public fn part(slot: i32, word: u16): i32? {
     return checked_add(slot, i32(word) * 8)
 }
 
-pub fn part_count(ty: ir::Ty): u16 {
-    if ty.kind == ir::ty_kind_bytes() ||
-        (ty.kind == ir::ty_kind_array() && ty.access == ir::access_local()) { return 0 }
-    if ty.kind == ir::ty_kind_array() || ty.kind == ir::ty_kind_byte_ref() { return 1 }
-    return ir::ty_words(ty)
+public fn part_count(ty: ir.Ty): u16 {
+    if ty.kind == ir.ty_kind_bytes() or
+        (ty.kind == ir.ty_kind_array() and ty.access == ir.access_local()) { return 0 }
+    if ty.kind == ir.ty_kind_array() or ty.kind == ir.ty_kind_byte_ref() { return 1 }
+    return ir.ty_words(ty)
 }
 
-pub fn value_slot(frame: mut Frame[], ty: ir::Ty): i32? {
-    if !ir::ty_is_region(ty) || ty.access != ir::access_local() {
+public fn value_slot(frame: ref mut Frame[], ty: ir.Ty): i32? {
+    if not ir.ty_is_region(ty) or ty.access != ir.access_local() {
         return slot(frame, i32(part_count(ty)) * 8)
     }
-    let storage = ir::ty_storage_bytes(ty, 8) else { return none }
-    if storage == 0 || storage > 2147483632 { return none }
+    let storage = ir.ty_storage_bytes(ty, 8) else { return none }
+    if storage == 0 or storage > 2147483632 { return none }
     return slot(frame, i32(storage))
 }
 
 // Call only for independent staged values, outside live ABI register
 // placement. Transfer full pairs and finish an odd tail without overread.
-pub fn copy_words(code: mut u8[], from: u8[0..=15], source: i32, to: u8[0..=15], dest: i32, count: u16): bool {
-    let mut i: u16 = 0
+public fn copy_words(code: ref mut u8[], from: u8[0..=15], source: i32, to: u8[0..=15], dest: i32, count: u16): bool {
+    mut i: u16 = 0
     while i < count {
         let a = part(source, i) else { return false }
         let b = part(dest, i) else { return false }
         // Small records are frequently populated one field at a time.
         // Keep those loads scalar to avoid partial store forwarding stalls.
-        if count <= 4 || i >= 65534 || i + 1 == count {
-            if !x86_code::load(code, 0, from, a) || !x86_code::store(code, to, b, 0) { return false }
+        if count <= 4 or i >= 65534 or i + 1 == count {
+            if not x86_code.load(code, 0, from, a) or not x86_code.store(code, to, b, 0) { return false }
             i = i + 1
         } else {
-            if !x86_code::copy_pair(code, from, a, to, b) { return false }
+            if not x86_code.copy_pair(code, from, a, to, b) { return false }
             i = i + 2
         }
     }
     return true
 }
 
-pub fn copy(code: mut u8[], source: i32, dest: i32, count: u16): bool {
-    return source == dest || copy_words(code, 5, source, 5, dest, count)
+public fn copy(code: ref mut u8[], source: i32, dest: i32, count: u16): bool {
+    return source == dest or copy_words(code, 5, source, 5, dest, count)
 }
 
-pub fn clear(code: mut u8[], dest: i32, count: u16): bool {
+public fn clear(code: ref mut u8[], dest: i32, count: u16): bool {
     if count == 0 { return true }
-    if !x86_code::alu(code, 49, 0, 0) { return false }
+    if not x86_code.alu(code, 49, 0, 0) { return false }
     for i in 0..count {
         let target = part(dest, i) else { return false }
-        if !x86_code::store(code, 5, target, 0) { return false }
+        if not x86_code.store(code, 5, target, 0) { return false }
     }
     return true
 }
 
-pub fn argument_register(index: usize): u8[0..=15] {
+public fn argument_register(index: usize): u8[0..=15] {
     if index == 0 { return 7 }
     if index == 1 { return 6 }
     if index == 2 { return 2 }
@@ -140,36 +140,36 @@ pub fn argument_register(index: usize): u8[0..=15] {
     return 9
 }
 
-pub fn adjust_stack(code: mut u8[], amount: i32, subtract: bool): bool {
+public fn adjust_stack(code: ref mut u8[], amount: i32, subtract: bool): bool {
     if amount == 0 { return true }
     let group: u8[0..=7] = if subtract { 5 } else { 0 }
-    return x86_code::group(code, 129, 4, group) &&
-        object_bytes::le(code, x86_code::signed32(amount), 4)
+    return x86_code.group(code, 129, 4, group) and
+        object_bytes.le(code, x86_code.signed32(amount), 4)
 }
 
-pub struct Cursor {
-    integer: usize
-    sse: usize
-    stack_bytes: i32
+public struct Cursor {
+    public integer: usize
+    public sse: usize
+    public stack_bytes: i32
 }
 
-pub struct Argument {
-    cursor: Cursor
-    kind: u8
-    register: u8
-    displacement: i32
+public struct Argument {
+    public cursor: Cursor
+    public kind: u8
+    public register: u8
+    public displacement: i32
 }
 
-pub fn windows_argument_register(index: usize): u8[0..=15] {
-    return if index == 0 { 1 } else if index == 1 { 2 } else if index == 2 { 8 } else { 9 }
+public fn windows_argument_register(index: usize): u8[0..=15] {
+    return if index == 0 { 1 } elif index == 1 { 2 } elif index == 2 { 8 } else { 9 }
 }
 
-pub fn next_argument(cursor: Cursor, class: u8, windows: bool): Argument? {
+public fn next_argument(cursor: Cursor, class: u8, windows: bool): Argument? {
     let integer = cursor.integer
     let sse = cursor.sse
     if windows {
         if integer < 4 {
-            let mut reg = u8(integer)
+            mut reg = u8(integer)
             let kind: u8 = if class == 0 { 0 } else { 1 }
             if class == 0 {
                 reg = windows_argument_register(integer)
@@ -179,11 +179,11 @@ pub fn next_argument(cursor: Cursor, class: u8, windows: bool): Argument? {
         let next = checked_add(cursor.stack_bytes, 8) else { return none }
         return some(Argument(Cursor(integer, sse, next), 2, 0, cursor.stack_bytes))
     }
-    if class == 0 && integer < 6 {
+    if class == 0 and integer < 6 {
         return some(Argument(Cursor(integer + 1, cursor.sse, cursor.stack_bytes),
             0, argument_register(integer), 0))
     }
-    if class != 0 && sse < 8 {
+    if class != 0 and sse < 8 {
         return some(Argument(Cursor(cursor.integer, sse + 1, cursor.stack_bytes),
             1, u8(sse), 0))
     }

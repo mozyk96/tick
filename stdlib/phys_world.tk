@@ -1,0 +1,189 @@
+// Translational rigid-body simulation with spheres/circles and axis-aligned boxes.
+use std.math
+
+public struct Body {
+    public position: math.Vec3
+    public velocity: math.Vec3
+    public force: math.Vec3
+    public half: math.Vec3
+    public radius: f64
+    public inverse_mass: f64
+    public restitution: f64
+    public friction: f64
+    public shape: u8
+}
+
+public struct Contact {
+    public normal: math.Vec3
+    public depth: f64
+}
+
+public struct Config {
+    public gravity: math.Vec3
+    public planar: bool
+    public substeps: u32
+    public iterations: u32
+}
+
+public fn config(gravity: math.Vec3,planar: bool = false,substeps: u32 = 4,iterations: u32 = 4): Config {
+    return Config(gravity,planar,substeps,iterations)
+}
+
+fn zero(): math.Vec3 { return math.Vec3(0.0,0.0,0.0) }
+fn flat(v: math.Vec3,planar: bool): math.Vec3 { return if planar { math.Vec3(v.x,v.y,0.0) } else { v } }
+fn valid_material(mass: f64,restitution: f64,friction: f64): bool {
+    return math.finite_f64(mass) and mass >= 0.0 and math.finite_f64(restitution) and restitution >= 0.0 and restitution <= 1.0 and math.finite_f64(friction) and friction >= 0.0 and friction <= 1.0
+}
+public fn sphere(position: math.Vec3,radius: f64,mass: f64,restitution: f64 = 0.0,friction: f64 = 0.5): Body? {
+    if not math.vec3_finite(position) or not math.finite_f64(radius) or radius <= 0.0 or not valid_material(mass,restitution,friction) { return none }
+    let inv = if mass == 0.0 { 0.0 } else { 1.0/mass }
+    if not math.finite_f64(inv) { return none }
+    return some(Body(position,zero(),zero(),math.Vec3(radius,radius,radius),radius,inv,restitution,friction,1))
+}
+public fn box(position: math.Vec3,half: math.Vec3,mass: f64,restitution: f64 = 0.0,friction: f64 = 0.5): Body? {
+    if not math.vec3_finite(position) or not math.vec3_finite(half) or half.x <= 0.0 or half.y <= 0.0 or half.z <= 0.0 or not valid_material(mass,restitution,friction) { return none }
+    let inv = if mass == 0.0 { 0.0 } else { 1.0/mass }
+    if not math.finite_f64(inv) { return none }
+    return some(Body(position,zero(),zero(),half,0.0,inv,restitution,friction,2))
+}
+fn valid(b: Body): bool {
+    return math.vec3_finite(b.position) and math.vec3_finite(b.velocity) and math.vec3_finite(b.force) and math.vec3_finite(b.half) and b.half.x > 0.0 and b.half.y > 0.0 and b.half.z > 0.0 and valid_material(b.inverse_mass,b.restitution,b.friction) and (b.shape == 2 or (b.shape == 1 and math.finite_f64(b.radius) and b.radius > 0.0))
+}
+fn sign(x: f64): f64 { return if x < 0.0 { -1.0 } else { 1.0 } }
+fn limit(x: f64,half: f64): f64 { return math.fmax(-half,math.fmin(half,x)) }
+
+fn sphere_pair(a: Body,b: Body,planar: bool): Contact? {
+    let delta = flat(math.vec3_sub(b.position,a.position),planar)
+    let distance = math.vec3_length(delta)
+    let depth = a.radius+b.radius-distance
+    if not math.finite_f64(depth) or depth < 0.0 { return none }
+    let normal = math.vec3_normalize(delta) else math.Vec3(1.0,0.0,0.0)
+    return some(Contact(normal,depth))
+}
+fn box_pair(a: Body,b: Body,planar: bool): Contact? {
+    let d = flat(math.vec3_sub(b.position,a.position),planar)
+    let x = a.half.x+b.half.x-math.abs_f64(d.x)
+    let y = a.half.y+b.half.y-math.abs_f64(d.y)
+    let z = a.half.z+b.half.z-math.abs_f64(d.z)
+    if not math.finite_f64(x) or not math.finite_f64(y) or not math.finite_f64(z) or x < 0.0 or y < 0.0 or (not planar and z < 0.0) { return none }
+    if x <= y and (planar or x <= z) { return some(Contact(math.Vec3(sign(d.x),0.0,0.0),x)) }
+    if planar or y <= z { return some(Contact(math.Vec3(0.0,sign(d.y),0.0),y)) }
+    return some(Contact(math.Vec3(0.0,0.0,sign(d.z)),z))
+}
+// Normal is always from sphere A toward box B, also when A is inside B.
+fn sphere_box(a: Body,b: Body,planar: bool): Contact? {
+    let p = flat(math.vec3_sub(a.position,b.position),planar)
+    let close = math.Vec3(limit(p.x,b.half.x),limit(p.y,b.half.y),if planar { 0.0 } else { limit(p.z,b.half.z) })
+    let delta = math.vec3_sub(close,p)
+    let distance = math.vec3_length(delta)
+    if not math.finite_f64(distance) or distance > a.radius { return none }
+    if distance > 0.000000000001 {
+        let normal = math.vec3_normalize(delta) else { return none }
+        return some(Contact(normal,a.radius-distance))
+    }
+    let x = b.half.x-math.abs_f64(p.x)
+    let y = b.half.y-math.abs_f64(p.y)
+    let z = b.half.z-math.abs_f64(p.z)
+    if x <= y and (planar or x <= z) { return some(Contact(math.Vec3(-sign(p.x),0.0,0.0),a.radius+x)) }
+    if planar or y <= z { return some(Contact(math.Vec3(0.0,-sign(p.y),0.0),a.radius+y)) }
+    return some(Contact(math.Vec3(0.0,0.0,-sign(p.z)),a.radius+z))
+}
+public fn contact(a: Body,b: Body,planar: bool = false): Contact? {
+    if not valid(a) or not valid(b) { return none }
+    if a.shape == 1 and b.shape == 1 { return sphere_pair(a,b,planar) }
+    if a.shape == 2 and b.shape == 2 { return box_pair(a,b,planar) }
+    if a.shape == 1 { return sphere_box(a,b,planar) }
+    let c = sphere_box(b,a,planar) else { return none }
+    return some(Contact(math.vec3_scale(c.normal,-1.0),c.depth))
+}
+
+public struct Pair {
+    public a: Body
+    public b: Body
+}
+
+public fn impulse(body: Body,value: math.Vec3,planar: bool = false): Body? {
+    if not valid(body) or not math.vec3_finite(value) { return none }
+    let mut next = body
+    next.velocity = flat(math.vec3_add(body.velocity,math.vec3_scale(value,body.inverse_mass)),planar)
+    if not valid(next) { return none }
+    return some(next)
+}
+
+fn resolve(a: Body,b: Body,c: Contact,planar: bool): Pair? {
+    let sum = a.inverse_mass+b.inverse_mass
+    if sum == 0.0 { return some(Pair(a,b)) }
+    if not math.finite_f64(sum) { return none }
+    let relative = flat(math.vec3_sub(b.velocity,a.velocity),planar)
+    let along = math.vec3_dot(relative,c.normal)
+    let mut left = a
+    let mut right = b
+    if along < 0.0 {
+        // Suppress restitution at tiny resting-contact speeds; Coulomb friction.
+        let e = if along < -0.5 { math.fmin(a.restitution,b.restitution) } else { 0.0 }
+        let j = -(1.0+e)*along
+        let normal_delta = math.vec3_scale(c.normal,j/sum)
+        let tangent = math.vec3_sub(relative,math.vec3_scale(c.normal,along))
+        let t = math.vec3_normalize(tangent) else zero()
+        let max_friction = j*math.sqrt(a.friction*b.friction)
+        let jt = limit(-math.vec3_dot(relative,t),max_friction)/sum
+        let total = math.vec3_add(normal_delta,math.vec3_scale(t,jt))
+        let next_left = impulse(a,math.vec3_scale(total,-1.0),planar) else { return none }
+        let next_right = impulse(b,total,planar) else { return none }
+        left = next_left
+        right = next_right
+    }
+    let correction = math.vec3_scale(c.normal,math.fmax(c.depth-0.00001,0.0)*0.8)
+    left.position = math.vec3_sub(left.position,math.vec3_scale(correction,a.inverse_mass/sum))
+    right.position = math.vec3_add(right.position,math.vec3_scale(correction,b.inverse_mass/sum))
+    if not valid(left) or not valid(right) { return none }
+    return some(Pair(left,right))
+}
+
+fn integrate(b: Body,gravity: math.Vec3,dt: f64,planar: bool): Body? {
+    let mut next = b
+    if b.inverse_mass == 0.0 { return some(next) }
+    let acceleration = math.vec3_add(gravity,math.vec3_scale(b.force,b.inverse_mass))
+    next.velocity = flat(math.vec3_add(b.velocity,math.vec3_scale(acceleration,dt)),planar)
+    next.position = math.vec3_add(b.position,math.vec3_scale(next.velocity,dt))
+    if not valid(next) { return none }
+    return some(next)
+}
+
+// Atomic on validation failure. Forces act over each call, then are cleared.
+public fn step(bodies: ref mut Body[],options: Config,seconds: f64): bool {
+    if not math.vec3_finite(options.gravity) or not math.finite_f64(seconds) or seconds < 0.0 or seconds > 0.25 or options.substeps == 0 or options.substeps > 64 or options.iterations == 0 or options.iterations > 32 or bodies.len() > 1024 { return false }
+    let mut work: Body[] = array_new()
+    for i in usize(0)..bodies.len() {
+        let b = bodies.get(i) else { return false }
+        if not valid(b) or not work.push(b) { return false }
+    }
+    if seconds == 0.0 { return true }
+    let dt = seconds/f64(options.substeps)
+    for pass in u32(0)..options.substeps {
+        for i in usize(0)..work.len() {
+            let b = work.get(i) else { return false }
+            let next = integrate(b,options.gravity,dt,options.planar) else { return false }
+            if not array_set(work,i,next) { return false }
+        }
+        for iteration in u32(0)..options.iterations {
+            for i in usize(0)..work.len() {
+                let start = checked_add(i,usize(1)) else { return false }
+                for j in start..work.len() {
+                    let a = work.get(i) else { return false }
+                    let b = work.get(j) else { return false }
+                    if a.inverse_mass == 0.0 and b.inverse_mass == 0.0 { continue }
+                    let c = contact(a,b,options.planar) else { continue }
+                    let pair = resolve(a,b,c,options.planar) else { return false }
+                    if not array_set(work,i,pair.a) or not array_set(work,j,pair.b) { return false }
+                }
+            }
+        }
+    }
+    for i in usize(0)..work.len() {
+        let mut b = work.get(i) else { return false }
+        b.force = zero()
+        if not array_set(bodies,i,b) { return false }
+    }
+    return true
+}

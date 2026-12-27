@@ -1,5 +1,5 @@
-use lib(std(io))
-use lib(std(text))
+use std.io
+use std.text
 
 fn main(): i32 {
     if arg_count() == 1 { return binary() }
@@ -7,7 +7,7 @@ fn main(): i32 {
     let mut state: usize[2] = array_fill(usize(0), 2)
     let first = io.read_line(buffer, state, 3) else error cause { return 10 + i32(cause.code) }
     let one = first else { return 1 }
-    if !text.equal(one, "hé") { return 2 }
+    if not text.equal(one, "hé") { return 2 }
     let rejected = io.read_line(buffer, state, 2) else error cause {
         if cause.code != 2 { return 20 + i32(cause.code) }
         return finish(buffer, state)
@@ -18,7 +18,7 @@ fn main(): i32 {
 fn finish(buffer: mut u8[2048], state: mut usize[2]): i32 {
     let last = io.read_line(buffer, state) else error cause { return 30 + i32(cause.code) }
     let two = last else { return 4 }
-    if !text.equal(two, "fin") { return 5 }
+    if not text.equal(two, "fin") { return 5 }
     let end = io.read_line(buffer, state) else error cause { return 40 + i32(cause.code) }
     let _unexpected = end else { return output() }
     return 6
@@ -28,7 +28,7 @@ fn output(): i32 {
     let _ = io.write("A\0B\n") else error cause { return 50 + i32(cause.code) }
     let _ = io.write_error("err\n") else error cause { return 60 + i32(cause.code) }
     let mut buffer = zero_bytes(4096)
-    if !buffer_set(buffer, 1, 255) { return 7 }
+    if not buffer_set(buffer, 1, 255) { return 7 }
     let _ = io.write_bytes(buffer, 1, 1) else error cause { return 70 + i32(cause.code) }
     let _ = io.write_error_bytes(buffer, 1, 1) else error cause { return 80 + i32(cause.code) }
     return 0
@@ -40,7 +40,7 @@ fn binary(): i32 {
     let mut bytes: u8[] = array_new()
     let count = io.read_all(bytes, 3) else error cause { return 90 + i32(cause.code) }
     let value = text_from_utf8(bytes) else { return 12 }
-    return if count == 3 && text.equal(value, "a\0b") { 0 } else { 13 }
+    return if count == 3  and  text.equal(value, "a\0b") { 0 } else { 13 }
 }
 
 fn prefix(): i32 {

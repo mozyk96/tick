@@ -1,19 +1,19 @@
 // AMD64 lowering for adjacent independent products.
-use module(ir)
-use module(slp)
-use module(x86_code)
-use module(x86_integer)
+use project.ir
+use project.slp
+use project.x86_code
+use project.x86_integer
 
-pub fn load_leaf(e: ir::IrExpr, reg: u8[0..=15], locals: i32[], code: mut u8[]): bool {
-    if e.kind == ir::k_int() || e.kind == ir::k_bool() || e.kind == ir::k_float() {
-        return x86_code::imm(code, reg, e.uval)
+public fn load_leaf(e: ir.IrExpr, reg: u8[0..=15], locals: ref i32[], code: ref mut u8[]): bool {
+    if e.kind == ir.k_int() or e.kind == ir.k_bool() or e.kind == ir.k_float() {
+        return x86_code.imm(code, reg, e.uval)
     }
-    if e.kind != ir::k_local() { return false }
+    if e.kind != ir.k_local() { return false }
     let place = array_get(locals, e.a) else { return false }
-    return x86_code::load(code, reg, 5, place)
+    return x86_code.load(code, reg, 5, place)
 }
 
-pub fn emit(pair: slp::Pair, exprs: ir::IrExpr[], locals: i32[], code: mut u8[]): bool {
+public fn emit(pair: slp.Pair, exprs: ref ir.IrExpr[], locals: ref i32[], code: ref mut u8[]): bool {
     let wide = pair.left.bits == 64
     let first = array_get(locals, pair.first) else { return false }
     let second = array_get(locals, pair.second) else { return false }
@@ -21,12 +21,12 @@ pub fn emit(pair: slp::Pair, exprs: ir::IrExpr[], locals: i32[], code: mut u8[])
     let c = array_get(exprs, pair.c) else { return false }
     let b = array_get(exprs, pair.b) else { return false }
     let a = array_get(exprs, pair.a) else { return false }
-    return load_leaf(a, 0, locals, code) && x86_code::reg_to_xmm(code, 0, 0, wide) &&
-        load_leaf(c, 0, locals, code) && x86_code::insert_lane1(code, 0, wide) &&
-        load_leaf(b, 0, locals, code) && x86_code::reg_to_xmm(code, 1, 0, wide) &&
-        load_leaf(d, 0, locals, code) && x86_code::insert_lane1(code, 1, wide) &&
-        x86_code::packed_mul(code, wide) && x86_code::xmm_to_reg(code, 0, 0, wide) &&
-        x86_integer::normalize(code, pair.left) && x86_code::store(code, 5, first, 0) &&
-        x86_code::extract_lane1(code, wide) && x86_integer::normalize(code, pair.right) &&
-        x86_code::store(code, 5, second, 0)
+    return load_leaf(a, 0, locals, code) and x86_code.reg_to_xmm(code, 0, 0, wide) and
+        load_leaf(c, 0, locals, code) and x86_code.insert_lane1(code, 0, wide) and
+        load_leaf(b, 0, locals, code) and x86_code.reg_to_xmm(code, 1, 0, wide) and
+        load_leaf(d, 0, locals, code) and x86_code.insert_lane1(code, 1, wide) and
+        x86_code.packed_mul(code, wide) and x86_code.xmm_to_reg(code, 0, 0, wide) and
+        x86_integer.normalize(code, pair.left) and x86_code.store(code, 5, first, 0) and
+        x86_code.extract_lane1(code, wide) and x86_integer.normalize(code, pair.right) and
+        x86_code.store(code, 5, second, 0)
 }

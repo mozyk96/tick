@@ -1,8 +1,8 @@
-use lib(std(sync))
-use lib(std(file))
-use lib(std(text))
+use std.sync
+use std.file
+use std.text
 
-export fn consume(argument: usize): u32 {
+export "C" fn consume(argument: usize): u32 {
     let mut slot: usize[1] = array_fill(argument, 1)
     let result = file.read(slot, 4096)
     let _ = file.close(slot) else error cause { return 1 }
@@ -10,7 +10,7 @@ export fn consume(argument: usize): u32 {
     return if text.starts_with(source, "fn increment") { 42 } else { 3 }
 }
 
-export fn masked(argument: usize): u32 {
+export "C" fn masked(argument: usize): u32 {
     return u32(argument & 255)
 }
 
@@ -18,7 +18,7 @@ fn main(): i32 {
     let mut inputs: usize[] = array_new()
     let mut results: u32[] = array_new()
     for i in usize(0)..usize(13) {
-        if !array_push(inputs, i) { return 1 }
+        if not array_push(inputs, i) { return 1 }
     }
     let _ = sync.parallel_map(masked, inputs, results, workers: 3) else error cause { return 2 }
     if array_len(results) != 13 { return 3 }
@@ -31,7 +31,7 @@ fn main(): i32 {
     let _ = sync.spawn_stream(consume, document, thread) else error cause { return 7 }
     let invalid = document.read() else error cause {
         let result = sync.join(thread) else error detail { return 8 }
-        return if cause.code == 6 && result == 42 { 0 } else { 9 }
+        return if cause.code == 6  and  result == 42 { 0 } else { 9 }
     }
     return 10
 }

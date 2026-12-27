@@ -1,0 +1,62 @@
+// Explicit AMD64 processor interface. Requires native/system/x86_64_cpu.S.
+// These calls assume the current execution context permits the instructions.
+extern "C" fn tick_cpu_cpuid(leaf: u32, subleaf: u32, output: ref mut u8[16])
+extern "C" fn tick_cpu_xcr0(): u64
+extern "C" fn tick_cpu_timestamp_counter(): u64
+
+public struct Registers {
+    public eax: u32
+    public ebx: u32
+    public ecx: u32
+    public edx: u32
+}
+
+public fn supported(): bool { return target.arch == x86_64 }
+
+fn word(bytes: ref u8[16], offset: usize): u32? {
+    let b = checked_add(offset,usize(1)) else { return none }
+    let c = checked_add(offset,usize(2)) else { return none }
+    let d = checked_add(offset,usize(3)) else { return none }
+    let x0 = buffer_byte(bytes,offset) else { return none }
+    let x1 = buffer_byte(bytes,b) else { return none }
+    let x2 = buffer_byte(bytes,c) else { return none }
+    let x3 = buffer_byte(bytes,d) else { return none }
+    return some(u32(x0) | (u32(x1) << 8) | (u32(x2) << 16) | (u32(x3) << 24))
+}
+
+fn query(leaf: u32, subleaf: u32): Registers? {
+    mut bytes = zero_bytes(16)
+    tick_cpu_cpuid(leaf,subleaf,bytes)
+    let a = word(bytes,0) else { return none }
+    let b = word(bytes,4) else { return none }
+    let c = word(bytes,8) else { return none }
+    let d = word(bytes,12) else { return none }
+    return some(Registers(a,b,c,d))
+}
+
+// Basic and extended CPU leaves are checked against the advertised maximum.
+// Subleaf semantics are leaf-specific; hypervisor/vendor-private ranges
+// outside these two ranges are not exposed by this interface.
+public fn cpuid(leaf: u32, subleaf: u32 = 0): Registers? {
+    if not supported() or (leaf >= 0x40000000 and leaf < 0x80000000) { return none }
+    let root: u32 = if leaf >= 0x80000000 { 0x80000000 } else { 0 }
+    let limit = query(root,0) else { return none }
+    if limit.eax < root or leaf > limit.eax { return none }
+    if leaf == root and subleaf == 0 { return some(limit) }
+    return query(leaf,subleaf)
+}
+
+// Check both XSAVE and OSXSAVE before executing XGETBV with ECX=0.
+public fn xcr0(): u64? {
+    let features = cpuid(1) else { return none }
+    if (features.ecx & 0x0c000000) != 0x0c000000 { return none }
+    return some(tick_cpu_xcr0())
+}
+
+// Fenced TSC sample, not a monotonic clock or a calibrated time source.
+// CPU support does not override a host's per-context RDTSC restrictions.
+public fn timestamp_counter(): u64? {
+    let features = cpuid(1) else { return none }
+    if (features.edx & 16) == 0 { return none }
+    return some(tick_cpu_timestamp_counter())
+}

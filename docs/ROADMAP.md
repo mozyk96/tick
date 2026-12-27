@@ -1,6 +1,8 @@
 # Roadmap
 
-The [RC.2 checkpoint](../RC2_PROGRESS.md) tracks current development.
+The [RC.4 milestone](../RC4_PROGRESS.md) is the final planned candidate before
+1.0.0. No RC.5 or RC.6 is planned. Stability and verification take priority
+over performance optimization; core physics is now in 1.0, and AI remains deferred to 1.1.
 The beta milestones below preserve their original design
 goals. See [development status](../DEVELOPMENT_STATUS.md) for delivered
 features and [known issues](../KNOWN_ISSUES.md) for the verification boundary.
@@ -68,6 +70,12 @@ in English, Ukrainian, Russian, French, German and Polish.
 
 ## 1.1 and later
 
-1.1: Glide, advanced Smart Memory, Smart Code Analysis and Tick
-Optimization Synthesis. 1.2 and later: Android and additional ecosystem
+RC.4: final safety, resource ownership, Smart Memory, compiler optimization,
+platform execution and release verification.
+
+1.0: Math, rotational planar and spatial Phys, Glide animation/interaction and TLGP camera/mesh APIs.
+
+1.1: Further physics, AI and extended Glide/TLGP features, without breaking documented 1.0 APIs. Native Linux Wayland/EGL GPU integration is included in RC.3; additional
+platforms, fuller original GLD coverage and advanced effects remain future work. Extended Smart Code Analysis
+and Tick Optimization Synthesis are later research directions. 1.2 and later: Android and additional ecosystem
 expansion.

@@ -122,7 +122,7 @@ cmp "$work/stage3-release" "$work/stage4-release"
     "$work/stage2" build
     "$work/stage2" clean
     test ! -e build/tick-build-0/program
-    printf 'fn main(): i32 = 0\n' > tests/pass.tk
+    printf 'fn main(): i32 { return 0 }\n' > tests/pass.tk
     "$work/stage2" test
     "$work/stage2" test --filter pass | grep -F '1 passed, 0 failed, 0 filtered'
     "$work/stage2" test --filter missing | grep -F '0 passed, 0 failed, 1 filtered'

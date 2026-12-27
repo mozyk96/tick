@@ -1,0 +1,314 @@
+use std.glide
+use std.glide.animation as animation
+use std.glide.focus as focus
+use std.glide.input as input_edit
+use std.glide.theme as theme
+use std.sys
+use std.glide.gld as gld
+use std.glide.gpu as gui
+use std.tlgp
+use std.tlgp.gpu as gpu
+use std.file
+use std.text as strings
+use std.time
+
+fn reload(source: text, bounds: tlgp.Rect, bindings: ref gld.Binding[], widgets: ref mut glide.Widget[], actions: ref mut gld.Action[], effects: ref gui.Effect[], palette: theme.Palette): bool {
+    let mut candidate: glide.Widget[] = array_new()
+    let mut next_actions: gld.Action[] = array_new()
+    let _ = gld.resolve_themed(source,bounds,bindings,candidate,next_actions,palette) else error cause {
+        print("GLD error {cause.code} near byte {cause.offset}")
+        return false
+    }
+    if not gui.validate_effects(candidate,effects) { print("GLD uses an unregistered or invalid effect")
+        return false }
+    while widgets.len() != 0 { let _ = widgets.pop() }
+    while actions.len() != 0 { let _ = actions.pop() }
+    for i in usize(0)..candidate.len() {
+        let w = candidate.get(i) else { return false }
+        if not widgets.push(w) { return false }
+    }
+    for i in usize(0)..next_actions.len() {
+        let a = next_actions.get(i) else { return false }
+        if not actions.push(a) { return false }
+    }
+    return true
+}
+
+fn bounds(window: gpu.Window): tlgp.Rect {
+    let s = gpu.size(window)
+    return tlgp.Rect(0,0,s.width,s.height)
+}
+
+fn try_source(path: text): text? {
+    let source = file(path,1048576) else error cause { return none }
+    return some(source)
+}
+
+fn elapsed(start: u64): f32 {
+    let now = time.monotonic_millis() else { return 0.0 }
+    let ms = checked_sub(now,start) else { return 0.0 }
+    return f32(u32(ms & 0xffffffff))/1000.0
+}
+
+fn loop_window(window: gpu.Window, path: text, shader_path: text, shader_name: text, fps: u32, palette: theme.Palette, quality: u8): i32 {
+    let mut source = try_source(path) else { return 3 }
+    let mut attempted = source
+    let mut effects: gui.Effect[] = array_new()
+    let mut attempted_shader = ""
+    if not strings.equal(shader_path,"") {
+        let shader_text = file(shader_path,65536) else error cause { return 4 }
+        attempted_shader = shader_text
+        let _ = reload_shader(window,shader_text,shader_name,effects)
+    }
+    let mut bindings: gld.Binding[] = array_new()
+    if not bindings.push(gld.Binding("count","0")) or not bindings.push(gld.Binding("motion","true")) or not bindings.push(gld.Binding("amount","65")) { return 6 }
+    if not bindings.push(gld.Binding("menu-open","false")) { return 6 }
+    let mut arg: usize = 5
+    while arg < arg_count() {
+        let key = arg_at(arg) else { break }
+        let next = checked_add(arg,usize(1)) else { return 6 }
+        let value = arg_at(next) else { return 6 }
+        if not gld.set_binding(bindings,key,value) { return 6 }
+        let after = checked_add(next,usize(1)) else { return 6 }
+        arg = after
+    }
+    let mut widgets: glide.Widget[] = array_new()
+    let mut actions: gld.Action[] = array_new()
+    if not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 7 }
+    let mut state = glide.initial_state()
+    let mut counter: i64 = 0
+    let start = time.monotonic_millis() else { return 8 }
+    let mut last_reload = start
+    let mut menu_open = false
+    let mut maximized = false
+    let mut animate = true
+    let mut scene_time: f32 = 0.0
+    let mut motions: animation.Interaction[] = array_new()
+    let mut drag = animation.pointer()
+    let mut selection = focus.initial()
+    let mut active_editor: usize? = none
+    let mut control = false
+    let mut edit_clipboard = ""
+    let mut editor = input_edit.editor("") else { return 6 }
+    let mut last_frame = start
+    while gpu.alive(window) {
+        let frame_start = time.monotonic_millis() else { return 8 }
+        if not gpu.pump(window,0) { return 9 }
+        while true {
+            let event = gpu.next_event(window) else { break }
+            if event.kind == gpu.close_event() { return 0 }
+            if event.kind == gpu.resize_event() {
+                state = glide.initial_state()
+                if not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 10 }
+            }
+            if event.kind == gpu.key_event() and event.a == 1 and event.b == 1 { return 0 }
+            if event.kind == 10 { control = false }
+            if event.kind == gpu.key_event() and (event.a == 29 or event.a == 97) { control = event.b == 1 }
+            if event.kind == gpu.scroll_event() and event.a == 0 and event.b != 0 {
+                let x = checked_cast<usize>(event.x) else 0
+                let y = checked_cast<usize>(event.y) else 0
+                if gld.scroll_list(widgets,bindings,x,y,event.b > 0) {
+                    if not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 11 }
+                    selection = focus.initial()
+                    active_editor = none
+                    state = glide.initial_state()
+                }
+                continue
+            }
+            let dispatch = gui.dispatch(widgets,event,state)
+            state = dispatch.state
+            if event.kind == gpu.motion_event() or event.kind == gpu.press_event() or event.kind == gpu.release_event() or event.kind == gpu.leave_event() { drag = animation.pointer_update(drag,state,f64(event.x),f64(event.y)) }
+            if event.kind == gpu.press_event() and event.a == 272 and event.y >= 0 and event.y < 36 and state.captured == none {
+                let _ = gpu.begin_move(window)
+            }
+            let focused = focus.handle(widgets,selection,event,state)
+            selection = focused.focus
+            if selection.id != none {
+                let selected_id = selection.id else 0
+                let field = focus.pick(widgets,selected_id)
+                if field != none {
+                    let selected = field else { continue }
+                    if selected.kind == 9 {
+                        let old_id = active_editor else 0
+                        if old_id != selected.id or not strings.equal(editor.value,selected.label) {
+                            let fresh = input_edit.editor(selected.label) else { return 11 }
+                            editor = fresh
+                            active_editor = some(selected.id)
+                        }
+                        let mut edited = editor
+                        if event.kind == gpu.press_event() and event.a == 272 {
+                            let position = gui.editor_hit(window,selected,editor,event.x) else editor.cursor
+                            edited = input_edit.move_cursor(editor,position,selection.shift) else editor
+                        } elif event.kind == gpu.motion_event() and state.down and state.captured != none {
+                            let captured = state.captured else 0
+                            if captured == selected.id {
+                                let position = gui.editor_hit(window,selected,editor,event.x) else editor.cursor
+                                edited = input_edit.move_cursor(editor,position,true) else editor
+                            }
+                        } elif control and event.kind == gpu.key_event() and event.b == 1 {
+                            if event.a == 30 { edited = input_edit.select_all(editor) else editor }
+                            elif event.a == 46 or event.a == 45 {
+                                if editor.cursor != editor.anchor {
+                                    edit_clipboard = input_edit.selected_text(editor) else ""
+                                    let _ = gpu.clipboard_write(window,edit_clipboard)
+                                    if event.a == 45 { edited = input_edit.replace_selection(editor,"") else editor }
+                                }
+                            } elif event.a == 47 { let pasted = gpu.clipboard_read(window) else edit_clipboard
+                                edited = input_edit.replace_selection(editor,pasted) else editor }
+                        } elif not control {
+                            edited = input_edit.event(editor,event,selection.shift) else editor
+                        }
+                        if not strings.equal(edited.value,editor.value) {
+                            if not gld.apply_text(bindings,selected,edited.value) or not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 11 }
+                            let changed = gld.action(actions,selected.id) else ""
+                            if text_len(changed) != 0 { print(changed) }
+                        }
+                        editor = edited
+                        continue
+                    }
+                }
+            }
+            active_editor = none
+            let activation = if dispatch.activated != none { dispatch.activated } else { focused.activated }
+            let id = activation else { continue }
+            let widget = gld.widget_id(widgets,id) else { continue }
+            let value = gui.change_value(widget,event) else 255
+            if value <= 100 {
+                if not gld.apply_value(bindings,widget,value) { return 11 }
+                if strings.equal(widget.binding,"motion") { animate = value != 0 }
+                if not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 11 }
+            }
+            let action = gld.action(actions,id) else { continue }
+            if strings.equal(action,"exit") { return 0 }
+            if strings.equal(action,"maximize") {
+                maximized = not maximized
+                let _ = gpu.maximize(window,maximized)
+                continue
+            }
+            if strings.equal(action,"toggle-menu") {
+                menu_open = not menu_open
+                if not gld.set_binding(bindings,"menu-open",if menu_open { "true" } else { "false" }) { return 11 }
+                if not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 11 }
+                state = glide.initial_state()
+                continue
+            }
+            if strings.equal(action,"increment") or strings.equal(action,"decrement") {
+                let next = if strings.equal(action,"increment") { checked_add(counter,i64(1)) } else { checked_sub(counter,i64(1)) }
+                counter = next else counter
+                let count = strings.format_i64(counter) else error cause { return 11 }
+                if not array_set(bindings,0,gld.Binding("count",count)) { return 11 }
+                if not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 11 }
+                state = glide.initial_state()
+            } else { print(action) }
+        }
+        let now = time.monotonic_millis() else { return 8 }
+        let interval = checked_sub(now,last_reload) else 0
+        if interval >= 250 {
+            last_reload = now
+            if not strings.equal(shader_path,"") {
+                let changed_shader = try_source(shader_path) else attempted_shader
+                if not strings.equal(changed_shader,attempted_shader) {
+                    attempted_shader = changed_shader
+                    let _ = reload_shader(window,changed_shader,shader_name,effects)
+                }
+            }
+            let candidate = try_source(path) else source
+            if not strings.equal(candidate,attempted) {
+                attempted = candidate
+                if reload(candidate,bounds(window),bindings,widgets,actions,effects,palette) {
+                    while motions.len() != 0 { let _ = motions.pop() }
+                    selection = focus.initial()
+                    active_editor = none
+                    source = candidate
+                    state = glide.initial_state()
+                }
+            }
+        }
+        if not gpu.clear(window,palette.surface) { return 12 }
+        if animate { scene_time = elapsed(start) }
+        let delta = checked_sub(now,last_frame) else 0
+        last_frame = now
+        let dt = if delta > 1000 { 1.0 } else { f64(u32(delta & 1023))/1000.0 }
+        if animate {
+            if not animation.advance(widgets,state,drag,motions,dt) { return 13 }
+            if not gui.render_interactions(window,widgets,state,theme.style(palette),effects,motions,scene_time,quality) { return 13 }
+        } elif not gui.render(window,widgets,state,theme.style(palette),effects,scene_time,quality) { return 13 }
+        if active_editor != none {
+            let input_id = active_editor else 0
+            let field = focus.pick(widgets,input_id)
+            if field != none {
+                let input_widget = field else { return 13 }
+                if not gui.render_editor(window,input_widget,editor,theme.style(palette),effects,scene_time,quality) { return 13 }
+            }
+        }
+        if not gui.render_focus(window,widgets,selection,palette.muted) or not gpu.present(window) { return 14 }
+        if fps != 0 {
+            let now_ms = time.monotonic_millis() else { return 8 }
+            let elapsed_ms = checked_sub(now_ms,frame_start) else 0
+            let budget = u64(u32(1000)/fps)
+            if elapsed_ms < budget {
+                let delay = checked_sub(budget,elapsed_ms) else 0
+                let ms = checked_cast<u32>(delay) else { return 8 }
+                if not gpu.pump(window,ms) { return 9 }
+            }
+        }
+    }
+    return 0
+}
+
+fn reload_shader(window: gpu.Window, source: text, name: text, effects: ref mut gui.Effect[]): bool {
+    let candidate = gpu.compile_shader(window,source) else error cause {
+        print(gpu.shader_error(window) else "shader reload rejected")
+        return false
+    }
+    let old = effects.get(0) else {
+        if effects.push(gui.Effect(name,candidate)) { return true }
+        let _ = gpu.delete_shader(window,candidate)
+        return false
+    }
+    if not array_set(effects,0,gui.Effect(name,candidate)) {
+        let _ = gpu.delete_shader(window,candidate)
+        return false
+    }
+    return gpu.delete_shader(window,old.shader)
+}
+
+public fn run(): i32 {
+    let path = arg_at(0) else { return 1 }
+    if strings.equal(path,"--list-gpus") {
+        let count = gpu.adapter_count()
+        if count == 0 { print("No GPU render adapters detected") }
+        for i in u32(0)..count {
+            let name = gpu.adapter_name(i) else { return 1 }
+            print("{i}: {name}")
+        }
+        return 0
+    }
+    let shader_path = arg_at(1) else ""
+    let mode = arg_at(2) else ""
+    let shader_name = arg_at(3) else "aurora"
+    let rate = arg_at(4) else "0"
+    let n = strings.parse_u64(rate) else error cause { return 1 }
+    if n > 1000 { return 1 }
+    let quality_name = sys.environment("GLIDE_QUALITY") else "high"
+    if not strings.equal(quality_name,"low") and not strings.equal(quality_name,"high") { return 1 }
+    let quality = if strings.equal(quality_name,"low") { u8(0) } else { u8(1) }
+    let fps = if quality == 0 and n == 0 { u32(30) } else { u32(n & 1023) }
+    let palette_name = sys.environment("GLIDE_THEME") else "dark"
+    let palette = theme.named(palette_name) else { print("Unknown Glide theme")
+        return 1 }
+    let backend = sys.environment("TLGP_BACKEND") else "auto"
+    let adapter = sys.environment("TLGP_ADAPTER") else "auto"
+    if not gpu.backend_supported(backend) { print("Graphics backend unavailable: {backend}")
+        return 2 }
+    let options = gpu.config(backend,adapter,not strings.equal(mode,"--software"))
+    let window = gpu.open_configured("Tick Glide",800,520,options) else error cause {
+        print("TLGP window error {cause.code}")
+        print(gpu.last_error() else "")
+        return 2
+    }
+    defer gpu.close_if_open(window)
+    print(gpu.renderer(window) else "unknown GPU renderer")
+    if fps != 0 { let _ = gpu.vsync(window,false) }
+    return loop_window(window,path,shader_path,shader_name,fps,palette,quality)
+}

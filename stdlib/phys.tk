@@ -1,0 +1,123 @@
+// Independent scalar motion primitives. Time is in seconds.
+use std.math
+
+public struct Spring {
+    public position: f64
+    public velocity: f64
+}
+
+public fn spring(position: f64, velocity: f64 = 0.0): Spring {
+    return Spring(position,velocity)
+}
+
+// Exact solution of x'' + 2*w*x' + w*w*(x-target) = 0.
+public fn critical_step(state: Spring, target_value: f64, frequency: f64, seconds: f64): Spring? {
+    if not math.finite_f64(state.position) or not math.finite_f64(state.velocity) or not math.finite_f64(target_value) or not math.finite_f64(frequency) or not math.finite_f64(seconds) or frequency <= 0.0 or seconds < 0.0 { return none }
+    if seconds == 0.0 { return some(state) }
+    let rate = frequency * seconds
+    if not math.finite_f64(rate) { return none }
+    let offset = state.position - target_value
+    let b = state.velocity + frequency * offset
+    if not math.finite_f64(offset) or not math.finite_f64(b) { return none }
+    if rate > 700.0 { return some(Spring(target_value,0.0)) }
+    let decay = math.exp(-rate)
+    let position = target_value + (offset + b * seconds) * decay
+    let velocity = (state.velocity - b * rate) * decay
+    if not math.finite_f64(position) or not math.finite_f64(velocity) { return none }
+    return some(Spring(position,velocity))
+}
+
+public fn force(mass: f64, acceleration: f64): f64? {
+    if not math.finite_f64(mass) or mass <= 0.0 or not math.finite_f64(acceleration) { return none }
+    let value = mass * acceleration
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+public fn acceleration(force_value: f64, mass: f64): f64? {
+    if not math.finite_f64(force_value) or not math.finite_f64(mass) or mass <= 0.0 { return none }
+    let value = force_value / mass
+    if not math.finite_f64(value) { return none }
+    return some(value)
+}
+
+// Distinct SI quantities prevent accidental interchange at a typed call site.
+public struct Mass {
+    public kilograms: f64
+}
+public struct Acceleration {
+    public metres_per_second_squared: f64
+}
+public struct Force {
+    public newtons: f64
+}
+
+public fn force_si(mass: Mass, acceleration_value: Acceleration): Force? {
+    let result = force(mass.kilograms,acceleration_value.metres_per_second_squared) else { return none }
+    return some(Force(result))
+}
+
+public fn acceleration_si(force_value: Force, mass: Mass): Acceleration? {
+    let result = acceleration(force_value.newtons,mass.kilograms) else { return none }
+    return some(Acceleration(result))
+}
+
+// Analytic damped spring: damping ratio 0 = undamped, 1 = critical.
+public fn spring_step(state: Spring,target_value: f64,frequency: f64,damping: f64,seconds: f64): Spring? {
+    if not math.finite_f64(state.position) or not math.finite_f64(state.velocity) or not math.finite_f64(target_value) or not math.finite_f64(frequency) or not math.finite_f64(damping) or not math.finite_f64(seconds) or frequency <= 0.0 or damping < 0.0 or seconds < 0.0 { return none }
+    if seconds == 0.0 { return some(state) }
+    if math.abs_f64(damping-1.0) < 0.000001 { return critical_step(state,target_value,frequency,seconds) }
+    let x = state.position-target_value
+    let v = state.velocity
+    let a = damping*frequency
+    if not math.finite_f64(a) or not math.finite_f64(x) { return none }
+    if damping < 1.0 {
+        let b = frequency*math.sqrt((1.0-damping)*(1.0+damping))
+        let phase = b*seconds
+        if not math.finite_f64(phase) or b <= 0.0 { return none }
+        let decay = math.exp(-a*seconds)
+        let c = math.cos(phase)
+        let s = math.sin(phase)
+        let t = (v+a*x)/b
+        let p = target_value+decay*(x*c+t*s)
+        let velocity = decay*(v*c-(a*t+b*x)*s)
+        if not math.finite_f64(p) or not math.finite_f64(velocity) { return none }
+        return some(Spring(p,velocity))
+    }
+    let root = math.sqrt(1.0-1.0/damping/damping)
+    let fast = -a*(1.0+root)
+    let slow = -frequency/damping/(1.0+root)
+    let span = slow-fast
+    if not math.finite_f64(fast) or not math.finite_f64(span) or span <= 0.0 { return none }
+    let c1 = (v-fast*x)/span
+    let c2 = x-c1
+    let e1 = math.exp(slow*seconds)
+    let e2 = math.exp(fast*seconds)
+    let p = target_value+c1*e1+c2*e2
+    let velocity = slow*c1*e1+fast*c2*e2
+    if not math.finite_f64(p) or not math.finite_f64(velocity) { return none }
+    return some(Spring(p,velocity))
+}
+
+public fn kinetic_energy(mass: f64,speed: f64): f64? {
+    if not math.finite_f64(mass) or not math.finite_f64(speed) or mass < 0.0 { return none }
+    let e = 0.5*mass*speed*speed
+    if not math.finite_f64(e) { return none }
+    return some(e)
+}
+
+public fn momentum(mass: f64,velocity: f64): f64? { return force(mass,velocity) }
+
+public fn displacement(velocity: f64,acceleration_value: f64,seconds: f64): f64? {
+    if not math.finite_f64(velocity) or not math.finite_f64(acceleration_value) or not math.finite_f64(seconds) or seconds < 0.0 { return none }
+    let result = (velocity+0.5*acceleration_value*seconds)*seconds
+    if not math.finite_f64(result) { return none }
+    return some(result)
+}
+
+public fn final_velocity(velocity: f64,acceleration_value: f64,seconds: f64): f64? {
+    if not math.finite_f64(velocity) or not math.finite_f64(acceleration_value) or not math.finite_f64(seconds) or seconds < 0.0 { return none }
+    let result = velocity+acceleration_value*seconds
+    if not math.finite_f64(result) { return none }
+    return some(result)
+}

@@ -1,0 +1,2 @@
+project: {name: "glide-windows", entry: "src/main.tk"}
+build: {target: "x86_64-pc-windows-gnu", graphics-backend: "auto"}

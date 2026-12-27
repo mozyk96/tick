@@ -1,0 +1,2 @@
+project: {name: "native-glide", entry: "src/main.tk"}
+build: {target: "x86_64-linux-gnu", graphics-backend: "opengl"}

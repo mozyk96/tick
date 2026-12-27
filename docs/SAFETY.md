@@ -40,8 +40,8 @@ semantics and can yield infinities or NaNs; integer proof rules don't apply
 to them. Use `checked_add`, `checked_sub`, `checked_mul`, `checked_div`, or
 `checked_rem` with `let ... else` if the operands cannot be proven safe.
 Division and remainder do not execute the native division on a failure
-path and report absence instead. General runtime-checked conversions and
-`unsafe` are not implemented.
+path and report absence instead. Runtime-checked integer conversions use `checked_cast<T>`; general user-written
+`unsafe` is not implemented.
 
 ## TSS v1 in the self-hosted compiler
 
@@ -85,3 +85,11 @@ contradiction in the second query. The corrected generator isolates both
 implications. Both return unsatisfiable, and a satisfiable second control
 checks independence. The archived script remains unchanged. Ordinary
 compilation needs no solver.
+
+
+RC.4's fixed byte C ABI exposes a narrow trusted boundary. The AMD64 export
+adapter rejects null, wrapping and overlapping exclusive byte ranges before
+entering the function. TSS still checks extent and access in the Tick body.
+A foreign caller must supply mapped initialized storage for the call; imports
+must not retain or free Tick bytes. These entry checks do not prove arbitrary
+C address validity or data-race freedom.

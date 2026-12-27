@@ -1,0 +1,2 @@
+project: {name:"directx-test"}
+build: {target:"x86_64-pc-windows-gnu", graphics-backend:"dx12"}

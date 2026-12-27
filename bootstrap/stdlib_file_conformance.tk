@@ -1,7 +1,7 @@
-use lib(std(file))
-use lib(std(file)) as fs
-use lib(std(files))
-use lib(std(text))
+use std.file
+use std.file as fs
+use std.files
+use std.text
 
 fn main(): i32 {
     let path = arg_at(0) else { return 1 }
@@ -23,10 +23,10 @@ fn create(path: text): i32 {
     let _ = file.append(path, "llo") else error reason { return 30 + i32(reason.code) }
     let present = file.exists(path) else error reason { return 40 + i32(reason.code) }
     let length = file.size(path) else error reason { return 50 + i32(reason.code) }
-    if !present || length != 6 { return 3 }
+    if not present  or  length != 6 { return 3 }
     let value = file(path) else error reason { return 60 + i32(reason.code) }
-    let legacy = files::read_text(path, 6) else { return 4 }
-    if !text.equal(value, "héllo") || !text.equal(legacy, value) { return 5 }
+    let legacy = files.read_text(path, 6) else { return 4 }
+    if not text.equal(value, "héllo")  or  not text.equal(legacy, value) { return 5 }
     let streamed = streaming(path)
     if streamed != 0 { return streamed }
     return directory(path)
@@ -48,12 +48,12 @@ fn directory(path: text): i32 {
 
 fn verify_move(path: text, folder: text, moved: text): i32 {
     let mut names: text[] = array_new()
-    if !array_push(names, "keep") { return 17 }
+    if not array_push(names, "keep") { return 17 }
     let _unexpected = file.list(folder, names, 0) else error cause {
-        if cause.code != 2 || array_len(names) != 1 { return 18 }
+        if cause.code != 2  or  array_len(names) != 1 { return 18 }
         let count = file.list(folder, names) else error reason { return 200 + i32(reason.code) }
         let entry = array_get(names, 1) else { return 19 }
-        if count != 1 || !text.equal(entry, "moved") { return 20 }
+        if count != 1  or  not text.equal(entry, "moved") { return 20 }
         return finish(path, folder, moved)
     }
     return 21
@@ -61,7 +61,7 @@ fn verify_move(path: text, folder: text, moved: text): i32 {
 
 fn finish(path: text, folder: text, moved: text): i32 {
     let value = file(moved) else error reason { return 133 + i32(reason.code) }
-    if !text.equal(value, "héllo!") { return 94 }
+    if not text.equal(value, "héllo!") { return 94 }
     let _ = file.remove(moved) else error reason { return 143 + i32(reason.code) }
     let _ = file.rmdir(folder) else error reason { return 153 + i32(reason.code) }
     let _ = file.remove(path) else error reason { return 163 + i32(reason.code) }
@@ -69,7 +69,9 @@ fn finish(path: text, folder: text, moved: text): i32 {
 }
 
 fn streaming(path: text): i32 {
-    let mut slot = fs.open(path) else error reason { return 70 + i32(reason.code) }
+    let mut slot: usize[1] = [0]
+    let _ = fs.open(path, slot) else error reason { return 70 + i32(reason.code) }
+    defer file.close_if_open(slot)
     let result = read_tail(slot)
     let _ = file.close(slot) else error reason { return 80 + i32(reason.code) }
     if result != 0 { return result }
@@ -84,7 +86,7 @@ fn streaming(path: text): i32 {
     return 6
 }
 
-fn write_again(path: text, slot: mut usize[1]): i32 {
+fn write_again(path: text, slot: ref mut usize[1]): i32 {
     let _ = file.open(path, slot, file.append_mode()) else error reason { return 150 + i32(reason.code) }
     let result = write_marker(slot)
     let _ = file.close(slot) else error reason { return 160 + i32(reason.code) }
@@ -93,15 +95,15 @@ fn write_again(path: text, slot: mut usize[1]): i32 {
     return if length == 7 { 0 } else { 13 }
 }
 
-fn write_marker(slot: mut usize[1]): i32 {
+fn write_marker(slot: ref mut usize[1]): i32 {
     let mut buffer = zero_bytes(4096)
-    if !buffer_set(buffer, 1, 33) { return 14 }
+    if not buffer_set(buffer, 1, 33) { return 14 }
     let _ = file.write_stream(slot, buffer, 1, 1) else error reason { return 180 + i32(reason.code) }
     let _ = file.flush(slot) else error reason { return 190 + i32(reason.code) }
     return 0
 }
 
-fn read_tail(slot: mut usize[1]): i32 {
+fn read_tail(slot: ref mut usize[1]): i32 {
     let new = file.seek(slot, -2, file.from_end()) else error reason { return 100 + i32(reason.code) }
     if new != 4 { return 7 }
     let mut data = zero_bytes(4096)
@@ -110,18 +112,18 @@ fn read_tail(slot: mut usize[1]): i32 {
     let _ = file.read_exact(slot, data, 2) else error reason { return 110 + i32(reason.code) }
     let first = buffer_byte(data, 0) else { return 8 }
     let eof = file.read_stream(slot, data) else error reason { return 120 + i32(reason.code) }
-    if first != 108 || eof != 0 { return 9 }
+    if first != 108  or  eof != 0 { return 9 }
     let _ = file.read_exact(slot, data, 1) else error cause { return if cause.code == 7 { 0 } else { 24 } }
     return 25
 }
 
 fn binary(path: text): i32 {
     let mut bytes: u8[] = array_new()
-    if !array_push(bytes, 127) { return 10 }
+    if not array_push(bytes, 127) { return 10 }
     let length = file.bytes(path, bytes) else error reason { return 130 + i32(reason.code) }
-    if length != 6 || array_len(bytes) != 7 { return 11 }
+    if length != 6  or  array_len(bytes) != 7 { return 11 }
     let _ = file.bytes(path, bytes, 5) else error reason {
-        if reason.code == 2 && array_len(bytes) == 7 { return 0 }
+        if reason.code == 2  and  array_len(bytes) == 7 { return 0 }
         return 140 + i32(reason.code)
     }
     return 12

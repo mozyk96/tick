@@ -6,7 +6,7 @@ below illustrate the data and schema syntax. The native compiler uses
 canonical dependency locks and [Smart Build graphs](SDK.md#smart-build).
 RC.1 fixes a cursor stall on long inputs, including documents with over
 100,000 leading spaces. See [source packages](SDK.md#source-packages)
-for lock verification. There is no public `std(tkc)` module.
+for lock verification. There is no public `std.tkc` module.
 
 ## Example manifest
 
@@ -36,6 +36,27 @@ features?: [string]
 timeout?: unit
 workers?: int[1..64]
 ```
+
+## Tick project manifests (RC.4)
+
+```tkc
+project: {name: "demo", entry: "src/main.tk"}
+build: {
+  targets: ["x86_64-linux-gnu", "x86_64-pc-windows-gnu"]
+  graphics-backend: "auto"
+}
+```
+
+In a project, `tick build` builds the listed targets; `--linux`,
+`--windows` or `--target <triple>` overrides this set. Use either
+`build.target` or `build.targets`, not both. An optional graphics-backend
+is a hard target requirement: Linux x86-64 accepts auto/vulkan/opengl/gles;
+Win64 accepts auto/dx11/dx12. Explicit Vulkan builds are rejected for
+Windows and DirectX builds are rejected for Linux. DX10 is unsupported.
+Hosted graphical executables link the native TLGP adapter and required
+system libraries; Win64 requires the separately built experimental
+adapter. The manifest does not automatically rewrite application-specific
+graphics API choices or provide a cross linker. See SDK.md and TARGETS.md.
 
 ## Data syntax
 

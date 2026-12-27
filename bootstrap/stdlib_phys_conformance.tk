@@ -1,0 +1,27 @@
+use std.phys
+use std.math
+fn main(): i32 {
+    let initial = phys.spring(1.0)
+    let end = phys.critical_step(initial,1.08,22.0,0.2) else { return 1 }
+    if end.position <= 1.07 or end.position > 1.08 { return 2 }
+    let half = phys.critical_step(initial,1.08,22.0,0.1) else { return 3 }
+    let twice = phys.critical_step(half,1.08,22.0,0.1) else { return 4 }
+    if math.abs_f64(twice.position-end.position) > 0.000001 { return 5 }
+    if phys.critical_step(initial,1.0,0.0,1.0) != none { return 6 }
+    if (phys.force(10.0,5.0) else 0.0) != 50.0 { return 7 }
+    if (phys.acceleration(50.0,10.0) else 0.0) != 5.0 { return 8 }
+    let force = phys.force_si(phys.Mass(10.0),phys.Acceleration(5.0)) else { return 9 }
+    if force.newtons != 50.0 { return 10 }
+    if (math.pythagoras(3.0,4.0) else 0.0) != 5.0 { return 11 }
+    if (math.solve_linear(2.0,-8.0) else 0.0) != 4.0 { return 12 }
+    if math.solve_linear(0.0,2.0) != none { return 13 }
+    let under = phys.spring_step(phys.spring(1.0),0.0,8.0,0.0,math.pi()/8.0) else { return 14 }
+    if math.abs_f64(under.position+1.0) > 0.000001 { return 15 }
+    let over = phys.spring_step(phys.spring(1.0),0.0,8.0,2.0,1.0) else { return 16 }
+    if over.position <= 0.0 or over.position >= 0.2 { return 17 }
+    let part = phys.spring_step(phys.spring(1.0),0.0,8.0,2.0,0.5) else { return 18 }
+    let both = phys.spring_step(part,0.0,8.0,2.0,0.5) else { return 19 }
+    if math.abs_f64(both.position-over.position) > 0.000001 { return 20 }
+    if (phys.kinetic_energy(2.0,3.0) else 0.0) != 9.0 { return 21 }
+    return 0
+}

@@ -1,1 +1,1 @@
-pub use module(alias_value) as leaf
+public use project.alias_value as leaf

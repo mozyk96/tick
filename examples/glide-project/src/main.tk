@@ -1,0 +1,37 @@
+use std.tlgp
+use std.tlgp.gpu as gpu
+use std.glide
+use std.glide.gld as gld
+use std.glide.gpu as gui
+use std.glide.theme as theme
+use std.file
+
+fn main(): i32 {
+    let source = file("interface.gld",1048576) else error cause { return 1 }
+    let options = gpu.config("auto","low")
+    let window = gpu.open_configured("Glide application",480,320,options) else error cause { return 2 }
+    let mut widgets: glide.Widget[] = array_new()
+    let mut actions: gld.Action[] = array_new()
+    let bindings: gld.Binding[] = array_new()
+    let effects: gui.Effect[] = array_new()
+    let mut state = glide.initial_state()
+    let palette = theme.dark()
+    let size = gpu.size(window)
+    let _resolved = gld.resolve_themed(source,tlgp.Rect(0,0,size.width,size.height),bindings,widgets,actions,palette) else error cause { return 3 }
+    while gpu.alive(window) {
+        if not gpu.pump(window,0) { break }
+        while true {
+            let event = gpu.next_event(window) else { break }
+            if event.kind == gpu.close_event() { let _closed = gpu.close(window)
+                return 0 }
+            let response = gui.dispatch(widgets,event,state)
+            state = response.state
+            let action = response.activated else { continue }
+            let name = gld.action(actions,action) else { continue }
+            print(name)
+        }
+        if not gpu.clear(window,palette.surface) or not gui.render(window,widgets,state,theme.style(palette),effects) or not gpu.present(window) { break }
+    }
+    let _closed = gpu.close(window)
+    return 0
+}

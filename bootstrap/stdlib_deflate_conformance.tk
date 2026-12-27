@@ -1,0 +1,19 @@
+use std.compress.deflate as deflate
+use std.file
+use std.bytes
+fn main(): i32 {
+    let source = arg_at(0) else { return 1 }
+    let expected = arg_at(1) else { return 2 }
+    let mut data: u8[] = array_new()
+    let mut original: u8[] = array_new()
+    let _ = file.bytes(source,data) else error cause { return 3 }
+    let loaded = file.bytes(expected,original) else error cause { return 4 }
+    let mut out: u8[] = array_new()
+    if not deflate.decompress(data,0,data.len(),out,original.len()) or not bytes.equal(out,original) { return 5 }
+    let mut rejected: u8[] = array_new()
+    if data.len() > 0 and deflate.decompress(data,0,checked_sub(data.len(),usize(1)) else 0,rejected,original.len()) { return 6 }
+    if rejected.len() != 0 { return 7 }
+    if original.len() > 0 and deflate.decompress(data,0,data.len(),rejected,checked_sub(original.len(),usize(1)) else 0) { return 8 }
+    if rejected.len() != 0 { return 9 }
+    return 0
+}

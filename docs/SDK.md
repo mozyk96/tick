@@ -52,6 +52,47 @@ returns the program's exit status. On Unix, a signal termination is reported
 as `128 + signal`. Programs can read their arguments through
 `arg_count` and `arg_at` on the primary targets.
 
+### Multi-target projects
+
+A project can select one target with `build.target` or several with
+`build.targets` (1–16 entries, not both fields). For example:
+
+```tkc
+project: {name: "clock", entry: "src/main.tk"}
+build: {targets: ["x86_64-linux-gnu", "x86_64-pc-windows-gnu"]}
+```
+
+`tick build` builds each configured target in its own generated build directory;
+the target and artifact path are printed. Linux executables are ELF, Windows
+executables PE (.exe). Install each target's linker/CRT; a Windows cross build
+on Linux requires MinGW or a compatible configured linker. A failed target
+stops the build; previous successful artifacts remain. `tick check` checks
+all configured targets without linking. Use `tick build --linux`,
+`tick build --windows`, or `--target TRIPLE` to build a single target.
+A multi-target project requires explicit `--target` for run/test or `-o`
+when building multiple outputs.
+
+Use existing compile-time conditions `if target.os == linux`,
+`if target.os == windows`, `target.arch`, and `target.cpu` instead of
+duplicating portable code. The SDK `std.time`, `std.sys`, `std.files`,
+`std.net`, and `std.sync` expose common APIs with target-specific
+implementations; see TARGETS.md for supported operations and architectures.
+The example `examples/multi-target` uses the same time and OS API on both targets.
+
+An optional `build.graphics-backend` declares a hard backend requirement:
+`auto`, `vulkan`, `opengl` and `gles` are accepted on Linux x86-64.
+`dx11` and `dx12` are accepted on Win64 only and require the experimental
+Windows adapter object. DX10 is unsupported. This validates the manifest, not arbitrary undocumented third-party
+FFI calls. A supported declared graphics backend automatically links the
+bundled native TLGP object and the required system shared libraries in
+hosted executables. See `examples/glide-project`. Install the system graphics
+libraries, set `TICK_STDLIB` to the SDK directory, and run `tick build`
+in the project. The adapter object can be rebuilt on Linux x86-64 using:
+
+```sh
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -c native/tlgp/wayland_gpu.c -o native/tlgp/wayland_gpu.o
+```
+
 ### Project limits
 
 Set `limits` in `project.tkc` to override the compiler defaults. Each
@@ -104,14 +145,14 @@ $env:TICK_STDLIB = (Resolve-Path .\stdlib).Path
 tick run bootstrap/math_conformance.tk
 ```
 
-Import SDK modules with `use lib(std(math))` or `use lib(std(text)) as strings`.
-`use module(math)` also searches the configured SDK directory after looking
-for a sibling source file. SDK modules resolve their own imports from the
-SDK directory.
+Import SDK modules with `use std.math` or `use std.text as strings`.
+Use `use project.name` for project modules. Legacy parenthesized imports
+are rejected; explicit SDK imports resolve from
+`TICK_STDLIB` and dotted SDK paths map to the corresponding flat source files.
 
 | Module | Available functions |
 |---|---|
-| `math` | Checked integer helpers, floating-point roots, powers, trigonometry, logarithms, exponentials, rounding, interpolation and angle conversion |
+| `math` | Checked integer helpers, floating-point roots, powers, trigonometry, logarithms, exponentials, rounding, interpolation, angle conversion, geometry, percentages and smoothstep |
 | `text` | UTF-8 validation, byte and scalar indexing, slicing, splitting, joining, trimming, replacing, text construction, decimal parsing and formatting |
 | `bytes` | `equal`, `find`, `append` |
 | `files` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `read_array`, `write_array` |
@@ -120,6 +161,9 @@ SDK directory.
 | `sys` | `argument_count`, `argument`, `run`, `execute`, `spawn`, `wait`, `terminate`, `process_id`, `environment`, `cwd`, `chdir`, `os`, `architecture`, `read_text`, `write_text` |
 | `time` | Monotonic milliseconds, Unix seconds, durations, deadlines, sleep, UTC calendar conversion and UTC timestamp parsing and formatting |
 | `mem` | Checked layout calculation and byte-array resizing, filling, copying, moving and comparison |
+| `bits`, `bits.wide` | Checked bit indices, population count, rotations and byte reversal on u32 / u64 |
+| `binary`, `binary.wide` | Checked endian reads and writes on u16/u32 / u64 |
+| `cpu`, `device` | Typed wrappers over the existing host CPU and hardware information APIs |
 | `random` | Seeded xorshift128, bounded samples, unit floats, byte-array shuffling and OS-backed random bytes |
 | `json` | RFC 8259 parser, exact number text, typed access, quoting, compact and indented serialization |
 | `toml` | TOML 1.0 parsing, typed access, source-preserving serialization and canonical encoding |
@@ -132,11 +176,22 @@ SDK directory.
 | `sync` | Counting semaphores, worker spawn and join, ordered parallel map and stream transfer |
 | `testing` | Assertions, expected failures and elapsed time measurements |
 
-`math::isqrt` rounds down. Optional numeric results report overflow or
+The RC.3 modules `std.bits` and `std.binary` use a portable
+u32/u16 representation. Their `std.bits.wide` and `std.binary.wide`
+counterparts use u64 and require a target supporting it. Endian writes
+check the entire range before touching the destination, preserve its
+length, and return false for invalid ranges. Reads return none when a
+range is unavailable. Bit indices outside the word width return none;
+rotation distances are reduced modulo the word width. CPU and device
+queries inherit the host support of `std.hw`; they do not imply direct
+hardware or MMIO access. The new mathematical formula helpers use IEEE
+floating-point arithmetic and reject invalid domains and non-finite results.
+
+`math.isqrt` rounds down. Optional numeric results report overflow or
 an invalid bound. Text search and slice positions are UTF-8 byte offsets.
-`text::slice_bytes` requires the two endpoints to be UTF-8 boundaries.
-`text::scalar_at` returns the Unicode scalar at a byte offset and returns
-`none` at a continuation byte or outside the string. `text::scalar_count`
+`text.slice_bytes` requires the two endpoints to be UTF-8 boundaries.
+`text.scalar_at` returns the Unicode scalar at a byte offset and returns
+`none` at a continuation byte or outside the string. `text.scalar_count`
 counts Unicode scalars, so a grapheme can contribute several scalars.
 Scalar-indexed operations are named `scalar_offset` and `slice_scalars`.
 Decimal parsers report the failing byte offset and distinguish syntax
@@ -194,10 +249,10 @@ corpus at revision `96fd088` passed 208 typed decode cases, 509
 rejections, and 208 encoder round trips. Python's `tomllib` also
 accepted every generated encoder case. [toml-test corpus](https://github.com/toml-lang/toml-test/tree/96fd088448ec0f4d9f061c730ed7854399c46faf/tests)
 
-`sys::read_text(path, max_bytes)` returns `none` on I/O errors, invalid
-UTF-8, or when the file exceeds the byte limit. `sys::write_text` creates
+`sys.read_text(path, max_bytes)` returns `none` on I/O errors, invalid
+UTF-8, or when the file exceeds the byte limit. `sys.write_text` creates
 or truncates a file and reports I/O failure with `false`. A write can
-fail after replacing part of the file. `sys::run` passes arguments
+fail after replacing part of the file. `sys.run` passes arguments
 directly to an executable and returns its exit status or `none` if it
 cannot execute it.
 
@@ -222,8 +277,9 @@ File errors carry a `code` field. The values are 1 for a host or
 transfer error, 2 for the read limit, 3 for allocation failure, 4 for
 an invalid path encoding or extent, 5 for a UTF-8 conversion failure
 or allocation failure during conversion, and 6 for invalid stream
-state or options. Open streams require explicit cleanup because the
-language has no general resource destructor.
+state or options. Explicit slots require explicit cleanup or a deferred SDK guard. Short-form
+file streams are closed automatically at lexical exit; there is no general
+resource destructor for arbitrary user-defined types.
 
 `io.read_line` uses a caller-owned `u8[2048]` buffer and a zero-initialized
 `usize[2]` cursor. Reuse both for the next line. It strips LF and an
@@ -305,7 +361,9 @@ General managed sharing remains unsupported.
 The [stream example](../examples/streams.tk) uses
 `let mut stream = file.open(path) else error cause { return 1 }`.
 The compiler reserves a zeroed `usize[1]` in the caller and passes it to
-the public `open` function. Use `file.open(path, mode: file.truncate())`
+the public `open` function and registers an idempotent close upon success.
+The slot is opaque to direct array operations; explicit close remains
+available to observe errors. Use `file.open(path, mode: file.truncate())`
 to open for writing. Keep the explicit slot form for reuse.
 `document.read(max_bytes: 4096)` returns UTF-8 from the current position
 through EOF. A limit failure can consume one extra byte. For a recoverable
@@ -330,7 +388,7 @@ because the caller's line buffer may hold unread bytes.
 `lower_bound` and `binary_search` require sorted input. Call `dedup`
 after sorting to collapse runs and obtain the unique length. On a
 sorted unique array, `insert` and `remove` report whether it changed.
-For a text map, initialize an empty `collections::Entry[]`. `put`
+For a text map, initialize an empty `collections.Entry[]`. `put`
 returns true on insertion and false on replacement. `get` returns
 optional text. `erase` reports whether a key was present. Preserve the
 key order by using these operations exclusively. Lookup uses binary
@@ -372,7 +430,7 @@ The client invokes a current curl executable directly with HTTP/1.1.
 Use a trusted executable and temporary directory. The default is
 `curl` or `curl.exe`, 30 seconds per transfer, 16 MiB per response,
 no redirects and the provider's normal certificate store. Construct
-`net_http::Client` after importing `net_http` to override these values.
+`net_http.Client` after importing `net_http` to override these values.
 The last field accepts an optional PEM CA path. Certificate and hostname
 verification stay enabled. An HTTPS start forbids HTTP redirects.
 Following redirects can forward custom fields or replay a body to
@@ -439,26 +497,26 @@ with `bootstrap/linux_syscall_conformance.tk`.
 
 ### Local modules
 
-`use module(player)` loads `player.tk` from the same directory as the file
+`use project.player` loads `player.tk` from the same directory as the file
 containing the import. For example, `src/main.tk` can use:
 
 ```tick
-use module(player)
+use project.player
 
 fn main() {
-    player::announce()
+    player.announce()
 }
 ```
 
 With this in `src/player.tk`:
 
 ```tick
-pub fn announce() {
+public fn announce() {
     print("Player ready")
 }
 ```
 
-Only `pub fn` declarations can be called across a module boundary. Qualified
+Only `public fn` declarations can be called across a module boundary. Qualified
 calls require a direct import in the calling file. Imported modules may
 import their own siblings; the loader rejects cycles and bounds recursive
 loading.
@@ -492,7 +550,7 @@ defaults to `src/main.tk`. The entry must be a project-relative `.tk` path;
 it cannot contain `..` or resolve outside the project. The remaining top-level
 sections are optional. `tick add` records a library's source, version, and
 pin in the manifest and `tick.lock`, and installs the container in
-`.tick-deps`. Local `use module(...)` imports resolve independently.
+`.tick-deps`. Local `use project.name` imports resolve independently.
 
 ### Source packages
 
@@ -508,7 +566,7 @@ cd client
 tick add ../sequence.tkl
 ```
 
-In the client, use `use lib(sequence)` and call `sequence.first<u16>(items)`.
+In the client, use `use sequence` and call `sequence.first<u16>(items)`.
 The package carries source, including private declarations. Resolution
 follows the imports recursively, checks cycles and preserves visibility.
 Install every required package using `tick add`. Missing names fail the
@@ -535,13 +593,13 @@ Review third-party source and binaries before use.
 ### Native library packages
 
 1. Compile library source with `tick emit-library-object src/lib.tk out.o --target <triple>`.
-   The source uses `export fn` for its native entry points.
-2. Put the public declarations in a separate Tick interface using `pub extern fn`.
+   The source uses `export "C" fn` for its native entry points.
+2. Put the public declarations in a separate Tick interface using `public extern "C" fn`.
    Use `tick pack <name> <version> <interface.tk> <output.tkl> <triple> <object>`
    to make a container. Append a second target and object to ship Linux and
    Windows x86-64 in one file.
 3. From a consumer project, run `tick add <path-to-library.tkl>` and
-   import it with `use lib(name)` or `use lib(name) as alias`.
+   import it with `use name` or `use name as alias`.
 
 The self-hosted compiler also accepts a closed library unit as input.
 
@@ -668,21 +726,694 @@ specification](SPEC.md) and [TKC format documentation](TKC.md) for implemented
 syntax and limitations.
 
 
-`files::read_bytes` reads a whole file into a writable `u8[4096]` and
+`files.read_bytes` reads a whole file into a writable `u8[4096]` and
 returns its length. It leaves the destination unchanged on I/O failure
-or if the file exceeds 4096 bytes. `files::write_bytes` writes a prefix
+or if the file exceeds 4096 bytes. `files.write_bytes` writes a prefix
 of a fixed buffer. It checks the count before opening the destination.
 The `sys` text functions also remain available through `files`.
 
-`bytes::append` copies a half-open range from a separate growable byte
+`bytes.append` copies a half-open range from a separate growable byte
 array. Invalid ranges leave the destination unchanged. If allocation
-fails, the destination may contain a partial append. `bytes::find`
+fails, the destination may contain a partial append. `bytes.find`
 returns the index of the first match.
 
 
-`time::monotonic_millis()` returns a millisecond reading suitable for
+`time.monotonic_millis()` returns a millisecond reading suitable for
 measuring elapsed intervals or `none` when the clock fails. The origin
-is platform-defined. `entropy::fill(buffer)` fills a writable `u8[256]`
+is platform-defined. `entropy.fill(buffer)` fills a writable `u8[256]`
 from the operating system and clears it on failure. Linux uses direct
 syscalls for both services. Windows object-only builds using entropy
 need `-lbcrypt` when linked manually. The Tick driver adds it automatically.
+
+
+## TLGP and Glide
+
+The pure-Tick `std.tlgp` core is a caller-owned RGB software raster surface.
+`std.tlgp.image` exports PPM; `std.tlgp.terminal` presents truecolor
+terminal frames; both use hosted x86-64 SDK services. These remain useful
+for tests and headless output. `std.tlgp.gpu` provides the optional native
+Wayland GPU path separately.
+
+## Native Wayland and GPU
+
+For x86-64 Linux Wayland, install system runtime libraries
+libwayland-client.so.0, libwayland-egl.so.1, libvulkan.so.1, libEGL.so.1, libGLESv2.so.2,
+libpangocairo-1.0.so.0, libpango-1.0.so.0, libcairo.so.2 and
+libgobject-2.0.so.0, plus a C compiler and linker. On Arch, packages include
+wayland, vulkan-icd-loader, libglvnd, pango, cairo and glib2; install your
+GPU's Vulkan ICD and EGL driver. shaderc enables custom Vulkan effects. No Rust/GPUI/WGPU runtime is used. The optional system adapter in
+native/tlgp is C because Tick's current FFI cannot express the required
+pointer and callback types. All public handles are checked numeric IDs,
+not pointer addresses; calls are confined to one graphics thread.
+
+```sh
+bin/glide check examples/window.gld
+bin/glide run examples/window.gld
+bin/glide run examples/window.gld --fps 120
+bin/glide run examples/window.gld --effect aurora examples/aurora.glsl
+bin/glide run examples/window.gld --software
+bin/glide build build/glide-app
+build/glide-app examples/window.gld examples/aurora.glsl --hardware aurora 120
+```
+
+Use `bootstrap/build_tlgp_wayland.sh app.tk output` to link a custom Tick
+application against the adapter. GPU rendering is the default native path;
+`gpu.open` rejects recognized software renderers unless explicitly allowed.
+`gpu.renderer` gives the driver string. `gpu.headless` creates an EGL
+pbuffer for tests. Default frame pacing uses EGL vsync; a nonzero fps
+limit (1–1000) requests vsync off and uses a millisecond frame budget.
+The compositor/driver can constrain presentation rate.
+
+A minimal native window:
+
+```tick
+use std.tlgp
+use std.tlgp.gpu as gpu
+
+fn main(): i32 {
+    let window = gpu.open("Hello Tick", 640, 480) else error cause { return 1 }
+    while gpu.alive(window) {
+        if not gpu.pump(window, 0) { break }
+        if not gpu.alive(window) { break }
+        if not gpu.clear(window,tlgp.rgb(14,20,30)) { break }
+        if not gpu.rectangle(window,tlgp.Rect(40,40,200,100),tlgp.rgb(44,130,246),14.0) { break }
+        if not gpu.present(window) { break }
+    }
+    let _ = gpu.close(window)
+    return 0
+}
+```
+
+Window events include configure/resize, close, motion, button press/release,
+raw keyboard and scroll; each pointer event stores its own coordinates.
+`gpu.begin_move` consumes a Wayland pointer serial for client-side titlebar
+dragging; `gpu.maximize` requests compositor maximization. A simple
+toplevel uses stable xdg-shell v1. Native text shaping uses Pango/Cairo
+alpha masks uploaded to GPU textures, cached per window; the scene and
+effects are drawn through OpenGL ES. The portable bitmap font remains an
+optional `font-family: "bitmap"`.
+
+### Declarative GLD and effects
+
+GLD remains a separate file. The new `std.glide.gld` parses nested Column,
+Row, Grid, Stack, Panel, Glass, Text, Button, Spacer, Separator, Progress, Checkbox and
+Slider, Input and ScrollList. Input requires a text binding; ScrollList requires
+an integer row-offset binding. Supported properties include width/height, full/grow, padding,
+gap, align, justify, columns (Grid), text-align (Text), text, id, disabled, font-size, font-family, color/background,
+gradient-end, gradient-angle, radius, opacity, shadow, effect,
+effect-param, blur, fade-in-ms, checked/value, bind and on-click/on-change.
+Layout uses bounded weighted growth and fixed sizes; the full=false leaf
+or grow=0 leaf uses intrinsic approximate size. Colors accept hex
+#RRGGBB/#RRGGBBAA and basic named colors with or without quotes.
+Unknown properties or unsupported constructs produce errors. The parser
+caps source at 1 MiB, tree depth at 32 and total nodes at 4096.
+
+```gld
+Column {
+    padding: 20
+    gap: 8
+    background: #141b29
+    Text { text: $title; font-size: 22; color: white }
+    Row {
+        height: 40
+        Button { text: "OK"; on-click: "confirm"; radius: 9; background: blue }
+        Checkbox { text: "Enabled"; bind: "enabled"; on-change: "toggle" }
+    }
+    Input { bind: "title"; on-change: "rename" }
+    Glass { radius: 15; blur: 6; background: #849cff55
+        Text { text: "GPU glass" }
+    }
+}
+```
+
+`gld.Binding` supplies text state accessed through $name; use set_binding
+and resolve_document to refresh. Checkbox and slider bind values are
+boolean text and integer 0–100. `gui.change_value` and
+`gld.apply_value` write back to the state. Named events are routed to
+application actions. The native demo includes a count, a motion toggle and
+a slider driving shader parameters/progress, and supports extra bindings
+via repeated `--bind NAME VALUE`. Its source and shader reload on disk
+changes; rejected edits preserve the last valid renderable configuration.
+The check command validates at 800x520 with provided state; custom shader
+registration is validated by the runtime.
+
+Built-in GPU effects: rounded geometry, vertical or angled gradients,
+shadow, opacity, entry fade, scene blur and a lightweight glass
+tint/refraction approximation. Custom effects are named GLSL ES fragment
+shaders compiled via `gpu.compile_shader`, registered as `gui.Effect`
+and selected by `effect: "name"`. Set separate parameters through
+`gpu.parameter(window,index,value)` (0–7). The shader may use:
+`varying vec2 uv`, `uniform vec2 resolution`, `uniform vec4 rect`,
+`uniform vec2 pointer`, `uniform float time`, `uniform float param`,
+`uniform vec4 color`, `uniform vec4 params0, params1`, and
+`uniform sampler2D backdrop`. Use mediump float precision for compatible
+shared uniforms. The backdrop is the previously painted scene sampled from
+a GPU texture. No shader source is sent externally; invalid shaders
+return driver compile/link diagnostics. Shader/window IDs cannot access
+arbitrary memory and deleted IDs are rejected. Up to 16 active shaders
+per window, up to 64 KiB each; eight windows per process.
+
+Native single-line Input controls use a required binding and accept Unicode
+scalar events from Linux xkbcommon or Windows WM_CHAR. `std.glide.input`
+exposes editor, selection, insertion, deletion and navigation. The default
+limit is 4096 scalars. Tab moves focus; Shift+arrows extend a selection.
+Mouse click/drag sets the caret and selection; Ctrl+A selects all, and
+Ctrl+C/X/V use the system text clipboard through Wayland or Windows, with a
+runner-local fallback if the native clipboard is unavailable. Clipboard data
+is limited to 64 KiB of UTF-8 and excludes embedded NUL. Wayland copy requires
+a recent input event and a compositor exposing the data-device protocol.
+The renderer measures the native font, highlights selection and keeps the
+caret visible in a horizontally cropped single-line view. Bidirectional caret
+geometry and IME composition, grapheme-aware editing, platform accessibility
+and full composable declarative components are not yet implemented. Glass is
+a configurable refraction and highlight approximation. The headless
+integration server is a validation fixture, not a production compositor.
+
+## Binary stream regions and statistics
+
+`file.read_into` appends remaining raw bytes from an open stream and
+restores the original array length on failure (the stream cursor may
+advance). `file.write_region` checks the complete requested range before
+transfer. `file.write_bytes` and `file.append_bytes` open, transfer and
+close binary files. A failed write can leave partial file content.
+
+`math.statistics` returns population mean and variance using a one-pass
+algorithm, or none for empty input or nonfinite results.
+
+Most `__tick_*` runtime-private intrinsics are rejected in ordinary
+project code. The compiler's bounded host-specific bootstrap operations
+remain exceptions for self-hosting. SDK origin is resolved from imports;
+the SDK directory configured by TICK_STDLIB is a trusted toolchain input.
+This is API encapsulation, not a security sandbox or proof of resource ownership.
+
+### Glide component kit, themes and GPU policy
+
+```sh
+bin/glide gpus
+bin/glide check examples/kit.gld --theme light
+bin/glide run examples/kit.gld --backend opengl --gpu low --quality low --theme light
+```
+
+GLD presets: `Toolbar`, `Sidebar`, `MenuBar`, `Menu`, `MenuItem`,
+`TabBar`, `Tab`, `StatusBar`, `Card`, `Heading`, `Caption`,
+`Badge`, `PrimaryButton`, `SecondaryButton`, `DangerButton` and
+`Switch`, plus inline `Dialog` and `Notice`. Menu items and tabs use named actions just like buttons.
+Menus are inline containers (not OS-native popup menus), and Switch uses the
+existing checkbox renderer. `visible: $binding` collapses a subtree and
+reflows siblings. The application controls the binding and actions. The
+example kit demonstrates toggling a menu. Native focus navigation and bound
+single-line text fields and virtual lists are available; IME, popup positioning and platform
+accessibility are still pending.
+
+`std.glide.widgets` exposes ready-made Tick widget constructors.
+`std.glide.layout` provides row/column/grid geometry,
+`std.glide.navigation` menu items/tabs/panels,
+`std.glide.effects` composable visual modifiers,
+and `std.glide.dialogs` inline notice/panel/action builders (not modal).
+
+`std.glide.theme` provides `Palette`, `dark()`, `light()`, `named()`,
+and `style()`. Pass a custom palette to `std.glide.gld.resolve_themed`;
+per-widget explicit GLD properties win over preset defaults. The runner uses
+the palette surface and style. System theme detection and third-party style
+replicas are not implemented.
+
+`std.tlgp.gpu.config(backend, adapter, require_hardware)` and
+`open_configured` configure the first GPU window. `adapter_count()` and
+`adapter_name(index)` expose PCI render nodes (PCI identity, vendor/device,
+driver). Adapter preference `auto` uses driver defaults; `low`/ `high`
+use a heuristic (boot VGA, NVIDIA discrete preference) rather than measured
+performance or power; one detected adapter leaves default selection alone.
+An explicit numeric index requests the corresponding PCI device and fails
+if EGL cannot confirm it. Unsupported driver selection, multi-NVIDIA exact
+selection and unverified physical devices are limitations. Mesa receives
+DRI_PRIME PCI hints and proprietary NVIDIA receives its PRIME offload hint.
+Selection occurs before initialization and is process-wide. Reusing the
+same policy supports additional windows; changing the adapter requires restarting the program. On this host the tests
+only have Mesa llvmpipe, not a physical multi-GPU machine.
+
+Backend `vulkan` uses native Vulkan compute dispatch, GPU storage buffers,
+SPIR-V pipelines and a Wayland swapchain. Built-in primitives, text masks,
+gradients, shadows and backdrop blur/glass have embedded SPIR-V. Custom GLSL ES
+effects use shaderc to translate the supported fragment subset to compute
+GLSL/SPIR-V; unsupported uniforms or syntax fail with diagnostics. Vulkan
+selects compatible physical devices directly: low prefers integrated GPUs,
+high prefers discrete GPUs, and exact PCI selection requires
+VK_EXT_pci_bus_info. This is not a benchmark-based performance ranking.
+`auto` prefers Vulkan and falls back to EGL on initialization failure or a software-only Vulkan result
+when hardware is required;
+`opengl` and `gles` both mean EGL/OpenGL ES 2, not desktop OpenGL.
+gpu.open defaults to auto; gpu.headless retains the EGL test path on Linux.
+Use open_configured or headless_configured to explicitly select the backend.
+
+Win64 accepts `dx11` and `dx12` using the experimental native C++ adapter.
+DX12 uses D3D11On12, not an independent D3D12 compute implementation.
+Custom Windows effects use HLSL. See examples/directx-project,
+examples/directx-test and examples/aurora.hlsl. Build using
+`sh bootstrap/build_tlgp_windows.sh examples/directx-project build/directx.exe`.
+The Windows C++ adapter and physical Vulkan rendering have not been validated
+on the release build host. DX10, WGPU and X11 are not included.
+`--quality low` defaults to a 30 FPS cap and skips built-in shadows and
+backdrop blur/glass (solid tint remains). Custom GLSL effects still run.
+`--quality high` retains all effects; `--fps` can override the cap.
+This quality setting is independent of GPU selection.
+
+
+## Freestanding objects and bounded C interop
+
+On Linux/Win64 AMD64, fixed byte buffers can cross the C ABI by reference.
+```tick
+extern "C" fn device_read(bytes: ref mut u8[32]): i32
+fn read(): i32 {
+    let mut bytes = zero_bytes(32)
+    return device_read(bytes)
+}
+```
+Use C declarations with a byte pointer and the same documented fixed extent.
+C code must not retain, free, or access outside the buffer. See SPEC for
+the caller's validity and alias obligations. C export entry guards reject
+null, integer wrapping and overlapping exclusive ranges; they cannot
+establish that an arbitrary address is mapped or initialized.
+
+The freestanding example uses a separate assembly entry and no C runtime:
+```sh
+mkdir -p build
+bin/tick emit-library-object examples/freestanding.tk build/core.o
+cc -c bootstrap/freestanding_start.S -o build/start.o
+ld -o build/freestanding build/start.o build/core.o
+./build/freestanding
+nm -u build/core.o
+```
+The final command should have no unresolved symbols. The sample uses only
+integer operations and fixed buffers. It is not a complete kernel: hardware
+privilege transitions, MMIO, interrupts, kernel-specific linker layout,
+SIMD context policy and boot integration remain outside this tested example.
+
+The shared Glide runner is `std.glide.runner.run()`. Both platform entry
+points use it; Win64 uses HLSL rather than GLSL for custom effects.
+Build `examples/glide-windows` via bootstrap/build_tlgp_windows.sh on a
+MinGW-capable host. Select TLGP_BACKEND=dx11/dx12, TLGP_ADAPTER=auto/low/high
+or an index, GLIDE_QUALITY and GLIDE_THEME through the process environment.
+The first argument is the GLD path; an optional second is shader source.
+
+
+### Trusted low-level memory and direct Linux syscalls
+
+The AMD64 assembly bridge is optional and explicitly linked:
+```sh
+cc -c native/system/x86_64_raw.S -o build/raw.o
+bin/tick build app.tk --link build/raw.o
+```
+
+```tick
+use std.mem.raw
+fn write_mmio(mapped_address: usize): bool {
+    let region = raw.assume_mapped(mapped_address, 4096, true) else { return false }
+    let written = raw.write32(region, 0, 1)
+    raw.fence()
+    return written
+}
+```
+This example assumes a valid mapping and a device register for which the
+write is valid. It does not map physical memory or establish privileges.
+Never pass arbitrary hardware addresses from userspace. Supported widths
+are 8/16/32/64, natural alignment is enforced and out-of-range requests
+return absence/false. `raw.syscall6` returns the raw Linux x86-64 signed
+result; negative values are kernel errors. It is a userspace interface.
+Win64 does not expose NT syscall numbers. This is an explicit trust
+boundary, not a new safe pointer syntax.
+
+For shared, ordinary cacheable RAM (never device MMIO), aligned 32/64-bit
+`atomic_load`, `atomic_exchange`, `atomic_add`, `atomic_and`, `atomic_or`,
+`atomic_xor` and `atomic_cas` variants are available, with the word width
+appended to the name. Each returns the observed old word, except load
+which simply returns the current word; CAS succeeds if the old word
+equals the expected value. Addition wraps at the chosen width. Bitwise
+updates use a compare/exchange retry loop and are lock-free, not
+wait-free. Exchange can also be used for an atomic store. All concurrent
+accesses must use compatible atomics; these operations do not prove the
+region lifetime. Invalid bounds, alignment or write permission return none.
+
+The external Kbuild example in `examples/kernel-module` demonstrates how
+a Tick freestanding object can be linked into a native x86-64 module.
+Its `bootstrap/verify_kernel_object.py` preflight accepts a restricted
+integer-only, closed-world ELF object with a bounded non-recursive
+modeled call stack, rejecting hosted dependencies, FP/SIMD, syscalls
+and unmodeled control or stack operations. This is a conservative
+compiler-output check, not a proof of full kernel ABI conformance.
+Kernel build/runtime validation requires matching kernel headers and a
+test VM; it has not been performed in the development environment.
+
+### Native CPU queries
+
+`std.cpu.native` exposes AMD64 processor instructions without using host
+hardware-discovery files or libc. Link the optional assembly adapter:
+
+```sh
+cc -c native/system/x86_64_cpu.S -o build/cpu.o
+bin/tick build app.tk --link build/cpu.o
+```
+
+```tick
+use std.cpu.native as cpu
+fn basic_leaf(): u32? {
+    let registers = cpu.cpuid(0) else { return none }
+    return some(registers.eax)
+}
+```
+
+`cpuid(leaf, subleaf: 0)` returns typed EAX/EBX/ECX/EDX values and
+checks the advertised maximum basic or extended leaf. Subleaf meaning
+is CPU-specific; hypervisor leaf ranges are not exposed. `xcr0()` checks
+XSAVE and OSXSAVE before XGETBV(0), useful for distinguishing reported CPU
+features from enabled extended state. `timestamp_counter()` checks TSC
+support and returns a fenced counter sample; it is not a wall clock,
+calibrated interval or cross-core monotonicity guarantee. These instructions
+require permission in the current context. In particular, host restrictions
+on CPUID or RDTSC are not bypassed or converted to Tick errors. This optional
+bridge is AMD64 only; its Linux runtime and Win64 register ABI are tested,
+with native Windows execution still separate.
+
+### Scope cleanup
+
+```tick
+use std.file
+fn process(): Result<void, file.Error> {
+    let mut slot: usize[1] = [0]
+    let _ = file.open("data.txt", slot) else error cause { return error(cause) }
+    defer file.close_if_open(slot)
+    let _ = file.read(slot) else error cause { return error(cause) }
+    return
+}
+```
+
+The deferred guard covers lexical returns, errors, breaks and continues.
+An explicit close clears the slot, so the guard is idempotent. Guard
+functions suppress cleanup results; where errors matter, call the
+non-void explicit API first. The SDK also offers scoped semaphore slots
+(`semaphore_open`, `semaphore_wait`, `semaphore_signal`,
+`semaphore_close`, `semaphore_close_if_open`), child wait and worker join
+guards.
+
+### Hardware graphics release gates
+
+On a live Linux Wayland GPU session, run:
+```sh
+python3 bootstrap/verify_tlgp_vulkan.py --require-hardware --window
+```
+On a Windows host or with an explicitly configured Win64 runner, run:
+```sh
+python3 bootstrap/verify_tlgp_directx.py --require-hardware --window
+```
+Set TICK and CXX_WIN64 as needed. These strict options fail rather than
+silently accepting missing drivers or runtime environments.
+
+### Scoped virtual memory
+
+`std.mem.mapping` manages anonymous read/write virtual memory on Linux and
+Windows x86-64. Compile and link both optional assembly bridges
+(`native/system/x86_64_raw.S` and `native/system/x86_64_mapping.S`) when
+using it; use the target's assembler on Windows. The Linux bridge makes
+system calls directly and the Windows bridge uses VirtualAlloc/VirtualFree.
+
+```tick
+use std.mem.mapping
+fn example(): bool {
+    let mut slot: usize[2] = [0,0]
+    let _ = mapping.open(4096,slot) else error cause { return false }
+    defer mapping.close_if_open(slot)
+    if not mapping.write32(slot,4,42) { return false }
+    let old = mapping.atomic_or32(slot,4,1) else { return false }
+    return old == 42 and (mapping.atomic_load32(slot,4) else 0) == 43
+}
+```
+
+A slot is a non-escaping fixed array: it cannot be returned or copied as
+an ordinary value. Do not modify or duplicate its words manually. Read/write
+methods check alignment and the requested (not page-rounded) extent.
+For lexical ownership, the short form omits the slot and automatically
+attempts cleanup on scope exit:
+
+```tick
+use std.mem.mapping
+fn check(): bool {
+    let mut area = mapping.open(4096) else error cause { return false }
+    if not area.write32(4,42) { return false }
+    return (area.atomic_load32(4) else 0) == 42
+}
+```
+
+The hidden slot is opaque and may only be loaned to this SDK module.
+Use `let` for read-only loans, `let mut` for writes or explicit close.
+The explicit slot form above remains available for manual lifetimes.
+Automatic cleanup is best-effort; use `area.close()` and check errors
+when close failure matters.
+
+Opening a live slot fails; a successful close clears the slot. The mapping
+does not expose an address as a public return value. All 32/64-bit atomic
+operations are also available on the slot. Loads borrow it read-only;
+updates take an exclusive loan. The API does not transfer mappings to
+workers or prove concurrent lifetime synchronization. This is opt-in
+scoped ownership, not a general affine type system.
+
+### Scoped TCP and UDP
+
+`std.net.scoped` (also `net.scoped`) uses non-escaping `usize[2]` slots
+instead of returning a copyable OS descriptor. Initialize to `[0,0]`,
+open with `tcp_listen`, `tcp_connect`, `tcp_connect_to`, `tcp_accept`,
+`udp_bind` or `udp_connect`, and register `close_if_open` with `defer`.
+The slot rejects incompatible operations, clears before closing a descriptor,
+and refuses to replace an already open resource. As with file slots, do not
+forge or manually copy the implementation words.
+
+### Trusted kernel primitives
+
+The optional `std.sys.kernel` module and
+`native/system/x86_64_kernel.S` provide low-level x86-64 System V ABI
+operations: reading flags, local IRQ save/restore, port I/O, reading the
+fault address (CR2), local TLB invalidation and pause. Privileged operations
+require an authorized kernel environment; support for the CPU does not
+grant permission to execute them. IRQ restoration is a same-CPU operation,
+not a cross-CPU lock. TLB shootdown and device-specific ordering remain
+kernel responsibilities. Only the unprivileged flags/pause operations are
+executed by the Linux conformance test. Privileged instructions are statically
+checked; a matching kernel/VM is required for execution.
+
+
+## Math and Phys
+
+`std.math` offers ready-made formulas: areas, percentages, distance,
+statistics, vectors, linear/quadratic equations, polynomial evaluation and
+derivatives. `math.approximately` and `math.quadratic_check` are numerical
+checks, not symbolic proofs. Use ordinary public Tick functions for your own
+reusable formulas; no additional language syntax is required.
+
+```tick
+use std.phys
+use std.math
+
+fn main(): i32 {
+    let roots = math.solve_quadratic(1.0,-3.0,2.0) else { return 1 }
+    let force = phys.force_si(phys.Mass(2.0),phys.Acceleration(5.0)) else { return 2 }
+    print(roots.first)
+    print(force.newtons)
+    return 0
+}
+```
+
+The distinct SI records prevent accidental interchange at typed call sites,
+but do not implement general dimensional analysis. Invalid domains and
+unrepresentable finite results return none where the signature is optional.
+
+`phys.spring_step` integrates scalar underdamped, critically damped and
+overdamped motion analytically. Supply angular frequency in inverse seconds,
+damping ratio, and elapsed seconds. `critical_step` remains available.
+
+### Exact formula identities
+
+`std.math.formula` supports univariate polynomials with signed 64-bit integer
+coefficients, ordered from constant term to highest degree. It expands
+products, adds polynomials, computes exact symbolic derivatives, evaluates
+at an integer argument, and proves equality by comparing coefficients.
+The empty coefficient array denotes zero. Up to 256 coefficients are
+supported. Checked overflow or an excessive degree returns failure;
+operations require empty output arrays and leave them empty on failure.
+It is not a general symbolic algebra or theorem-proving system.
+
+```tick
+use std.math.formula
+
+fn main(): i32 {
+    let mut a: i64[] = array_new()
+    let mut expected: i64[] = array_new()
+    let mut expanded: i64[] = array_new()
+    if not formula.coefficients(a,1,1) { return 1 }
+    if not formula.coefficients(expected,1,2,1) { return 2 }
+    if not formula.multiply(a,a,expanded) { return 3 }
+    let proven = formula.equal(expanded,expected) else { return 4 }
+    return if proven { 0 } else { 5 }
+}
+```
+
+This proves (1+x)² = 1+2x+x² exactly. Physics formulas that reduce to
+integer polynomial identities can use the same tools; arbitrary real-valued
+functions still use numerical checks.
+
+### Physical scenes
+
+`std.phys.world` simulates translating spheres and axis-aligned boxes, in
+3D or planar mode (circles and rectangles in XY). Body mass zero is static;
+nonzero mass, position, velocity, force, restitution and friction are explicit.
+Use `world.step` at a fixed frame interval, for example 1/60 second, with a
+configuration of gravity, substeps and collision iterations. The solver
+uses semi-implicit Euler, contact normals, impulse response, penetration
+correction and Coulomb friction. Forces act for one step and are then cleared.
+Failed steps leave caller-owned bodies unchanged. The solver is limited to
+1024 bodies, 64 substeps, 32 iterations and a 0.25-second step. It is a
+translational baseline: no rotations, joints, continuous collision detection,
+arbitrary convex meshes, soft bodies, sleeping or broad-phase acceleration.
+
+### Angular planar rigid bodies
+
+`std.phys.rigid2` adds angular inertia, torque, off-centre impulses, circles,
+rotated boxes with separating-axis contacts, friction, restitution, and
+local-anchor distance joints. Use fixed timesteps and separate substeps.
+A mass of zero is static. This API is distinct from the 3D translational
+world. It uses a single contact feature per pair and is not a continuous
+collision detector, a general three-dimensional constraint
+engine. See the tested example in
+`bootstrap/stdlib_phys_rigid2_conformance.tk`.
+
+### Angular spatial rigid bodies
+
+`std.phys.rigid3` provides spheres, oriented boxes, quaternion orientation,
+local principal-axis inertia, angular momentum, off-centre impulses, torque,
+restitution, Coulomb friction and local-anchor distance joints. Its oriented
+box contacts test 15 separating axes. The solver uses fixed substeps and
+single-contact impulses; it does not provide stacking manifolds, continuous
+collision detection or arbitrary mesh collisions. Limits: 1024 bodies, 4096
+joints, 64 substeps, 32 iterations, and a 0.25-second step.
+
+```tick
+use std.phys.rigid3 as rigid
+use std.math
+use std.tlgp.scene as scene
+
+fn main(): i32 {
+    let mut bodies: rigid.Body[] = array_new()
+    let joints: rigid.Joint[] = array_new()
+    let box = rigid.box(math.Vec3(0.0,3.0,0.0),math.Vec3(0.5,0.5,0.5),1.0) else { return 1 }
+    if not bodies.push(box) { return 2 }
+    if not rigid.step(bodies,joints,rigid.config(math.Vec3(0.0,-9.81,0.0)),1.0/60.0) { return 3 }
+    let body = bodies.get(0) else { return 4 }
+    let transform = scene.Transform(body.position,body.orientation,math.Vec3(1.0,1.0,1.0))
+    let point = scene.transform_point(transform,math.Vec3(0.0,0.0,0.0)) else { return 5 }
+    return 0
+}
+```
+
+See `bootstrap/stdlib_phys_rigid3_conformance.tk` for tested collision,
+pendulum, impulse and rendered geometry integration.
+
+## Glide animation and interaction
+
+`std.glide.animation` supplies linear, cubic and smooth easing, scalar
+keyframes, one-shot/repeat/ping-pong playback, and independent transforms
+for scale, position and opacity. A keyframe's curve is the incoming interval.
+Use `gui.render_transforms` to apply your own transforms to named widget IDs
+or `gui.render_interactions` for spring-based pointer interactions. Visual
+motion never modifies the logical hit rectangle. Buttons expand and stretch
+toward the pointer while pressed and settle naturally on release. Keyboard
+Tab and Shift+Tab move focus; Enter/Space activate buttons and checkboxes
+through `std.glide.focus`. Programs can use the separate focus and render APIs.
+
+GLD Row/Column `justify` supports start, center, end and space-between on
+the main axis; `align` controls the cross axis. Grid uses `columns` and
+`gap`; Stack overlays children in draw order. On Grid and Stack, `align`
+sets horizontal alignment and `justify` sets vertical alignment.
+Text supports `text-align: start | center | end` in native GPU rendering.
+Use `--theme lumios` for the neutral dark palette.
+
+`effect: liquid-glass` adds a lens-like edge highlight, backdrop blur and
+refraction. Set background RGBA alpha for matteness (0 is clear, 255 is
+opaque tint), and `blur` in pixels; `opacity` controls the entire layer.
+`std.glide.effects.liquid_glass` exposes the same material in native Tick.
+For direct TLGP mode 6, color is the tint and color2 alpha is layer opacity.
+The old blur and glass modes are retained.
+
+### Virtual scrolling
+
+`ScrollList` lays out only complete visible rows, each with the requested
+`row-height` and optional gap. Bind to a nonnegative integer offset;
+`gld.scroll_list` changes it one row at a time using pointer coordinates.
+The native runner applies vertical wheel events automatically. Offscreen
+rows are not drawn or hit-testable. Smooth pixel clipping/scrolling is not
+part of this control.
+
+```gld
+ScrollList {
+    bind: "offset"
+    row-height: 40
+    gap: 6
+    Button { text: "First" }
+    Button { text: "Second" }
+    Button { text: "Third" }
+}
+```
+
+## 3D graphics
+
+`std.tlgp.scene` provides cameras, projection, near/far clipping, opaque
+triangles, indexed faces, transforms and flat directional lighting. The
+portable CPU path draws to an RGB surface with reciprocal-depth testing.
+The OpenGL ES path uses homogeneous clip coordinates and native depth
+testing; call `gpu.clear` once per frame to reset depth, and
+`scene.draw_gpu` or `scene.draw_mesh_gpu` for graphics. UI rectangles may
+be drawn over the resulting scene. Test `gpu.mesh_supported(window)` before
+using the mesh path. It returns false on backends without the mesh pipeline.
+Vulkan and DirectX implement the same opaque mesh interface using compute
+rasterization and storage-buffer depth. OpenGL ES readback is verified;
+Vulkan shader compilation is verified but runtime rendering requires an ICD.
+The Windows adapter still needs compilation and native execution. Hardware
+acceleration is separate from pipeline availability: llvmpipe executes the
+OpenGL API in software.
+
+`math.quaternion_axis`, `quaternion_mul`, `quaternion_rotate` and
+`quaternion_slerp` support 3D orientation. The mesh API validates face
+indices before rendering and keeps vertex and face arrays caller-owned.
+Texture sampling, skeletal animation, advanced materials and model-file
+import are not implemented.
+
+## ZIP archives and raw compression
+
+`std.compress.deflate` implements raw RFC 1951 streams: stored, fixed and
+dynamic Huffman decoding, and fixed-Huffman LZ77 encoding. The codec bounds
+input and decoded output to 64 MiB per call, and rolls back a failed append.
+It does not write zlib or gzip headers.
+
+`std.archive.zip` reads ZIP32 methods 0 and 8, including streaming data
+descriptors, directory names and archive comments. Call `add` for every
+entry, then `finish`; specify `compress: true` or pass true as the final
+argument to select DEFLATE when it shrinks the data. Read/extract validate
+CRC-32 and local/central directory consistency. Limits: 64 MiB compressed
+archive, 64 MiB total expanded data, 4096 entries. Names are safe relative
+slash-separated paths, with directories ending in slash. ZIP64, encryption,
+split archives and arbitrary local record ordering are not supported. The
+codec never extracts filesystem paths itself; applications own that policy.
+
+## Publishing library packages
+
+Use the [registry guide](../registry/README.md). Package authors build and
+test `library.tkl`, commit it with its source and license, and submit a pull
+request with the exact Git commit and archive SHA-256. The registry is
+append-only and currently empty. Consumers explicitly select a trusted local
+index, name and version:
+
+```sh
+tick registry check /path/to/index.txt
+tick registry add /path/to/index.txt name 1.0.0
+```
+
+The compiler fetches the GitHub commit, checks the raw archive hash and
+internal name/version before adding it to the existing locked dependency
+cache. There is no automatic network access during builds or dependency
+solver. The registry repository itself has not been published.

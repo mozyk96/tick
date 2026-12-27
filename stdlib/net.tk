@@ -1,30 +1,31 @@
 // Networking namespaces and the compatible IPv4 TCP interface.
-use module(net_core) as core
-pub use module(net_addr) as address
-pub use module(net_dns) as dns
-pub use module(net_tcp) as tcp
-pub use module(net_udp) as udp
-pub use module(net_http) as http
-pub struct IPv4 {
-    a: u8
-    b: u8
-    c: u8
-    d: u8
+use std.net.core as core
+public use std.net.addr as address
+public use std.net.dns as dns
+public use std.net.tcp as tcp
+public use std.net.udp as udp
+public use std.net.scoped as scoped
+public use std.net.http as http
+public struct IPv4 {
+    public a: u8
+    public b: u8
+    public c: u8
+    public d: u8
 }
 
-pub struct Socket {
-    handle: usize
+public struct Socket {
+    public handle: usize
 }
 
-pub struct SocketAddress {
-    ip: IPv4
-    port: u16
+public struct SocketAddress {
+    public ip: IPv4
+    public port: u16
 }
 
 // Parse four decimal octets. Leading zeros are rejected except for zero itself.
-pub fn parse_ipv4(value: text): IPv4? {
+public fn parse_ipv4(value: text): IPv4? {
     let length = text_len(value)
-    if length < 7 || length > 15 { return none }
+    if length < 7 or length > 15 { return none }
     let mut octets: u8[4] = array_fill(0, 4)
     let mut part: usize = 0
     let mut number: u16 = 0
@@ -32,70 +33,70 @@ pub fn parse_ipv4(value: text): IPv4? {
     for i in 0..length {
         let byte = text_byte(value, i) else { return none }
         if byte == 46 {
-            if digits == 0 || part >= 3 || number > 255 { return none }
-            if !array_set(octets, part, u8(number)) { return none }
+            if digits == 0 or part >= 3 or number > 255 { return none }
+            if not array_set(octets, part, u8(number)) { return none }
             part = part + 1
             number = 0
             digits = 0
         } else {
-            if byte < 48 || byte > 57 || digits >= 3 || number > 25 ||
-                (digits != 0 && number == 0) { return none }
+            if byte < 48 or byte > 57 or digits >= 3 or number > 25 or
+                (digits != 0 and number == 0) { return none }
             number = number * 10 + u16(byte - 48)
             digits = digits + 1
         }
     }
-    if part != 3 || digits == 0 || number > 255 { return none }
-    let a = array_get(octets, 0) else { return none }
-    let b = array_get(octets, 1) else { return none }
-    let c = array_get(octets, 2) else { return none }
+    if part != 3 or digits == 0 or number > 255 { return none }
+    let a = octets.get(0) else { return none }
+    let b = octets.get(1) else { return none }
+    let c = octets.get(2) else { return none }
     return some(IPv4(a, b, c, u8(number)))
 }
 
-fn endpoint(ip: IPv4, port: u16): address::Endpoint {
-    return address::Endpoint(address::ipv4(ip.a, ip.b, ip.c, ip.d), port)
+fn endpoint(ip: IPv4, port: u16): address.Endpoint {
+    return address.Endpoint(address.ipv4(ip.a, ip.b, ip.c, ip.d), port)
 }
 
-pub fn connect(ip: IPv4, port: u16): Socket? {
-    let fd = core::socket(endpoint(ip, port), 0) else { return none }
+public fn connect(ip: IPv4, port: u16): Socket? {
+    let fd = core.socket(endpoint(ip, port), 0) else { return none }
     return some(Socket(fd))
 }
 
-pub fn listen(ip: IPv4, port: u16): Socket? {
-    let fd = core::socket(endpoint(ip, port), 1) else { return none }
+public fn listen(ip: IPv4, port: u16): Socket? {
+    let fd = core.socket(endpoint(ip, port), 1) else { return none }
     return some(Socket(fd))
 }
 
-pub fn local_address(socket: Socket): SocketAddress? {
-    let endpoint = core::local(socket.handle) else { return none }
+public fn local_address(socket: Socket): SocketAddress? {
+    let endpoint = core.local(socket.handle) else { return none }
     if endpoint.ip.version != 4 { return none }
     let octets = endpoint.ip.first
     return some(SocketAddress(IPv4(u8((octets >> 24) & 255), u8((octets >> 16) & 255),
         u8((octets >> 8) & 255), u8(octets & 255)), endpoint.port))
 }
 
-pub fn local_port(socket: Socket): u16? {
+public fn local_port(socket: Socket): u16? {
     let endpoint = local_address(socket) else { return none }
     return some(endpoint.port)
 }
 
-pub fn accept(listener: Socket): Socket? {
-    let fd = core::accept(listener.handle) else { return none }
+public fn accept(listener: Socket): Socket? {
+    let fd = core.accept(listener.handle) else { return none }
     return some(Socket(fd))
 }
 
 // A successful receive of zero bytes with a nonzero count indicates EOF.
-pub fn receive(socket: Socket, bytes: mut u8[4096], offset: usize, count: usize): usize? {
-    return core::receive(socket.handle, bytes, offset, count)
+public fn receive(socket: Socket, bytes: ref mut u8[4096], offset: usize, count: usize): usize? {
+    return core.receive(socket.handle, bytes, offset, count)
 }
 
-pub fn send(socket: Socket, bytes: u8[4096], offset: usize, count: usize): usize? {
-    return core::send(socket.handle, bytes, offset, count)
+public fn send(socket: Socket, bytes: ref u8[4096], offset: usize, count: usize): usize? {
+    return core.send(socket.handle, bytes, offset, count)
 }
 
-pub fn send_all(socket: Socket, bytes: u8[4096], offset: usize, count: usize): bool {
-    return core::send_all(socket.handle, bytes, offset, count)
+public fn send_all(socket: Socket, bytes: ref u8[4096], offset: usize, count: usize): bool {
+    return core.send_all(socket.handle, bytes, offset, count)
 }
 
-pub fn close(socket: Socket): bool {
-    return core::close(socket.handle)
+public fn close(socket: Socket): bool {
+    return core.close(socket.handle)
 }

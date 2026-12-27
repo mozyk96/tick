@@ -1,8 +1,8 @@
-use module(alias_value) as values
-use module(alias_value) as other
-use module(alias_namespace) as namespace
+use project.alias_value as values
+use project.alias_value as other
+use project.alias_namespace as namespace
 
-fn as(token: values::Token): i32 {
+fn as(token: values.Token): i32 {
     return token.value
 }
 
@@ -10,6 +10,6 @@ fn main(): i32 {
     if as(values(7)) != 7 { return 1 }
     if other.call(8).value != 8 { return 2 }
     if namespace.nested.leaf.call(9).value != 9 { return 3 }
-    print(as(other::token()))
+    print(as(other.token()))
     return 0
 }

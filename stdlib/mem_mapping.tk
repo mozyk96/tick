@@ -1,0 +1,177 @@
+// Owned anonymous virtual memory, without exposing a copyable address.
+// Slot starts at [0,0], is non-escaping, and is never edited by callers.
+use std.mem.raw
+
+extern "C" fn tick_mapping_open(size: usize): usize
+extern "C" fn tick_mapping_close(base: usize, size: usize): u32
+
+public struct Error {
+    public code: u8
+}
+
+public fn supported(): bool {
+    return target.arch == x86_64 and (target.os == linux or target.os == windows)
+}
+
+fn allocate(size: usize): usize? {
+    let base = tick_mapping_open(size)
+    if base == 0 { return none }
+    return some(base)
+}
+
+fn release(base: usize, size: usize): bool {
+    return tick_mapping_close(base,size) != 0
+}
+
+public fn open(size: usize, slot: ref mut usize[2]): Result<void, Error> {
+    if not supported() or size == 0 { return error(Error(1)) }
+    if (slot.get(0) else 1) != 0 or (slot.get(1) else 1) != 0 { return error(Error(2)) }
+    let base = allocate(size) else { return error(Error(3)) }
+    let valid = raw.assume_mapped(base,size,true) else {
+        let _ = release(base,size)
+        return error(Error(3))
+    }
+    if not array_set(slot,0,base) or not array_set(slot,1,raw.length(valid)) {
+        let _clear_address = array_set(slot,0,usize(0))
+        let _clear_size = array_set(slot,1,usize(0))
+        let _ = release(base,size)
+        return error(Error(2))
+    }
+    return
+}
+
+fn region(slot: ref usize[2], writable: bool = false): raw.Region? {
+    let base = slot.get(0) else { return none }
+    let size = slot.get(1) else { return none }
+    return raw.assume_mapped(base,size,writable)
+}
+
+public fn length(slot: ref usize[2]): usize {
+    let memory = region(slot) else { return 0 }
+    return raw.length(memory)
+}
+
+public fn read8(slot: ref usize[2], offset: usize): u8? {
+    let memory = region(slot) else { return none }
+    return raw.read8(memory,offset)
+}
+
+public fn read16(slot: ref usize[2], offset: usize): u16? {
+    let memory = region(slot) else { return none }
+    return raw.read16(memory,offset)
+}
+
+public fn read32(slot: ref usize[2], offset: usize): u32? {
+    let memory = region(slot) else { return none }
+    return raw.read32(memory,offset)
+}
+
+public fn read64(slot: ref usize[2], offset: usize): u64? {
+    let memory = region(slot) else { return none }
+    return raw.read64(memory,offset)
+}
+
+public fn write8(slot: ref mut usize[2], offset: usize, value: u8): bool {
+    let memory = region(slot,true) else { return false }
+    return raw.write8(memory,offset,value)
+}
+
+public fn write16(slot: ref mut usize[2], offset: usize, value: u16): bool {
+    let memory = region(slot,true) else { return false }
+    return raw.write16(memory,offset,value)
+}
+
+public fn write32(slot: ref mut usize[2], offset: usize, value: u32): bool {
+    let memory = region(slot,true) else { return false }
+    return raw.write32(memory,offset,value)
+}
+
+public fn write64(slot: ref mut usize[2], offset: usize, value: u64): bool {
+    let memory = region(slot,true) else { return false }
+    return raw.write64(memory,offset,value)
+}
+
+// Bounded atomic access to the owned mapping. Mutation retains an exclusive
+// slot loan. The mapping must not be closed while an access is active.
+public fn atomic_load32(slot: ref usize[2], offset: usize): u32? {
+    let memory = region(slot) else { return none }
+    return raw.atomic_load32(memory,offset)
+}
+
+public fn atomic_exchange32(slot: ref mut usize[2], offset: usize, value: u32): u32? {
+    let memory = region(slot,true) else { return none }
+    return raw.atomic_exchange32(memory,offset,value)
+}
+
+public fn atomic_add32(slot: ref mut usize[2], offset: usize, value: u32): u32? {
+    let memory = region(slot,true) else { return none }
+    return raw.atomic_add32(memory,offset,value)
+}
+
+public fn atomic_and32(slot: ref mut usize[2], offset: usize, value: u32): u32? {
+    let memory = region(slot,true) else { return none }
+    return raw.atomic_and32(memory,offset,value)
+}
+
+public fn atomic_or32(slot: ref mut usize[2], offset: usize, value: u32): u32? {
+    let memory = region(slot,true) else { return none }
+    return raw.atomic_or32(memory,offset,value)
+}
+
+public fn atomic_xor32(slot: ref mut usize[2], offset: usize, value: u32): u32? {
+    let memory = region(slot,true) else { return none }
+    return raw.atomic_xor32(memory,offset,value)
+}
+
+public fn atomic_cas32(slot: ref mut usize[2], offset: usize, expected: u32, desired: u32): u32? {
+    let memory = region(slot,true) else { return none }
+    return raw.atomic_cas32(memory,offset,expected,desired)
+}
+
+public fn atomic_load64(slot: ref usize[2], offset: usize): u64? {
+    let memory = region(slot) else { return none }
+    return raw.atomic_load64(memory,offset)
+}
+
+public fn atomic_exchange64(slot: ref mut usize[2], offset: usize, value: u64): u64? {
+    let memory = region(slot,true) else { return none }
+    return raw.atomic_exchange64(memory,offset,value)
+}
+
+public fn atomic_add64(slot: ref mut usize[2], offset: usize, value: u64): u64? {
+    let memory = region(slot,true) else { return none }
+    return raw.atomic_add64(memory,offset,value)
+}
+
+public fn atomic_and64(slot: ref mut usize[2], offset: usize, value: u64): u64? {
+    let memory = region(slot,true) else { return none }
+    return raw.atomic_and64(memory,offset,value)
+}
+
+public fn atomic_or64(slot: ref mut usize[2], offset: usize, value: u64): u64? {
+    let memory = region(slot,true) else { return none }
+    return raw.atomic_or64(memory,offset,value)
+}
+
+public fn atomic_xor64(slot: ref mut usize[2], offset: usize, value: u64): u64? {
+    let memory = region(slot,true) else { return none }
+    return raw.atomic_xor64(memory,offset,value)
+}
+
+public fn atomic_cas64(slot: ref mut usize[2], offset: usize, expected: u64, desired: u64): u64? {
+    let memory = region(slot,true) else { return none }
+    return raw.atomic_cas64(memory,offset,expected,desired)
+}
+
+public fn close(slot: ref mut usize[2]): Result<void, Error> {
+    let memory = region(slot) else { return error(Error(2)) }
+    let base = slot.get(0) else { return error(Error(2)) }
+    if not release(base,raw.length(memory)) { return error(Error(4)) }
+    if not array_set(slot,0,usize(0)) or not array_set(slot,1,usize(0)) { return error(Error(2)) }
+    return
+}
+
+public fn close_if_open(slot: ref mut usize[2]) {
+    if length(slot) == 0 { return }
+    let _ = close(slot)
+}

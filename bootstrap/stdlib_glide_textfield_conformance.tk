@@ -1,0 +1,23 @@
+use std.glide
+use std.glide.gld as gld
+use std.glide.focus as focus
+use std.text as strings
+use std.tlgp
+fn main(): i32 {
+    let mut widgets: glide.Widget[] = array_new()
+    let mut actions: gld.Action[] = array_new()
+    let mut bindings: gld.Binding[] = array_new()
+    if not gld.set_binding(bindings,"name","Hello") { return 1 }
+    let doc = "Column {{ Input {{ id: \"name\"; bind: \"name\"; on-change: \"changed\" }} }}"
+    let _ = gld.resolve_document(doc,tlgp.Rect(0,0,100,80),bindings,widgets,actions) else error cause { return 2 }
+    let widget = gld.widget_named(widgets,"name") else { return 3 }
+    if widget.kind != 9 or not strings.equal(widget.label,"Hello") or not gld.apply_text(bindings,widget,"Привіт") { return 4 }
+    let result = bindings.get(0) else { return 5 }
+    if not strings.equal(result.value,"Привіт") { return 6 }
+    if focus.pick(widgets,widget.id) == none { return 7 }
+    let hit = glide.hit(widgets,10,10) else { return 8 }
+    if hit != widget.id { return 9 }
+    let invalid = gld.resolve_document("Column {{ Input {{ text: \"unbound\" }} }}",tlgp.Rect(0,0,100,80),bindings,widgets,actions)
+    let invalid_count = invalid else error cause { return 0 }
+    return 10
+}

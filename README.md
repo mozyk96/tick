@@ -1,24 +1,44 @@
-# Tick 1.0.0-rc.1
+# Tick 1.0.0
 
-Tick is a native systems language with a self-hosted compiler and the TKC
-configuration format. The [RC.2 development checkpoint](RC2_PROGRESS.md)
-uses verified native seeds and retains the RC.1 language and version.
+Tick is a native, self-hosted systems programming language built around
+checked arithmetic, explicit resource ownership, UTF-8 text and direct
+native object generation. The compiler and SDK are written in Tick;
+small platform adapters bridge operating-system and graphics APIs.
 
-RC.1 adds [generic functions and structures](docs/SPEC.md#generics),
-[methods](docs/SPEC.md#methods), [native worker batches](docs/SDK.md#workers-and-stream-transfer),
-[source packages](docs/SDK.md#source-packages) and [Smart Build](docs/SDK.md#smart-build).
-See the [release checklist](RC1_CHECKLIST.md) for local verification.
+- **Language:** generics, methods, lexical memory checks, checked conversions,
+  native C interoperability, scoped files, sockets and mappings, atomics and
+  low-level primitives.
+- **SDK:** file and network I/O, cryptography, JSON/TOML/TKC, collections,
+  binary streams, Math (including exact polynomial identities), 2D/3D rigid-body Phys, DEFLATE and ZIP32 archives.
+- **TLGP:** portable raster graphics and native GPU-backed 2D windows,
+  Unicode text, shader effects, liquid glass, indexed 3D meshes with CPU or
+  native OpenGL depth testing; Vulkan/DirectX mesh paths await runtime validation.
+- **Glide:** native Tick UI on TLGP: GLD layouts, buttons, controls, bindings,
+  hot reload, physical interaction motion, keyframes, keyboard navigation, editable Unicode fields, system clipboard and virtual scroll lists.
+- **Packages:** versioned .tkl sources/native objects, reproducible pins and
+  digests, GitHub installation, and an append-only community index format.
+- **Setup:** native Glide installation UI and a shared verified CLI backend.
 
-The [SDK guide](docs/SDK.md), [standard-library reference](docs/API.md)
-and [offline HTML](docs/API.html) include runnable file, hardware and
-HTTP examples. See [release verification](DEVELOPMENT_STATUS.md) and
-[platform limits](KNOWN_ISSUES.md).
+**Tick 1.0.0 establishes the stable 1.x API baseline.**
+Download the verified Linux package and checksums from [GitHub Releases](https://github.com/mozyk96/tick/releases/tag/v1.0.0).
+Linux x86-64 is the verified reference host. Physical Vulkan, native
+Windows DirectX and additional hosted architectures require separate runtime
+verification. Read [known limits](KNOWN_ISSUES.md) and the
+[compatibility policy](docs/COMPATIBILITY.md).
+
+Start with the [SDK guide](docs/SDK.md), [API reference](docs/API.md),
+[language specification](docs/SPEC.md), [installation guide](INSTALL.md),
+and [registry guide](registry/README.md). Offline HTML is generated from the
+current Markdown references.
 
 ## Build and use
 
+The source checkout launcher `bin/tick` verifies and unpacks the native seed
+on first use (requires zstd). The installed SDK contains the native ELF directly.
+
 On x86-64 GNU/Linux, follow the [bootstrap setup](bootstrap/README.md).
 The fixed point requires zstd, GNU utilities and the same linker used
-for the seed (Zig 0.17.1 as `cc`). Ordinary builds need a linker driver
+for the seed (the system `cc` with the deterministic seed-linker wrapper). Ordinary builds need a linker driver
 for the selected target.
 
 ```sh
@@ -78,3 +98,50 @@ See the [language specification](docs/SPEC.md), [compiler design](docs/COMPILER.
 [safety rules](docs/SAFETY.md), [memory model](docs/MEMORY.md),
 [TKC format](docs/TKC.md), [SDK](docs/SDK.md), [roadmap](docs/ROADMAP.md), and
 [development status](DEVELOPMENT_STATUS.md).
+
+
+## Native Glide on Linux Wayland
+
+Install the system Vulkan loader, GPU Vulkan ICD, EGL/OpenGL ES, Wayland client/egl, Pango and Cairo
+runtime libraries and a C compiler. The optional platform adapter is linked
+only into graphical programs; Tick's native compiler and portable SDK
+continue to work without these graphics libraries.
+
+```sh
+bin/glide check examples/window.gld
+bin/glide run examples/window.gld
+bin/glide run examples/window.gld --fps 120
+bin/glide run examples/window.gld --effect aurora examples/aurora.glsl
+```
+
+The native app prefers Vulkan in auto mode, falling back to EGL if Vulkan initialization fails or only a software Vulkan device is found while hardware is required. Hardware rendering is required by default; `--software` permits software rendering. Custom Vulkan effects require libshaderc; built-in effects use bundled SPIR-V.
+Run `python3 bootstrap/verify_tlgp_wayland.py` for graphics/shader and Wayland
+protocol integration tests (requires libwayland-server for the isolated test
+compositor). See [native graphics](docs/SDK.md#native-wayland-and-gpu).
+
+### Component kit and project targets
+
+`bin/glide gpus` lists PCI render adapters; `bin/glide run examples/kit.gld
+--backend opengl --gpu low --quality low --theme light` uses the UI kit.
+See SDK.md for GPU policy limitations and custom palettes. `build.targets`
+in project.tkc builds multiple native targets with the appropriate linkers.
+For automatic graphics linking see examples/glide-project. Explicit Vulkan:
+```sh
+bin/glide run examples/kit.gld --backend vulkan --gpu high
+python3 bootstrap/verify_tlgp_vulkan.py
+```
+The experimental Win64 DirectX adapter provides DX11 and DX12 (D3D11On12).
+Build with a recent MinGW-w64 C++ toolchain:
+```sh
+sh bootstrap/build_tlgp_windows.sh examples/directx-project build/directx.exe
+```
+The portable Glide runner can also be built for Win64:
+```sh
+sh bootstrap/build_tlgp_windows.sh examples/glide-windows build/glide.exe
+```
+Run `glide.exe examples/kit.gld` or supply `examples/aurora.hlsl` as the
+second argument for a custom effect. Set TLGP_BACKEND=dx11 or dx12 before
+launch to select the API. DX10 is not supported. No Vulkan ICD or Windows toolchain was available on
+the current development host: Vulkan shader compilation and Windows COFF output
+were checked, but actual Vulkan rendering and Windows adapter compilation
+and execution remain unverified.

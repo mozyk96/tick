@@ -1,10 +1,10 @@
-use module(text) as strings
+use std.text as strings
 
 fn ascii_lower(byte: u8): u8 {
-    return if byte >= 65 && byte <= 90 { byte + 32 } else { byte }
+    return if byte >= 65 and byte <= 90 { byte + 32 } else { byte }
 }
 
-pub fn equals_name(line: text, length: usize, name: text): bool {
+public fn equals_name(line: text, length: usize, name: text): bool {
     if length != text_len(name) { return false }
     for i in usize(0)..length {
         let value = text_byte(line, i) else { return false }
@@ -14,24 +14,24 @@ pub fn equals_name(line: text, length: usize, name: text): bool {
     return true
 }
 
-pub fn header_name_byte(value: u8): bool {
-    return (value >= 48 && value <= 57) || (value >= 65 && value <= 90) ||
-        (value >= 97 && value <= 122) || value == 33 || value == 35 || value == 36 ||
-        value == 37 || value == 38 || value == 39 || value == 42 || value == 43 ||
-        value == 45 || value == 46 || value == 94 || value == 95 || value == 96 ||
-        value == 124 || value == 126
+public fn header_name_byte(value: u8): bool {
+    return (value >= 48 and value <= 57) or (value >= 65 and value <= 90) or
+        (value >= 97 and value <= 122) or value == 33 or value == 35 or value == 36 or
+        value == 37 or value == 38 or value == 39 or value == 42 or value == 43 or
+        value == 45 or value == 46 or value == 94 or value == 95 or value == 96 or
+        value == 124 or value == 126
 }
 
-pub fn valid_request_header(line: text): bool {
-    let delimiter = strings::find(line, ":") else { return false }
-    if delimiter == 0 || equals_name(line, delimiter, "host") ||
-        equals_name(line, delimiter, "content-length") || equals_name(line, delimiter, "transfer-encoding") ||
-        equals_name(line, delimiter, "connection") || equals_name(line, delimiter, "expect") ||
-        equals_name(line, delimiter, "trailer") || equals_name(line, delimiter, "upgrade") { return false }
+public fn valid_request_header(line: text): bool {
+    let delimiter = strings.find(line, ":") else { return false }
+    if delimiter == 0 or equals_name(line, delimiter, "host") or
+        equals_name(line, delimiter, "content-length") or equals_name(line, delimiter, "transfer-encoding") or
+        equals_name(line, delimiter, "connection") or equals_name(line, delimiter, "expect") or
+        equals_name(line, delimiter, "trailer") or equals_name(line, delimiter, "upgrade") { return false }
     for i in usize(0)..text_len(line) {
         let byte = text_byte(line, i) else { return false }
-        if i < delimiter && !header_name_byte(byte) { return false }
-        if i > delimiter && ((byte < 32 && byte != 9) || byte == 127) { return false }
+        if i < delimiter and not header_name_byte(byte) { return false }
+        if i > delimiter and ((byte < 32 and byte != 9) or byte == 127) { return false }
     }
     return true
 }

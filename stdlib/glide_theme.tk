@@ -1,0 +1,39 @@
+use std.glide
+use std.tlgp
+use std.text as strings
+
+public struct Palette {
+    public surface: tlgp.Color
+    public panel: tlgp.Color
+    public text_color: tlgp.Color
+    public muted: tlgp.Color
+    public accent: tlgp.Color
+    public on_accent: tlgp.Color
+    public danger: tlgp.Color
+    public hover: tlgp.Color
+    public pressed: tlgp.Color
+    public radius: usize
+}
+
+public fn dark(): Palette {
+    return Palette(tlgp.rgb(19,23,32),tlgp.rgb(34,42,55),tlgp.rgb(240,244,250),tlgp.rgb(153,169,192),tlgp.rgb(39,100,204),tlgp.rgb(255,255,255),tlgp.rgb(174,49,64),tlgp.rgb(57,78,117),tlgp.rgb(39,62,105),8)
+}
+
+public fn light(): Palette {
+    return Palette(tlgp.rgb(244,246,250),tlgp.rgb(228,233,242),tlgp.rgb(27,35,48),tlgp.rgb(82,96,116),tlgp.rgb(35,87,185),tlgp.rgb(255,255,255),tlgp.rgb(173,41,54),tlgp.rgb(207,218,236),tlgp.rgb(185,202,230),8)
+}
+
+public fn lumios(): Palette {
+    return Palette(tlgp.rgb(20,20,22),tlgp.rgb(36,36,39),tlgp.rgb(245,245,246),tlgp.rgb(160,160,165),tlgp.rgb(235,235,237),tlgp.rgb(22,22,24),tlgp.rgb(100,100,105),tlgp.rgb(85,85,89),tlgp.rgb(65,65,69),18)
+}
+
+public fn named(name: text): Palette? {
+    if strings.equal(name,"dark") or strings.equal(name,"default") { return some(dark()) }
+    if strings.equal(name,"lumios") { return some(lumios()) }
+    if strings.equal(name,"light") { return some(light()) }
+    return none
+}
+
+public fn style(palette: Palette): glide.Style {
+    return glide.Style(palette.panel,palette.text_color,palette.hover,palette.pressed,8,6)
+}

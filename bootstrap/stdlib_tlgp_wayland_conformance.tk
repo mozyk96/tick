@@ -1,0 +1,52 @@
+use std.tlgp
+use std.tlgp.gpu as gpu
+use std.text as strings
+fn main(): i32 {
+    let window = gpu.open("TLGP conformance",100,80,false) else error cause {
+        print(gpu.last_error() else "open failed")
+        return 1
+    }
+    let size = gpu.size(window)
+    if size.width != 96 or size.height != 64 { return 2 }
+    if not gpu.clear(window,tlgp.rgb(20,30,40)) { return 3 }
+    if not gpu.rectangle(window,tlgp.Rect(10,10,50,40),tlgp.rgb(250,50,10),4.0) { return 4 }
+    if not gpu.present(window) { return 5 }
+    let text_test = arg_at(0) != none
+    let clipboard_test = strings.equal(arg_at(0) else "","clipboard")
+    let mut clipboard_done = false
+    let mut latin = false
+    let mut ukrainian = false
+    let mut press = false
+    let mut release = false
+    let mut closed = false
+    for i in 0..30 {
+        if not gpu.pump(window,100) { break }
+        while true {
+            let event = gpu.next_event(window) else { break }
+            if event.kind == gpu.press_event() and event.x == 24 and event.y == 32 { press = true }
+            if event.kind == gpu.release_event() and event.x == 24 and event.y == 32 { release = true }
+            let scalar = gpu.text_scalar(event) else 0
+            if scalar == 97 { latin = true }
+            if scalar == 1092 { ukrainian = true }
+            if event.kind == gpu.close_event() { closed = true }
+        }
+        if clipboard_test and press and not clipboard_done {
+            let external = gpu.clipboard_read(window) else { return 9 }
+            if not strings.equal(external,"clipboard external") { return 10 }
+            if not gpu.clipboard_write(window,"Привіт") { return 11 }
+            let owned = gpu.clipboard_read(window) else { return 12 }
+            if not strings.equal(owned,"Привіт") { return 13 }
+            clipboard_done = true
+        }
+        if closed { break }
+        if not gpu.clear(window,tlgp.rgb(30,50,80)) or not gpu.present(window) { return 6 }
+    }
+    let _ = gpu.close(window)
+    if not press or not release or not closed { print(press)
+        print(release)
+        print(closed)
+        return 7 }
+    if text_test and (not latin or not ukrainian) { return 8 }
+    if clipboard_test and not clipboard_done { return 14 }
+    return 0
+}

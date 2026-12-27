@@ -1,0 +1,20 @@
+use std.glide
+use std.glide.gld as gld
+use std.tlgp
+fn main(): i32 {
+    let mut widgets: glide.Widget[] = array_new()
+    let mut actions: gld.Action[] = array_new()
+    let doc = "Grid {{ columns: 2; gap: 4; Button {{ id: \"a\"; text: \"A\" }} Button {{ id: \"b\"; text: \"B\" }} Button {{ id: \"c\"; text: \"C\" }} }}"
+    let _ = gld.parse(doc,tlgp.Rect(0,0,100,100),widgets,actions) else error cause { return 1 }
+    let b = gld.widget_named(widgets,"b") else { return 2 }
+    let c = gld.widget_named(widgets,"c") else { return 3 }
+    if b.rect.x != 52 or c.rect.y != 52 or b.rect.width != 48 { return 4 }
+    while widgets.len() != 0 { let _ = widgets.pop() }
+    let stack = "Stack {{ align: center; justify: center; Panel {{}} Button {{ id: \"front\"; width: 40; height: 20; text: \"A\" }} }}"
+    let stack_count = gld.parse(stack,tlgp.Rect(0,0,100,100),widgets,actions) else error cause { return 5 }
+    let front = gld.widget_named(widgets,"front") else { return 6 }
+    if front.rect.x != 30 or front.rect.y != 40 { return 7 }
+    let hit = glide.hit(widgets,40,45) else { return 8 }
+    if hit != front.id { return 9 }
+    return 0
+}

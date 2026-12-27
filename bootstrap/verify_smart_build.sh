@@ -13,8 +13,8 @@ a: {path: "a.tk"}
 b: {path: "b.tk"}
 c: {path: "c.tk", after: ["a", "b"]}
 TKC
-echo 'pub fn value(): i32 { return 0 }' > dep.tk
-echo 'use module(dep)
+echo 'public fn value(): i32 { return 0 }' > dep.tk
+echo 'use project.dep
 fn main(): i32 { return dep.value() }' > a.tk
 cp a.tk b.tk
 echo 'fn main(): i32 { return 0 }' > c.tk
@@ -22,7 +22,7 @@ echo 'fn main(): i32 { return 0 }' > c.tk
 test "$(grep '^building' first | tail -1)" = "building c"
 "$d/smart" "$c" graph.tkc 2 > second
 test "$(grep -c 'cache hit' second)" = 3
-echo 'pub fn value(): i32 { return 1 }' > dep.tk
+echo 'public fn value(): i32 { return 1 }' > dep.tk
 "$d/smart" "$c" graph.tkc 2 > third
 test "$(grep -c 'cache hit' third)" = 1
 for file in cache/*.tick-object; do printf 'broken' > "$file"; done

@@ -1,0 +1,88 @@
+// Backend metadata for C aggregate representation, independent of Tick words.
+use project.ir
+use project.semantic
+use project.native_text
+
+public struct Layout {
+    public size: u16
+    public count: u16
+    public start: usize
+    public hfa: u8
+}
+
+public struct Leaf {
+    public offset: u16
+    public word: u16
+    public flags: u16
+}
+
+public fn prepare(heap: bool, layouts: ref semantic.Layout[], slots: ref u16[], out: ref mut usize[]): bool {
+    if not native_text.plan(true, layouts, slots, out) { return false }
+    let table = array_len(out)
+    for i in 0..array_len(layouts) {
+        if not array_push(out, 0) { return false }
+    }
+    for i in 0..array_len(layouts) {
+        let item = array_get(layouts, i) else { return false }
+        let c = item.native
+        if c.size == 0 { continue }
+        let at = checked_add(table, i) else { return false }
+        if not array_set(out, at, array_len(out)) or not array_push(out, usize(c.size)) or not array_push(out, usize(c.count)) { return false }
+        mut hfa: u8 = 0
+        if c.count >= 1 and c.count <= 4 {
+            let first = semantic.native_field(c, 0, slots) else { return false }
+            if (first.flags & 32) != 0 {
+                hfa = u8(first.flags & 15)
+                for j in 0..c.count {
+                    let leaf = semantic.native_field(c, j, slots) else { return false }
+                    if leaf.flags != first.flags { hfa = 0 }
+                }
+            }
+        }
+        if not array_push(out, usize(hfa)) { return false }
+        for j in 0..c.count {
+            let leaf = semantic.native_field(c, j, slots) else { return false }
+            if not array_push(out, usize(leaf.offset)) or not array_push(out, usize(leaf.word)) or not array_push(out, usize(leaf.flags)) { return false }
+        }
+    }
+    return array_push(out, table) and array_push(out, if heap { usize(1) } else { usize(0) })
+}
+
+public fn heap(plan: ref usize[]): bool {
+    let last = checked_sub(array_len(plan), usize(1)) else { return false }
+    return (array_get(plan, last) else usize(0)) == 1
+}
+
+public fn ownership(ty: ir.Ty, plan: ref usize[]): native_text.TextArea {
+    if not heap(plan) { return native_text.TextArea(0, 0, 0) }
+    return native_text.layout(ty, plan)
+}
+
+public fn layout(ty: ir.Ty, plan: ref usize[]): Layout? {
+    if ty.kind != ir.ty_kind_record() { return none }
+    let last = checked_sub(array_len(plan), usize(2)) else { return none }
+    let table = array_get(plan, last) else { return none }
+    let index = checked_add(table, ty.id) else { return none }
+    let at = array_get(plan, index) else { return none }
+    if at == 0 { return none }
+    let size = array_get(plan, at) else { return none }
+    let second = checked_add(at, usize(1)) else { return none }
+    let count = array_get(plan, second) else { return none }
+    let third = checked_add(at, usize(2)) else { return none }
+    let hfa = array_get(plan, third) else { return none }
+    let start = checked_add(at, usize(3)) else { return none }
+    if size > 65535 or count > 128 or hfa > 8 { return none }
+    return some(Layout(u16(size), u16(count), start, u8(hfa)))
+}
+
+public fn leaf(value: Layout, i: u16, plan: ref usize[]): Leaf? {
+    if i >= value.count { return none }
+    let at = checked_add(value.start, usize(i) * 3) else { return none }
+    let offset = array_get(plan, at) else { return none }
+    let second = checked_add(at, usize(1)) else { return none }
+    let word = array_get(plan, second) else { return none }
+    let third = checked_add(at, usize(2)) else { return none }
+    let flags = array_get(plan, third) else { return none }
+    if offset > 65535 or word > 65535 or flags > 65535 { return none }
+    return some(Leaf(u16(offset), u16(word), u16(flags)))
+}
