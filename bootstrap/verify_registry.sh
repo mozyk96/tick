@@ -31,3 +31,15 @@ test ! -e .tick-deps/demo.tkl
 printf 'use demo\nfn main(): i32 { return if demo.answer() == 42 { 0 } else { 1 } }\n' > src/main.tk
 "$c" run --release
 grep -F "$pin" tick.lock
+sha256sum project.tkc tick.lock .tick-deps/demo.tkl > ../before
+"$c" outdated ../index | grep -Fx 'demo 1.0.0 (no newer version)'
+if "$c" outdated ../duplicate; then exit 1; fi
+head -1 ../index > ../versions
+"$c" outdated ../versions | grep -Fx 'demo 1.0.0 (no stable entry)'
+for v in 0.99.99 2.0.0-rc.1 01.99.0 1.10.0 1.9.99 1.10.11 1.10.2 1.10.11+build; do
+    tail -1 ../index | sed "s/1\.0\.0/$v/" >> ../versions
+done
+"$c" outdated ../versions | grep -Fx 'demo 1.0.0 -> 1.10.11'
+sha256sum -c ../before
+echo invalid >> tick.lock
+if "$c" outdated ../versions; then exit 1; fi

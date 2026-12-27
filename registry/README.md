@@ -33,3 +33,18 @@ during compilation. Registry metadata is not a security signature. Review
 source, license and provenance before accepting a PR. Dependencies must be
 installed explicitly, and native objects should be treated as executable code.
 The registry server/repository is not yet published.
+
+## Check for updates (development branch)
+
+Build from the verified Linux 1.0.0 seed with
+`sh bootstrap/bootstrap.sh --dev -o build/tick-dev`. This mode requires
+identical stage 1 and stage 2 binaries. The default release check additionally
+requires equality with the seed.
+
+From a project directory or a subdirectory, run `tick outdated <index>`
+with a trusted local index. The command compares direct dependencies by
+name across all major versions. It considers only plain numeric X.Y.Z
+versions without leading zeros, prerelease labels or build metadata.
+A newer version is informational and may be incompatible. The check does
+not download archives, verify their contents, or modify any files.
+Exit status is zero on a successful check, even if updates are available.

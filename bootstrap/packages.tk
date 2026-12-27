@@ -449,3 +449,76 @@ public fn registry_add(path: text,name: text,version: text): bool {
     }
     return false
 }
+
+// Registry labels are permissive. Only order canonical numeric triples.
+fn stable_version(value: text): bool {
+    mut dots: usize = 0
+    mut start: usize = 0
+    for i in usize(0)..text_len(value) {
+        let b = text_byte(value,i) else { return false }
+        if b == 46 {
+            if i == start or dots == 2 { return false }
+            dots = dots + 1
+            start = i + 1
+        } else {
+            if b < 48 or b > 57 { return false }
+            if i > start {
+                let first = text_byte(value,start) else { return false }
+                if first == 48 { return false }
+            }
+        }
+    }
+    return dots == 2 and start < text_len(value)
+}
+
+// Compare digit counts before digits, without converting to fixed-size integers.
+fn newer_version(a: text,b: text): bool {
+    mut greater = false
+    mut different = false
+    for i in usize(0)..text_len(a) {
+        if i >= text_len(b) { return true }
+        let x = text_byte(a,i) else { return false }
+        let y = text_byte(b,i) else { return false }
+        if x == 46 or y == 46 {
+            if x != y { return y == 46 }
+            if different { return greater }
+            continue
+        }
+        if x != y and not different {
+            greater = x > y
+            different = true
+        }
+    }
+    return text_len(a) == text_len(b) and greater
+}
+
+public fn outdated(path: text): bool {
+    mut entries: RegistryEntry[] = array_new()
+    if not registry_read(path,entries) { print("error: invalid registry index")
+        return false }
+    let root = project.locate_manifest() else { print("error: project.tkc not found")
+        return false }
+    mut deps: tkl.Dependency[] = array_new()
+    if not dependencies(root,deps) { print("error: check project.tkc, tick.lock and .tick-deps")
+        return false }
+    if array_len(deps) == 0 { print("No dependencies.") }
+    for i in usize(0)..array_len(deps) {
+        let dep = deps.get(i) else { return false }
+        let name = dep.name
+        let current = dep.version
+        if not stable_version(current) { print("{name} {current} (unsupported version)")
+            continue }
+        mut latest = ""
+        for j in usize(0)..array_len(entries) {
+            let item = entries.get(j) else { return false }
+            if not text_util.text_eq(item.name,name) or not stable_version(item.version) { continue }
+            if text_len(latest) == 0 or newer_version(item.version,latest) { latest = item.version }
+        }
+        if text_len(latest) == 0 { print("{name} {current} (no stable entry)") }
+        else {
+            if newer_version(latest,current) { print("{name} {current} -> {latest}") }
+            else { print("{name} {current} (no newer version)") }
+        }
+    }
+    return true
+}

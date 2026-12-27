@@ -497,6 +497,7 @@ fn help() {
     print("  emit-library-object <source> <object> [--target <triple>]")
     print("                                      Compile exported functions into a native library object")
     print("  add <library.tkl|GitHub URL[@pin]>   Add a library to project.tkc and tick.lock")
+    print("  outdated <index>                    Check for newer stable libraries offline")
     print("  registry check <index>              Validate a local registry index")
     print("  registry add <index> <name> <version>   Install a commit- and digest-pinned library")
     print("")
@@ -1005,7 +1006,7 @@ fn has_command(name: text): bool {
         text_util.text_eq(name, "build") or text_util.text_eq(name, "run") or
         text_util.text_eq(name, "check") or text_util.text_eq(name, "test") or
         text_util.text_eq(name, "fmt") or text_util.text_eq(name, "clean") or text_util.text_eq(name, "doctor") or
-        text_util.text_eq(name, "pack") or text_util.text_eq(name, "add") or text_util.text_eq(name, "registry")
+        text_util.text_eq(name, "pack") or text_util.text_eq(name, "add") or text_util.text_eq(name, "outdated") or text_util.text_eq(name, "registry")
 }
 
 fn pack_units(name: text, version: text, path: text, output: text, input: text): bool {
@@ -1098,6 +1099,11 @@ fn main(): i32 {
     if text_util.text_eq(name, "init") or text_util.text_eq(name, "new") { return scaffold(name, count) }
     if text_util.text_eq(name, "fmt") { return format_config(count) }
     if text_util.text_eq(name, "pack") { return pack_command(count) }
+    if text_util.text_eq(name,"outdated") {
+        if count != 2 { return usage() }
+        let index = arg_at(1) else { return usage() }
+        return if packages.outdated(index) { 0 } else { 1 }
+    }
     if text_util.text_eq(name,"registry") {
         let operation = arg_at(1) else { return usage() }
         let index = arg_at(2) else { return usage() }
