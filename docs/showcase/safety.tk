@@ -1,0 +1,9 @@
+fn main() {
+    let value: u8 = 250
+    let small = checked_add(value, u8(5))
+    let overflow = checked_add(value, u8(6))
+    print(small else 0)
+    if overflow == none {
+        print("Overflow rejected")
+    }
+}

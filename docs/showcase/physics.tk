@@ -1,0 +1,12 @@
+use std.phys.thermo
+use std.phys.electricity
+use std.phys.fluids
+
+fn main() {
+    let heat = thermo.heat(2.0, 4200.0, 10.0) else 0.0
+    let volts = electricity.voltage(2.0, 6.0) else 0.0
+    let pressure = fluids.hydrostatic_pressure(1000.0, 9.81, 2.0) else 0.0
+    print(heat)
+    print(volts)
+    print(pressure)
+}
