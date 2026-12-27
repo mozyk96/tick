@@ -34,6 +34,23 @@ class Setup(unittest.TestCase):
         self.assertEqual((self.prefix/"current/bin/tick").read_bytes(),b"tick-v1")
         self.run_setup("uninstall")
         self.assertFalse(self.prefix.exists())
+    def test_detect_update(self):
+        self.package()
+        self.assertIn("missing",self.run_setup("status").stdout)
+        self.run_setup("update","--source",self.payload,ok=False)
+        self.install()
+        self.assertIn("installed 1.1.1",self.run_setup("status").stdout)
+        self.assertIn("already current",self.run_setup("update","--source",self.payload).stdout)
+        manifest=self.prefix/"current/setup.manifest"
+        manifest.write_text(manifest.read_text().replace("1.1.1","1.1.0",1))
+        self.assertIn("installed 1.1.0",self.run_setup("status").stdout)
+        self.package(b"tick-updated")
+        self.run_setup("update","--source",self.payload)
+        self.assertIn("installed 1.1.1",self.run_setup("status").stdout)
+        self.run_setup("rollback")
+        self.assertIn("installed 1.1.0",self.run_setup("status").stdout)
+        (self.prefix/"current/bin/tick").write_bytes(b"broken")
+        self.assertIn("damaged",self.run_setup("status").stdout)
     def test_hash(self):
         self.package(); (self.payload/"bin/tick").write_bytes(b"corrupt")
         self.install(ok=False); self.assertFalse(self.prefix.exists())

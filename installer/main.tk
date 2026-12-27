@@ -6,6 +6,8 @@ use std.text as strings
 fn help(): i32 {
     print("Tick Setup 1.0 | LumiOS")
     print("  install --source DIR [--prefix DIR] [--path]")
+    print("  status  [--prefix DIR]")
+    print("  update  --source DIR [--prefix DIR] [--path]")
     print("  repair  --source DIR [--prefix DIR] [--path]")
     print("  verify  [--prefix DIR]")
     print("  rollback [--prefix DIR]")
@@ -20,9 +22,11 @@ fn main(): i32 {
     if strings.equal(cmd,"--version") { print("Tick Setup 1.1.1")
         return 0 }
     let install = strings.equal(cmd,"install")
+    let update = strings.equal(cmd,"update")
+    let status = strings.equal(cmd,"status")
     let repair = strings.equal(cmd,"repair")
     let remove = strings.equal(cmd,"uninstall")
-    if not install and not repair and not remove and not strings.equal(cmd,"verify") and not strings.equal(cmd,"rollback") { let _ = help()
+    if not install and not update and not status and not repair and not remove and not strings.equal(cmd,"verify") and not strings.equal(cmd,"rollback") { let _ = help()
         return 2 }
     let mut prefix = backend.default_prefix() else ""
     let mut source = ""
@@ -51,7 +55,20 @@ fn main(): i32 {
     }
     if text_len(prefix) == 0 { print("Set --prefix to an absolute directory")
         return 2 }
-    if install or repair {
+    if status {
+        let found = backend.detect(prefix)
+        print("{found.state} {found.version}")
+        return 0
+    }
+    if install or update or repair {
+        let found = backend.detect(prefix)
+        if update {
+            if not strings.equal(found.state,"installed") { print("No intact managed Tick installation; use install or repair.")
+                return 4 }
+            if strings.equal(found.version,backend.version()) { print("Tick {found.version} is already current. Use tick update --all for SDK libraries.")
+                return 0 }
+        }
+        print("Detected: {found.state} {found.version}")
         if text_len(source) == 0 { print("Set --source to the absolute payload directory")
             return 2 }
         let result = backend.install(source,prefix,options,repair)

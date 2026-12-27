@@ -56,9 +56,23 @@ fn paint(window: gpu.Window, widgets: ref glide.Widget[], state: glide.State, mo
     return gpu.clear(window,theme.lumios().surface) and gui.render_interactions(window,widgets,state,theme.style(theme.lumios()),effects,motions,1.0)
 }
 
+fn refresh_installation(bindings: ref mut gld.Binding[],prefix: text): bool {
+    let found = backend.detect(prefix)
+    let package_version = backend.version()
+    let installed = strings.equal(found.state,"installed")
+    let old = installed and not strings.equal(found.version,backend.version())
+    let damaged = strings.equal(found.state,"damaged")
+    let title = if old { "Update Tick" } elif installed { "Tick is installed" } elif damaged { "Repair Tick" } else { "Install Tick" }
+    let label = if old { "Update" } elif installed { "Reinstall" } elif damaged { "Repair" } else { "Install" }
+    let message = if installed { "Installed: {found.version}  |  Package: {package_version}" } elif damaged { "Managed installation needs repair." } elif strings.equal(found.state,"unmanaged") { "This folder is unmanaged; choose a different location." } else { "Native SDK  •  {package_version}" }
+    return gld.set_binding(bindings,"setup_title",title) and gld.set_binding(bindings,"setup_action",label) and gld.set_binding(bindings,"status",message)
+}
+
 fn launch(worker: text,source: text,prefix: text,options: backend.Options,configure_path: bool,child: ref mut usize[1]): bool {
     let mut args: text[] = array_new()
-    if not args.push("install") or not args.push("--source") or not args.push(source) or not args.push("--prefix") or not args.push(prefix) { return false }
+    let found = backend.detect(prefix)
+    let operation = if strings.equal(found.state,"damaged") { "repair" } elif strings.equal(found.state,"installed") and not strings.equal(found.version,backend.version()) { "update" } else { "install" }
+    if not args.push(operation) or not args.push("--source") or not args.push(source) or not args.push("--prefix") or not args.push(prefix) { return false }
     if not options.docs and not args.push("--no-docs") { return false }
     if not options.examples and not args.push("--no-examples") { return false }
     if not options.graphics and not args.push("--no-graphics") { return false }
@@ -83,7 +97,7 @@ fn activity(window: gpu.Window,phase: u64): bool {
     let fraction = animation.easing(animation.smooth(),f64(clock)/800.0) else 0.0
     let offset = checked_cast<usize>(fraction*160.0) else 0
     let x = checked_add(left,offset) else { return false }
-    return gpu.rectangle(window,tlgp.Rect(left,top,240,5),tlgp.rgb(50,50,53),3.0) and gpu.rectangle(window,tlgp.Rect(x,top,80,5),tlgp.rgb(220,220,222),3.0)
+    return gpu.rectangle(window,tlgp.Rect(left,top,240,5),tlgp.rgb(50,50,53),3.0) and gpu.rectangle(window,tlgp.Rect(x,top,80,5),tlgp.rgb(174,232,196),3.0)
 }
 
 fn main(): i32 {
@@ -103,6 +117,7 @@ fn main(): i32 {
     let mut bindings: gld.Binding[] = array_new()
     if not gld.set_binding(bindings,"font",body_font) or not gld.set_binding(bindings,"titlefont",title_font) { return 2 }
     if not page(bindings,0) or not gld.set_binding(bindings,"prefix",prefix) or not gld.set_binding(bindings,"docs","true") or not gld.set_binding(bindings,"examples","true") or not gld.set_binding(bindings,"graphics","true") or not gld.set_binding(bindings,"path","true") or not gld.set_binding(bindings,"status","") or not gld.set_binding(bindings,"finish","Done") or not gld.set_binding(bindings,"retry","false") or not gld.set_binding(bindings,"title","Tick is ready") { return 2 }
+    if not refresh_installation(bindings,prefix) { return 2 }
     let window = if preview { gpu.headless_configured(720,560,gpu.config("opengl","auto",false)) } else { gpu.open_configured("Tick Setup",720,560,gpu.config(if target.os == linux { "opengl" } else { "auto" },"auto",false)) } else error cause { print(gpu.last_error() else "Cannot open window")
         return 3 }
     defer gpu.close_if_open(window)
@@ -168,13 +183,13 @@ fn main(): i32 {
             if strings.equal(action,"back") {
                 selection = focus.initial()
                 while motions.len() != 0 { let _ = motions.pop() }
-                if not page(bindings,0) or not gld.set_binding(bindings,"status","") { return 4 }
+                if not page(bindings,0) or not refresh_installation(bindings,prefix) { return 4 }
             }
             if strings.equal(action,"browse") {
                 let chosen = pick()
                 if chosen.code == 1 {
                     prefix = chosen.path
-                    if not gld.set_binding(bindings,"prefix",prefix) or not gld.set_binding(bindings,"status","") { return 4 }
+                    if not gld.set_binding(bindings,"prefix",prefix) or not refresh_installation(bindings,prefix) { return 4 }
                 } elif chosen.code == 2 {
                     if not gld.set_binding(bindings,"status","Folder picker unavailable. Install Zenity or KDialog, or use CLI.") { return 4 }
                 }

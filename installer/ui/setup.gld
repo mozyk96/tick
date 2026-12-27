@@ -13,47 +13,47 @@ Column {
             Column {
                 width: 44
                 height: 44
-                background: #f1f1f1
+                background: #b6efd0
                 radius: 12
                 padding: 9
                 gap: 0
                 align: center
-                Panel { width: 26; height: 7; background: #171719; radius: 1 }
-                Panel { width: 7; height: 19; background: #171719; radius: 1 }
+                Panel { width: 26; height: 7; background: #10231c; radius: 1 }
+                Panel { width: 7; height: 19; background: #10231c; radius: 1 }
             }
-            Text { text: "Install Tick"; font-family: $titlefont; font-size: 32; padding: 0 }
+            Text { text: $setup_title; font-family: $titlefont; font-size: 32; padding: 0 }
         }
         Spacer { height: 24 }
-        Text { text: "Install location"; height: 25; font-family: $titlefont; font-size: 15; color: #e3e3e5; padding: 0 }
+        Text { text: "Install location"; height: 25; font-family: $titlefont; font-size: 15; color: #e4eee8; padding: 0 }
         Spacer { height: 4 }
         Row {
             height: 46
             gap: 10
-            Notice { text: $prefix; height: 46; background: #232325; radius: 11; color: #e3e3e5; font-family: $font; font-size: 15; padding: 12 }
-            SecondaryButton { text: "Change…"; width: 122; height: 46; radius: 11; background: #303032; font-family: $font; font-size: 15; on-click: "browse" }
+            Notice { text: $prefix; height: 46; background: #202b28; radius: 11; color: #e4eee8; font-family: $font; font-size: 15; padding: 12 }
+            SecondaryButton { text: "Change…"; width: 122; height: 46; radius: 11; background: #283932; font-family: $font; font-size: 15; on-click: "browse" }
         }
         Spacer { height: 22 }
-        Text { text: "Options"; height: 25; font-family: $titlefont; font-size: 15; color: #e3e3e5; padding: 0 }
+        Text { text: "Options"; height: 25; font-family: $titlefont; font-size: 15; color: #e4eee8; padding: 0 }
         Spacer { height: 4 }
         Column {
             height: 184
             gap: 0
             padding: 4
-            background: #202022
+            background: #192522
             radius: 12
-            Checkbox { text: "Documentation"; bind: "docs"; height: 44; background: #202022; radius: 8; padding: 10; font-family: $font; font-size: 16 }
-            Checkbox { text: "Example projects"; bind: "examples"; height: 44; background: #202022; radius: 8; padding: 10; font-family: $font; font-size: 16 }
-            Checkbox { text: "Glide and TLGP"; bind: "graphics"; height: 44; background: #202022; radius: 8; padding: 10; font-family: $font; font-size: 16 }
-            Checkbox { text: "Add Tick to PATH"; bind: "path"; height: 44; background: #202022; radius: 8; padding: 10; font-family: $font; font-size: 16 }
+            Checkbox { text: "Documentation"; bind: "docs"; height: 44; background: #192522; radius: 8; padding: 10; font-family: $font; font-size: 16 }
+            Checkbox { text: "Example projects"; bind: "examples"; height: 44; background: #192522; radius: 8; padding: 10; font-family: $font; font-size: 16 }
+            Checkbox { text: "Glide and TLGP"; bind: "graphics"; height: 44; background: #192522; radius: 8; padding: 10; font-family: $font; font-size: 16 }
+            Checkbox { text: "Add Tick to PATH"; bind: "path"; height: 44; background: #192522; radius: 8; padding: 10; font-family: $font; font-size: 16 }
         }
-        Text { text: $status; height: 28; font-family: $font; font-size: 13; color: #bcbcc0; padding: 0 }
+        Text { text: $status; height: 28; font-family: $font; font-size: 13; color: #a6c8b8; padding: 0 }
         Spacer {}
         Row {
             height: 46
             gap: 10
             justify: end
-            SecondaryButton { text: "Cancel"; width: 122; height: 46; radius: 11; background: #303032; font-family: $font; font-size: 15; on-click: "exit" }
-            PrimaryButton { id: "install"; text: "Install"; width: 122; height: 46; radius: 11; background: #f1f1f1; color: #171719; font-family: $titlefont; font-size: 15; on-click: "install" }
+            SecondaryButton { text: "Cancel"; width: 122; height: 46; radius: 11; background: #283932; font-family: $font; font-size: 15; on-click: "exit" }
+            PrimaryButton { id: "install"; text: $setup_action; width: 122; height: 46; radius: 11; background: #b6efd0; color: #10231c; font-family: $titlefont; font-size: 15; on-click: "install" }
         }
     }
     Column {
@@ -62,8 +62,8 @@ Column {
         justify: center
         align: center
         gap: 12
-        Heading { text: "Installing Tick"; width: 450; height: 46; font-family: $titlefont; font-size: 30; text-align: center; padding: 0 }
-        Text { text: "Verifying and copying files…"; width: 450; height: 28; font-family: $font; font-size: 16; color: #b6b6ba; text-align: center; padding: 0 }
+        Heading { text: "Preparing Tick"; width: 450; height: 46; font-family: $titlefont; font-size: 30; text-align: center; padding: 0 }
+        Text { text: "Verifying and copying files…"; width: 450; height: 28; font-family: $font; font-size: 16; color: #a6c8b8; text-align: center; padding: 0 }
         Spacer { height: 50 }
     }
     Column {
@@ -75,24 +75,24 @@ Column {
         Column {
             width: 56
             height: 56
-            background: #f1f1f1
+            background: #b6efd0
             radius: 15
             padding: 12
             gap: 0
             align: center
-            Panel { width: 32; height: 8; background: #171719; radius: 1 }
-            Panel { width: 8; height: 24; background: #171719; radius: 1 }
+            Panel { width: 32; height: 8; background: #10231c; radius: 1 }
+            Panel { width: 8; height: 24; background: #10231c; radius: 1 }
         }
         Heading { text: $title; width: 520; height: 48; font-family: $titlefont; font-size: 32; text-align: center; padding: 0 }
-        Text { text: $status; width: 520; height: 32; font-family: $font; font-size: 16; color: #b6b6ba; text-align: center; padding: 0 }
+        Text { text: $status; width: 520; height: 32; font-family: $font; font-size: 16; color: #a6c8b8; text-align: center; padding: 0 }
         Spacer { height: 12 }
         Row {
             width: 420
             height: 46
             justify: center
             gap: 10
-            SecondaryButton { visible: $retry; text: "Back"; width: 122; height: 46; radius: 11; background: #303032; font-family: $font; font-size: 15; on-click: "back" }
-            PrimaryButton { text: $finish; width: 122; height: 46; radius: 11; background: #f1f1f1; color: #171719; font-family: $titlefont; font-size: 15; on-click: "exit" }
+            SecondaryButton { visible: $retry; text: "Back"; width: 122; height: 46; radius: 11; background: #283932; font-family: $font; font-size: 15; on-click: "back" }
+            PrimaryButton { text: $finish; width: 122; height: 46; radius: 11; background: #b6efd0; color: #10231c; font-family: $titlefont; font-size: 15; on-click: "exit" }
         }
     }
 }

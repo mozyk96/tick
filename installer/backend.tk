@@ -395,6 +395,27 @@ fn unlock(root: text) {
     let _ = file.rmdir(path)
 }
 
+public struct Installation {
+    public state: text
+    public version: text
+}
+
+public fn detect(prefix: text): Installation {
+    let root = normal(prefix) else { return Installation("invalid","") }
+    if kind(root) == 0 { return Installation("missing","") }
+    if not marker_valid(root) { return Installation("unmanaged","") }
+    let current = join(root,"current") else { return Installation("invalid","") }
+    if kind(current) == 0 { return Installation("missing","") }
+    let mut entries: Entry[] = []
+    if not get_entries(current,entries) { return Installation("damaged","") }
+    let path = manifest_path(current) else { return Installation("damaged","") }
+    let manifest = file(path,2097152) else error cause { return Installation("damaged","") }
+    let mut lines: text[] = []
+    let _ = strings.split(manifest,"\n",lines) else error cause { return Installation("damaged","") }
+    let installed = lines.get(2) else ""
+    return Installation(if verify_generation(current) { "installed" } else { "damaged" },installed)
+}
+
 public fn install(source: text, prefix: text, options: Options, repair: bool = false): i32 {
     let root = normal(prefix) else { print("Invalid absolute installation directory") 
         return 2 }
