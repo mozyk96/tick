@@ -1,5 +1,37 @@
 # Tick 1.1.1
 
+**A native, self-hosted systems programming language.**
+
+[Get the Linux SDK](https://github.com/mozyk96/tick/tree/linux-x86_64) · [Installation](INSTALL.md) · [Language guide](docs/SPEC.md) · [SDK](docs/SDK.md) · [Examples](examples) · [Contributing](CONTRIBUTING.md)
+
+```text
+fn main() {
+    print("Hello, Tick!")
+}
+```
+
+## Try Tick in minutes
+
+Download the [Linux x86-64 1.1.1 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-1.1.1-Linux-x86_64.tar.gz), verify its [published SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/SHA256SUMS), and extract it:
+
+```sh
+tar -xzf Tick-1.1.1-Linux-x86_64.tar.gz
+sh Tick-Setup/install.sh
+```
+
+Open a new shell and create your first project:
+
+```sh
+tick --version
+tick new hello
+cd hello
+tick run --release
+```
+
+Linux x86-64 with glibc 2.34+ is the verified reference host. A system C linker is required for native application builds. See [platform requirements and limitations](INSTALL.md).
+
+## What makes Tick different?
+
 Tick is a native, self-hosted systems programming language built around
 checked arithmetic, explicit resource ownership, UTF-8 text and direct
 native object generation. The compiler and SDK are written in Tick;
