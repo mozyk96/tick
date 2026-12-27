@@ -1114,7 +1114,7 @@ fn main(): i32 {
     let name = arg_at(0) else { return 2 }
     if text_util.text_eq(name, "--version") or text_util.text_eq(name, "-V") or text_util.text_eq(name, "version") {
         if count != 1 { return usage() }
-        print("tick 1.1.1")
+        print("tick 1.1.2")
         return 0
     }
     if text_util.text_eq(name, "--help") or text_util.text_eq(name, "-h") or text_util.text_eq(name, "help") {

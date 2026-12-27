@@ -27,7 +27,7 @@ public fn entry(modules: ref loader.Module[], imports: ref loader.ImportEdge[], 
     let root = host_io.environment("TICK_CACHE_DIR") else { return none }
     if text_len(root) == 0 or host_io.path_test("-L", root) or not host_io.mkdir_p(root) { return none }
     mut bytes: u8[] = array_new()
-    if not field(bytes, "tick-1.1.1-object-v1") or not field(bytes, cpu_name) or not object_bytes.le(bytes, u64(passes), 2) or
+    if not field(bytes, "tick-1.1.2-object-v1") or not field(bytes, cpu_name) or not object_bytes.le(bytes, u64(passes), 2) or
         not array_push(bytes, cpu.features) or not array_push(bytes, if cpu.zen3 { u8(1) } else { u8(0) }) or
         not array_push(bytes, if windows { u8(1) } else { u8(0) }) or
         not array_push(bytes, if small { u8(1) } else { u8(0) }) or

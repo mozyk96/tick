@@ -19,5 +19,9 @@ fn main(): i32 {
     if (bits.test(1, 0) else false) != true { return 13 }
     if bits.test(1, 32) != none { return 14 }
     if bits.reverse_bytes(0x12345678) != 0x78563412 { return 15 }
+    if (bits.insert(0,0xffffffff,0,32) else 0) != 0xffffffff { return 18 }
+    if (bits.insert(0,1,31,1) else 0) != 0x80000000 { return 19 }
+    if (bits.insert(0xffffffff,0,4,8) else 0) != 0xfffff00f { return 20 }
+    if bits.insert(0,2,31,1) != none or bits.insert(0,1,31,2) != none { return 21 }
     return 0
 }

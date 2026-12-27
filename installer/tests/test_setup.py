@@ -10,7 +10,7 @@ class Setup(unittest.TestCase):
     def tearDown(self): self.temp.cleanup()
     def package(self, data=b"tick-v1", bad=False):
         files = {"bin/tick": ("core", data), "docs/manual.md": ("docs", b"manual"),"stdlib/sys.tk":("core",b"stdlib")}
-        rows = ["TICK-SETUP-1", "linux-x86_64", "1.1.1"]
+        rows = ["TICK-SETUP-1", "linux-x86_64", "1.1.2"]
         for name,(group,content) in files.items():
             p = self.payload / name
             p.parent.mkdir(parents=True,exist_ok=True)
@@ -34,6 +34,27 @@ class Setup(unittest.TestCase):
         self.assertEqual((self.prefix/"current/bin/tick").read_bytes(),b"tick-v1")
         self.run_setup("uninstall")
         self.assertFalse(self.prefix.exists())
+    def test_detect_update(self):
+        self.package()
+        self.assertIn("missing",self.run_setup("status").stdout)
+        self.run_setup("update","--source",self.payload,ok=False)
+        self.install()
+        self.assertIn("installed 1.1.2",self.run_setup("status").stdout)
+        self.assertIn("already current",self.run_setup("update","--source",self.payload).stdout)
+        manifest=self.prefix/"current/setup.manifest"
+        manifest.write_text(manifest.read_text().replace("1.1.2","1.1.1",1))
+        self.assertIn("installed 1.1.1",self.run_setup("status").stdout)
+        self.package(b"tick-updated")
+        self.run_setup("update","--source",self.payload)
+        self.assertIn("installed 1.1.2",self.run_setup("status").stdout)
+        self.run_setup("rollback")
+        self.assertIn("installed 1.1.1",self.run_setup("status").stdout)
+        (self.prefix/"current/bin/tick").write_bytes(b"broken")
+        self.assertIn("damaged",self.run_setup("status").stdout)
+    def test_online_update_dispatch(self):
+        self.package(b"#!/bin/sh\n[ \"$1\" = --update ] && echo online-update\n")
+        self.install()
+        self.assertIn("online-update",self.run_setup("update").stdout)
     def test_hash(self):
         self.package(); (self.payload/"bin/tick").write_bytes(b"corrupt")
         self.install(ok=False); self.assertFalse(self.prefix.exists())

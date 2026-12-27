@@ -1,4 +1,4 @@
-# Tick 1.1.1
+# Tick 1.1.2
 
 **A native, self-hosted systems programming language.**
 
@@ -12,10 +12,10 @@ fn main() {
 
 ## Try Tick in minutes
 
-Download the [Linux x86-64 1.1.1 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-1.1.1-Linux-x86_64.tar.gz), verify its [published SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/SHA256SUMS), and extract it:
+Download the [Linux x86-64 1.1.2 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-1.1.2-Linux-x86_64.tar.gz), verify its [published SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/SHA256SUMS), and extract it:
 
 ```sh
-tar -xzf Tick-1.1.1-Linux-x86_64.tar.gz
+tar -xzf Tick-1.1.2-Linux-x86_64.tar.gz
 sh Tick-Setup/install.sh
 ```
 
@@ -52,7 +52,7 @@ small platform adapters bridge operating-system and graphics APIs.
 - **Setup:** native Glide installation UI and a shared verified CLI backend.
 
 **Tick 1.0.0 establishes the stable 1.x API baseline.**
-See [1.1.1 changes](RELEASE_1.1.1.md) and [1.1.0 changes](RELEASE_1.1.0.md) and [Linux downloads](https://github.com/mozyk96/tick/tree/linux-x86_64).
+See [1.1.2 changes](RELEASE_1.1.2.md), [1.1.1 changes](RELEASE_1.1.1.md) and [1.1.0 changes](RELEASE_1.1.0.md) and [Linux downloads](https://github.com/mozyk96/tick/tree/linux-x86_64).
 Linux x86-64 is the verified reference host. Physical Vulkan, native
 Windows DirectX and additional hosted architectures require separate runtime
 verification. Read [known limits](KNOWN_ISSUES.md) and the

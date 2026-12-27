@@ -63,9 +63,8 @@ public fn insert(value: u32, field: u32, start: u32, width: u32): u32? {
     let mask = extract(0xffffffff,start,width) else { return none }
     if field > mask { return none }
     if start >= 32 { return none }
-    let distance = u64(start)
-    if distance >= 32 { return none }
-    let clear = checked_cast<u32>(u64(mask) << distance) else { return none }
-    let positioned = checked_cast<u32>(u64(field) << distance) else { return none }
+    // extract validated start + width <= 32; field is bounded by mask.
+    let clear = rotate_left(mask,start)
+    let positioned = rotate_left(field,start)
     return some((value & ~clear) | positioned)
 }

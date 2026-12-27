@@ -1,6 +1,6 @@
 # Tick Setup 1.1
 
-Tick Setup installs Tick 1.1.1 and recognizes managed 1.0.0 and 1.1.0 installations. Its
+Tick Setup installs Tick 1.1.2 and recognizes managed 1.0.0, 1.1.0 and 1.1.1 installations. Its
 installation policy lives in Tick (installer/backend.tk). A narrow native
 filesystem bridge supplies file-kind and executable permission operations.
 
@@ -139,3 +139,7 @@ and `tick update --all` use the stable SDK-specific library channel.
 These commands need Python 3 and curl and do not update the compiler.
 `tick outdated` checks versions; `tick rollback glide` restores a previous compatible Glide update.
 If a library has no newer version, the command reports that without reinstalling it.
+
+### Setup detection and updates
+
+Use `tick-setup status --prefix DIR` to detect a managed installation, and `tick-setup update --source PAYLOAD --prefix DIR` to install a newer verified local package. On Linux, `tick-setup update --prefix DIR` checks the stable online SDK channel using the installed compiler. GUI Setup detects the selected installation and offers Update, Repair, or Check updates. Independent libraries still use `tick update NAME`.
