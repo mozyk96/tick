@@ -1,4 +1,4 @@
-# Typed foreign object pointers — 1.1.3 development checkpoint
+# Typed foreign object pointers — 1.1.3
 
 `cptr<Tag>` is a nullable, pointer-sized **foreign ABI value**. A declared
 structure supplies a nominal tag; its layout is not used to access the pointed-to
@@ -67,4 +67,4 @@ TICK=build/cptr-candidate python3 -B tests/run_tests.py ffi_typed_opaque_cptr ff
 The Wayland runtime test requires libwayland-server.so.0. The C fixture
 covers actual pointer output, nullable results, identity and explicit release.
 The test emits foreign target objects but only Linux AMD64 is exercised at
-runtime. The current release version and seeds are unchanged.
+runtime. The Linux AMD64 release contains this implementation.
