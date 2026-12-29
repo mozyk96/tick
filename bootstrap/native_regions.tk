@@ -7,7 +7,7 @@ fn supported_array(ty: ir.Ty): bool {
 }
 
 public fn single_word(ty: ir.Ty): bool {
-    return ty.kind == ir.ty_kind_char() or ty.kind == ir.ty_kind_bool() or ty.kind == ir.ty_kind_int() or
+    return ty.kind == ir.ty_kind_cptr() or ty.kind == ir.ty_kind_char() or ty.kind == ir.ty_kind_bool() or ty.kind == ir.ty_kind_int() or
         ty.kind == ir.ty_kind_f32() or ty.kind == ir.ty_kind_f64()
 }
 

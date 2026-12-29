@@ -165,7 +165,7 @@ public fn float_type(name: text): ir.Ty? {
 fn builtin(name: text): bool {
     let _ty = integer_type(name, 64) else {
         let _checked = checked_conversion(name, 64) else {
-            return checked_operator(name) != 0 or text_util.text_eq(name, "checked_cast") or text_util.text_eq(name, "native_bits") or text_util.text_eq(name, "native_size") or text_util.text_eq(name, "native_align") or text_util.text_eq(name, "native_offset") or text_util.text_eq(name, "char") or text_util.text_eq(name, "print") or text_util.text_eq(name, "some") or
+            return text_util.text_eq(name, "cptr_null") or text_util.text_eq(name, "cptr_is_null") or checked_operator(name) != 0 or text_util.text_eq(name, "checked_cast") or text_util.text_eq(name, "native_bits") or text_util.text_eq(name, "native_size") or text_util.text_eq(name, "native_align") or text_util.text_eq(name, "native_offset") or text_util.text_eq(name, "char") or text_util.text_eq(name, "print") or text_util.text_eq(name, "some") or
                 text_util.text_eq(name, "f32") or text_util.text_eq(name, "f64")
         }
         return true
@@ -189,7 +189,7 @@ fn intrinsic(name: text): bool {
 }
 
 fn reserved_record(name: text): bool {
-    return builtin(name) or intrinsic(name) or text_util.text_eq(name, "main") or
+    return builtin(name) or intrinsic(name) or text_util.text_eq(name, "cptr") or text_util.text_eq(name, "main") or
         text_util.text_eq(name, "char") or text_util.text_eq(name, "bool") or text_util.text_eq(name, "void") or
         text_util.text_eq(name, "text") or text_util.text_eq(name, "f32") or
         text_util.text_eq(name, "f64")
@@ -635,6 +635,28 @@ public fn resolve_type(m: loader.Module, node: syntax_expr.Node, tokens: ref lex
     if (node.op & 32) != 0 {
         if (node.op & 64) != 0 { return bad_type(report(m.id, node, "E_BORROW", "ref requires an array parameter")) }
         let generic = loader.mod_node(m, nodes, node.c) else { return bad_type(allocation(m.id, node)) }
+        if lexer.spelling(m.source, loader.mod_token(m, tokens, node.label), "cptr") {
+            let invalid = report(m.id, node, "E_FFI", "cptr requires one named structure tag and no type modifiers")
+            if (node.op & 212) != 0 or generic.op != 0 or generic.b != 0 or generic.c != generic.label { return bad_type(invalid) }
+            let item = loader.mod_node(m, nodes, generic.a) else { return bad_type(invalid) }
+            if item.tag != 12 or item.op != 0 { return bad_type(invalid) }
+            let found = resolve(m, item, item.c, tokens, imports, declarations)
+            let problem = found.error else {
+                let tag = found.declaration else { return bad_type(invalid) }
+                if tag.node.tag != 43 { return bad_type(invalid) }
+                let base = ir.ty_cptr(tag.id, pointer_bits)
+                if (node.op & 8) != 0 {
+                    // One pointer-sized slot can be loaned to an out-parameter
+                    // for the duration of a foreign call; it is not retained storage.
+                    let bound = integer_token(m, tokens, node.a) else { return bad_type(invalid) }
+                    if bound.negative or bound.magnitude != 1 or (node.op & 1) != 0 { return bad_type(invalid) }
+                    return apply_type(m, node, tokens, base, pointer_bits, context)
+                }
+                if node.op != 32 { return bad_type(invalid) }
+                return checked_type(base)
+            }
+            return bad_type(problem)
+        }
         if generic.op != 0 or generic.b == 0 or generic.c != generic.label or not lexer.spelling(m.source, loader.mod_token(m, tokens, node.label), "Result") {
             return bad_type(report(m.id, node, "E_GENERIC", "unknown generic type or missing Result argument"))
         }
@@ -805,7 +827,7 @@ fn collect_declarations(modules: ref loader.Module[], tokens: ref lexer.Lexeme[]
 public fn native_width(ty: ir.Ty, pointer_bits: u8): u16 {
     if ty.kind == ir.ty_kind_int() { return u16(ty.bits) / 8 }
     if ty.kind == ir.ty_kind_f32() { return 4 }
-    if ty.kind == ir.ty_kind_function() and ty.len == 0 { return u16(pointer_bits) / 8 }
+    if ty.kind == ir.ty_kind_cptr() or (ty.kind == ir.ty_kind_function() and ty.len == 0) { return u16(pointer_bits) / 8 }
     if ty.kind == ir.ty_kind_f64() { return 8 }
     return 0
 }
@@ -921,6 +943,8 @@ fn layout_dependency(m: loader.Module, node: syntax_expr.Node, depth: usize,
     }
     if (node.op & 32) != 0 {
         let generic = loader.mod_node(m, nodes, node.c) else { return some(allocation(m.id, node)) }
+        // An opaque pointer does not depend on the pointee layout.
+        if lexer.spelling(m.source, loader.mod_token(m, tokens, node.label), "cptr") { return none }
         let success = loader.mod_node(m, nodes, generic.a) else { return some(allocation(m.id, node)) }
         let failure = loader.mod_node(m, nodes, generic.b) else { return some(report(m.id, node, "E_GENERIC", "missing type argument")) }
         let err = layout_dependency(m, success, nested, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
@@ -1166,11 +1190,12 @@ public fn enum_owner(m: loader.Module, first: usize, member: usize, tokens: ref 
 
 fn native_scalar(ty: ir.Ty): bool {
     return ty.kind == ir.ty_kind_int() or ty.kind == ir.ty_kind_f32() or ty.kind == ir.ty_kind_f64() or
-        (ty.kind == ir.ty_kind_function() and ty.len == 0)
+        ty.kind == ir.ty_kind_cptr() or (ty.kind == ir.ty_kind_function() and ty.len == 0)
 }
 
 public fn portable_c_scalar(ty: ir.Ty, pointer_bits: u8): bool {
     if ty.kind == ir.ty_kind_int() { return ty.bits <= pointer_bits }
+    if ty.kind == ir.ty_kind_cptr() { return ty.bits == pointer_bits }
     if ty.kind == ir.ty_kind_function() { return ty.len == 0 }
     return ty.kind == ir.ty_kind_f32() or (pointer_bits == 64 and ty.kind == ir.ty_kind_f64())
 }
@@ -1183,7 +1208,7 @@ public fn native_value(ty: ir.Ty, layouts: ref Layout[]): bool {
 
 // A fixed byte region maps to a borrowed C byte pointer, not a Tick descriptor.
 public fn native_parameter(ty: ir.Ty, layouts: ref Layout[]): bool {
-    return native_value(ty, layouts) or (ty.kind == ir.ty_kind_byte_ref() and ty.len != 0 and
+    return native_value(ty, layouts) or (ty.kind == ir.ty_kind_array() and ty.elem_kind == ir.ty_kind_cptr() and ty.len == 1 and ty.access == ir.access_write()) or (ty.kind == ir.ty_kind_byte_ref() and ty.len != 0 and
         (ty.access == ir.access_read() or ty.access == ir.access_write()))
 }
 

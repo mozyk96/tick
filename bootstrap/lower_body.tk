@@ -215,7 +215,7 @@ fn native_function(m: loader.Module, sig: semantic.Signature, pointer_bits: u8,
         let param = array_get(params, index) else { return oom }
         if not array_push(contracts, param.contract) { return oom }
         let ty = param.contract.ty
-        let value = if ty.kind == ir.ty_kind_byte_ref() {
+        let value = if ir.ty_is_region(ty) {
             lower_expr.emit(exprs, ir.IrExpr(ty, ir.k_borrow_bytes(), 0, false, m.id, decl.node.start, decl.node.end,
                 0, 0, 0, 0, 0, 0.0, "", ir.Buffer(i, ty.len, true), ir.ty_void()))
         } else {

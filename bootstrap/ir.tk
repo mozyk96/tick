@@ -13,6 +13,7 @@ public fn ty_kind_opt(): u8 { return 10 }
 public fn ty_kind_void(): u8 { return 11 }
 public fn ty_kind_function(): u8 { return 12 }
 public fn ty_kind_char(): u8 { return 13 }
+public fn ty_kind_cptr(): u8 { return 14 }
 
 public fn access_local(): u8 { return 0 }
 public fn access_read(): u8 { return 1 }
@@ -333,6 +334,10 @@ public fn ty_record(id: usize, words: u16): Ty {
     return Ty(ty_kind_record(), false, 0, 0, 0, id, words, 0, false, 0, 0, 0)
 }
 
+public fn ty_cptr(id: usize, pointer_bits: u8): Ty {
+    return Ty(ty_kind_cptr(), false, pointer_bits, 0, 0, id, 1, 0, false, 0, 0, 0)
+}
+
 public fn ty_function(id: usize): Ty {
     return Ty(ty_kind_function(), false, 0, 0, 0, id, 1, 0, false, 0, 0, 0)
 }
@@ -342,7 +347,7 @@ public fn ty_tick_function(id: usize): Ty {
 }
 
 public fn ty_optional(inner: Ty): Ty? {
-    if inner.kind == ty_kind_char() or inner.kind == ty_kind_int() or inner.kind == ty_kind_bool() or inner.kind == ty_kind_f32() or inner.kind == ty_kind_f64() or inner.kind == ty_kind_text() or inner.kind == ty_kind_record() {
+    if inner.kind == ty_kind_cptr() or inner.kind == ty_kind_char() or inner.kind == ty_kind_int() or inner.kind == ty_kind_bool() or inner.kind == ty_kind_f32() or inner.kind == ty_kind_f64() or inner.kind == ty_kind_text() or inner.kind == ty_kind_record() {
         let w = ty_words(inner)
         let opt_w = checked_add(u16(1), w) else { return none }
         return some(Ty(ty_kind_opt(), false, 0, 0, 0, 0, opt_w, inner.kind, inner.signed, inner.bits, inner.id, w))
@@ -351,7 +356,7 @@ public fn ty_optional(inner: Ty): Ty? {
 }
 
 public fn ty_array(inner: Ty, len: u32, access: u8): Ty? {
-    if inner.kind == ty_kind_char() or inner.kind == ty_kind_int() or inner.kind == ty_kind_bool() or inner.kind == ty_kind_f32() or inner.kind == ty_kind_f64() or inner.kind == ty_kind_text() or inner.kind == ty_kind_record() {
+    if inner.kind == ty_kind_cptr() or inner.kind == ty_kind_char() or inner.kind == ty_kind_int() or inner.kind == ty_kind_bool() or inner.kind == ty_kind_f32() or inner.kind == ty_kind_f64() or inner.kind == ty_kind_text() or inner.kind == ty_kind_record() {
         let w = ty_words(inner)
         mut arr_w: u16 = 0
         if access != access_local() { arr_w = 1 }
@@ -402,6 +407,7 @@ public fn ty_eq(a: Ty, b: Ty): bool {
     if a.kind == ty_kind_int() { return a.signed == b.signed and a.bits == b.bits }
     if a.kind == ty_kind_bytes() { return a.len == b.len }
     if a.kind == ty_kind_byte_ref() { return a.len == b.len and a.access == b.access }
+    if a.kind == ty_kind_cptr() { return a.id == b.id and a.bits == b.bits }
     if a.kind == ty_kind_record() or a.kind == ty_kind_function() { return a.id == b.id }
     if a.kind == ty_kind_opt() {
         return a.elem_kind == b.elem_kind and a.elem_signed == b.elem_signed and a.elem_bits == b.elem_bits and a.elem_id == b.elem_id

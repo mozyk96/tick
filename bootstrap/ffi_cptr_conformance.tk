@@ -1,0 +1,26 @@
+struct Obj { marker: u8 }
+struct Wrapper { pointer: cptr<Obj> }
+extern "C" fn fixture_create(out: ref mut cptr<Obj>[1]): i32
+extern "C" fn fixture_destroy(p: cptr<Obj>)
+extern "C" fn fixture_validate(p: cptr<Obj>): i32
+extern "C" fn fixture_null(): cptr<Obj>
+extern "C" fn fixture_identity(p: cptr<Obj>): cptr<Obj>
+
+fn pass(p: cptr<Obj>): cptr<Obj> { return p }
+
+fn main(): i32 {
+    let empty: cptr<Obj> = cptr_null()
+    if not cptr_is_null(empty) or not cptr_is_null(fixture_null()) { return 1 }
+    if empty != fixture_null() or not cptr_is_null(pass(cptr_null())) { return 2 }
+    mut out: cptr<Obj>[1] = [empty]
+    if fixture_create(out) != 0 { return 3 }
+    let p = out[0]
+    if cptr_is_null(p) or p == empty { return 4 }
+    let w = Wrapper(pass(p))
+    let identity = fixture_identity(w.pointer)
+    let valid = fixture_validate(identity)
+    let same = identity == p
+    fixture_destroy(p)
+    if not same or valid != 42 { return 5 }
+    return 0
+}

@@ -3103,3 +3103,48 @@ def release_corpus_checkout_identity():
     (fixture.path / "nested").mkdir()
     assert not gate.pinned_checkout(fixture.path / "nested", revision)
     assert gate.pinned_checkout(fixture.path, revision)
+
+
+@test
+def ffi_typed_opaque_cptr():
+    project = Scratch((ROOT / "bootstrap/ffi_cptr_conformance.tk").read_text())
+    obj = project.path / "fixture.o"
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    "-c", str(ROOT / "bootstrap/ffi_cptr_conformance.c"), "-o", str(obj)], check=True)
+    for release in [False, True]:
+        opts = ["--link", str(obj)] + (["--release"] if release else [])
+        assert_run(project.build_binary("cptr-" + str(release), opts), 0, b"")
+    result = project.run_tick(["emit-object", "main.tk", "win.o", "--target", "x86_64-pc-windows-gnu"])
+    assert result.returncode == 0, diagnostics(result)
+    prefix = ('struct A { marker: u8 }\nstruct B { marker: u8 }\n'
+              'extern "C" fn get(): cptr<A>\nextern "C" fn use_b(p: cptr<B>)\n')
+    for source, code in [
+        ('fn main() { use_b(get()) }', "E215"),
+        ('fn main() { let a = get()\n let b: cptr<B> = cptr_null()\n if a == b {} }', "E215"),
+        ('fn main() { let a = get()\n let b = a + a }', "E216"),
+        ('fn main() { let a = get()\n let b = usize(a) }', "E224"),
+        ('fn main() { let a: cptr<A> = 1 }', "E215"),
+        ('fn main() { let a = cptr_null() }', "E_FFI"),
+        ('extern "C" fn bogus(): ref u8[8]\nfn main() {}', "E_BORROW"),
+        ('extern "C" fn bogus(): ref cptr<A>\nfn main() {}', "E_BORROW"),
+        ('extern "C" fn fill(p: ref mut cptr<A>[1])\nfn main() { let p: cptr<A> = cptr_null()\n let arr: cptr<A>[1] = [p]\n fill(arr) }', "E210"),
+    ]:
+        expect_error(prefix + source, code)
+
+
+@test
+def ffi_wayland_retained_callback():
+    from harness import Skip
+    project = Scratch((ROOT / "bootstrap/wayland_cptr_conformance.tk").read_text())
+    from pathlib import Path
+    lib = Path(subprocess.check_output(["cc", "-print-file-name=libwayland-server.so.0"], text=True).strip())
+    if not lib.is_absolute() or not lib.is_file():
+        raise Skip("libwayland-server.so.0 is not installed")
+    for release in [False, True]:
+        opts = ["--link", str(lib)] + (["--release"] if release else [])
+        assert_run(project.build_binary("wayland-" + str(release), opts), 0, b"")
+    # ABI code generation only; target-host execution requires the configured runner.
+    for target in ["x86_64-pc-windows-gnu", "aarch64-unknown-linux-gnu",
+                   "i686-unknown-linux-gnu", "i686-pc-windows-gnu"]:
+        result = project.run_tick(["emit-object", "main.tk", target + ".o", "--target", target])
+        assert result.returncode == 0, diagnostics(result)

@@ -144,7 +144,7 @@ public fn binary(ctx: ExprContext, node: syntax_expr.Node, exprs: ref mut ir.IrE
     if boolean_op(op) {
         valid = boolean
     } elif op == ir.bin_eq() or op == ir.bin_ne() {
-        valid = boolean or numeric(ty) or ty.kind == ir.ty_kind_char()
+        valid = boolean or numeric(ty) or ty.kind == ir.ty_kind_char() or ty.kind == ir.ty_kind_cptr()
     } elif comparison(op) and ty.kind == ir.ty_kind_char() {
         valid = true
     } elif comparison(op) or op == ir.bin_add() or op == ir.bin_sub() or
@@ -1865,6 +1865,23 @@ fn builtin(ctx: ExprContext, node: syntax_expr.Node, name: text, expected: ir.Ty
     signatures: ref semantic.Signature[], params: ref semantic.Parameter[], bindings: ref Binding[],
     exprs: ref mut ir.IrExpr[], args: ref mut usize[]): Result {
     if node.op != 0 { return error(ctx, node, "E224", "named arguments require a declared function") }
+    if text_util.text_eq(name, "cptr_null") {
+        if node.b != 0 { return arity(ctx, node, name, 0) }
+        let ty = expected else { return error(ctx, node, "E_FFI", "cptr_null requires a concrete cptr context") }
+        if ty.kind != ir.ty_kind_cptr() { return error(ctx, node, "E_FFI", "cptr_null requires a cptr type") }
+        return emit_node(ctx, node, exprs, ty, ir.k_int(), 0, 0, 0, 0, 0)
+    }
+    if text_util.text_eq(name, "cptr_is_null") {
+        if node.b != 1 { return arity(ctx, node, name, 1) }
+        let item = child(ctx.source, nodes, node.a) else { return oom(ctx, node) }
+        let value = expression(ctx,item.a,none,tokens,nodes,imports,declarations,
+            layouts,fields,signatures,params,bindings,exprs,args)
+        if semantic.has_error(value.error) { return value }
+        if value.value.ty.kind != ir.ty_kind_cptr() { return error(ctx,node,"E_FFI","cptr_is_null requires a cptr value") }
+        let zero = emit_node(ctx,node,exprs,value.value.ty,ir.k_int(),0,0,0,0,0)
+        if semantic.has_error(zero.error) { return zero }
+        return binary(ctx,node,exprs,ir.bin_eq(),value.value,zero.value)
+    }
     if text_util.text_eq(name,"static_assert") {
         if node.b != 1 { return arity(ctx,node,name,1) }
         let item = child(ctx.source,nodes,node.a) else { return oom(ctx,node) }

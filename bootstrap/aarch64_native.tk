@@ -28,7 +28,7 @@ fn optional(ty: ir.Ty): bool {
     return scalar(inner) or (inner.kind == ir.ty_kind_record() and inner.words == 1)
 }
 
-fn representable(ty: ir.Ty): bool { return scalar(ty) or pair(ty) or native_regions.borrowed(ty) or ty.kind == ir.ty_kind_function() or
+fn representable(ty: ir.Ty): bool { return scalar(ty) or pair(ty) or native_regions.borrowed(ty) or ty.kind == ir.ty_kind_function() or ty.kind == ir.ty_kind_cptr() or
     (ty.kind == ir.ty_kind_record() and ty.words == 1) }
 
 fn pair(ty: ir.Ty): bool { return ty.kind == ir.ty_kind_text() or optional(ty) or

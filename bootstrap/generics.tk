@@ -414,6 +414,10 @@ fn rewrite(m: loader.Module, at: usize, current: Instance?, limit: usize, import
     } elif n.tag == 12 and (n.op & 32) != 0 {
         let type = loader.mod_node(m, nodes, n.c) else { return invalid }
         member = type.c
+        if member == n.label and lexer.spelling(m.source, loader.mod_token(m, tokens, member), "cptr") {
+            if type.op != 0 or type.b != 0 { return fail(m, n, "cptr expects one named structure tag") }
+            return none
+        }
         if member == n.label and lexer.spelling(m.source, loader.mod_token(m, tokens, member), "Result") {
             if type.op != 0 or type.b == 0 { return fail(m, n, "Result expects two type arguments") }
             return none

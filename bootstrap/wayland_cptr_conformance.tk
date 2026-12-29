@@ -1,0 +1,39 @@
+struct Display { marker: u8 }
+struct EventLoop { marker: u8 }
+struct EventSource { marker: u8 }
+extern "C" fn wl_display_create(): cptr<Display>
+extern "C" fn wl_display_destroy(display: cptr<Display>)
+extern "C" fn wl_display_get_event_loop(display: cptr<Display>): cptr<EventLoop>
+extern "C" fn wl_display_get_serial(display: cptr<Display>): u32
+extern "C" fn wl_display_next_serial(display: cptr<Display>): u32
+extern "C" fn wl_event_loop_dispatch(event_loop: cptr<EventLoop>, timeout: i32): i32
+extern "C" fn wl_event_loop_add_idle(event_loop: cptr<EventLoop>, callback: extern fn(cptr<Display>), userdata: cptr<Display>): cptr<EventSource>
+
+export "C" fn on_idle(display: cptr<Display>) {
+    if not cptr_is_null(display) {
+        let serial = wl_display_next_serial(display)
+    }
+}
+
+fn main(): i32 {
+    let display = wl_display_create()
+    if cptr_is_null(display) { return 1 }
+    let event_loop = wl_display_get_event_loop(display)
+    if cptr_is_null(event_loop) {
+        wl_display_destroy(display)
+        return 2
+    }
+    let before = wl_display_get_serial(display)
+    let source = wl_event_loop_add_idle(event_loop, on_idle, display)
+    if cptr_is_null(source) {
+        wl_display_destroy(display)
+        return 3
+    }
+    let result = wl_event_loop_dispatch(event_loop, 0)
+    let after = wl_display_get_serial(display)
+    wl_display_destroy(display)
+    if result != 0 { return 4 }
+    let expected = checked_add(before, u32(1)) else { return 6 }
+    if after != expected { return 5 }
+    return 0
+}

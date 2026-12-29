@@ -31,7 +31,7 @@ public fn emit(id: usize, dest: i32, exprs: ref ir.IrExpr[], args: ref usize[], 
 }
 
 fn scalar_type(ty: ir.Ty): bool {
-    return ty.kind == ir.ty_kind_char() or ty.kind == ir.ty_kind_int() or ty.kind == ir.ty_kind_bool() or x86_float.class(ty) != 0
+    return ty.kind == ir.ty_kind_cptr() or ty.kind == ir.ty_kind_char() or ty.kind == ir.ty_kind_int() or ty.kind == ir.ty_kind_bool() or x86_float.class(ty) != 0
 }
 
 fn leaf(e: ir.IrExpr): bool {
@@ -663,7 +663,7 @@ fn expression(e: ir.IrExpr, dest: i32, exprs: ref ir.IrExpr[], args: ref usize[]
     if kind == ir.k_binary() or kind == ir.k_checked() {
         let inner = array_get(exprs, e.a) else { return false }
         let class = x86_float.class(inner.ty)
-        if class == 0 and inner.ty.kind != ir.ty_kind_int() and inner.ty.kind != ir.ty_kind_bool() and inner.ty.kind != ir.ty_kind_char() { return false }
+        if class == 0 and inner.ty.kind != ir.ty_kind_cptr() and inner.ty.kind != ir.ty_kind_int() and inner.ty.kind != ir.ty_kind_bool() and inner.ty.kind != ir.ty_kind_char() { return false }
         if not operand_pair(e, exprs, args, locals, layouts, slots, frame, code, data, relocs) { return false }
         if class != 0 {
             return kind == ir.k_binary() and x86_float.binary(code, e.op, class == 2, (state.cpu.features & 2) != 0) and
