@@ -1,0 +1,53 @@
+struct Display { marker: u8 }
+struct Link { prev: cptr<Link>
+    next: cptr<Link> }
+struct Listener { link: Link
+    notify: extern fn(cptr<Listener>,cptr<Display>)
+    calls: u32 }
+extern "C" fn wl_display_create(): cptr<Display>
+extern "C" fn wl_display_destroy(display: cptr<Display>)
+extern "C" fn wl_display_add_destroy_listener(display: cptr<Display>,listener: cptr<Listener>)
+extern "C" fn wl_display_get_destroy_listener(display: cptr<Display>,notify: extern fn(cptr<Listener>,cptr<Display>)): cptr<Listener>
+extern "C" fn wl_list_init(link: cptr<Link>)
+extern "C" fn wl_list_remove(link: cptr<Link>)
+export "C" fn on_destroy(listener: cptr<Listener>,display: cptr<Display>) {
+    if cptr_is_null(listener) or cptr_is_null(display) { return }
+    let link = cptr_member_unchecked(listener,link)
+    wl_list_remove(link)
+    let state = cptr_load_unchecked(listener) else { return }
+    let count = checked_add(state.calls,u32(1)) else { return }
+    let ok = cptr_store_unchecked(listener,Listener(state.link,state.notify,count))
+}
+fn create_listener(): cptr<Listener> {
+    let nil_link: cptr<Link> = cptr_null()
+    let listener = cptr_new(Listener(Link(nil_link,nil_link),on_destroy,0))
+    if not cptr_is_null(listener) { wl_list_init(cptr_member_unchecked(listener,link)) }
+    return listener
+}
+fn main(): i32 {
+    if native_offset<Listener>(notify) != 16 or native_offset<Listener>(calls) != 24 { return 1 }
+    let empty: cptr<Listener> = cptr_null()
+    if not cptr_is_null(cptr_member_unchecked(empty,link)) { return 2 }
+    let absent = cptr_load_unchecked(empty)
+    if absent != none { return 3 }
+    let nil_link: cptr<Link> = cptr_null()
+    if cptr_store_unchecked(empty,Listener(Link(nil_link,nil_link),on_destroy,0)) { return 4 }
+    cptr_free_unchecked(empty)
+    for i in 0..32 {
+        let display = wl_display_create()
+        let first = create_listener()
+        let second = create_listener()
+        if cptr_is_null(display) or cptr_is_null(first) or cptr_is_null(second) { return 5 }
+        wl_display_add_destroy_listener(display,first)
+        if wl_display_get_destroy_listener(display,on_destroy) != first { return 6 }
+        wl_display_add_destroy_listener(display,second)
+        wl_list_remove(cptr_member_unchecked(second,link))
+        wl_display_destroy(display)
+        let a = cptr_load_unchecked(first) else { return 7 }
+        let b = cptr_load_unchecked(second) else { return 8 }
+        cptr_free_unchecked(first)
+        cptr_free_unchecked(second)
+        if a.calls != 1 or b.calls != 0 { return 9 }
+    }
+    return 0
+}

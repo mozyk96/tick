@@ -1,6 +1,7 @@
 struct Obj { marker: u8 }
 struct Wrapper { pointer: cptr<Obj> }
 extern "C" fn fixture_create(out: ref mut cptr<Obj>[1]): i32
+extern "C" fn fixture_get_create(): extern fn(ref mut cptr<Obj>[1]): i32
 extern "C" fn fixture_destroy(p: cptr<Obj>)
 extern "C" fn fixture_validate(p: cptr<Obj>): i32
 extern "C" fn fixture_null(): cptr<Obj>
@@ -22,5 +23,10 @@ fn main(): i32 {
     let same = identity == p
     fixture_destroy(p)
     if not same or valid != 42 { return 5 }
+    let create = fixture_get_create()
+    if create(out) != 0 { return 6 }
+    let indirect = out[0]
+    if cptr_is_null(indirect) or fixture_validate(indirect) != 42 { return 7 }
+    fixture_destroy(indirect)
     return 0
 }

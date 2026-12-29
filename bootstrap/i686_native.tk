@@ -308,7 +308,8 @@ fn interpolate(e: ir.IrExpr, depth: i32, platform: Platform, exprs: ref ir.IrExp
 }
 
 fn normalize(code: ref mut u8[], ty: ir.Ty): bool {
-    if ty.kind == ir.ty_kind_f32() or ty.kind == ir.ty_kind_bool() or ty.bits == 32 { return true }
+    if ty.kind == ir.ty_kind_bool() { return array_push(code, 15) and instruction(code, 182, 192) }
+    if ty.kind == ir.ty_kind_f32() or ty.bits == 32 { return true }
     if ty.bits != 8 and ty.bits != 16 { return false }
     let word: u8 = if ty.bits == 16 { 1 } else { 0 }
     let opcode: u8 = if ty.signed { 190 } else { 182 }
@@ -606,7 +607,7 @@ fn c_call(input: ir.IrExpr, depth: i32, result: i32?, exprs: ref ir.IrExpr[], ar
             if not c_unpack(layout, raw, unpacked, false, code, plan) { return false }
             let _end = place_argument(code, e.ty, unpacked, true) else { return false }
         }
-    } elif e.ty.kind == ir.ty_kind_int() and not normalize(code, e.ty) { return false }
+    } elif (e.ty.kind == ir.ty_kind_int() or e.ty.kind == ir.ty_kind_bool()) and not normalize(code, e.ty) { return false }
     if e.ty.kind == ir.ty_kind_f32() {
         if not reserve(code, 4) or not instruction(code, 217, 28) or not array_push(code, 36) or
             not stack_word(code, 139, 0, 0) or not sse(code, 102, 110, 192) or not stack_adjust(code, -4) { return false }
@@ -694,7 +695,7 @@ fn arguments(input: ir.IrExpr, depth: i32, tail: bool, result: i32?, forward: bo
     } elif e.kind == ir.k_native_call() and e.op != 3 {
         if not x86_runtime.call(code, refs, e.text_val) { return false }
     } elif not call(e.c, code, refs) { return false }
-    if input.kind == ir.k_native_call() and input.op != 4 and e.ty.kind == ir.ty_kind_int() and not normalize(code, e.ty) { return false }
+    if input.kind == ir.k_native_call() and input.op != 4 and (e.ty.kind == ir.ty_kind_int() or e.ty.kind == ir.ty_kind_bool()) and not normalize(code, e.ty) { return false }
     if input.kind == ir.k_native_call() and input.op != 4 and e.ty.kind == ir.ty_kind_f32() {
         // Cdecl floating results use ST(0); Tick returns f32 in XMM0.
         if not reserve(code, 4) or not instruction(code, 217, 28) or not array_push(code, 36) or
@@ -1927,7 +1928,7 @@ fn parameters(f: ir.IrFunction, fixed: i32, contracts: ref ir.Contract[], code: 
                 continue
             }
             if not frame_value(code, 139, local.ty, incoming) or
-                (f.exported and local.ty.kind == ir.ty_kind_int() and not normalize(code, local.ty)) or not frame_value(code, 137, local.ty, slot) { return false }
+                (f.exported and (local.ty.kind == ir.ty_kind_int() or local.ty.kind == ir.ty_kind_bool()) and not normalize(code, local.ty)) or not frame_value(code, 137, local.ty, slot) { return false }
             let next = checked_add(incoming, if pair(local.ty) { 8 } else { 4 }) else { return false }
             incoming = next
         }

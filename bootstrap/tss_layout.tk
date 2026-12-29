@@ -258,6 +258,27 @@ fn argument(e: ir.IrExpr, i: usize, args: ref usize[], exprs: ref ir.IrExpr[]): 
 
 fn matches(e: ir.IrExpr, layouts: ref semantic.Layout[], fields: ref semantic.Field[], args: ref usize[],
     exprs: ref ir.IrExpr[], contracts: ref ir.Contract[], functions: ref ir.IrFunction[]): bool {
+    if ir.is_cptr_memory(e.kind) {
+        let first = operand(exprs,e.a) else { return false }
+        if e.kind == ir.k_cptr_new() {
+            let target = semantic.cptr_record(e.ty,layouts) else { return false }
+            return tss.same_type(first.ty,target)
+        }
+        let target = semantic.cptr_record(first.ty,layouts) else { return false }
+        if e.kind == ir.k_cptr_free() { return e.ty.kind == ir.ty_kind_void() }
+        if e.kind == ir.k_cptr_load() { return optional(e.ty,target) }
+        if e.kind == ir.k_cptr_store() {
+            let value = operand(exprs,e.b) else { return false }
+            return e.ty.kind == ir.ty_kind_bool() and tss.same_type(value.ty,target)
+        }
+        let nested = semantic.cptr_record(e.ty,layouts) else { return false }
+        let layout = product(target,layouts) else { return false }
+        for i in 0..layout.field_count {
+            let item = field(layout,i,fields) else { return false }
+            if usize(item.native_offset) == e.b and tss.same_type(nested,item.ty) { return first.ty.bits == e.ty.bits }
+        }
+        return false
+    }
     if e.kind == ir.k_thread_start() {
         let entry = operand(exprs, e.a) else { return false }
         let signature = semantic.function_layout(entry.ty, layouts) else { return false }
@@ -387,7 +408,7 @@ public fn verify(layouts: ref semantic.Layout[], fields: ref semantic.Field[], s
         if not representation(e, exprs) {
             return some(diag.make(e.mod_id, "E302", e.start, e.end, "TSS: invalid address, index or memory-operation representation"))
         }
-        if (e.kind == ir.k_record() or e.kind == ir.k_field() or e.kind == ir.k_function_ref() or
+        if (ir.is_cptr_memory(e.kind) or e.kind == ir.k_record() or e.kind == ir.k_field() or e.kind == ir.k_function_ref() or
             e.kind == ir.k_native_call() or e.kind == ir.k_array_literal()) and not matches(e, layouts, fields, args, exprs, contracts, functions) {
             return some(diag.make(e.mod_id, "E302", e.start, e.end, "TSS: value does not match the field or callback representation"))
         }

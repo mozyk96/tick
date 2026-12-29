@@ -68,3 +68,11 @@ The Wayland runtime test requires libwayland-server.so.0. The C fixture
 covers actual pointer output, nullable results, identity and explicit release.
 The test emits foreign target objects but only Linux AMD64 is exercised at
 runtime. The Linux AMD64 release contains this implementation.
+
+## Tick 1.1.4: native record storage (AMD64)
+
+`cptr_new(record)` allocates a stable, zero-initialized C-layout allocation, packs the record and returns a nullable typed pointer. Unlike a Tick local's address, the object survives function return. Check for null. `cptr_load_unchecked(p)` copies a record into Tick representation as an optional value (null returns none); `cptr_store_unchecked(p,record)` writes its C fields (null returns false). `cptr_member_unchecked(p,field)` returns a typed pointer to an embedded C-layout record, or null when p is null. `cptr_free_unchecked(p)` deallocates the original allocation, and is a no-op for null.
+
+These are explicit foreign-memory trust boundaries. Non-null does not imply valid, aligned, initialized, live, or owned memory. The caller must exclusively arrange correct allocation size and access, unregister listeners before freeing, synchronize access, and never free interior or foreign-owned pointers. A callback must not access data after freeing. The compiler does not provide linear ownership, bounds, thread safety or lifetime tracking for these pointers. Do not copy an active intrusive list's record to a new address while registered.
+
+C `bool` maps to C99 `_Bool`, normally one byte, not to a Win32 BOOL (use i32 for that). C varargs promote bool to int.

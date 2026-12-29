@@ -1,0 +1,30 @@
+struct Backend { enabled: bool }
+struct State { enabled: bool
+    count: u32
+    ready: bool }
+extern "C" fn fixture_backend(): cptr<Backend>
+extern "C" fn fixture_start(p: cptr<Backend>): bool
+extern "C" fn fixture_toggle(p: cptr<Backend>, enabled: bool): bool
+extern "C" fn fixture_state(v: State): State
+extern "C" fn fixture_call(cb: extern fn(bool): bool, arg: bool): bool
+extern "C" fn fixture_call_record(cb: extern fn(State): State): bool
+extern "C" fn fixture_dirty_false(): bool
+extern "C" fn fixture_dirty_true(): bool
+extern "C" fn fixture_dirty_arg(cb: extern fn(bool): bool): bool
+extern "C" fn fixture_variadic(marker: i32, ...): bool
+export "C" fn invert(value: bool): bool { return not value }
+export "C" fn change(value: State): State {
+    let n = checked_add(value.count,u32(2)) else { return value }
+    return State(not value.enabled,n,not value.ready)
+}
+fn main(): i32 {
+    let p = fixture_backend()
+    if not fixture_start(p) or fixture_toggle(p,false) or not fixture_toggle(p,true) { return 1 }
+    if fixture_dirty_false() or not fixture_dirty_true() or not fixture_dirty_arg(invert) { return 2 }
+    if fixture_call(invert,true) or not fixture_call(invert,false) { return 3 }
+    let s = fixture_state(State(true,41,false))
+    if s.enabled or not s.ready or s.count != 43 or not fixture_call_record(change) { return 4 }
+    if native_size<bool>() != 1 or native_size<State>() != 12 or native_offset<State>(count) != 4 { return 5 }
+    if not fixture_variadic(7,true,false) { return 6 }
+    return 0
+}

@@ -3148,3 +3148,33 @@ def ffi_wayland_retained_callback():
                    "i686-unknown-linux-gnu", "i686-pc-windows-gnu"]:
         result = project.run_tick(["emit-object", "main.tk", target + ".o", "--target", target])
         assert result.returncode == 0, diagnostics(result)
+
+
+@test
+def ffi_c_bool_abi():
+    project = Scratch((ROOT / "bootstrap/ffi_bool_conformance.tk").read_text())
+    obj = project.path / "fixture.o"
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-c",
+                    str(ROOT / "bootstrap/ffi_bool_conformance.c"), "-o", str(obj)], check=True)
+    for release in [False, True]:
+        opts = ["--link", str(obj)] + (["--release"] if release else [])
+        assert_run(project.build_binary("bool-" + str(release), opts), 0, b"")
+    for target in ["x86_64-pc-windows-gnu", "aarch64-unknown-linux-gnu",
+                   "i686-unknown-linux-gnu", "i686-pc-windows-gnu"]:
+        result = project.run_tick(["emit-object", "main.tk", target + ".o", "--target", target])
+        assert result.returncode == 0, diagnostics(result)
+
+
+@test
+def ffi_wayland_native_listener():
+    from harness import Skip
+    from pathlib import Path
+    project = Scratch((ROOT / "bootstrap/wayland_listener_conformance.tk").read_text())
+    lib = Path(subprocess.check_output(["cc", "-print-file-name=libwayland-server.so.0"], text=True).strip())
+    if not lib.is_absolute() or not lib.is_file():
+        raise Skip("libwayland-server.so.0 is not installed")
+    for release in [False, True]:
+        opts = ["--link", str(lib)] + (["--release"] if release else [])
+        assert_run(project.build_binary("listener-" + str(release), opts), 0, b"")
+    expect_error("fn main() { let p = cptr_new(42) }", "E_FFI")
+    expect_error("struct A { x: u32 }\nfn main() { let p = cptr_new(A(1))\n let q = cptr_member_unchecked(p,x) }", "E_FFI")

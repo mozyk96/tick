@@ -71,6 +71,7 @@ fn float_binary(code: ref mut u8[], op: u8, double: bool): bool {
 }
 
 fn normalize(code: ref mut u8[], ty: ir.Ty): bool {
+    if ty.kind == ir.ty_kind_bool() { return a64_code.rr(code, 3544186880 | (7 << 10), 0, 0) }
     if ty.kind != ir.ty_kind_int() or ty.bits == 64 { return true }
     let high = checked_sub(ty.bits, 1) else { return false }
     let op: u32 = if ty.signed { 2470445056 } else { 3544186880 } // SBFM or UBFM
@@ -1764,7 +1765,7 @@ fn parameters(f: ir.IrFunction, fixed: i32, contracts: ref ir.Contract[], code: 
         for i in 0..f.param_count {
             let at = checked_add(f.local_start, i) else { return false }
             let local = array_get(contracts, at) else { return false }
-            if local.ty.kind != ir.ty_kind_int() { continue }
+            if local.ty.kind != ir.ty_kind_int() and local.ty.kind != ir.ty_kind_bool() { continue }
             let offset = slot(i) else { return false }
             if not a64_code.memory(code, true, 0, 29, offset) or not normalize(code, local.ty) or
                 not a64_code.memory(code, false, 0, 29, offset) { return false }

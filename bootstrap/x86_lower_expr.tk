@@ -432,6 +432,7 @@ fn argument_word(arg: CallPart, reg: u8[0..=15], code: ref mut u8[]): bool {
 fn call_result(e: ir.IrExpr, dest: i32, raw: i32, native: semantic.NativeLayout?, hidden: bool,
     words: u16, windows: bool, slots: ref u16[], code: ref mut u8[]): bool {
     let layout = native else {
+        if e.kind == ir.k_native_call() and e.ty.kind == ir.ty_kind_bool() and not x86_code.norm(code, 0, 8, false) { return false }
         if e.kind == ir.k_native_call() and e.ty.kind == ir.ty_kind_int() and not x86_integer.normalize(code, e.ty) {
             return false
         }
@@ -504,6 +505,44 @@ fn expression(e: ir.IrExpr, dest: i32, exprs: ref ir.IrExpr[], args: ref usize[]
     let heap = state.heap_text
     let kind = e.kind
     let words = x86_frame.part_count(e.ty)
+    if ir.is_cptr_memory(kind) {
+        let first = array_get(exprs,e.a) else { return false }
+        let source = x86_frame.value_slot(frame,first.ty) else { return false }
+        if not emit(e.a,source,exprs,args,locals,layouts,slots,frame,code,data,relocs) { return false }
+        if kind == ir.k_cptr_new() {
+            let layout = semantic.native_layout(first.ty,layouts) else { return false }
+            if not x86_frame.reserve_outgoing(frame,if state.windows { 32 } else { 0 }) or
+                not x86_code.imm(code,x86_frame.a0(state.windows),1) or not x86_code.imm(code,x86_frame.a1(state.windows),u64(layout.size)) or
+                not x86_runtime.call(code,relocs,"calloc") or not x86_code.store(code,5,dest,0) or not x86_code.alu(code,133,0,0) { return false }
+            let empty = x86_code.jump(code,some(u8(4))) else { return false }
+            return x86_code.mov(code,11,0) and x86_abi.pack(layout,source,11,0,slots,code) and x86_code.patch_jump(code,empty,array_len(code))
+        }
+        if kind == ir.k_cptr_free() {
+            return x86_frame.reserve_outgoing(frame,if state.windows { 32 } else { 0 }) and
+                x86_code.load(code,x86_frame.a0(state.windows),5,source) and x86_runtime.call(code,relocs,"free")
+        }
+        let target = semantic.cptr_record(first.ty,layouts) else { return false }
+        let layout = semantic.native_layout(target,layouts) else { return false }
+        if kind == ir.k_cptr_store() {
+            let value = array_get(exprs,e.b) else { return false }
+            let data_slot = x86_frame.value_slot(frame,value.ty) else { return false }
+            if not emit(e.b,data_slot,exprs,args,locals,layouts,slots,frame,code,data,relocs) or
+                not x86_frame.clear(code,dest,1) or not x86_code.load(code,11,5,source) or not x86_code.alu(code,133,11,11) { return false }
+            let empty = x86_code.jump(code,some(u8(4))) else { return false }
+            return x86_abi.pack(layout,data_slot,11,0,slots,code) and x86_code.imm(code,0,1) and x86_code.store(code,5,dest,0) and x86_code.patch_jump(code,empty,array_len(code))
+        }
+        if not x86_frame.clear(code,dest,words) or not x86_code.load(code,11,5,source) or not x86_code.alu(code,133,11,11) { return false }
+        let empty = x86_code.jump(code,some(u8(4))) else { return false }
+        if kind == ir.k_cptr_member() {
+            let offset = checked_cast<i32>(e.b) else { return false }
+            if offset > 65535 { return false }
+            if not x86_code.lea(code,0,11,offset) or not x86_code.store(code,5,dest,0) { return false }
+        } else {
+            let payload = x86_frame.part(dest,1) else { return false }
+            if not x86_abi.unpack(layout,11,0,payload,slots,code) or not x86_code.imm(code,0,1) or not x86_code.store(code,5,dest,0) { return false }
+        }
+        return x86_code.patch_jump(code,empty,array_len(code))
+    }
     if kind == ir.k_clock() {
         if e.op == 1 { return x86_host.process_id(dest, state.windows, code, relocs) }
         if e.op == 2 { return x86_host.unix_seconds(dest, state.windows, frame, code, relocs) }

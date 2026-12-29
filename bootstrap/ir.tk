@@ -111,6 +111,13 @@ public fn k_text_char(): u8 { return 63 }
 public fn k_record_read(): u8 { return 64 }
 public fn k_record_write(): u8 { return 65 }
 
+public fn k_cptr_new(): u8 { return 66 }
+public fn k_cptr_load(): u8 { return 67 }
+public fn k_cptr_store(): u8 { return 68 }
+public fn k_cptr_member(): u8 { return 69 }
+public fn k_cptr_free(): u8 { return 70 }
+public fn is_cptr_memory(kind: u8): bool { return kind >= k_cptr_new() and kind <= k_cptr_free() }
+
 // Op kinds
 public fn op_set(): u8 { return 1 }
 public fn op_eval(): u8 { return 2 }

@@ -135,14 +135,14 @@ fn incoming_parts(f: ir.IrFunction, contracts: ref ir.Contract[], locals: ref i3
             cursor = arg.cursor
             let reg = arg.register
             if reg > 15 { return false }
-            if f.exported and c.ty.kind == ir.ty_kind_int() {
+            if f.exported and (c.ty.kind == ir.ty_kind_int() or c.ty.kind == ir.ty_kind_bool()) {
                 if arg.kind == 0 {
                     if not x86_code.mov(code, 0, reg) { return false }
                 } else {
                     let offset = checked_add(arg.displacement, 16) else { return false }
                     if not x86_code.load(code, 0, 5, offset) { return false }
                 }
-                if not x86_integer.normalize(code, c.ty) or not x86_code.store(code, 5, place, 0) { return false }
+                if not (if c.ty.kind == ir.ty_kind_bool() { x86_code.norm(code, 0, 8, false) } else { x86_integer.normalize(code, c.ty) }) or not x86_code.store(code, 5, place, 0) { return false }
                 continue
             }
             if arg.kind == 0 {
