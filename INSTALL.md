@@ -43,6 +43,8 @@ skip all PATH changes.
 
 ```sh
 tick --version
+tick --update --check
+tick --update
 tick-setup verify
 tick-setup rollback
 tick-setup uninstall --path

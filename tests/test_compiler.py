@@ -1,10 +1,11 @@
 """Exercise compiler modules through the CLI and small Tick probes."""
 
 import re
+import shutil
 import subprocess
 
 from harness import (
-    ROOT, Scratch, Suite, assert_run, check_source, diagnostics, expect_error,
+    ROOT, COMPILER, Scratch, Suite, assert_run, check_source, diagnostics, expect_error,
 )
 
 suite = Suite()
@@ -3587,3 +3588,25 @@ printf 'mock VM invoked\n'
     assert result.returncode == 0 and b"mock VM invoked" in result.stdout, diagnostics(result)
     assert not list(project.path.glob(".tick-vm-*"))
     assert not (project.path/"kernel.elf").exists()
+
+@test
+def cli_sdk_shortcuts_preserve_library_commands():
+    project = Scratch()
+    exe = project.path / "tick"
+    shutil.copy2(COMPILER,exe)
+    for name in ("tick-update","tick-libraries"):
+        helper = project.write(name, '#!/bin/sh\nprintf "%s\n" "'+name+'" "$@"\n')
+        helper.chmod(0o755)
+    for args, expected in [
+        (["update"], ["tick-update"]),
+        (["update","--check"], ["tick-update","--check"]),
+        (["rollback"], ["tick-update","--rollback"]),
+        (["--update","--rollback"], ["tick-update","--rollback"]),
+        (["update","--archive","pkg.tar.gz","digest"], ["tick-update","--archive","pkg.tar.gz","digest"]),
+        (["update","glide"], ["tick-libraries","update","glide"]),
+        (["rollback","math"], ["tick-libraries","rollback","math"]),
+        (["update","--all"], ["tick-libraries","update","--all"]),
+    ]:
+        result = subprocess.run([exe,*args],capture_output=True,text=True,timeout=10)
+        assert result.returncode == 0, result
+        assert result.stdout.splitlines() == expected, (args,result.stdout)

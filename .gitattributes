@@ -1,0 +1,8 @@
+# Generated reference pages, not handwritten frontend source.
+docs/API.html linguist-generated=true
+docs/SDK.html linguist-generated=true
+docs/SPEC.html linguist-generated=true
+docs/KERNEL.html linguist-generated=true
+docs/ANDROID.html linguist-generated=true
+# Third-party Vulkan headers are not authored by Tick.
+native/tlgp/vendor/** linguist-vendored=true

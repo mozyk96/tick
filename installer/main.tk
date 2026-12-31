@@ -4,7 +4,8 @@ use std.sys
 use std.text as strings
 
 fn help(): i32 {
-    print("Tick Setup 1.0 | LumiOS")
+    let v = backend.version()
+    print("Tick Setup {v} | LumiOS")
     print("  install --source DIR [--prefix DIR] [--path]")
     print("  status  [--prefix DIR]")
     print("  update  [--source DIR] [--prefix DIR] [--path]")
@@ -61,8 +62,8 @@ fn main(): i32 {
         return 0
     }
     if install or update or repair {
-        let found = backend.detect(prefix)
         if update {
+            let found = backend.detect(prefix)
             if not strings.equal(found.state,"installed") { print("No intact managed Tick installation; use install or repair.")
                 return 4 }
             if text_len(source) == 0 {
@@ -81,8 +82,10 @@ fn main(): i32 {
             }
             if strings.equal(found.version,backend.version()) { print("Tick {found.version} is already current. Use tick update --all for SDK libraries.")
                 return 0 }
+            print("Detected: {found.state} {found.version}")
+        } else {
+            print(if repair { "Preparing repair..." } else { "Preparing installation..." })
         }
-        print("Detected: {found.state} {found.version}")
         if text_len(source) == 0 { print("Set --source to the absolute payload directory")
             return 2 }
         let result = backend.install(source,prefix,options,repair)

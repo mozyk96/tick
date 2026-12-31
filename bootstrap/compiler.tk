@@ -635,7 +635,9 @@ fn help() {
     print("  run-kernel [source]                 Build a temporary Limine ISO and run QEMU (BIOS)")
     print("  emit-kernel-object <source> <object>  Experimental integer-only AMD64 kernel object")
     print("  add <library.tkl|GitHub URL[@pin]>   Add a library to project.tkc and tick.lock")
-    print("  --update [--check | --rollback]     Update or restore a managed Linux SDK")
+    print("  update [--check]                    Update or check the managed Linux SDK")
+    print("  rollback                            Restore the previous SDK generation")
+    print("  --update [--check | --rollback]     Compatible SDK update aliases")
     print("  --update --archive FILE SHA256      Use a verified local SDK archive")
     print("  completions <bash|fish|zsh>         Print shell completions")
     print("  update <index> <name> <version>     Upgrade one locked registry library")
@@ -1214,17 +1216,18 @@ fn pack_command(count: usize): i32 {
     return 0
 }
 
-fn sdk_update(count: usize, libraries: bool = false): i32 {
+fn sdk_update(count: usize, libraries: bool = false, rollback_sdk: bool = false): i32 {
     if not text_util.text_eq(host_io.host_target(),"x86_64-unknown-linux-gnu") { return 2 }
     mut args: text[] = array_new()
     if not args.push("-c") or not args.push(if libraries { "exe=$(/usr/bin/readlink -f /proc/$PPID/exe) || exit 1; exec \"$(/usr/bin/dirname -- \"$exe\")/tick-libraries\" \"$@\"" } else { "exe=$(/usr/bin/readlink -f /proc/$PPID/exe) || exit 1; exec \"$(/usr/bin/dirname -- \"$exe\")/tick-update\" \"$@\"" }) or
         not args.push("tick") { return 1 }
+    if rollback_sdk and not args.push("--rollback") { return 1 }
     for i in (if libraries { usize(0) } else { usize(1) })..count {
         let value = arg_at(i) else { return 2 }
         if not args.push(value) { return 1 }
     }
     let status = process_run("/bin/sh",args) else { return 1 }
-    if status != 0 { print("error: SDK update failed. Run from a managed Tick installation.")
+    if status != 0 { print("error: SDK command failed; see the message above. A managed Tick installation is required.")
         return 1 }
     return 0
 }
@@ -1311,8 +1314,12 @@ fn main(): i32 {
         let shell = arg_at(1) else { return usage() }
         return completions(shell)
     }
+    if text_util.text_eq(name,"rollback") and count == 1 { return sdk_update(count,false,true) }
     if text_util.text_eq(name,"rollback") or text_util.text_eq(name,"libraries") { return sdk_update(count,true) }
     if text_util.text_eq(name,"update") {
+        if count == 1 { return sdk_update(count) }
+        let mode = arg_at(1) else { return usage() }
+        if text_util.text_eq(mode,"--check") or text_util.text_eq(mode,"--rollback") or text_util.text_eq(mode,"--archive") { return sdk_update(count) }
         if count == 2 { return sdk_update(count,true) }
         if count != 4 { print("usage: tick update <index> <name> <version>")
             return 2 }

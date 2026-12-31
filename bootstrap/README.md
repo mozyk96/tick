@@ -74,7 +74,7 @@ as `toml-test/`. Both must be clean Git checkouts at the listed commits.
 Replace the sample tool paths below with local paths.
 
 ```sh
-export TICK_LINUX64_LINKER=/path/to/zig-cc-wrapper
+export TICK_LINUX64_LINKER=/usr/bin/gcc-14
 export WIN_CC=/usr/bin/x86_64-w64-mingw32-gcc
 export WINE=/usr/bin/wine
 export WIN_TICK_LINKER='C:\llvm-mingw\bin\gcc.exe'

@@ -73,6 +73,32 @@ Write Glide UI and Tick logic; the Android build driver generates Material 3 Com
 
 The development checkout includes a restricted AMD64 bare-metal object mode and a Limine ELF build command. See the [kernel guide in English and Ukrainian](docs/KERNEL.md). The 1.2.0 SDK ships this feature as experimental; real VM boot and privileged runtime verification remain pending.
 
+## Implementation and verification
+
+Tick is not a C transpiler or an LLVM wrapper. The compiler sources in
+`bootstrap/*.tk` implement the frontend, IR, optimizations and native
+x86-64/i686/AArch64 object emission. The SDK is in `stdlib/*.tk`.
+C/C++ adapters supply platform and graphics interfaces; Python and shell
+scripts support testing, package management, Android tooling and distribution.
+The repository's language bar is not a reliable measurement of .tk source.
+
+Count tracked source lines directly (including blanks and comments):
+
+```sh
+git ls-files -z '*.tk' | xargs -0 wc -l | tail -1
+git ls-files -z 'bootstrap/*.tk' | xargs -0 wc -l | tail -1
+git ls-files -z 'stdlib/*.tk' | xargs -0 wc -l | tail -1
+```
+
+At the 1.3.0 release the Linux AMD64 compiler was bootstrapped from a
+verified seed, with seed == stage1 == stage2. The reference linker is Debian
+13 GCC 14.2 with GNU ld and matching startup objects, not Zig. The release
+passed 142 native integration tests (4 skipped); setup installation, upgrade
+and rollback were tested separately. Current AArch64/Windows hosted fixed
+points and Android device execution are not established by those tests.
+Version numbers track the project's compatibility baseline, not maturity
+equivalent to a long-established production compiler.
+
 ## Build and use
 
 The source checkout launcher `bin/tick` verifies and unpacks the native seed
