@@ -1,4 +1,4 @@
-# Tick 1.1.4
+# Tick 1.2.0
 
 **A native, self-hosted systems programming language.**
 
@@ -12,10 +12,10 @@ fn main() {
 
 ## Try Tick in minutes
 
-Download the [Linux x86-64 1.1.4 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-1.1.4-Linux-x86_64.tar.gz), verify its [published SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/SHA256SUMS), and extract it:
+Download the [Linux x86-64 1.2.0 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-1.2.0-Linux-x86_64.tar.gz), verify its [published SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/SHA256SUMS), and extract it:
 
 ```sh
-tar -xzf Tick-1.1.4-Linux-x86_64.tar.gz
+tar -xzf Tick-1.2.0-Linux-x86_64.tar.gz
 sh Tick-Setup/install.sh
 ```
 
@@ -52,7 +52,7 @@ small platform adapters bridge operating-system and graphics APIs.
 - **Setup:** native Glide installation UI and a shared verified CLI backend.
 
 **Tick 1.0.0 establishes the stable 1.x API baseline.**
-See [1.1.4 changes](RELEASE_1.1.4.md), [1.1.3 changes](RELEASE_1.1.3.md), [1.1.2 changes](RELEASE_1.1.2.md), [1.1.1 changes](RELEASE_1.1.1.md) and [1.1.0 changes](RELEASE_1.1.0.md) and [Linux downloads](https://github.com/mozyk96/tick/tree/linux-x86_64).
+See [1.2.0 changes](RELEASE_1.2.0.md), [1.1.4 changes](RELEASE_1.1.4.md), [1.1.3 changes](RELEASE_1.1.3.md), [1.1.2 changes](RELEASE_1.1.2.md), [1.1.1 changes](RELEASE_1.1.1.md) and [1.1.0 changes](RELEASE_1.1.0.md) and [Linux downloads](https://github.com/mozyk96/tick/tree/linux-x86_64).
 Linux x86-64 is the verified reference host. Physical Vulkan, native
 Windows DirectX and additional hosted architectures require separate runtime
 verification. Read [known limits](KNOWN_ISSUES.md) and the
@@ -67,7 +67,7 @@ Run `bin/glide demo` to try the [Glide 2.0 dock controls](docs/SDK.md#glide-20-f
 
 ## Experimental kernel development
 
-The development checkout includes a restricted AMD64 bare-metal object mode and a Limine ELF build command. See the [kernel guide in English and Ukrainian](docs/KERNEL.md). The stable release and VM verification remain pending.
+The development checkout includes a restricted AMD64 bare-metal object mode and a Limine ELF build command. See the [kernel guide in English and Ukrainian](docs/KERNEL.md). The 1.2.0 SDK ships this feature as experimental; real VM boot and privileged runtime verification remain pending.
 
 ## Build and use
 

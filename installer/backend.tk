@@ -20,7 +20,7 @@ public struct Entry {
     public path: text
 }
 
-public fn version(): text { return "1.1.4" }
+public fn version(): text { return "1.2.0" }
 public fn all_components(): Options { return Options(true,true,true) }
 public fn kind(path: text): u32 {
     let mut buf = zero_bytes(4096)
@@ -164,7 +164,7 @@ fn parse_manifest(source: text, entries: ref mut Entry[], installed: bool): bool
     if not strings.equal(lines.get(0) else "", "TICK-SETUP-1") { return false }
     let target_name = if target.os == windows { "windows-x86_64" } else { "linux-x86_64" }
     if not strings.equal(lines.get(1) else "",target_name) { return false }
-    if not strings.equal(lines.get(2) else "",version()) and not (installed and (strings.equal(lines.get(2) else "","1.0.0") or strings.equal(lines.get(2) else "","1.1.0") or strings.equal(lines.get(2) else "","1.1.1") or strings.equal(lines.get(2) else "","1.1.2") or strings.equal(lines.get(2) else "","1.1.3"))) { return false }
+    if not strings.equal(lines.get(2) else "",version()) and not (installed and (strings.equal(lines.get(2) else "","1.0.0") or strings.equal(lines.get(2) else "","1.1.0") or strings.equal(lines.get(2) else "","1.1.1") or strings.equal(lines.get(2) else "","1.1.2") or strings.equal(lines.get(2) else "","1.1.3") or strings.equal(lines.get(2) else "","1.1.4"))) { return false }
     let mut required = false
     for i in usize(3)..lines.len() {
         let line = lines.get(i) else { return false }
@@ -280,7 +280,7 @@ fn installed_manifest(stage: text, entries: ref Entry[], options: Options): bool
     let path = manifest_path(stage) else { return false }
     let target_name = if target.os == windows { "windows-x86_64" } else { "linux-x86_64" }
     let header = strings.concat("TICK-SETUP-1\n",target_name) else { return false }
-    let text1 = strings.concat(header,"\n1.1.4\n") else { return false }
+    let text1 = strings.concat(header,"\n1.2.0\n") else { return false }
     let _ = file.write(path,text1) else error cause { return false }
     for i in usize(0)..entries.len() {
         let e = entries.get(i) else { return false }
@@ -455,7 +455,7 @@ public fn install(source: text, prefix: text, options: Options, repair: bool = f
         return 7
     }
     if damaged and not erase_generation(swap,true) { return 7 }
-    print("Tick 1.1.4 installed.")
+    print("Tick 1.2.0 installed.")
     return 0
 }
 

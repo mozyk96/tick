@@ -1,9 +1,9 @@
-# Tick kernel development — experimental 1.2 development checkpoint
+# Tick kernel development — experimental in Tick 1.2.0
 
 [Українською](#українська-версія)
 
-This is an initial development checkpoint, not the Tick 1.2.0 release.
-The existing 1.1.4 seed remains the recovery compiler. Build the development
+The Tick 1.2.0 SDK includes this experimental AMD64 target.
+The 1.1.4 seed remains available for recovery. Build the native
 compiler from this checkout on x86-64 Linux:
 
 ```sh
@@ -283,11 +283,11 @@ because hardware registers can have side effects.
 
 The bare-metal backend still has no general typed pointers, arbitrary
 static declarations, allocator integration or DWARF. Real boot and
-privileged ABI tests must pass before stable release.
+privileged ABI tests must pass before the kernel target can be considered stable.
 
 ## Українська версія
 
-Це **проміжна експериментальна версія**, а не готовий реліз 1.2.0.
+Це **експериментальна підтримка ядра** у Tick 1.2.0; реальне завантаження ще не підтверджено.
 
 Збери компілятор:
 
