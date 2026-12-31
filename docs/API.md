@@ -1,4 +1,4 @@
-# Tick 1.2.0 standard library
+# Tick 1.3.0 standard library
 
 Use the [SDK guide](SDK.md) for error codes, limits, platform support and resource lifetimes. Set `TICK_STDLIB` to the absolute path of `stdlib`. Each section names its canonical `use std.name` import. A public `call` also accepts the import qualifier as its function name. Qualified record types use `.`. The signatures below omit implementation bodies.
 

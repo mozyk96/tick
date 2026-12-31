@@ -7,7 +7,7 @@ set -eu
 
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 seed_dir="$root/bootstrap/seed"
-seed_name="tick-1.2.0-x86_64-linux-gnu"
+seed_name="tick-1.3.0-x86_64-linux-gnu"
 work="${TICK_BOOTSTRAP_DIR:-$root/build/bootstrap}"
 output="$root/build/tick"
 dev=0

@@ -27,7 +27,7 @@ if a.compiler:
 else:
     # The Git checkout keeps a compact verified seed rather than a duplicate
     # 15 MiB ELF. Install the real native executable, never the checkout wrapper.
-    name = "tick-1.2.0-x86_64-linux-gnu"
+    name = "tick-1.3.0-x86_64-linux-gnu"
     with tempfile.TemporaryDirectory(prefix="tick-payload-seed-") as tmp:
         subprocess.run(["sh", root/"bootstrap/unpack_seed.sh", name], cwd=tmp, check=True)
         put(pathlib.Path(tmp)/name,"bin/tick","core")
@@ -43,7 +43,7 @@ tree("native/system","core")
 tree("native/kernel","core")
 tree("native/android","core",("__pycache__",))
 tree("docs","docs",("__pycache__","index.html"))
-for name in ("README.md","VERSION","RELEASE_1.1.0.md","RELEASE_1.1.2.md","RELEASE_1.1.3.md","RELEASE_1.1.4.md","RELEASE_1.2.0.md","KNOWN_ISSUES.md","INSTALL.md","PROJECT_LAYOUT.md"):
+for name in ("README.md","VERSION","RELEASE_1.1.0.md","RELEASE_1.1.2.md","RELEASE_1.1.3.md","RELEASE_1.1.4.md","RELEASE_1.2.0.md","RELEASE_1.3.0.md","KNOWN_ISSUES.md","INSTALL.md","PROJECT_LAYOUT.md"):
     put(root/name,"docs/"+name,"docs")
 required_examples = {"glide2.tk","glide2.gld","window.gld","aurora.glsl","aurora.hlsl","glide_check.tk","glide_wayland.tk","glide.tk"}
 for f in sorted((root/"examples").rglob("*")):
@@ -64,6 +64,6 @@ else:
     for name in ("glide-native.exe", "glide-check.exe"):
         put(root/"build/windows"/name,"bin/"+name,"graphics")
     put(root/"bootstrap/build_tlgp_windows.sh","bootstrap/build_tlgp_windows.sh","graphics")
-rows = ["TICK-SETUP-1",a.platform+"-x86_64","1.2.0"]
+rows = ["TICK-SETUP-1",a.platform+"-x86_64","1.3.0"]
 rows += [f"{component}|{digest}|{name}" for name,(component,digest) in sorted(records.items())]
 (out/"setup.manifest").write_text("\n".join(rows)+"\n")
