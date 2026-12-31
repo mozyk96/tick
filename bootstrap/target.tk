@@ -52,15 +52,17 @@ public fn evaluate(m: loader.Module, windows: bool, pointer_bits: u8, amd64: boo
         let end = checked_sub(text_len(raw), usize(1)) else { return 3 }
         let name = text_util.text_slice(raw, 1, end) else { return 3 }
         if not supported_cpu(name) { return 3 }
-        matches = text_util.text_eq(name, cpu_name)
+        matches = text_util.text_eq(name, if text_util.text_eq(cpu_name,"android") { "generic" } else { cpu_name })
         return if matches == (test.op == 164) { 2 } else { 1 }
     }
     if value.tag != 2 { return 3 }
     if os {
         if is_word(m, tokens, value.label, "linux") {
-            matches = not windows and not baremetal
+            matches = not windows and not baremetal and not text_util.text_eq(cpu_name,"android")
         } elif is_word(m, tokens, value.label, "windows") {
             matches = windows and not baremetal
+        } elif is_word(m, tokens, value.label, "android") {
+            matches = text_util.text_eq(cpu_name,"android")
         } elif is_word(m, tokens, value.label, "baremetal") {
             matches = baremetal
         } else { return 3 }

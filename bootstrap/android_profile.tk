@@ -1,0 +1,18 @@
+// JNI bridge callbacks have an explicitly checked scalar ABI.
+use project.diag
+use project.ir
+use project.text_util
+
+public fn verify(functions: ref ir.IrFunction[], contracts: ref ir.Contract[]): diag.Diag? {
+    for i in 0..array_len(functions) {
+        let f = array_get(functions,i) else { return some(diag.make(0,"E_ANDROID_ABI",0,0,"invalid function arena")) }
+        if not f.exported { continue }
+        let error = diag.make(f.mod_id,"E_ANDROID_ABI",f.start,f.end,"Android exported callbacks must be tick_on_NAME(value: i32): i32")
+        if not text_util.text_starts_with(f.name,"tick_on_") or f.param_count != 1 or f.ret.kind != ir.ty_kind_int() or f.ret.bits != 32 or not f.ret.signed {
+            return some(error)
+        }
+        let param = array_get(contracts,f.local_start) else { return some(error) }
+        if param.ty.kind != ir.ty_kind_int() or param.ty.bits != 32 or not param.ty.signed { return some(error) }
+    }
+    return none
+}

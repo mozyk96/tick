@@ -1,4 +1,5 @@
 // Linux x86-64 bootstrap entry point.
+use project.android_profile
 use project.artifacts
 use project.build_cache
 use project.diag
@@ -91,6 +92,10 @@ fn compile_unit(input: text, source: text, check_only: bool, settings: Settings,
     mut dependencies: tkl.Dependency[] = array_new()
     if not packages.dependencies(settings.package_root, dependencies) {
         print("error: invalid project dependencies or tick.lock")
+        return Compilation(1, false, 0)
+    }
+    if text_util.text_eq(settings.cpu_name,"android") and array_len(dependencies) != 0 {
+        print("error[E_ANDROID_PACKAGE]: hosted native packages are not Android ABI packages")
         return Compilation(1, false, 0)
     }
     if settings.kernel and array_len(dependencies) != 0 {
@@ -243,6 +248,10 @@ fn target_object(program: ir.Program, settings: Settings, layouts: ref semantic.
     }
     if settings.explain and (settings.passes & 512) != 0 and not tss.explain(exprs) {
         return x86_native.ObjectResult(some(diag.make(0, "E304", 0, 0, "cannot read safety certificates")), false, 0)
+    }
+    if text_util.text_eq(settings.cpu_name,"android") {
+        let rejected = android_profile.verify(functions,contracts)
+        if semantic.has_error(rejected) { return x86_native.ObjectResult(rejected,false,0) }
     }
     if settings.kernel {
         let rejected = kernel_profile.verify(program, functions, contracts, blocks, ops, exprs, args, layouts, fields, imports)
@@ -616,6 +625,10 @@ fn help() {
     print("                                      Package a public interface and native objects")
     print("  emit-library-object <source> <object> [--target <triple>]")
     print("                                      Compile exported functions into a native library object")
+    print("  new <name> --android                Scaffold a Glide Android app")
+    print("  build --android [--bundle]          Generate Material 3 UI and build APK or debug AAB")
+    print("  run --android                       Build, install and launch with adb")
+    print("  android doctor | setup | generate  Inspect/install tooling or generate project")
     print("  new-kernel <name>                    Scaffold an empty kernel and Limine configuration")
     print("  build-kernel [source new.elf]        Build an experimental higher-half Limine ELF")
     print("                                      Defaults: kernel.tk and kernel.elf")
@@ -1216,8 +1229,32 @@ fn sdk_update(count: usize, libraries: bool = false): i32 {
     return 0
 }
 
+// The installed compiler delegates Android packaging to a bundled host tool.
+// Pass the exact running compiler, not an unrelated executable on PATH.
+fn android_command(count: usize): i32 {
+    if not linux_target(host_io.host_target()) {
+        print("error: Android build tooling currently requires a Linux AMD64 host")
+        return 1
+    }
+    let sdk = host_io.environment("TICK_STDLIB") else {
+        print("error: TICK_STDLIB must point to the installed SDK")
+        return 1
+    }
+    let helper = text_util.path_join(sdk,"../native/android/build.py") else { return 1 }
+    mut args: text[] = array_new()
+    let values = ["-c","exe=$(/usr/bin/readlink -f /proc/$PPID/exe) || exit 1; export TICK_ANDROID_COMPILER=\"$exe\"; exec python3 \"$@\"","tick",helper]
+    for value in values {
+        if not array_push(args,value) { return 1 }
+    }
+    for i in 0..count {
+        let arg = arg_at(i) else { return 2 }
+        if not array_push(args,arg) { return 1 }
+    }
+    return process_run("/bin/sh",args) else 1
+}
+
 fn completions(shell: text): i32 {
-    let words = "init new new-kernel build-kernel run-kernel emit-kernel-object build run check test fmt clean doctor pack add registry outdated update rollback libraries completions version help --update --version --help"
+    let words = "init new android new-kernel build-kernel run-kernel emit-kernel-object build run check test fmt clean doctor pack add registry outdated update rollback libraries completions version help --update --version --help"
     if text_util.text_eq(shell,"fish") {
         print("complete -c tick -n '__fish_use_subcommand' -a '{words}'")
         print("complete -c tick -n '__fish_seen_subcommand_from registry' -a 'add check'")
@@ -1257,6 +1294,14 @@ fn main(): i32 {
     if text_util.text_eq(name, "doctor") {
         if count != 1 { return usage() }
         return doctor()
+    }
+    if text_util.text_eq(name,"android") { return android_command(count) }
+    if text_util.text_eq(name,"new") or text_util.text_eq(name,"build") or text_util.text_eq(name,"run") {
+        for i in 1..count {
+            let flag = arg_at(i) else { return 2 }
+            if text_util.text_eq(flag,"--") { break }
+            if text_util.text_eq(flag,"--android") { return android_command(count) }
+        }
     }
     if text_util.text_eq(name, "init") or text_util.text_eq(name, "new") { return scaffold(name, count) }
     if text_util.text_eq(name, "fmt") { return format_config(count) }
@@ -1362,6 +1407,12 @@ fn main(): i32 {
                     return 2 }
                 return compile_only(input, output, false, Settings(16, false, x86_cpu.Cpu(0, false), "generic",
                     false, false, false, package_root(text_util.path_dir(input)), true, false, true, loader.default_limits()))
+            }
+            if text_util.text_eq(target,"aarch64-linux-android") or text_util.text_eq(target,"x86_64-linux-android") {
+                if not library { print("error: use emit-library-object or build --android")
+                    return 2 }
+                return compile_only(input,output,false,Settings(16,false,x86_cpu.Cpu(0,false),"android",
+                    false,false,text_util.text_eq(target,"aarch64-linux-android"),package_root(text_util.path_dir(input)),true,false,false,loader.default_limits()))
             }
             arm = arm_linux(target)
             small = small_linux(target) or small_windows(target)

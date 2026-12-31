@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tick 1.2.0 · Android preview</title><style>
+*{box-sizing:border-box}body{margin:0;color:#192e38;background:#fafbf9;font:17px/1.6 system-ui,sans-serif}
+header{background:#123746;color:white}nav,main{max-width:72rem;margin:auto;padding:1.2rem 5%}
+nav{display:flex;gap:1.4rem;flex-wrap:wrap}nav strong{margin-right:auto}nav a{color:#cef9ed}
+a{color:#00695c;text-underline-offset:.2em}h1,h2,h3{line-height:1.22;letter-spacing:-.025em}
+h1{font-size:clamp(2rem,5vw,3.4rem)}h2{margin-top:2em;border-top:1px solid #afc6be;padding-top:1em}
+pre,code{font: .91em/1.6 ui-monospace,monospace}code{background:#e7f0ec;padding:.12em .24em}
+pre{background:#142e3a;color:#edfaf5;overflow:auto;padding:1.2rem;border-radius:.4rem}
+pre code{font-size:1em;background:none;padding:0}table{display:block;overflow:auto;border-collapse:collapse}
+td,th{border:1px solid #ccdcd7;vertical-align:top;text-align:left;padding:.6em}th{background:#e7f0ec}
+p,li{overflow-wrap:anywhere}main{padding-bottom:6em}h2:target{color:#007361}
+</style></head>
+<body><header><nav><strong>Tick 1.2.0</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a> <a href="KERNEL.html">Kernel development</a> <a href="ANDROID.html">Android preview</a></nav></header>
+<main><h1 id="android-experimental-preview">Android (experimental preview)</h1>
+<p>Write the UI in Glide (.gld) and the logic in Tick (.tk). The Android backend
+generates a native Jetpack Compose Material 3 project, a checked JNI callback
+bridge, Android resources, permissions and Gradle configuration. No WebView
+or handwritten Kotlin/C is needed for the supported subset.</p>
+<pre><code class="language-sh">tick new counter --android
+cd counter
+tick android doctor
+tick android setup
+tick build --android
+tick run --android
+</code></pre>
+<p>The generated project and debug APK live in <code>build/android</code>. Run
+<code>tick android generate</code> to inspect the generated code without installing an SDK.
+<code>tick build --android --bundle</code> requests a debug AAB, not a store-ready release.
+Do not edit generated files: the next generation replaces them.</p>
+<h2 id="ui-and-logic">UI and logic</h2>
+<pre><code class="language-gld">Column {
+    full: true
+    padding: 24
+    gap: 12
+    Heading { text: &quot;Counter&quot; }
+    Text { text: $count }
+    PrimaryButton { text: &quot;Add&quot;; on-click: &quot;increment&quot;; bind: &quot;count&quot; }
+}
+</code></pre>
+<pre><code class="language-tick">public fn increment(value: i32): i32 {
+    return checked_add(value,1) else value
+}
+</code></pre>
+<p>The initial <code>count</code> binding belongs in android.json. Integer bindings can be
+changed by actions, which take and return i32. Every used action must be a
+public function in app.tk or be exposed there. Text bindings are editable
+Compose-local state; Tick text callbacks are not implemented yet. Buttons
+without a numeric binding can invoke an action with value 0 (result ignored).
+If several numeric bindings exist, specify bind explicitly.</p>
+<p>Supported nodes: Column, Row, Panel, Card, Text, Heading, Caption, Button,
+PrimaryButton, SecondaryButton, DangerButton, TextField, Checkbox, Switch,
+Slider, Progress, Spacer. Common properties: width, height, padding, full,
+id (reserved identifier); containers also accept gap and align.
+Unsupported nodes/properties produce errors. This is not the full desktop
+Glide 2.0 implementation.</p>
+<h2 id="configuration-and-permissions">Configuration and permissions</h2>
+<pre><code class="language-json">{
+  &quot;package&quot;: &quot;com.example.counter&quot;,
+  &quot;name&quot;: &quot;Counter&quot;,
+  &quot;permissions&quot;: [&quot;camera&quot;],
+  &quot;bindings&quot;: {&quot;count&quot;: 0},
+  &quot;abis&quot;: [&quot;arm64-v8a&quot;, &quot;x86_64&quot;]
+}
+</code></pre>
+<p>A button with <code>permission: &quot;camera&quot;</code> requests the declared permission
+using Android's runtime permission dialog; the associated action runs only
+after grant. Available permissions: internet (manifest only), camera,
+microphone, location (coarse), notifications. No permissions are implicitly
+granted. The generated manifest reflects only the explicit list.</p>
+<p><code>use std.android</code> provides supported(), api_level() and permission_granted()
+during synchronous UI callbacks. Camera capture, microphone recordings, GPS,
+notifications, background services, lifecycle persistence and arbitrary
+Android Java APIs are not yet implemented. The checked native callback
+interface is currently scalar i32 only.</p>
+<h2 id="toolchain-and-verification">Toolchain and verification</h2>
+<p>Linux x86-64 host, JDK 17 or compatible, Gradle 8.9, Android SDK platform 35,
+build-tools 35.0.0, platform-tools, NDK 27.2.12479018. Set ANDROID_HOME (or
+ANDROID_SDK_ROOT) and optionally TICK_GRADLE. If the tools are missing, the
+compiler explains what's needed. Setup proposes SDK package installation when
+sdkmanager is available, asks for consent, and does not accept licenses
+automatically. JDK, Gradle and SDK command-line tools may need manual installation.</p>
+<p>Minimum Android API 26; ARM64 and x86-64 native objects are generated by Tick.
+Host tests verify both ELF targets, generated permissions and native callbacks
+using a host JNI fixture. That fixture is not Android. Building the application
+with the real NDK/Gradle, installing and running on Android are still required
+before this preview can be called production ready.</p>
+</main></body></html>

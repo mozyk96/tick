@@ -65,6 +65,10 @@ current Markdown references.
 
 Run `bin/glide demo` to try the [Glide 2.0 dock controls](docs/SDK.md#glide-20-for-tick-11-on-linux-x86-64). The demo uses Linux OpenGL and librsvg.
 
+## Experimental Android development
+
+Write Glide UI and Tick logic; the Android build driver generates Material 3 Compose and JNI. See the [Android preview guide](docs/ANDROID.md). Real APK/device testing is pending.
+
 ## Experimental kernel development
 
 The development checkout includes a restricted AMD64 bare-metal object mode and a Limine ELF build command. See the [kernel guide in English and Ukrainian](docs/KERNEL.md). The 1.2.0 SDK ships this feature as experimental; real VM boot and privileged runtime verification remain pending.

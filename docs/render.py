@@ -11,6 +11,7 @@ VERSION = (ROOT / "VERSION").read_text().strip()
 MODULES = {
     "sys": "Arguments, environment, working directory and child processes",
     "mem_mmio": "Exact-width device register views",
+    "android": "Native Android activity and permission queries",
     "sys_state": "Zero-initialized atomic kernel state cells",
     "sys_interrupt": "Initial ring-0 interrupt adapter",
     "mem_paging": "Checked AMD64 page-table entry encoding",
@@ -90,7 +91,7 @@ MODULES = {
     "hw": "CPU, RAM, storage, display adapters and sensors",
     "testing": "Assertions and elapsed time",
 }
-PAGES = {"API": "API reference", "SDK": "SDK guide", "SPEC": "Language", "KERNEL": "Kernel development"}
+PAGES = {"API": "API reference", "SDK": "SDK guide", "SPEC": "Language", "KERNEL": "Kernel development", "ANDROID": "Android preview"}
 
 
 def declarations(source):

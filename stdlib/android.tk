@@ -1,0 +1,21 @@
+// Native Android bridge; service calls are valid during synchronous UI actions.
+extern "C" fn tick_android_api_level(): i32
+extern "C" fn tick_android_permission(kind: i32): i32
+
+public fn supported(): bool { return target.os == android }
+public fn camera(): i32 { return 1 }
+public fn microphone(): i32 { return 2 }
+public fn location(): i32 { return 3 }
+public fn notifications(): i32 { return 4 }
+
+public fn api_level(): i32? {
+    if not supported() { return none }
+    let value = tick_android_api_level()
+    if value <= 0 { return none }
+    return some(value)
+}
+
+public fn permission_granted(kind: i32): bool {
+    if not supported() or kind < 1 or kind > 4 { return false }
+    return tick_android_permission(kind) == 1
+}
