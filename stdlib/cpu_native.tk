@@ -60,3 +60,17 @@ public fn timestamp_counter(): u64? {
     if (features.edx & 16) == 0 { return none }
     return some(tick_cpu_timestamp_counter())
 }
+
+public struct AddressWidths {
+    public physical: u8
+    public virtual: u8
+}
+
+// Maximum supported widths; the active paging mode can use fewer bits.
+public fn address_widths(): AddressWidths? {
+    let registers = cpuid(0x80000008) else { return none }
+    let physical = u8(registers.eax & 255)
+    let linear = u8((registers.eax >> 8) & 255)
+    if physical == 0 or physical > 52 or (linear != 48 and linear != 57) { return none }
+    return some(AddressWidths(physical,linear))
+}

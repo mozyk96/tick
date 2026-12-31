@@ -45,6 +45,17 @@ For UEFI, configure an appropriate OVMF firmware image as well. Never use
 your physical system disk as the QEMU disk. Boot and privileged execution
 have **not** been verified in the current environment.
 
+Alternatively, scaffold an empty project:
+
+```sh
+tick new-kernel my-os
+cd my-os
+tick build-kernel
+```
+
+This creates `kernel.tk` and `limine.conf`; it does not install Limine or
+make an ISO. The default output is `kernel.elf`.
+
 For custom linker/entry work, use the object workflow instead:
 
 ```sh
@@ -58,8 +69,8 @@ must provide the actual entry and any required SDK bridge symbols. The
 default entry requires exactly `export "C" fn kernel_main()`; it checks
 the Limine base revision, disables interrupts, clears the direction flag,
 installs an aligned stack and calls that function. If it returns, the CPU
-halts. There is no IDT, paging manager, memory map handoff or panic handler
-yet. Do not reclaim bootloader memory before implementing the proper
+halts. There is no IDT, paging manager or panic handler
+yet. The boot SDK supplies the borrowed Limine memory map, HHDM offset and framebuffer. Do not reclaim bootloader memory before implementing the proper
 protocol and managing the mappings.
 
 ## The target is distinct from Linux
@@ -144,6 +155,44 @@ and freedom from aliasing/races remain the kernel's responsibility.
 `raw.syscall6` returns none under the bare-metal target. The hardware-only
 link omits the Linux syscall bridge entirely.
 
+## Indexed memory and boot information
+
+```tick
+use std.mem.raw
+
+fn store(region: raw.Region): bool {
+    let words = raw.words32(region,4,writable: true) else { return false }
+    return words.write(3,42)
+}
+```
+
+`words8/16/32/64` derive bounded typed views, with optional byte offset and
+explicit write access. Read/write indices are **elements**, not bytes.
+`std.bits.wide.extract(value,start,width)` and `insert(value,field,start,width)`
+check 64-bit field boundaries and reject truncation.
+
+```tick
+use std.boot.limine
+
+fn paint(): bool {
+    let screen = limine.framebuffer() else { return false }
+    return screen.pixel(10,10,0,120,255)
+}
+```
+
+`memory_map()` returns an optional map with `length()` and
+`entry(index)`. Each entry exposes `address()`, `length()`, `type_id()`
+and `usable()`. Only Limine type 0 is identified as usable.
+`direct_map_offset()` returns the reported HHDM offset, not a proof that
+arbitrary physical memory has a mapping. `framebuffer(index: 0)` accepts
+32-bit RGB displays with distinct 8-bit channels, validates pitch/ranges,
+and exposes `width()`, `height()` and checked `pixel(x,y,r,g,b)`.
+Unsupported formats, missing boot replies and invalid indices return none
+or false. Bootloader-provided pointers are trusted; these borrowed handles
+are invalid after reclaiming the bootloader memory, changing mappings or
+reconfiguring the display. Do not use them concurrently without synchronization.
+These APIs have synthetic host fixtures, not verified hardware boot.
+
 ## CPU primitives
 
 `use std.sys.kernel` provides `flags`, `irq_save`, `irq_restore`,
@@ -152,6 +201,11 @@ link omits the Linux syscall bridge entirely.
 do not execute them in a normal Linux process. Restore an interrupt token
 on the same logical CPU. `halt()` does not return until a wake event;
 with interrupts disabled it can halt indefinitely.
+
+`use std.cpu.native as cpu` also provides checked CPUID leaf queries,
+XCR0 and timestamp-counter reads, and `cpu.address_widths()` for the
+processor's maximum supported physical and linear address widths. These
+are not necessarily the active paging-mode widths.
 
 The initial bare-metal backend is integer-only; it has no inline assembly
 syntax, general typed pointers, interrupt ABI, kernel globals, allocator
@@ -229,12 +283,40 @@ fn store(mapped: usize): bool {
 Читай через `region.read8/16/32/64(offset)`, записуй через
 `region.write8/16/32/64(offset,value)`. Зміщення в байтах.
 
+### Старт проєкту, буфер пам'яті та інформація завантажувача
+
+```sh
+tick new-kernel my-os
+cd my-os
+tick build-kernel
+```
+
+Створюються тільки `kernel.tk` та `limine.conf`. Компілятор генерує
+`kernel.elf`, не ISO; Limine встановлюється окремо.
+
+`raw.words8/16/32/64(region,count,offset: 0,writable: false)` —
+типізовані області: `read(index)`, `write(index,value)`, `length()`.
+Індекс вимірюється в елементах, а не байтах.
+
+`std.bits.wide.extract(value,start,width)` та
+`insert(value,field,start,width)` перевіряють межі 64-бітних полів.
+
+`use std.boot.limine`:
+- `memory_map()` → карта RAM; `map.entry(i)` → адреса, довжина, тип, `usable()`.
+- `direct_map_offset()` → зміщення HHDM, не доказ відображення довільної адреси.
+- `framebuffer()` → підтримуваний 32-бітний RGB-екран, `screen.pixel(x,y,r,g,b)`.
+
+Усі відповіді можуть бути відсутніми. Довірені адреси від Limine дійсні
+лише поки збережено відповідні відображення та пам'ять завантажувача.
+API перевірено на синтетичних структурах, але не в реальному завантаженні.
+
 ### Процесор
 
 `use std.sys.kernel` дає керування портами, прапорами, перериваннями,
 інвалідацією сторінок, `pause()` та `halt()`. Привілейовані операції
 працюють тільки з відповідними правами процесора. Не викликай їх у
-звичайній Linux-програмі.
+звичайній Linux-програмі. `std.cpu.native` дає CPUID та
+`address_widths()` — максимальні ширини адрес, які підтримує CPU.
 
 Для першого власного ядра використовуй окремий образ у QEMU.
 Справжнє завантаження, IRQ, GDB, власні алокатори, статичні змінні,

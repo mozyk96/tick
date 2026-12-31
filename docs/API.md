@@ -2,7 +2,7 @@
 
 Use the [SDK guide](SDK.md) for error codes, limits, platform support and resource lifetimes. Set `TICK_STDLIB` to the absolute path of `stdlib`. Each section names its canonical `use std.name` import. A public `call` also accepts the import qualifier as its function name. Qualified record types use `.`. The signatures below omit implementation bodies.
 
-[sys](#sys) · [sys_kernel](#sys_kernel) · [file](#file) · [files](#files) · [io](#io) · [stream](#stream) · [phys](#phys) · [phys_world](#phys_world) · [phys_rigid2](#phys_rigid2) · [phys_rigid3](#phys_rigid3) · [compress_deflate](#compress_deflate) · [archive_zip](#archive_zip) · [glide_animation](#glide_animation) · [glide_focus](#glide_focus) · [glide_input](#glide_input) · [tlgp_scene](#tlgp_scene) · [glide_motion](#glide_motion) · [math](#math) · [math_formula](#math_formula) · [text](#text) · [time](#time) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem_address](#mem_address) · [mem_raw](#mem_raw) · [mem_mapping](#mem_mapping) · [mem](#mem) · [bits](#bits) · [bits_wide](#bits_wide) · [binary](#binary) · [binary_wide](#binary_wide) · [cpu](#cpu) · [cpu_native](#cpu_native) · [tlgp](#tlgp) · [tlgp_gpu](#tlgp_gpu) · [glide_runner](#glide_runner) · [glide_theme](#glide_theme) · [glide_layout](#glide_layout) · [glide_navigation](#glide_navigation) · [glide_effects](#glide_effects) · [glide_dialogs](#glide_dialogs) · [glide_widgets](#glide_widgets) · [glide_gpu](#glide_gpu) · [tlgp_image](#tlgp_image) · [tlgp_font](#tlgp_font) · [tlgp_terminal](#tlgp_terminal) · [glide](#glide) · [glide_gld](#glide_gld) · [device](#device) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_core](#net_core) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_scoped](#net_scoped) · [net_http](#net_http) · [net_http_fields](#net_http_fields) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
+[sys](#sys) · [boot_limine](#boot_limine) · [sys_kernel](#sys_kernel) · [file](#file) · [files](#files) · [io](#io) · [stream](#stream) · [phys](#phys) · [phys_world](#phys_world) · [phys_rigid2](#phys_rigid2) · [phys_rigid3](#phys_rigid3) · [compress_deflate](#compress_deflate) · [archive_zip](#archive_zip) · [glide_animation](#glide_animation) · [glide_focus](#glide_focus) · [glide_input](#glide_input) · [tlgp_scene](#tlgp_scene) · [glide_motion](#glide_motion) · [math](#math) · [math_formula](#math_formula) · [text](#text) · [time](#time) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem_address](#mem_address) · [mem_raw](#mem_raw) · [mem_mapping](#mem_mapping) · [mem](#mem) · [bits](#bits) · [bits_wide](#bits_wide) · [binary](#binary) · [binary_wide](#binary_wide) · [cpu](#cpu) · [cpu_native](#cpu_native) · [tlgp](#tlgp) · [tlgp_gpu](#tlgp_gpu) · [glide_runner](#glide_runner) · [glide_theme](#glide_theme) · [glide_layout](#glide_layout) · [glide_navigation](#glide_navigation) · [glide_effects](#glide_effects) · [glide_dialogs](#glide_dialogs) · [glide_widgets](#glide_widgets) · [glide_gpu](#glide_gpu) · [tlgp_image](#tlgp_image) · [tlgp_font](#tlgp_font) · [tlgp_terminal](#tlgp_terminal) · [glide](#glide) · [glide_gld](#glide_gld) · [device](#device) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_core](#net_core) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_scoped](#net_scoped) · [net_http](#net_http) · [net_http_fields](#net_http_fields) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
 
 ## Examples
 
@@ -274,6 +274,68 @@ public fn chdir(path: text): Result<void, Error>
 public fn read_text(path: text, max_bytes: usize): text?
 public fn write_text(path: text, value: text): bool
 public fn environment(key: text): text?
+```
+
+## boot_limine
+
+Borrowed Limine boot memory map and framebuffer · `use std.boot.limine` · [Source](../stdlib/boot_limine.tk)
+
+```tick
+use std.mem.raw
+
+public struct MemoryEntry {
+    base: u64
+    size: u64
+    kind: u64
+
+    public fn address(self): u64 { return self.base }
+    public fn length(self): u64 { return self.size }
+    public fn type_id(self): u64 { return self.kind }
+    public fn usable(self): bool { return self.kind == 0 }
+}
+public struct MemoryMap {
+    entries: raw.Words64
+
+    public fn length(self): usize {
+        let entries = self.entries
+        return entries.length()
+    }
+
+    public fn entry(self, index: usize): MemoryEntry? {
+        let entries = self.entries
+        let pointer = entries.read(index) else { return none }
+        let data = raw.assume_mapped(usize(pointer),24) else { return none }
+        let base = data.read64(0) else { return none }
+        let size = data.read64(8) else { return none }
+        let kind = data.read64(16) else { return none }
+        let _end = checked_add(base,size) else { return none }
+        return some(MemoryEntry(base,size,kind))
+    }
+}
+public fn memory_map(): MemoryMap?
+public fn direct_map_offset(): u64?
+public struct Framebuffer {
+    pixels: raw.Words32
+    columns: usize
+    rows: usize
+    stride: usize
+    red: u8
+    green: u8
+    blue: u8
+
+    public fn width(self): usize { return self.columns }
+    public fn height(self): usize { return self.rows }
+
+    public fn pixel(self, x: usize, y: usize, red: u8, green: u8, blue: u8): bool {
+        if x >= self.columns or y >= self.rows { return false }
+        let row = checked_mul(y,self.stride) else { return false }
+        let index = checked_add(row,x) else { return false }
+        let color = place(red,self.red) | place(green,self.green) | place(blue,self.blue)
+        let pixels = self.pixels
+        return pixels.write(index,color)
+    }
+}
+public fn framebuffer(index: usize = 0): Framebuffer?
 ```
 
 ## sys_kernel
@@ -1210,6 +1272,82 @@ public fn atomic_or64(region: Region, offset: usize, value: u64): u64?
 public fn atomic_xor64(region: Region, offset: usize, value: u64): u64?
 public fn fence()
 public fn syscall6(number: usize, a: usize = 0, b: usize = 0, c: usize = 0, d: usize = 0, e: usize = 0, f: usize = 0): i64?
+public struct Words8 {
+    region: Region
+    count: usize
+
+    public fn length(self): usize { return self.count }
+
+    public fn read(self, index: usize): u8? {
+        if index >= self.count { return none }
+        let offset = checked_mul(index,usize(1)) else { return none }
+        return read8(self.region,offset)
+    }
+
+    public fn write(self, index: usize, value: u8): bool {
+        if index >= self.count { return false }
+        let offset = checked_mul(index,usize(1)) else { return false }
+        return write8(self.region,offset,value)
+    }
+}
+public fn words8(region: Region, count: usize, offset: usize = 0, writable: bool = false): Words8?
+public struct Words16 {
+    region: Region
+    count: usize
+
+    public fn length(self): usize { return self.count }
+
+    public fn read(self, index: usize): u16? {
+        if index >= self.count { return none }
+        let offset = checked_mul(index,usize(2)) else { return none }
+        return read16(self.region,offset)
+    }
+
+    public fn write(self, index: usize, value: u16): bool {
+        if index >= self.count { return false }
+        let offset = checked_mul(index,usize(2)) else { return false }
+        return write16(self.region,offset,value)
+    }
+}
+public fn words16(region: Region, count: usize, offset: usize = 0, writable: bool = false): Words16?
+public struct Words32 {
+    region: Region
+    count: usize
+
+    public fn length(self): usize { return self.count }
+
+    public fn read(self, index: usize): u32? {
+        if index >= self.count { return none }
+        let offset = checked_mul(index,usize(4)) else { return none }
+        return read32(self.region,offset)
+    }
+
+    public fn write(self, index: usize, value: u32): bool {
+        if index >= self.count { return false }
+        let offset = checked_mul(index,usize(4)) else { return false }
+        return write32(self.region,offset,value)
+    }
+}
+public fn words32(region: Region, count: usize, offset: usize = 0, writable: bool = false): Words32?
+public struct Words64 {
+    region: Region
+    count: usize
+
+    public fn length(self): usize { return self.count }
+
+    public fn read(self, index: usize): u64? {
+        if index >= self.count { return none }
+        let offset = checked_mul(index,usize(8)) else { return none }
+        return read64(self.region,offset)
+    }
+
+    public fn write(self, index: usize, value: u64): bool {
+        if index >= self.count { return false }
+        let offset = checked_mul(index,usize(8)) else { return false }
+        return write64(self.region,offset,value)
+    }
+}
+public fn words64(region: Region, count: usize, offset: usize = 0, writable: bool = false): Words64?
 ```
 
 ## mem_mapping
@@ -1299,6 +1437,8 @@ public fn count(value: u64): u32
 public fn rotate_left(value: u64, distance: u32): u64
 public fn rotate_right(value: u64, distance: u32): u64
 public fn reverse_bytes(value: u64): u64
+public fn extract(value: u64, start: u32, width: u32): u64?
+public fn insert(value: u64, field: u64, start: u32, width: u32): u64?
 ```
 
 ## binary
@@ -1358,6 +1498,11 @@ public fn supported(): bool
 public fn cpuid(leaf: u32, subleaf: u32 = 0): Registers?
 public fn xcr0(): u64?
 public fn timestamp_counter(): u64?
+public struct AddressWidths {
+    public physical: u8
+    public virtual: u8
+}
+public fn address_widths(): AddressWidths?
 ```
 
 ## tlgp

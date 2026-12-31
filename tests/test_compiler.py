@@ -3322,3 +3322,107 @@ export "C" fn kernel_main() {
     project.write("main.tk", 'export "C" fn not_kernel() {}')
     result = project.run_tick(["build-kernel", "main.tk", "missing.elf"])
     assert result.returncode != 0 and not (project.path / "missing.elf").exists()
+
+
+@test
+def kernel_boot_sdk():
+    project = Scratch('''
+use std.boot.limine
+use std.bits.wide
+use std.mem.raw
+export "C" fn probe(base: usize): i32 {
+    let region = raw.assume_mapped(base,16,true) else { return 1 }
+    let words = raw.words32(region,4,writable: true) else { return 2 }
+    if not words.write(3,42) or words.write(4,3) { return 3 }
+    let last = words.read(3) else { return 4 }
+    if last != 42 or words.read(4) != none { return 4 }
+    if raw.words32(region,1,offset: 1) != none { return 5 }
+    if raw.words64(region,3) != none { return 6 }
+    let ro = raw.words16(region,8) else { return 7 }
+    if ro.write(0,1) { return 8 }
+    let whole = wide.extract(0xffffffffffffffff,0,64) else { return 9 }
+    if whole != 0xffffffffffffffff { return 9 }
+    let field = wide.insert(0,3,62,2) else { return 10 }
+    if field != 0xc000000000000000 { return 10 }
+    if wide.insert(0,4,62,2) != none or wide.extract(0,64,1) != none { return 11 }
+    let map = limine.memory_map() else { return 12 }
+    if map.length() != 1 or map.entry(1) != none { return 13 }
+    let entry = map.entry(0) else { return 14 }
+    if not entry.usable() or entry.address() != 4096 or entry.length() != 8192 { return 15 }
+    let hhdm = limine.direct_map_offset() else { return 16 }
+    if hhdm != 0xffff800000000000 { return 16 }
+    let screen = limine.framebuffer() else { return 17 }
+    if screen.width() != 2 or screen.height() != 2 { return 18 }
+    if not screen.pixel(1,1,0x12,0x34,0x56) or screen.pixel(2,0,1,2,3) { return 19 }
+    if limine.framebuffer(1) != none { return 20 }
+    return 0
+}
+export "C" fn invalid(): i32 {
+    if limine.memory_map() != none { return 1 }
+    if limine.framebuffer() != none { return 2 }
+    return 0
+}
+''')
+    result = project.run_tick(["emit-kernel-object", "main.tk", "boot.o"])
+    assert result.returncode == 0, diagnostics(result)
+    runner = project.write("runner.c", '''
+#include <stdint.h>
+#include <stddef.h>
+static uint64_t area[2], entry[3]={4096,8192,0}, hhdm[2]={0,0xffff800000000000ULL};
+static uint32_t pixels[6];
+static struct { uint64_t addr,w,h,pitch; uint16_t bpp; uint8_t model,rs,r,gs,g,bs,b; }
+    frame={(uintptr_t)pixels,2,2,12,32,1,8,16,8,8,8,0};
+static uintptr_t entries[]={ (uintptr_t)entry }, frames[]={ (uintptr_t)&frame };
+static uint64_t map[]={0,1,(uintptr_t)entries}, fb[]={0,1,(uintptr_t)frames};
+static int bad;
+uintptr_t tick_boot_hhdm(void){return (uintptr_t)hhdm;}
+uintptr_t tick_boot_memmap(void){return bad ? 0 : (uintptr_t)map;}
+uintptr_t tick_boot_framebuffer(void){return (uintptr_t)fb;}
+int probe(uintptr_t); int invalid(void);
+int main(void){
+    int code=probe((uintptr_t)area);
+    if(code) return code;
+    if(pixels[4]!=0x123456 || pixels[2] || pixels[5]) return 21;
+    bad=1; frame.r=8;
+    return invalid();
+}
+''')
+    exe = project.path / "boot-runner"
+    subprocess.run(["cc", str(runner), str(project.path/"boot.o"), str(ROOT/"native/system/x86_64_raw.S"), "-o", str(exe)], check=True)
+    assert_run(exe, 0, b"")
+
+
+@test
+def kernel_scaffold():
+    project = Scratch("")
+    result = project.run_tick(["new-kernel", "own"])
+    assert result.returncode == 0, diagnostics(result)
+    source = project.path / "own/kernel.tk"
+    original = source.read_bytes()
+    assert b'export "C" fn kernel_main()' in original
+    assert b"protocol: limine" in (project.path/"own/limine.conf").read_bytes()
+    result = project.run_tick(["new-kernel", "own"])
+    assert result.returncode != 0 and source.read_bytes() == original
+    result = project.run_tick(["build-kernel", "own/kernel.tk", "own/kernel.elf"])
+    assert result.returncode == 0, diagnostics(result)
+    assert (project.path/"own/kernel.elf").read_bytes()[:4] == b"\x7fELF"
+
+
+@test
+def kernel_cpu_queries():
+    project = Scratch('''
+use std.cpu.native as cpu
+export "C" fn probe(): i32 {
+    let info = cpu.cpuid(0) else { return 1 }
+    if info.eax == 0 { return 2 }
+    let widths = cpu.address_widths() else { return 3 }
+    if widths.physical == 0 or widths.physical > 52 { return 4 }
+    return 0
+}
+''')
+    result = project.run_tick(["emit-kernel-object", "main.tk", "cpu.o"])
+    assert result.returncode == 0, diagnostics(result)
+    runner = project.write("runner.c", "int probe(void); int main(void) { return probe(); }\n")
+    exe = project.path / "cpu-runner"
+    subprocess.run(["cc", str(runner), str(project.path/"cpu.o"), str(ROOT/"native/system/x86_64_cpu.S"), "-o", str(exe)], check=True)
+    assert_run(exe, 0, b"")

@@ -189,3 +189,111 @@ public fn syscall6(number: usize, a: usize = 0, b: usize = 0, c: usize = 0,
     d: usize = 0, e: usize = 0, f: usize = 0): i64? {
     return if target.os == linux and target.arch == x86_64 { some(tick_raw_syscall6(number,a,b,c,d,e,f)) } else { none }
 }
+
+// Indexed 8-bit view bounded by its original Region and access rights.
+public struct Words8 {
+    region: Region
+    count: usize
+
+    public fn length(self): usize { return self.count }
+
+    public fn read(self, index: usize): u8? {
+        if index >= self.count { return none }
+        let offset = checked_mul(index,usize(1)) else { return none }
+        return read8(self.region,offset)
+    }
+
+    public fn write(self, index: usize, value: u8): bool {
+        if index >= self.count { return false }
+        let offset = checked_mul(index,usize(1)) else { return false }
+        return write8(self.region,offset,value)
+    }
+}
+
+public fn words8(region: Region, count: usize, offset: usize = 0, writable: bool = false): Words8? {
+    let size = checked_mul(count,usize(1)) else { return none }
+    let view = subregion(region,offset,size,writable) else { return none }
+    if view.base % 1 != 0 { return none }
+    return some(Words8(view,count))
+}
+
+// Indexed 16-bit view bounded by its original Region and access rights.
+public struct Words16 {
+    region: Region
+    count: usize
+
+    public fn length(self): usize { return self.count }
+
+    public fn read(self, index: usize): u16? {
+        if index >= self.count { return none }
+        let offset = checked_mul(index,usize(2)) else { return none }
+        return read16(self.region,offset)
+    }
+
+    public fn write(self, index: usize, value: u16): bool {
+        if index >= self.count { return false }
+        let offset = checked_mul(index,usize(2)) else { return false }
+        return write16(self.region,offset,value)
+    }
+}
+
+public fn words16(region: Region, count: usize, offset: usize = 0, writable: bool = false): Words16? {
+    let size = checked_mul(count,usize(2)) else { return none }
+    let view = subregion(region,offset,size,writable) else { return none }
+    if view.base % 2 != 0 { return none }
+    return some(Words16(view,count))
+}
+
+// Indexed 32-bit view bounded by its original Region and access rights.
+public struct Words32 {
+    region: Region
+    count: usize
+
+    public fn length(self): usize { return self.count }
+
+    public fn read(self, index: usize): u32? {
+        if index >= self.count { return none }
+        let offset = checked_mul(index,usize(4)) else { return none }
+        return read32(self.region,offset)
+    }
+
+    public fn write(self, index: usize, value: u32): bool {
+        if index >= self.count { return false }
+        let offset = checked_mul(index,usize(4)) else { return false }
+        return write32(self.region,offset,value)
+    }
+}
+
+public fn words32(region: Region, count: usize, offset: usize = 0, writable: bool = false): Words32? {
+    let size = checked_mul(count,usize(4)) else { return none }
+    let view = subregion(region,offset,size,writable) else { return none }
+    if view.base % 4 != 0 { return none }
+    return some(Words32(view,count))
+}
+
+// Indexed 64-bit view bounded by its original Region and access rights.
+public struct Words64 {
+    region: Region
+    count: usize
+
+    public fn length(self): usize { return self.count }
+
+    public fn read(self, index: usize): u64? {
+        if index >= self.count { return none }
+        let offset = checked_mul(index,usize(8)) else { return none }
+        return read64(self.region,offset)
+    }
+
+    public fn write(self, index: usize, value: u64): bool {
+        if index >= self.count { return false }
+        let offset = checked_mul(index,usize(8)) else { return false }
+        return write64(self.region,offset,value)
+    }
+}
+
+public fn words64(region: Region, count: usize, offset: usize = 0, writable: bool = false): Words64? {
+    let size = checked_mul(count,usize(8)) else { return none }
+    let view = subregion(region,offset,size,writable) else { return none }
+    if view.base % 8 != 0 { return none }
+    return some(Words64(view,count))
+}

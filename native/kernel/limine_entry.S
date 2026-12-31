@@ -7,6 +7,18 @@
 .quad 0x785c6ed015d3e316, 0x181e920a7852b9d9
 base_revision:
 .quad 0xf9562b2d5c95a6c8, 0x6a7b384944536bdc, 3
+hhdm_request:
+.quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b
+.quad 0x48dcf1cb8ad2b852, 0x63984e959a98244b
+.quad 0, 0
+memmap_request:
+.quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b
+.quad 0x67cf3d9d378a806f, 0xe304acdfc50c3c62
+.quad 0, 0
+framebuffer_request:
+.quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b
+.quad 0x9d5827dcd881dd75, 0xa3148604f6fab11b
+.quad 0, 0
 .quad 0xadc0e0531bb10d03, 0x9572709f31764c62
 
 .section .bss,"aw",@nobits
@@ -32,4 +44,16 @@ tick_kernel_entry:
     hlt
     jmp 2b
 .size tick_kernel_entry, .-tick_kernel_entry
+.macro response name, request
+.section .text.\name,"ax",@progbits
+.globl \name
+.type \name,@function
+\name:
+    movq \request+40(%rip), %rax
+    ret
+.size \name, .-\name
+.endm
+response tick_boot_hhdm, hhdm_request
+response tick_boot_memmap, memmap_request
+response tick_boot_framebuffer, framebuffer_request
 .section .note.GNU-stack,"",@progbits

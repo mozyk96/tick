@@ -1,0 +1,118 @@
+// Limine revision-zero responses. Borrowed boot memory stays valid only
+// while the boot mappings are intact and bootloader memory is not reclaimed.
+use std.mem.raw
+extern "C" fn tick_boot_hhdm(): usize
+extern "C" fn tick_boot_memmap(): usize
+extern "C" fn tick_boot_framebuffer(): usize
+
+public struct MemoryEntry {
+    base: u64
+    size: u64
+    kind: u64
+
+    public fn address(self): u64 { return self.base }
+    public fn length(self): u64 { return self.size }
+    public fn type_id(self): u64 { return self.kind }
+    public fn usable(self): bool { return self.kind == 0 }
+}
+
+public struct MemoryMap {
+    entries: raw.Words64
+
+    public fn length(self): usize {
+        let entries = self.entries
+        return entries.length()
+    }
+
+    public fn entry(self, index: usize): MemoryEntry? {
+        let entries = self.entries
+        let pointer = entries.read(index) else { return none }
+        let data = raw.assume_mapped(usize(pointer),24) else { return none }
+        let base = data.read64(0) else { return none }
+        let size = data.read64(8) else { return none }
+        let kind = data.read64(16) else { return none }
+        let _end = checked_add(base,size) else { return none }
+        return some(MemoryEntry(base,size,kind))
+    }
+}
+
+fn pointers(response: usize): raw.Words64? {
+    let data = raw.assume_mapped(response,24) else { return none }
+    let count = data.read64(8) else { return none }
+    let pointer = data.read64(16) else { return none }
+    if count == 0 { return none }
+    let size = checked_mul(count,u64(8)) else { return none }
+    let entries = raw.assume_mapped(usize(pointer),usize(size)) else { return none }
+    return raw.words64(entries,usize(count))
+}
+
+public fn memory_map(): MemoryMap? {
+    if target.os != baremetal { return none }
+    let entries = pointers(tick_boot_memmap()) else { return none }
+    return some(MemoryMap(entries))
+}
+
+// Offset alone does not establish that any physical address is mapped.
+public fn direct_map_offset(): u64? {
+    if target.os != baremetal { return none }
+    let data = raw.assume_mapped(tick_boot_hhdm(),16) else { return none }
+    return data.read64(8)
+}
+
+fn place(value: u8, shift: u8): u32 {
+    if shift > 24 { return 0 }
+    return u32(value) << u32(shift)
+}
+
+// Only 32-bit nonoverlapping 8-bit RGB channels are accepted.
+public struct Framebuffer {
+    pixels: raw.Words32
+    columns: usize
+    rows: usize
+    stride: usize
+    red: u8
+    green: u8
+    blue: u8
+
+    public fn width(self): usize { return self.columns }
+    public fn height(self): usize { return self.rows }
+
+    public fn pixel(self, x: usize, y: usize, red: u8, green: u8, blue: u8): bool {
+        if x >= self.columns or y >= self.rows { return false }
+        let row = checked_mul(y,self.stride) else { return false }
+        let index = checked_add(row,x) else { return false }
+        let color = place(red,self.red) | place(green,self.green) | place(blue,self.blue)
+        let pixels = self.pixels
+        return pixels.write(index,color)
+    }
+}
+
+public fn framebuffer(index: usize = 0): Framebuffer? {
+    if target.os != baremetal { return none }
+    let frames = pointers(tick_boot_framebuffer()) else { return none }
+    let pointer = frames.read(index) else { return none }
+    let data = raw.assume_mapped(usize(pointer),41) else { return none }
+    let address = data.read64(0) else { return none }
+    let width = data.read64(8) else { return none }
+    let height = data.read64(16) else { return none }
+    let pitch = data.read64(24) else { return none }
+    let bpp = data.read16(32) else { return none }
+    let model = data.read8(34) else { return none }
+    let rs = data.read8(35) else { return none }
+    let r = data.read8(36) else { return none }
+    let gs = data.read8(37) else { return none }
+    let g = data.read8(38) else { return none }
+    let bs = data.read8(39) else { return none }
+    let b = data.read8(40) else { return none }
+    if bpp != 32 or model != 1 or rs != 8 or gs != 8 or bs != 8 { return none }
+    if r > 24 or g > 24 or b > 24 { return none }
+    let rm = u32(255) << u32(r)
+    let gm = u32(255) << u32(g)
+    let bm = u32(255) << u32(b)
+    if (rm & gm) != 0 or (rm & bm) != 0 or (gm & bm) != 0 { return none }
+    if width == 0 or height == 0 or pitch % 4 != 0 or width > pitch / 4 { return none }
+    let size = checked_mul(pitch,height) else { return none }
+    let memory = raw.assume_mapped(usize(address),usize(size),writable: true) else { return none }
+    let pixels = raw.words32(memory,usize(size / 4),writable: true) else { return none }
+    return some(Framebuffer(pixels,usize(width),usize(height),usize(pitch / 4),r,g,b))
+}

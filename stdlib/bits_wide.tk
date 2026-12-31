@@ -52,3 +52,17 @@ public fn reverse_bytes(value: u64): u64 {
     let hi = bits.reverse_bytes(u32(value >> 32))
     return (u64(lo) << 32) | u64(hi)
 }
+
+// Extract or replace a field without truncating an oversized value.
+public fn extract(value: u64, start: u32, width: u32): u64? {
+    let end = checked_add(start,width) else { return none }
+    if width == 0 or end > 64 or start >= 64 { return none }
+    let shift = checked_sub(u32(64),width) else { return none }
+    return some((value >> u64(start)) & (u64(0xffffffffffffffff) >> u64(shift)))
+}
+
+public fn insert(value: u64, field: u64, start: u32, width: u32): u64? {
+    let mask = extract(0xffffffffffffffff,start,width) else { return none }
+    if field > mask { return none }
+    return some((value & ~rotate_left(mask,start)) | rotate_left(field,start))
+}

@@ -16,7 +16,7 @@ p,li{overflow-wrap:anywhere}main{padding-bottom:6em}h2:target{color:#007361}
 <body><header><nav><strong>Tick 1.1.4</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a> <a href="KERNEL.html">Kernel development</a></nav></header>
 <main><h1 id="tick-114-standard-library">Tick 1.1.4 standard library</h1>
 <p>Use the <a href="SDK.html">SDK guide</a> for error codes, limits, platform support and resource lifetimes. Set <code>TICK_STDLIB</code> to the absolute path of <code>stdlib</code>. Each section names its canonical <code>use std.name</code> import. A public <code>call</code> also accepts the import qualifier as its function name. Qualified record types use <code>.</code>. The signatures below omit implementation bodies.</p>
-<p><a href="#sys">sys</a> · <a href="#sys_kernel">sys_kernel</a> · <a href="#file">file</a> · <a href="#files">files</a> · <a href="#io">io</a> · <a href="#stream">stream</a> · <a href="#phys">phys</a> · <a href="#phys_world">phys_world</a> · <a href="#phys_rigid2">phys_rigid2</a> · <a href="#phys_rigid3">phys_rigid3</a> · <a href="#compress_deflate">compress_deflate</a> · <a href="#archive_zip">archive_zip</a> · <a href="#glide_animation">glide_animation</a> · <a href="#glide_focus">glide_focus</a> · <a href="#glide_input">glide_input</a> · <a href="#tlgp_scene">tlgp_scene</a> · <a href="#glide_motion">glide_motion</a> · <a href="#math">math</a> · <a href="#math_formula">math_formula</a> · <a href="#text">text</a> · <a href="#time">time</a> · <a href="#collections">collections</a> · <a href="#sequence">sequence</a> · <a href="#sync">sync</a> · <a href="#random">random</a> · <a href="#mem_address">mem_address</a> · <a href="#mem_raw">mem_raw</a> · <a href="#mem_mapping">mem_mapping</a> · <a href="#mem">mem</a> · <a href="#bits">bits</a> · <a href="#bits_wide">bits_wide</a> · <a href="#binary">binary</a> · <a href="#binary_wide">binary_wide</a> · <a href="#cpu">cpu</a> · <a href="#cpu_native">cpu_native</a> · <a href="#tlgp">tlgp</a> · <a href="#tlgp_gpu">tlgp_gpu</a> · <a href="#glide_runner">glide_runner</a> · <a href="#glide_theme">glide_theme</a> · <a href="#glide_layout">glide_layout</a> · <a href="#glide_navigation">glide_navigation</a> · <a href="#glide_effects">glide_effects</a> · <a href="#glide_dialogs">glide_dialogs</a> · <a href="#glide_widgets">glide_widgets</a> · <a href="#glide_gpu">glide_gpu</a> · <a href="#tlgp_image">tlgp_image</a> · <a href="#tlgp_font">tlgp_font</a> · <a href="#tlgp_terminal">tlgp_terminal</a> · <a href="#glide">glide</a> · <a href="#glide_gld">glide_gld</a> · <a href="#device">device</a> · <a href="#bytes">bytes</a> · <a href="#crypto">crypto</a> · <a href="#sha512">sha512</a> · <a href="#hex">hex</a> · <a href="#base64">base64</a> · <a href="#aes_gcm">aes_gcm</a> · <a href="#entropy">entropy</a> · <a href="#json">json</a> · <a href="#toml">toml</a> · <a href="#toml_value">toml_value</a> · <a href="#net">net</a> · <a href="#net_addr">net_addr</a> · <a href="#net_core">net_core</a> · <a href="#net_dns">net_dns</a> · <a href="#net_tcp">net_tcp</a> · <a href="#net_udp">net_udp</a> · <a href="#net_scoped">net_scoped</a> · <a href="#net_http">net_http</a> · <a href="#net_http_fields">net_http_fields</a> · <a href="#net_http_server">net_http_server</a> · <a href="#hw">hw</a> · <a href="#testing">testing</a></p>
+<p><a href="#sys">sys</a> · <a href="#boot_limine">boot_limine</a> · <a href="#sys_kernel">sys_kernel</a> · <a href="#file">file</a> · <a href="#files">files</a> · <a href="#io">io</a> · <a href="#stream">stream</a> · <a href="#phys">phys</a> · <a href="#phys_world">phys_world</a> · <a href="#phys_rigid2">phys_rigid2</a> · <a href="#phys_rigid3">phys_rigid3</a> · <a href="#compress_deflate">compress_deflate</a> · <a href="#archive_zip">archive_zip</a> · <a href="#glide_animation">glide_animation</a> · <a href="#glide_focus">glide_focus</a> · <a href="#glide_input">glide_input</a> · <a href="#tlgp_scene">tlgp_scene</a> · <a href="#glide_motion">glide_motion</a> · <a href="#math">math</a> · <a href="#math_formula">math_formula</a> · <a href="#text">text</a> · <a href="#time">time</a> · <a href="#collections">collections</a> · <a href="#sequence">sequence</a> · <a href="#sync">sync</a> · <a href="#random">random</a> · <a href="#mem_address">mem_address</a> · <a href="#mem_raw">mem_raw</a> · <a href="#mem_mapping">mem_mapping</a> · <a href="#mem">mem</a> · <a href="#bits">bits</a> · <a href="#bits_wide">bits_wide</a> · <a href="#binary">binary</a> · <a href="#binary_wide">binary_wide</a> · <a href="#cpu">cpu</a> · <a href="#cpu_native">cpu_native</a> · <a href="#tlgp">tlgp</a> · <a href="#tlgp_gpu">tlgp_gpu</a> · <a href="#glide_runner">glide_runner</a> · <a href="#glide_theme">glide_theme</a> · <a href="#glide_layout">glide_layout</a> · <a href="#glide_navigation">glide_navigation</a> · <a href="#glide_effects">glide_effects</a> · <a href="#glide_dialogs">glide_dialogs</a> · <a href="#glide_widgets">glide_widgets</a> · <a href="#glide_gpu">glide_gpu</a> · <a href="#tlgp_image">tlgp_image</a> · <a href="#tlgp_font">tlgp_font</a> · <a href="#tlgp_terminal">tlgp_terminal</a> · <a href="#glide">glide</a> · <a href="#glide_gld">glide_gld</a> · <a href="#device">device</a> · <a href="#bytes">bytes</a> · <a href="#crypto">crypto</a> · <a href="#sha512">sha512</a> · <a href="#hex">hex</a> · <a href="#base64">base64</a> · <a href="#aes_gcm">aes_gcm</a> · <a href="#entropy">entropy</a> · <a href="#json">json</a> · <a href="#toml">toml</a> · <a href="#toml_value">toml_value</a> · <a href="#net">net</a> · <a href="#net_addr">net_addr</a> · <a href="#net_core">net_core</a> · <a href="#net_dns">net_dns</a> · <a href="#net_tcp">net_tcp</a> · <a href="#net_udp">net_udp</a> · <a href="#net_scoped">net_scoped</a> · <a href="#net_http">net_http</a> · <a href="#net_http_fields">net_http_fields</a> · <a href="#net_http_server">net_http_server</a> · <a href="#hw">hw</a> · <a href="#testing">testing</a></p>
 <h2 id="examples">Examples</h2>
 <h3 id="generics">generics</h3>
 <p><a href="../examples/generics.tk">examples/generics.tk</a> — Build a typed pair and reverse a growable array.</p>
@@ -259,6 +259,64 @@ public fn chdir(path: text): Result&lt;void, Error&gt;
 public fn read_text(path: text, max_bytes: usize): text?
 public fn write_text(path: text, value: text): bool
 public fn environment(key: text): text?
+</code></pre>
+<h2 id="boot_limine">boot_limine</h2>
+<p>Borrowed Limine boot memory map and framebuffer · <code>use std.boot.limine</code> · <a href="../stdlib/boot_limine.tk">Source</a></p>
+<pre><code class="language-tick">use std.mem.raw
+
+public struct MemoryEntry {
+    base: u64
+    size: u64
+    kind: u64
+
+    public fn address(self): u64 { return self.base }
+    public fn length(self): u64 { return self.size }
+    public fn type_id(self): u64 { return self.kind }
+    public fn usable(self): bool { return self.kind == 0 }
+}
+public struct MemoryMap {
+    entries: raw.Words64
+
+    public fn length(self): usize {
+        let entries = self.entries
+        return entries.length()
+    }
+
+    public fn entry(self, index: usize): MemoryEntry? {
+        let entries = self.entries
+        let pointer = entries.read(index) else { return none }
+        let data = raw.assume_mapped(usize(pointer),24) else { return none }
+        let base = data.read64(0) else { return none }
+        let size = data.read64(8) else { return none }
+        let kind = data.read64(16) else { return none }
+        let _end = checked_add(base,size) else { return none }
+        return some(MemoryEntry(base,size,kind))
+    }
+}
+public fn memory_map(): MemoryMap?
+public fn direct_map_offset(): u64?
+public struct Framebuffer {
+    pixels: raw.Words32
+    columns: usize
+    rows: usize
+    stride: usize
+    red: u8
+    green: u8
+    blue: u8
+
+    public fn width(self): usize { return self.columns }
+    public fn height(self): usize { return self.rows }
+
+    public fn pixel(self, x: usize, y: usize, red: u8, green: u8, blue: u8): bool {
+        if x &gt;= self.columns or y &gt;= self.rows { return false }
+        let row = checked_mul(y,self.stride) else { return false }
+        let index = checked_add(row,x) else { return false }
+        let color = place(red,self.red) | place(green,self.green) | place(blue,self.blue)
+        let pixels = self.pixels
+        return pixels.write(index,color)
+    }
+}
+public fn framebuffer(index: usize = 0): Framebuffer?
 </code></pre>
 <h2 id="sys_kernel">sys_kernel</h2>
 <p>Explicit trusted x86-64 kernel primitives · <code>use std.sys.kernel</code> · <a href="../stdlib/sys_kernel.tk">Source</a></p>
@@ -1091,6 +1149,82 @@ public fn atomic_or64(region: Region, offset: usize, value: u64): u64?
 public fn atomic_xor64(region: Region, offset: usize, value: u64): u64?
 public fn fence()
 public fn syscall6(number: usize, a: usize = 0, b: usize = 0, c: usize = 0, d: usize = 0, e: usize = 0, f: usize = 0): i64?
+public struct Words8 {
+    region: Region
+    count: usize
+
+    public fn length(self): usize { return self.count }
+
+    public fn read(self, index: usize): u8? {
+        if index &gt;= self.count { return none }
+        let offset = checked_mul(index,usize(1)) else { return none }
+        return read8(self.region,offset)
+    }
+
+    public fn write(self, index: usize, value: u8): bool {
+        if index &gt;= self.count { return false }
+        let offset = checked_mul(index,usize(1)) else { return false }
+        return write8(self.region,offset,value)
+    }
+}
+public fn words8(region: Region, count: usize, offset: usize = 0, writable: bool = false): Words8?
+public struct Words16 {
+    region: Region
+    count: usize
+
+    public fn length(self): usize { return self.count }
+
+    public fn read(self, index: usize): u16? {
+        if index &gt;= self.count { return none }
+        let offset = checked_mul(index,usize(2)) else { return none }
+        return read16(self.region,offset)
+    }
+
+    public fn write(self, index: usize, value: u16): bool {
+        if index &gt;= self.count { return false }
+        let offset = checked_mul(index,usize(2)) else { return false }
+        return write16(self.region,offset,value)
+    }
+}
+public fn words16(region: Region, count: usize, offset: usize = 0, writable: bool = false): Words16?
+public struct Words32 {
+    region: Region
+    count: usize
+
+    public fn length(self): usize { return self.count }
+
+    public fn read(self, index: usize): u32? {
+        if index &gt;= self.count { return none }
+        let offset = checked_mul(index,usize(4)) else { return none }
+        return read32(self.region,offset)
+    }
+
+    public fn write(self, index: usize, value: u32): bool {
+        if index &gt;= self.count { return false }
+        let offset = checked_mul(index,usize(4)) else { return false }
+        return write32(self.region,offset,value)
+    }
+}
+public fn words32(region: Region, count: usize, offset: usize = 0, writable: bool = false): Words32?
+public struct Words64 {
+    region: Region
+    count: usize
+
+    public fn length(self): usize { return self.count }
+
+    public fn read(self, index: usize): u64? {
+        if index &gt;= self.count { return none }
+        let offset = checked_mul(index,usize(8)) else { return none }
+        return read64(self.region,offset)
+    }
+
+    public fn write(self, index: usize, value: u64): bool {
+        if index &gt;= self.count { return false }
+        let offset = checked_mul(index,usize(8)) else { return false }
+        return write64(self.region,offset,value)
+    }
+}
+public fn words64(region: Region, count: usize, offset: usize = 0, writable: bool = false): Words64?
 </code></pre>
 <h2 id="mem_mapping">mem_mapping</h2>
 <p>Owned anonymous virtual memory slots on Linux and Windows x86-64 · <code>use std.mem.mapping</code> · <a href="../stdlib/mem_mapping.tk">Source</a></p>
@@ -1164,6 +1298,8 @@ public fn count(value: u64): u32
 public fn rotate_left(value: u64, distance: u32): u64
 public fn rotate_right(value: u64, distance: u32): u64
 public fn reverse_bytes(value: u64): u64
+public fn extract(value: u64, start: u32, width: u32): u64?
+public fn insert(value: u64, field: u64, start: u32, width: u32): u64?
 </code></pre>
 <h2 id="binary">binary</h2>
 <p>Checked 16/32-bit endian serialization · <code>use std.binary</code> · <a href="../stdlib/binary.tk">Source</a></p>
@@ -1207,6 +1343,11 @@ public fn supported(): bool
 public fn cpuid(leaf: u32, subleaf: u32 = 0): Registers?
 public fn xcr0(): u64?
 public fn timestamp_counter(): u64?
+public struct AddressWidths {
+    public physical: u8
+    public virtual: u8
+}
+public fn address_widths(): AddressWidths?
 </code></pre>
 <h2 id="tlgp">tlgp</h2>
 <p>Portable software raster graphics · <code>use std.tlgp</code> · <a href="../stdlib/tlgp.tk">Source</a></p>

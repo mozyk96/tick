@@ -49,11 +49,21 @@ fn cpu_symbol(name: text): bool {
         text_util.text_eq(name,"tick_kernel_halt")
 }
 
-public fn bridge_symbol(name: text): bool { return raw_symbol(name) or cpu_symbol(name) }
+fn boot_symbol(name: text): bool {
+    return text_util.text_eq(name,"tick_boot_hhdm") or text_util.text_eq(name,"tick_boot_memmap") or
+        text_util.text_eq(name,"tick_boot_framebuffer")
+}
+
+fn query_symbol(name: text): bool {
+    return text_util.text_eq(name,"tick_cpu_cpuid") or text_util.text_eq(name,"tick_cpu_xcr0") or
+        text_util.text_eq(name,"tick_cpu_timestamp_counter")
+}
+
+public fn bridge_symbol(name: text): bool { return raw_symbol(name) or cpu_symbol(name) or boot_symbol(name) or query_symbol(name) }
 
 fn sdk_bridge(e: ir.IrExpr, imports: ref loader.ImportEdge[]): bool {
     if e.kind != ir.k_native_call() or e.op != 0 { return false }
-    let module_name = if raw_symbol(e.text_val) { "mem_raw" } elif cpu_symbol(e.text_val) { "sys_kernel" } else { "" }
+    let module_name = if raw_symbol(e.text_val) { "mem_raw" } elif cpu_symbol(e.text_val) { "sys_kernel" } elif boot_symbol(e.text_val) { "boot_limine" } elif query_symbol(e.text_val) { "cpu_native" } else { "" }
     if text_len(module_name) == 0 { return false }
     for i in 0..array_len(imports) {
         let edge = array_get(imports,i) else { return false }
