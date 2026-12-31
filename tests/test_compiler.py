@@ -3432,6 +3432,7 @@ export "C" fn probe(): i32 {
 def kernel_system_sdk():
     project = Scratch('''
 use std.sys.state
+use std.mem.mmio
 use std.mem.paging
 use std.sys.pci
 use std.sys.acpi
@@ -3458,6 +3459,10 @@ export "C" fn probe(base: usize): i32 {
     let id = pci.identity(0x12348086) else { return 18 }
     if id.vendor != 0x8086 or id.device != 0x1234 or pci.identity(0xffffffff) != none { return 19 }
     let region = raw.assume_mapped(base,36) else { return 20 }
+    let register = mmio.register32(region,0) else { return 20 }
+    let word = register.read() else { return 20 }
+    if word != 0x54445358 or register.write(1) or mmio.register32(region,1) != none { return 20 }
+    if mmio.register32(region,0,writable: true) != none { return 20 }
     let table = acpi.header(region) else { return 21 }
     if table.signature != 0x54445358 or table.size != 36 { return 22 }
     if not interrupt.has_error_code(14) or interrupt.has_error_code(32) { return 23 }
@@ -3466,6 +3471,12 @@ export "C" fn probe(base: usize): i32 {
 export "C" fn reject(base: usize): i32 {
     let region = raw.assume_mapped(base,36) else { return 1 }
     return if acpi.header(region) == none { 0 } else { 2 }
+}
+export "C" fn write_probe(base: usize): i32 {
+    let region = raw.assume_mapped(base,36,true) else { return 1 }
+    let reg = mmio.register16(region,0,readable: false,writable: true) else { return 2 }
+    if reg.read() != none or not reg.write(42) { return 3 }
+    return 0
 }
 export "C" fn root_probe(base: usize): i32 {
     let region = raw.assume_mapped(base,36) else { return 1 }
@@ -3480,7 +3491,7 @@ export "C" fn root_probe(base: usize): i32 {
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
-int probe(uintptr_t); int reject(uintptr_t); int root_probe(uintptr_t);
+int probe(uintptr_t); int reject(uintptr_t); int root_probe(uintptr_t); int write_probe(uintptr_t);
 int main(void) {
     uint32_t words[9]={0x54445358,36,1};
     unsigned char *p=(unsigned char*)words, sum=0;
@@ -3500,7 +3511,11 @@ int main(void) {
     sum=0;
     for(int i=0;i<36;i++) sum+=r[i];
     r[32]=(unsigned char)-sum;
-    return root_probe((uintptr_t)rsdp);
+    status=root_probe((uintptr_t)rsdp);
+    if(status) return status;
+    status=write_probe((uintptr_t)words);
+    if(status) return status;
+    return (words[0]&0xffffu)==42 ? 0 : 60;
 }
 ''')
     exe = project.path / "system-runner"

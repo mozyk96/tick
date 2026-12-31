@@ -2,7 +2,7 @@
 
 Use the [SDK guide](SDK.md) for error codes, limits, platform support and resource lifetimes. Set `TICK_STDLIB` to the absolute path of `stdlib`. Each section names its canonical `use std.name` import. A public `call` also accepts the import qualifier as its function name. Qualified record types use `.`. The signatures below omit implementation bodies.
 
-[sys](#sys) · [sys_state](#sys_state) · [sys_interrupt](#sys_interrupt) · [mem_paging](#mem_paging) · [sys_pci](#sys_pci) · [sys_acpi](#sys_acpi) · [boot_limine](#boot_limine) · [sys_kernel](#sys_kernel) · [file](#file) · [files](#files) · [io](#io) · [stream](#stream) · [phys](#phys) · [phys_world](#phys_world) · [phys_rigid2](#phys_rigid2) · [phys_rigid3](#phys_rigid3) · [compress_deflate](#compress_deflate) · [archive_zip](#archive_zip) · [glide_animation](#glide_animation) · [glide_focus](#glide_focus) · [glide_input](#glide_input) · [tlgp_scene](#tlgp_scene) · [glide_motion](#glide_motion) · [math](#math) · [math_formula](#math_formula) · [text](#text) · [time](#time) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem_address](#mem_address) · [mem_raw](#mem_raw) · [mem_mapping](#mem_mapping) · [mem](#mem) · [bits](#bits) · [bits_wide](#bits_wide) · [binary](#binary) · [binary_wide](#binary_wide) · [cpu](#cpu) · [cpu_native](#cpu_native) · [tlgp](#tlgp) · [tlgp_gpu](#tlgp_gpu) · [glide_runner](#glide_runner) · [glide_theme](#glide_theme) · [glide_layout](#glide_layout) · [glide_navigation](#glide_navigation) · [glide_effects](#glide_effects) · [glide_dialogs](#glide_dialogs) · [glide_widgets](#glide_widgets) · [glide_gpu](#glide_gpu) · [tlgp_image](#tlgp_image) · [tlgp_font](#tlgp_font) · [tlgp_terminal](#tlgp_terminal) · [glide](#glide) · [glide_gld](#glide_gld) · [device](#device) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_core](#net_core) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_scoped](#net_scoped) · [net_http](#net_http) · [net_http_fields](#net_http_fields) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
+[sys](#sys) · [mem_mmio](#mem_mmio) · [sys_state](#sys_state) · [sys_interrupt](#sys_interrupt) · [mem_paging](#mem_paging) · [sys_pci](#sys_pci) · [sys_acpi](#sys_acpi) · [boot_limine](#boot_limine) · [sys_kernel](#sys_kernel) · [file](#file) · [files](#files) · [io](#io) · [stream](#stream) · [phys](#phys) · [phys_world](#phys_world) · [phys_rigid2](#phys_rigid2) · [phys_rigid3](#phys_rigid3) · [compress_deflate](#compress_deflate) · [archive_zip](#archive_zip) · [glide_animation](#glide_animation) · [glide_focus](#glide_focus) · [glide_input](#glide_input) · [tlgp_scene](#tlgp_scene) · [glide_motion](#glide_motion) · [math](#math) · [math_formula](#math_formula) · [text](#text) · [time](#time) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem_address](#mem_address) · [mem_raw](#mem_raw) · [mem_mapping](#mem_mapping) · [mem](#mem) · [bits](#bits) · [bits_wide](#bits_wide) · [binary](#binary) · [binary_wide](#binary_wide) · [cpu](#cpu) · [cpu_native](#cpu_native) · [tlgp](#tlgp) · [tlgp_gpu](#tlgp_gpu) · [glide_runner](#glide_runner) · [glide_theme](#glide_theme) · [glide_layout](#glide_layout) · [glide_navigation](#glide_navigation) · [glide_effects](#glide_effects) · [glide_dialogs](#glide_dialogs) · [glide_widgets](#glide_widgets) · [glide_gpu](#glide_gpu) · [tlgp_image](#tlgp_image) · [tlgp_font](#tlgp_font) · [tlgp_terminal](#tlgp_terminal) · [glide](#glide) · [glide_gld](#glide_gld) · [device](#device) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_core](#net_core) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_scoped](#net_scoped) · [net_http](#net_http) · [net_http_fields](#net_http_fields) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
 
 ## Examples
 
@@ -274,6 +274,79 @@ public fn chdir(path: text): Result<void, Error>
 public fn read_text(path: text, max_bytes: usize): text?
 public fn write_text(path: text, value: text): bool
 public fn environment(key: text): text?
+```
+
+## mem_mmio
+
+Exact-width device register views · `use std.mem.mmio` · [Source](../stdlib/mem_mmio.tk)
+
+```tick
+use std.mem.raw
+
+public struct Register8 {
+    words: raw.Words8
+    readable: bool
+
+    public fn read(self): u8? {
+        if not self.readable { return none }
+        let view = self.words
+        return view.read(0)
+    }
+
+    public fn write(self, value: u8): bool {
+        let view = self.words
+        return view.write(0,value)
+    }
+}
+public fn register8(region: raw.Region, offset: usize, readable: bool = true, writable: bool = false): Register8?
+public struct Register16 {
+    words: raw.Words16
+    readable: bool
+
+    public fn read(self): u16? {
+        if not self.readable { return none }
+        let view = self.words
+        return view.read(0)
+    }
+
+    public fn write(self, value: u16): bool {
+        let view = self.words
+        return view.write(0,value)
+    }
+}
+public fn register16(region: raw.Region, offset: usize, readable: bool = true, writable: bool = false): Register16?
+public struct Register32 {
+    words: raw.Words32
+    readable: bool
+
+    public fn read(self): u32? {
+        if not self.readable { return none }
+        let view = self.words
+        return view.read(0)
+    }
+
+    public fn write(self, value: u32): bool {
+        let view = self.words
+        return view.write(0,value)
+    }
+}
+public fn register32(region: raw.Region, offset: usize, readable: bool = true, writable: bool = false): Register32?
+public struct Register64 {
+    words: raw.Words64
+    readable: bool
+
+    public fn read(self): u64? {
+        if not self.readable { return none }
+        let view = self.words
+        return view.read(0)
+    }
+
+    public fn write(self, value: u64): bool {
+        let view = self.words
+        return view.write(0,value)
+    }
+}
+public fn register64(region: raw.Region, offset: usize, readable: bool = true, writable: bool = false): Register64?
 ```
 
 ## sys_state

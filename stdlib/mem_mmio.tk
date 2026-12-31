@@ -1,0 +1,96 @@
+// Exact-width bounded device register views. The caller supplies an already
+// mapped device Region and hardware-specific ordering. No automatic RMW:
+// reading or writing a register may have side effects.
+use std.mem.raw
+
+public struct Register8 {
+    words: raw.Words8
+    readable: bool
+
+    public fn read(self): u8? {
+        if not self.readable { return none }
+        let view = self.words
+        return view.read(0)
+    }
+
+    public fn write(self, value: u8): bool {
+        let view = self.words
+        return view.write(0,value)
+    }
+}
+
+// Each view inherits the parent Region's bounds and write permissions.
+public fn register8(region: raw.Region, offset: usize, readable: bool = true, writable: bool = false): Register8? {
+    if not readable and not writable { return none }
+    let view = raw.words8(region,1,offset,writable) else { return none }
+    return some(Register8(view,readable))
+}
+
+public struct Register16 {
+    words: raw.Words16
+    readable: bool
+
+    public fn read(self): u16? {
+        if not self.readable { return none }
+        let view = self.words
+        return view.read(0)
+    }
+
+    public fn write(self, value: u16): bool {
+        let view = self.words
+        return view.write(0,value)
+    }
+}
+
+// Each view inherits the parent Region's bounds and write permissions.
+public fn register16(region: raw.Region, offset: usize, readable: bool = true, writable: bool = false): Register16? {
+    if not readable and not writable { return none }
+    let view = raw.words16(region,1,offset,writable) else { return none }
+    return some(Register16(view,readable))
+}
+
+public struct Register32 {
+    words: raw.Words32
+    readable: bool
+
+    public fn read(self): u32? {
+        if not self.readable { return none }
+        let view = self.words
+        return view.read(0)
+    }
+
+    public fn write(self, value: u32): bool {
+        let view = self.words
+        return view.write(0,value)
+    }
+}
+
+// Each view inherits the parent Region's bounds and write permissions.
+public fn register32(region: raw.Region, offset: usize, readable: bool = true, writable: bool = false): Register32? {
+    if not readable and not writable { return none }
+    let view = raw.words32(region,1,offset,writable) else { return none }
+    return some(Register32(view,readable))
+}
+
+public struct Register64 {
+    words: raw.Words64
+    readable: bool
+
+    public fn read(self): u64? {
+        if not self.readable { return none }
+        let view = self.words
+        return view.read(0)
+    }
+
+    public fn write(self, value: u64): bool {
+        let view = self.words
+        return view.write(0,value)
+    }
+}
+
+// Each view inherits the parent Region's bounds and write permissions.
+public fn register64(region: raw.Region, offset: usize, readable: bool = true, writable: bool = false): Register64? {
+    if not readable and not writable { return none }
+    let view = raw.words64(region,1,offset,writable) else { return none }
+    return some(Register64(view,readable))
+}

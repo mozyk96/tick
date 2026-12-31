@@ -235,6 +235,13 @@ atomic u64 cells in the kernel ELF, with checked bounds and load/exchange/
 add/compare_exchange. Allocate indices explicitly; unrelated callers
 must not reuse a slot by accident. This is not arbitrary language-level
 static variables, and compound invariants still need locking.</p>
+<h2 id="device-registers">Device registers</h2>
+<p><code>std.mem.mmio.register8/16/32/64(region,offset,readable: true,writable: false)</code>
+provides a single exact-width register with <code>read()</code> and <code>write(value)</code>.
+It enforces bounds, alignment, inherited write permission and the declared
+read permission. The caller supplies a correctly mapped device region
+and device-specific ordering. No automatic read-modify-write is performed,
+because hardware registers can have side effects.</p>
 <h2 id="paging-and-firmware-helpers">Paging and firmware helpers</h2>
 <ul>
 <li><code>std.mem.paging.indices</code> computes 4/5-level virtual indices.</li>
@@ -346,6 +353,8 @@ EOI, TSS/IST та SMP; точних номерів рядків ще немає.
 <code>std.sys.pci</code> — адреса PCI config та ідентифікатори;
 <code>std.sys.acpi</code> — заголовки й контрольні суми RSDP/SDT,
 а <code>limine.rsdp_physical()</code> — фізична адреса RSDP.
+<code>std.mem.mmio.register8/16/32/64</code> — окремі регістри з <code>read()</code> та
+<code>write(value)</code>, перевіркою меж і прав, без автоматичного read-modify-write.
 Відображення сторінок та драйвери пишеш ти.</p>
 <p>Справжнє завантаження, GDB, власні алокатори, довільні статичні змінні,
 повноцінні вказівники та нативний inline ASM ще не перевірені або не завершені.

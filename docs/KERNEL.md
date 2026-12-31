@@ -258,6 +258,15 @@ add/compare_exchange. Allocate indices explicitly; unrelated callers
 must not reuse a slot by accident. This is not arbitrary language-level
 static variables, and compound invariants still need locking.
 
+## Device registers
+
+`std.mem.mmio.register8/16/32/64(region,offset,readable: true,writable: false)`
+provides a single exact-width register with `read()` and `write(value)`.
+It enforces bounds, alignment, inherited write permission and the declared
+read permission. The caller supplies a correctly mapped device region
+and device-specific ordering. No automatic read-modify-write is performed,
+because hardware registers can have side effects.
+
 ## Paging and firmware helpers
 
 - `std.mem.paging.indices` computes 4/5-level virtual indices.
@@ -401,6 +410,8 @@ EOI, TSS/IST та SMP; точних номерів рядків ще немає.
 `std.sys.pci` — адреса PCI config та ідентифікатори;
 `std.sys.acpi` — заголовки й контрольні суми RSDP/SDT,
 а `limine.rsdp_physical()` — фізична адреса RSDP.
+`std.mem.mmio.register8/16/32/64` — окремі регістри з `read()` та
+`write(value)`, перевіркою меж і прав, без автоматичного read-modify-write.
 Відображення сторінок та драйвери пишеш ти.
 
 Справжнє завантаження, GDB, власні алокатори, довільні статичні змінні,
