@@ -51,7 +51,7 @@ fn cpu_symbol(name: text): bool {
 
 fn boot_symbol(name: text): bool {
     return text_util.text_eq(name,"tick_boot_hhdm") or text_util.text_eq(name,"tick_boot_memmap") or
-        text_util.text_eq(name,"tick_boot_framebuffer")
+        text_util.text_eq(name,"tick_boot_framebuffer") or text_util.text_eq(name,"tick_boot_rsdp")
 }
 
 fn query_symbol(name: text): bool {
@@ -59,11 +59,15 @@ fn query_symbol(name: text): bool {
         text_util.text_eq(name,"tick_cpu_timestamp_counter")
 }
 
-public fn bridge_symbol(name: text): bool { return raw_symbol(name) or cpu_symbol(name) or boot_symbol(name) or query_symbol(name) }
+fn irq_symbol(name: text): bool {
+    return text_util.text_eq(name,"tick_interrupt_install") or text_util.text_eq(name,"tick_interrupt_breakpoint")
+}
+
+public fn bridge_symbol(name: text): bool { return raw_symbol(name) or cpu_symbol(name) or boot_symbol(name) or query_symbol(name) or text_util.text_eq(name,"tick_kernel_state_base") or irq_symbol(name) }
 
 fn sdk_bridge(e: ir.IrExpr, imports: ref loader.ImportEdge[]): bool {
     if e.kind != ir.k_native_call() or e.op != 0 { return false }
-    let module_name = if raw_symbol(e.text_val) { "mem_raw" } elif cpu_symbol(e.text_val) { "sys_kernel" } elif boot_symbol(e.text_val) { "boot_limine" } elif query_symbol(e.text_val) { "cpu_native" } else { "" }
+    let module_name = if raw_symbol(e.text_val) { "mem_raw" } elif cpu_symbol(e.text_val) { "sys_kernel" } elif boot_symbol(e.text_val) { "boot_limine" } elif query_symbol(e.text_val) { "cpu_native" } elif text_util.text_eq(e.text_val,"tick_kernel_state_base") { "sys_state" } elif irq_symbol(e.text_val) { "sys_interrupt" } else { "" }
     if text_len(module_name) == 0 { return false }
     for i in 0..array_len(imports) {
         let edge = array_get(imports,i) else { return false }
@@ -118,6 +122,15 @@ public fn verify(program: ir.Program, functions: ref ir.IrFunction[], contracts:
         let f = array_get(functions,i) else { return some(internal) }
         if text_util.text_eq(f.name,"kernel_main") and (not f.exported or f.param_count != 0 or f.ret.kind != ir.ty_kind_void()) {
             return some(diag.make(f.mod_id,"E_KERNEL_ENTRY",f.start,f.end,"kernel_main must be export C fn kernel_main() with no arguments or return value"))
+        }
+        if text_util.text_eq(f.name,"kernel_interrupt") and f.exported {
+            let bad = diag.make(f.mod_id,"E_KERNEL_INTERRUPT",f.start,f.end,"kernel_interrupt must be export C fn kernel_interrupt(vector: u64, error: u64, ip: u64): bool")
+            if f.param_count != 3 or f.ret.kind != ir.ty_kind_bool() { return some(bad) }
+            for pi in 0..f.param_count {
+                let index = checked_add(f.local_start,pi) else { return some(bad) }
+                let param = array_get(contracts,index) else { return some(bad) }
+                if param.ty.kind != ir.ty_kind_int() or param.ty.bits != 64 or param.ty.signed { return some(bad) }
+            }
         }
         if f.argv != 0 or not integer_value(f.ret,layouts,fields) {
             return some(diag.make(f.mod_id,"E_KERNEL_TYPE",f.start,f.end,"kernel profile cannot use process arguments or hosted types"))

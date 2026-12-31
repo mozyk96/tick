@@ -3426,3 +3426,149 @@ export "C" fn probe(): i32 {
     exe = project.path / "cpu-runner"
     subprocess.run(["cc", str(runner), str(project.path/"cpu.o"), str(ROOT/"native/system/x86_64_cpu.S"), "-o", str(exe)], check=True)
     assert_run(exe, 0, b"")
+
+
+@test
+def kernel_system_sdk():
+    project = Scratch('''
+use std.sys.state
+use std.mem.paging
+use std.sys.pci
+use std.sys.acpi
+use std.mem.raw
+use std.sys.interrupt
+export "C" fn probe(base: usize): i32 {
+    let cell = state.cell(511) else { return 1 }
+    let initial = cell.load() else { return 2 }
+    if initial != 0 or state.cell(512) != none { return 3 }
+    let previous = cell.exchange(23) else { return 4 }
+    let added = cell.add(19) else { return 5 }
+    let result = cell.load() else { return 6 }
+    if previous != 0 or added != 23 or result != 42 { return 7 }
+    let old = cell.compare_exchange(42,55) else { return 8 }
+    if old != 42 { return 9 }
+    let indices = paging.indices(0xffff800000001234) else { return 10 }
+    if indices.pml4 != 256 or indices.pt != 1 or indices.offset != 564 { return 11 }
+    if paging.indices(0x0000800000000000) != none { return 12 }
+    let entry = paging.page_entry(4096,48,writable: true,executable: false,nx_supported: true) else { return 13 }
+    if entry != 0x8000000000001003 { return 14 }
+    if paging.page_entry(4097,48) != none or paging.page_entry(4096,48,executable: false) != none { return 15 }
+    let config = pci.config_address(2,3,1,16) else { return 16 }
+    if config != 0x80021910 or pci.config_address(0,32,0) != none { return 17 }
+    let id = pci.identity(0x12348086) else { return 18 }
+    if id.vendor != 0x8086 or id.device != 0x1234 or pci.identity(0xffffffff) != none { return 19 }
+    let region = raw.assume_mapped(base,36) else { return 20 }
+    let table = acpi.header(region) else { return 21 }
+    if table.signature != 0x54445358 or table.size != 36 { return 22 }
+    if not interrupt.has_error_code(14) or interrupt.has_error_code(32) { return 23 }
+    return 0
+}
+export "C" fn reject(base: usize): i32 {
+    let region = raw.assume_mapped(base,36) else { return 1 }
+    return if acpi.header(region) == none { 0 } else { 2 }
+}
+export "C" fn root_probe(base: usize): i32 {
+    let region = raw.assume_mapped(base,36) else { return 1 }
+    let root = acpi.root(region) else { return 2 }
+    if root.revision != 2 or root.xsdt != 0x12340000 { return 3 }
+    return 0
+}
+''')
+    result = project.run_tick(["emit-kernel-object", "main.tk", "system.o"])
+    assert result.returncode == 0, diagnostics(result)
+    runner = project.write("runner.c", '''
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+int probe(uintptr_t); int reject(uintptr_t); int root_probe(uintptr_t);
+int main(void) {
+    uint32_t words[9]={0x54445358,36,1};
+    unsigned char *p=(unsigned char*)words, sum=0;
+    for(int i=0;i<36;i++) sum+=p[i];
+    p[9]=(unsigned char)-sum;
+    int status=probe((uintptr_t)words);
+    if(status) return status;
+    p[10]^=1;
+    status=reject((uintptr_t)words);
+    if(status) return status;
+    uint64_t rsdp[5]={0};
+    unsigned char *r=(unsigned char*)rsdp;
+    memcpy(r,"RSD PTR ",8); r[15]=2; r[20]=36; rsdp[3]=0x12340000;
+    sum=0;
+    for(int i=0;i<20;i++) sum+=r[i];
+    r[8]=(unsigned char)-sum;
+    sum=0;
+    for(int i=0;i<36;i++) sum+=r[i];
+    r[32]=(unsigned char)-sum;
+    return root_probe((uintptr_t)rsdp);
+}
+''')
+    exe = project.path / "system-runner"
+    subprocess.run(["cc", str(runner), str(project.path/"system.o"), str(ROOT/"native/system/x86_64_raw.S"), str(ROOT/"native/system/x86_64_kernel.S"), "-o", str(exe)], check=True)
+    assert_run(exe, 0, b"")
+
+
+@test
+def kernel_interrupt_abi():
+    project = Scratch('''
+use std.sys.interrupt
+export "C" fn kernel_main() {
+    let _ = interrupt.install()
+}
+export "C" fn kernel_interrupt(vector: u64, error: u64, ip: u64): bool {
+    return vector == 32
+}
+''')
+    result = project.run_tick(["build-kernel", "main.tk", "interrupt.elf"])
+    assert result.returncode == 0, diagnostics(result)
+    elf = project.path/"interrupt.elf"
+    symbols = subprocess.check_output(["nm", str(elf)], text=True)
+    assert re.search(r"\bT kernel_interrupt$", symbols, re.M)
+    assert "tick_irq_255" in symbols and "tick_interrupt_install" in symbols
+    assembly = subprocess.check_output(["objdump", "-d", str(elf)], text=True)
+    assert "iretq" in assembly and "lidt" in assembly and "lgdt" in assembly
+    project.write("main.tk", 'export "C" fn kernel_interrupt(a: u32): bool { return true }')
+    result = project.run_tick(["emit-kernel-object", "main.tk", "invalid.o"])
+    assert result.returncode != 0 and "E_KERNEL_INTERRUPT" in diagnostics(result), diagnostics(result)
+    project.write("main.tk", 'export "C" fn kernel_interrupt(a: u64, b: i64, c: u64): bool { return true }')
+    result = project.run_tick(["emit-kernel-object", "main.tk", "invalid2.o"])
+    assert result.returncode != 0 and "E_KERNEL_INTERRUPT" in diagnostics(result), diagnostics(result)
+
+
+@test
+def kernel_vm_runner_arguments():
+    import os
+    project = Scratch('export "C" fn kernel_main() {}')
+    assets = project.path/"assets"
+    assets.mkdir()
+    for name in ["limine-bios.sys", "limine-bios-cd.bin"]:
+        (assets/name).write_bytes(b"fixture")
+    # Mock external tools only; the compiler and ELF link are real.
+    xorriso = project.write("tools/xorriso", """#!/bin/sh
+set -eu
+while [ "$#" -gt 2 ]; do shift; done
+[ "$1" = -o ]
+root=$(dirname "$2")/iso
+test -f "$root/boot/kernel.elf"
+grep -q 'protocol: limine' "$root/boot/limine/limine.conf"
+printf fixture > "$2"
+""")
+    limine = project.write("tools/limine", """#!/bin/sh
+set -eu
+[ "$1" = bios-install ] && test -f "$2"
+""")
+    qemu = project.write("tools/qemu-system-x86_64", """#!/bin/sh
+set -eu
+[ "$1" = -m ] && [ "$2" = 256M ] && [ "$3" = -cdrom ]
+test -f "$4"
+printf 'mock VM invoked\n'
+""")
+    for tool in [xorriso, limine, qemu]:
+        tool.chmod(0o755)
+    result = project.run_tick(["run-kernel", "main.tk"], env={
+        "PATH": str(xorriso.parent)+":"+os.environ["PATH"],
+        "TICK_LIMINE_DIR": str(assets),
+    })
+    assert result.returncode == 0 and b"mock VM invoked" in result.stdout, diagnostics(result)
+    assert not list(project.path.glob(".tick-vm-*"))
+    assert not (project.path/"kernel.elf").exists()

@@ -47,9 +47,13 @@ def missing_inputs(corpora: Path) -> list[str]:
         executable = os.environ.get(variable, default)
         if not shutil.which(executable):
             missing.append(f"{label}: {variable}={executable}")
-    for command in ("make", "git", "zstd", "ar", "readelf", "objdump", "nm", "openssl", "curl", "z3"):
+    for command in ("make", "git", "zstd", "ar", "readelf", "objdump", "nm", "openssl", "curl", "z3", "qemu-system-x86_64", "xorriso", "limine", "timeout"):
         if not shutil.which(command):
             missing.append(f"required executable: {command}")
+    limine_dir = Path(os.environ.get("TICK_LIMINE_DIR", "/usr/share/limine"))
+    for asset in ("limine-bios.sys", "limine-bios-cd.bin"):
+        if not (limine_dir / asset).is_file():
+            missing.append(f"Limine boot asset: {limine_dir / asset}")
     for module in ("z3", "markdown_it"):
         if importlib.util.find_spec(module) is None:
             missing.append(f"Python module: {module}")

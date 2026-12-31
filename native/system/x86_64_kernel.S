@@ -60,4 +60,12 @@ FN(tick_kernel_pause)
 FN(tick_kernel_halt)
     hlt
     ret
+.section .bss.tick_state,"aw",@nobits
+.balign 4096
+tick_state_bank:
+    .skip 4096
+.section .text.tick_state,"ax",@progbits
+FN(tick_kernel_state_base)
+    leaq tick_state_bank(%rip),%rax
+    ret
 .section .note.GNU-stack,"",@progbits

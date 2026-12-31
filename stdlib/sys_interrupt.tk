@@ -1,0 +1,24 @@
+// Initial BSP ring-0 GDT and IDT. Install leaves interrupts disabled.
+// Before enabling IRQs, configure PIC/APIC, EOI and device handlers.
+// Does not establish TSS/IST or allow user-mode transitions.
+extern "C" fn tick_interrupt_install()
+extern "C" fn tick_interrupt_breakpoint()
+
+public fn install(): bool {
+    if target.os != baremetal { return false }
+    tick_interrupt_install()
+    return true
+}
+
+public fn exception(vector: u64): bool { return vector < 32 }
+
+// Hardware exceptions that push an error code in long mode.
+public fn has_error_code(vector: u64): bool {
+    return vector == 8 or vector == 10 or vector == 11 or vector == 12 or
+        vector == 13 or vector == 14 or vector == 17 or vector == 21 or vector == 29 or vector == 30
+}
+
+// Invoke vector 3 only after installing the kernel IDT.
+public fn breakpoint() {
+    if target.os == baremetal { tick_interrupt_breakpoint() }
+}

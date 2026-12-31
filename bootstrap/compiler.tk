@@ -501,17 +501,19 @@ fn kernel_link(input: text, output: text, sdk: text, directory: text): bool {
     let raw = text_util.path_join(directory,"raw.o") else { return false }
     let cpu = text_util.path_join(directory,"cpu.o") else { return false }
     let query = text_util.path_join(directory,"query.o") else { return false }
+    let irq = text_util.path_join(directory,"irq.o") else { return false }
     let entry_source = text_util.path_join(sdk,"../native/kernel/limine_entry.S") else { return false }
     let raw_source = text_util.path_join(sdk,"../native/system/x86_64_raw.S") else { return false }
     let cpu_source = text_util.path_join(sdk,"../native/system/x86_64_kernel.S") else { return false }
     let query_source = text_util.path_join(sdk,"../native/system/x86_64_cpu.S") else { return false }
+    let irq_source = text_util.path_join(sdk,"../native/kernel/interrupts.S") else { return false }
     let script = text_util.path_join(sdk,"../native/kernel/limine.ld") else { return false }
-    if not kernel_assemble(entry_source,entry) or not kernel_assemble(raw_source,raw) or not kernel_assemble(cpu_source,cpu) or not kernel_assemble(query_source,query) {
+    if not kernel_assemble(entry_source,entry) or not kernel_assemble(raw_source,raw) or not kernel_assemble(cpu_source,cpu) or not kernel_assemble(query_source,query) or not kernel_assemble(irq_source,irq) {
         print("error[E_KERNEL_LINK]: cannot assemble SDK bridges; install the AMD64 C compiler")
         return false
     }
     mut args: text[] = array_new()
-    let values = ["-m","elf_x86_64","-static","--fatal-warnings","--gc-sections","-z","max-page-size=0x1000","-z","noexecstack","-T",script,"-o",output,entry,input,raw,cpu,query]
+    let values = ["-m","elf_x86_64","-static","--fatal-warnings","--gc-sections","-z","max-page-size=0x1000","-z","noexecstack","-T",script,"-o",output,entry,input,raw,cpu,query,irq]
     for arg in values {
         if not array_push(args,arg) { return false }
     }
@@ -545,7 +547,7 @@ fn build_kernel(input: text, output: text): i32 {
     let status = compile_only(input,object,false,settings)
     let linked = status == 0 and kernel_link(object,elf,sdk,directory)
     let published = linked and host_io.link_new(elf,destination)
-    let values = ["kernel.o","kernel.elf","entry.o","raw.o","cpu.o","query.o"]
+    let values = ["kernel.o","kernel.elf","entry.o","raw.o","cpu.o","query.o","irq.o"]
     for name in values {
         let file = text_util.path_join(directory,name) else { continue }
         let _ = host_io.remove_file(file)
@@ -554,6 +556,26 @@ fn build_kernel(input: text, output: text): i32 {
     if not published { return 1 }
     print("built kernel ELF {destination} (Limine base revision 3)")
     return 0
+}
+
+fn run_kernel(input: text): i32 {
+    let sdk = host_io.environment("TICK_STDLIB") else {
+        print("error: TICK_STDLIB must identify the installed SDK")
+        return 1
+    }
+    let script = text_util.path_join(sdk,"../native/kernel/run.sh") else { return 1 }
+    let directory = host_io.reserve_directory(text_util.path_dir(input),".tick-vm-") else { return 1 }
+    let elf = text_util.path_join(directory,"kernel.elf") else { return 1 }
+    mut status = build_kernel(input,elf)
+    if status == 0 {
+        mut args: text[] = array_new()
+        if array_push(args,script) and array_push(args,elf) {
+            status = process_run("/bin/sh",args) else 1
+        } else { status = 1 }
+    }
+    let _file = host_io.remove_file(elf)
+    let _dir = host_io.remove_directory(directory)
+    return status
 }
 
 fn new_kernel(root: text): i32 {
@@ -597,6 +619,7 @@ fn help() {
     print("  new-kernel <name>                    Scaffold an empty kernel and Limine configuration")
     print("  build-kernel [source new.elf]        Build an experimental higher-half Limine ELF")
     print("                                      Defaults: kernel.tk and kernel.elf")
+    print("  run-kernel [source]                 Build a temporary Limine ISO and run QEMU (BIOS)")
     print("  emit-kernel-object <source> <object>  Experimental integer-only AMD64 kernel object")
     print("  add <library.tkl|GitHub URL[@pin]>   Add a library to project.tkc and tick.lock")
     print("  --update [--check | --rollback]     Update or restore a managed Linux SDK")
@@ -1194,7 +1217,7 @@ fn sdk_update(count: usize, libraries: bool = false): i32 {
 }
 
 fn completions(shell: text): i32 {
-    let words = "init new new-kernel build-kernel emit-kernel-object build run check test fmt clean doctor pack add registry outdated update rollback libraries completions version help --update --version --help"
+    let words = "init new new-kernel build-kernel run-kernel emit-kernel-object build run check test fmt clean doctor pack add registry outdated update rollback libraries completions version help --update --version --help"
     if text_util.text_eq(shell,"fish") {
         print("complete -c tick -n '__fish_use_subcommand' -a '{words}'")
         print("complete -c tick -n '__fish_seen_subcommand_from registry' -a 'add check'")
@@ -1292,6 +1315,12 @@ fn main(): i32 {
         }
         print("added {input}")
         return 0
+    }
+    if text_util.text_eq(name,"run-kernel") {
+        if count == 1 { return run_kernel("kernel.tk") }
+        if count != 2 { return usage() }
+        let input = arg_at(1) else { return 2 }
+        return run_kernel(input)
     }
     if text_util.text_eq(name,"new-kernel") {
         if count != 2 { return usage() }

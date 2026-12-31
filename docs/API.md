@@ -2,7 +2,7 @@
 
 Use the [SDK guide](SDK.md) for error codes, limits, platform support and resource lifetimes. Set `TICK_STDLIB` to the absolute path of `stdlib`. Each section names its canonical `use std.name` import. A public `call` also accepts the import qualifier as its function name. Qualified record types use `.`. The signatures below omit implementation bodies.
 
-[sys](#sys) · [boot_limine](#boot_limine) · [sys_kernel](#sys_kernel) · [file](#file) · [files](#files) · [io](#io) · [stream](#stream) · [phys](#phys) · [phys_world](#phys_world) · [phys_rigid2](#phys_rigid2) · [phys_rigid3](#phys_rigid3) · [compress_deflate](#compress_deflate) · [archive_zip](#archive_zip) · [glide_animation](#glide_animation) · [glide_focus](#glide_focus) · [glide_input](#glide_input) · [tlgp_scene](#tlgp_scene) · [glide_motion](#glide_motion) · [math](#math) · [math_formula](#math_formula) · [text](#text) · [time](#time) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem_address](#mem_address) · [mem_raw](#mem_raw) · [mem_mapping](#mem_mapping) · [mem](#mem) · [bits](#bits) · [bits_wide](#bits_wide) · [binary](#binary) · [binary_wide](#binary_wide) · [cpu](#cpu) · [cpu_native](#cpu_native) · [tlgp](#tlgp) · [tlgp_gpu](#tlgp_gpu) · [glide_runner](#glide_runner) · [glide_theme](#glide_theme) · [glide_layout](#glide_layout) · [glide_navigation](#glide_navigation) · [glide_effects](#glide_effects) · [glide_dialogs](#glide_dialogs) · [glide_widgets](#glide_widgets) · [glide_gpu](#glide_gpu) · [tlgp_image](#tlgp_image) · [tlgp_font](#tlgp_font) · [tlgp_terminal](#tlgp_terminal) · [glide](#glide) · [glide_gld](#glide_gld) · [device](#device) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_core](#net_core) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_scoped](#net_scoped) · [net_http](#net_http) · [net_http_fields](#net_http_fields) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
+[sys](#sys) · [sys_state](#sys_state) · [sys_interrupt](#sys_interrupt) · [mem_paging](#mem_paging) · [sys_pci](#sys_pci) · [sys_acpi](#sys_acpi) · [boot_limine](#boot_limine) · [sys_kernel](#sys_kernel) · [file](#file) · [files](#files) · [io](#io) · [stream](#stream) · [phys](#phys) · [phys_world](#phys_world) · [phys_rigid2](#phys_rigid2) · [phys_rigid3](#phys_rigid3) · [compress_deflate](#compress_deflate) · [archive_zip](#archive_zip) · [glide_animation](#glide_animation) · [glide_focus](#glide_focus) · [glide_input](#glide_input) · [tlgp_scene](#tlgp_scene) · [glide_motion](#glide_motion) · [math](#math) · [math_formula](#math_formula) · [text](#text) · [time](#time) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem_address](#mem_address) · [mem_raw](#mem_raw) · [mem_mapping](#mem_mapping) · [mem](#mem) · [bits](#bits) · [bits_wide](#bits_wide) · [binary](#binary) · [binary_wide](#binary_wide) · [cpu](#cpu) · [cpu_native](#cpu_native) · [tlgp](#tlgp) · [tlgp_gpu](#tlgp_gpu) · [glide_runner](#glide_runner) · [glide_theme](#glide_theme) · [glide_layout](#glide_layout) · [glide_navigation](#glide_navigation) · [glide_effects](#glide_effects) · [glide_dialogs](#glide_dialogs) · [glide_widgets](#glide_widgets) · [glide_gpu](#glide_gpu) · [tlgp_image](#tlgp_image) · [tlgp_font](#tlgp_font) · [tlgp_terminal](#tlgp_terminal) · [glide](#glide) · [glide_gld](#glide_gld) · [device](#device) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_core](#net_core) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_scoped](#net_scoped) · [net_http](#net_http) · [net_http_fields](#net_http_fields) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
 
 ## Examples
 
@@ -276,6 +276,104 @@ public fn write_text(path: text, value: text): bool
 public fn environment(key: text): text?
 ```
 
+## sys_state
+
+Zero-initialized atomic kernel state cells · `use std.sys.state` · [Source](../stdlib/sys_state.tk)
+
+```tick
+use std.mem.raw
+
+public struct Cell {
+    region: raw.Region
+
+    public fn load(self): u64? {
+        let memory = self.region
+        return memory.atomic_load64(0)
+    }
+
+    public fn exchange(self, value: u64): u64? {
+        let memory = self.region
+        return memory.atomic_exchange64(0,value)
+    }
+
+    public fn add(self, value: u64): u64? {
+        let memory = self.region
+        return memory.atomic_add64(0,value)
+    }
+
+    public fn compare_exchange(self, expected: u64, desired: u64): u64? {
+        let memory = self.region
+        return memory.atomic_cas64(0,expected,desired)
+    }
+}
+public fn cell(index: usize): Cell?
+```
+
+## sys_interrupt
+
+Initial ring-0 interrupt adapter · `use std.sys.interrupt` · [Source](../stdlib/sys_interrupt.tk)
+
+```tick
+public fn install(): bool
+public fn exception(vector: u64): bool
+public fn has_error_code(vector: u64): bool
+public fn breakpoint()
+```
+
+## mem_paging
+
+Checked AMD64 page-table entry encoding · `use std.mem.paging` · [Source](../stdlib/mem_paging.tk)
+
+```tick
+use std.mem.address
+
+public struct Indices {
+    public pml5: u16
+    public pml4: u16
+    public pdpt: u16
+    public pd: u16
+    public pt: u16
+    public offset: u16
+}
+public fn indices(value: u64, width: u8 = 48): Indices?
+public fn page_entry(physical: u64, width: u8, writable: bool = false, user: bool = false, executable: bool = true, nx_supported: bool = false): u64?
+public fn page_address(entry: u64, width: u8): address.Physical?
+```
+
+## sys_pci
+
+Checked legacy PCI address and identity encoding · `use std.sys.pci` · [Source](../stdlib/sys_pci.tk)
+
+```tick
+public fn config_address(bus: u8, device: u8, function: u8, offset: u16 = 0): u32?
+public struct Identity {
+    public vendor: u16
+    public device: u16
+}
+public fn identity(word: u32): Identity?
+```
+
+## sys_acpi
+
+Bounded ACPI root and SDT validation · `use std.sys.acpi` · [Source](../stdlib/sys_acpi.tk)
+
+```tick
+use std.mem.raw
+
+public struct Header {
+    public signature: u32
+    public size: u32
+    public revision: u8
+}
+public fn header(region: raw.Region): Header?
+public struct Root {
+    public revision: u8
+    public rsdt: u32
+    public xsdt: u64
+}
+public fn root(region: raw.Region): Root?
+```
+
 ## boot_limine
 
 Borrowed Limine boot memory map and framebuffer · `use std.boot.limine` · [Source](../stdlib/boot_limine.tk)
@@ -336,6 +434,7 @@ public struct Framebuffer {
     }
 }
 public fn framebuffer(index: usize = 0): Framebuffer?
+public fn rsdp_physical(): u64?
 ```
 
 ## sys_kernel

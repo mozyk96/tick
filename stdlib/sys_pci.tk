@@ -1,0 +1,17 @@
+// Legacy PCI configuration mechanism 1 address and read-only header decoder.
+// The caller owns the CF8/CFC lock and must establish mechanism 1 support.
+public fn config_address(bus: u8, device: u8, function: u8, offset: u16 = 0): u32? {
+    if device >= 32 or function >= 8 or offset >= 256 or offset % 4 != 0 { return none }
+    return some(0x80000000 | (u32(bus) << 16) | (u32(device) << 11) | (u32(function) << 8) | u32(offset))
+}
+
+public struct Identity {
+    public vendor: u16
+    public device: u16
+}
+
+public fn identity(word: u32): Identity? {
+    let vendor = u16(word & 65535)
+    if vendor == 65535 { return none }
+    return some(Identity(vendor,u16(word >> 16)))
+}

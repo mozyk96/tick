@@ -19,6 +19,10 @@ framebuffer_request:
 .quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b
 .quad 0x9d5827dcd881dd75, 0xa3148604f6fab11b
 .quad 0, 0
+rsdp_request:
+.quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b
+.quad 0xc5e77b6b397e7b43, 0x27637845accdcf3c
+.quad 0, 0
 .quad 0xadc0e0531bb10d03, 0x9572709f31764c62
 
 .section .bss,"aw",@nobits
@@ -56,4 +60,5 @@ tick_kernel_entry:
 response tick_boot_hhdm, hhdm_request
 response tick_boot_memmap, memmap_request
 response tick_boot_framebuffer, framebuffer_request
+response tick_boot_rsdp, rsdp_request
 .section .note.GNU-stack,"",@progbits

@@ -41,6 +41,7 @@ run_suite windows env CC="$WIN_CC" bootstrap/verify_windows_bootstrap.sh "$c"
 run_suite compiler bootstrap/verify_compiler_phase.sh "$c"
 run_suite memory python3 -B bootstrap/verify_native_memory.py "$c"
 run_suite kernel_module python3 -B bootstrap/verify_kernel_module.py "$c"
+run_suite kernel_boot bootstrap/verify_kernel_boot.sh "$c"
 run_suite wayland env TICK="$c" python3 -B bootstrap/verify_tlgp_wayland.py
 # Release validation requires a live Wayland session and a physical GPU.
 # A shader-only check or a skipped ICD is not a passing graphics gate.

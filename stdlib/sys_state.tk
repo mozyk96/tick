@@ -1,0 +1,38 @@
+// Fixed zero-initialized 4 KiB atomic kernel state bank.
+// Slot allocation is explicit and shared across CPUs; individual operations
+// are atomic, but compound invariants require synchronization.
+use std.mem.raw
+extern "C" fn tick_kernel_state_base(): usize
+
+public struct Cell {
+    region: raw.Region
+
+    public fn load(self): u64? {
+        let memory = self.region
+        return memory.atomic_load64(0)
+    }
+
+    public fn exchange(self, value: u64): u64? {
+        let memory = self.region
+        return memory.atomic_exchange64(0,value)
+    }
+
+    public fn add(self, value: u64): u64? {
+        let memory = self.region
+        return memory.atomic_add64(0,value)
+    }
+
+    public fn compare_exchange(self, expected: u64, desired: u64): u64? {
+        let memory = self.region
+        return memory.atomic_cas64(0,expected,desired)
+    }
+}
+
+public fn cell(index: usize): Cell? {
+    if target.os != baremetal or index >= 512 { return none }
+    let offset = checked_mul(index,usize(8)) else { return none }
+    let base = tick_kernel_state_base()
+    let bank = raw.assume_mapped(base,4096,true) else { return none }
+    let region = bank.subregion(offset,8,true) else { return none }
+    return some(Cell(region))
+}

@@ -1,0 +1,47 @@
+// Read a bounded ACPI SDT header. Regions are supplied by the kernel after
+// mapping firmware memory; never treats an arbitrary firmware address as mapped.
+use std.mem.raw
+
+public struct Header {
+    public signature: u32
+    public size: u32
+    public revision: u8
+}
+
+fn checksum(region: raw.Region, size: usize): bool {
+    mut sum: u32 = 0
+    for index in usize(0)..size {
+        let value = region.read8(index) else { return false }
+        sum = (sum + u32(value)) & 255
+    }
+    return sum == 0
+}
+
+public fn header(region: raw.Region): Header? {
+    let signature = region.read32(0) else { return none }
+    let size = region.read32(4) else { return none }
+    let revision = region.read8(8) else { return none }
+    if size < 36 or usize(size) > raw.length(region) { return none }
+    if not checksum(region,usize(size)) { return none }
+    return some(Header(signature,size,revision))
+}
+
+public struct Root {
+    public revision: u8
+    public rsdt: u32
+    public xsdt: u64
+}
+
+// Validate the signature and both checksums before exposing physical roots.
+public fn root(region: raw.Region): Root? {
+    let signature = region.read64(0) else { return none }
+    if signature != 0x2052545020445352 or raw.length(region) < 20 or not checksum(region,20) { return none }
+    let revision = region.read8(15) else { return none }
+    let rsdt = region.read32(16) else { return none }
+    if revision == 0 { return some(Root(revision,rsdt,0)) }
+    if revision < 2 { return none }
+    let size = region.read32(20) else { return none }
+    if size < 36 or usize(size) > raw.length(region) or not checksum(region,usize(size)) { return none }
+    let xsdt = region.read64(24) else { return none }
+    return some(Root(revision,rsdt,xsdt))
+}

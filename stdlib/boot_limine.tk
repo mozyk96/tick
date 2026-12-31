@@ -4,6 +4,7 @@ use std.mem.raw
 extern "C" fn tick_boot_hhdm(): usize
 extern "C" fn tick_boot_memmap(): usize
 extern "C" fn tick_boot_framebuffer(): usize
+extern "C" fn tick_boot_rsdp(): usize
 
 public struct MemoryEntry {
     base: u64
@@ -115,4 +116,13 @@ public fn framebuffer(index: usize = 0): Framebuffer? {
     let memory = raw.assume_mapped(usize(address),usize(size),writable: true) else { return none }
     let pixels = raw.words32(memory,usize(size / 4),writable: true) else { return none }
     return some(Framebuffer(pixels,usize(width),usize(height),usize(pitch / 4),r,g,b))
+}
+
+// Limine base revision 3 returns a physical RSDP address, not a mapped pointer.
+public fn rsdp_physical(): u64? {
+    if target.os != baremetal { return none }
+    let data = raw.assume_mapped(tick_boot_rsdp(),16) else { return none }
+    let address = data.read64(8) else { return none }
+    if address == 0 { return none }
+    return some(address)
 }

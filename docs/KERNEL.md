@@ -69,8 +69,7 @@ must provide the actual entry and any required SDK bridge symbols. The
 default entry requires exactly `export "C" fn kernel_main()`; it checks
 the Limine base revision, disables interrupts, clears the direction flag,
 installs an aligned stack and calls that function. If it returns, the CPU
-halts. There is no IDT, paging manager or panic handler
-yet. The boot SDK supplies the borrowed Limine memory map, HHDM offset and framebuffer. Do not reclaim bootloader memory before implementing the proper
+halts. An optional initial ring-0 GDT/IDT adapter is provided below; there is no paging manager. The boot SDK supplies the borrowed Limine memory map, HHDM offset and framebuffer. Do not reclaim bootloader memory before implementing the proper
 protocol and managing the mappings.
 
 ## The target is distinct from Linux
@@ -207,9 +206,75 @@ XCR0 and timestamp-counter reads, and `cpu.address_widths()` for the
 processor's maximum supported physical and linear address widths. These
 are not necessarily the active paging-mode widths.
 
-The initial bare-metal backend is integer-only; it has no inline assembly
-syntax, general typed pointers, interrupt ABI, kernel globals, allocator
-integration or DWARF yet. Keep those gates open before releasing 1.2.0.
+## Run the kernel in a temporary VM
+
+Install compatible Limine BIOS files and the `limine`, `xorriso` and
+`qemu-system-x86_64` commands. Set `TICK_LIMINE_DIR` if the files are not
+in `/usr/share/limine`. Then run:
+
+```sh
+tick run-kernel
+```
+
+The command creates a temporary BIOS ISO, uses a fixed default Limine
+configuration, runs QEMU without a host disk, and cleans up on exit.
+The regular `build-kernel` command still produces a separate ELF and
+does not overwrite it. The runner has a mock-tool integration test;
+a real runtime gate is `sh bootstrap/verify_kernel_boot.sh build/tick`.
+Missing tools or an unsuccessful VM exit fail that gate.
+
+## Initial interrupts and static state
+
+```tick
+use std.sys.interrupt
+use std.sys.state
+
+export "C" fn kernel_main() {
+    let _ = interrupt.install()
+    interrupt.breakpoint()
+}
+
+export "C" fn kernel_interrupt(vector: u64, error: u64, ip: u64): bool {
+    if vector != 3 { return false }
+    let counter = state.cell(0) else { return false }
+    let _ = counter.add(1)
+    return true
+}
+```
+
+The optional handler has an exact checked C ABI; true resumes, false
+stops with a vector/error/RIP report on QEMU debug port 0xe9. The adapter
+saves all integer registers, clears DF for Tick and installs a simple
+ring-0 GDT and IDT. It leaves IF disabled. This is **not** a complete IRQ
+subsystem: no PIC/APIC programming, scheduling, TSS/IST, user transitions,
+nested IRQs, dedicated exception stacks or SMP setup. Do not enable
+hardware IRQs until implementing controller setup and acknowledgements.
+Only the initial BSP context is supported; do not reclaim the boot
+GDT while other CPUs depend on it. No source-line mapping yet.
+
+`state.cell(index)` accesses one of 512 zero-initialized persistent
+atomic u64 cells in the kernel ELF, with checked bounds and load/exchange/
+add/compare_exchange. Allocate indices explicitly; unrelated callers
+must not reuse a slot by accident. This is not arbitrary language-level
+static variables, and compound invariants still need locking.
+
+## Paging and firmware helpers
+
+- `std.mem.paging.indices` computes 4/5-level virtual indices.
+- `page_entry` checks 4 KiB frame alignment and physical width, encodes
+  present/write/user/NX flags; NX requires enabled hardware support.
+  It does not modify page tables or establish mapping ownership.
+- `std.sys.pci.config_address` constructs a validated CF8 address;
+  `identity` decodes a vendor/device dword. Actual port access and
+  serialization of CF8/CFC remain kernel duties.
+- `std.boot.limine.rsdp_physical` returns the Limine base-revision-3
+  physical RSDP address; the kernel must map it before reading.
+- `std.sys.acpi.root` and `header` validate bounded mapped RSDP and SDT
+  structures and their checksums; no AML interpreter or device discovery.
+
+The bare-metal backend still has no general typed pointers, arbitrary
+static declarations, allocator integration or DWARF. Real boot and
+privileged ABI tests must pass before stable release.
 
 ## Українська версія
 
@@ -319,8 +384,27 @@ API перевірено на синтетичних структурах, ал�
 `address_widths()` — максимальні ширини адрес, які підтримує CPU.
 
 Для першого власного ядра використовуй окремий образ у QEMU.
-Справжнє завантаження, IRQ, GDB, власні алокатори, статичні змінні,
-повноцінні вказівники та нативний inline ASM поки не завершені.
+`tick run-kernel` збирає тимчасовий BIOS ISO й запускає QEMU.
+Потрібні Limine, xorriso та QEMU; шлях до файлів Limine задається
+`TICK_LIMINE_DIR`. Реальне завантаження перевіряється окремим
+`bootstrap/verify_kernel_boot.sh`, а не підміною QEMU.
+
+`std.sys.interrupt.install()` встановлює початкові GDT/IDT, залишаючи
+IRQ вимкненими. Обробник `export "C" fn kernel_interrupt(vector: u64,
+error: u64, ip: u64): bool` повертає true для продовження або false
+для зупинки з діагностикою vector/error/RIP. Потрібні власні PIC/APIC,
+EOI, TSS/IST та SMP; точних номерів рядків ще немає.
+
+`std.sys.state.cell(i)` — 512 атомарних статичних u64-комірок,
+з перевіркою індексу. Це не довільний синтаксис статичних змінних.
+`std.mem.paging` дає перевірене кодування 4 KiB PTE та індекси;
+`std.sys.pci` — адреса PCI config та ідентифікатори;
+`std.sys.acpi` — заголовки й контрольні суми RSDP/SDT,
+а `limine.rsdp_physical()` — фізична адреса RSDP.
+Відображення сторінок та драйвери пишеш ти.
+
+Справжнє завантаження, GDB, власні алокатори, довільні статичні змінні,
+повноцінні вказівники та нативний inline ASM ще не перевірені або не завершені.
 Не тестуй цей експериментальний ELF на реальному ноутбуці до VM-перевірки.
 
 Помилки `E_KERNEL_TYPE` означають непідтримуваний тип;
