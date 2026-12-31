@@ -12,8 +12,9 @@ extern "C" fn tick_kernel_out32(port: u16, value: u32)
 extern "C" fn tick_kernel_fault_address(): usize
 extern "C" fn tick_kernel_invalidate_page(address: usize)
 extern "C" fn tick_kernel_pause()
+extern "C" fn tick_kernel_halt()
 
-public fn supported(): bool { return target.arch == x86_64 and target.os == linux }
+public fn supported(): bool { return target.arch == x86_64 and target.os != windows }
 
 public fn flags(): u64 { return tick_kernel_flags() }
 
@@ -39,3 +40,6 @@ public fn fault_address(): usize { return tick_kernel_fault_address() }
 // page-table ordering are separate kernel duties.
 public fn invalidate_page(address: usize) { tick_kernel_invalidate_page(address) }
 public fn pause() { tick_kernel_pause() }
+
+// Requires ring 0. Halts until an enabled interrupt or other wake event.
+public fn halt() { tick_kernel_halt() }

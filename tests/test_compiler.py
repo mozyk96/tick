@@ -3178,3 +3178,147 @@ def ffi_wayland_native_listener():
         assert_run(project.build_binary("listener-" + str(release), opts), 0, b"")
     expect_error("fn main() { let p = cptr_new(42) }", "E_FFI")
     expect_error("struct A { x: u32 }\nfn main() { let p = cptr_new(A(1))\n let q = cptr_member_unchecked(p,x) }", "E_FFI")
+
+
+@test
+def kernel_target_checked_objects():
+    project = Scratch((ROOT / "examples/freestanding.tk").read_text())
+    result = project.run_tick(["emit-kernel-object", "main.tk", "core.o"])
+    assert result.returncode == 0, diagnostics(result)
+    obj = project.path / "core.o"
+    assert subprocess.check_output(["nm", "-u", str(obj)]) == b""
+    subprocess.run(["python3", str(ROOT / "bootstrap/verify_kernel_object.py"), str(obj)], check=True)
+    alias = project.run_tick(["emit-library-object", "main.tk", "alias.o", "--target", "x86_64-none"])
+    assert alias.returncode == 0, diagnostics(alias)
+    assert obj.read_bytes() == (project.path / "alias.o").read_bytes()
+    entry = project.path / "entry.o"
+    subprocess.run(["cc", "-c", str(ROOT / "bootstrap/freestanding_start.S"), "-o", str(entry)], check=True)
+    exe = project.path / "freestanding"
+    subprocess.run(["ld", "-o", str(exe), str(entry), str(obj)], check=True)
+    assert_run(exe, 0, b"")
+    # Generic instantiation, default expressions and branch folding all see
+    # baremetal as its own target, not as Linux.
+    project.write("main.tk", '''
+const IS_KERNEL = target.os == baremetal
+fn choose<T>(value: T): T {
+    if target.os == baremetal { return value } else {
+        print(99)
+        return value
+    }
+}
+fn default_value(value: u32 = if target.os == baremetal { 42 } else { 0 }): u32 { return value }
+export "C" fn target_probe(): u32 {
+    if IS_KERNEL and target.os != linux and target.os != windows and target.arch == x86_64 {
+        return choose(default_value())
+    }
+    return 0
+}
+''')
+    result = project.run_tick(["emit-kernel-object", "main.tk", "target.o"])
+    assert result.returncode == 0, diagnostics(result)
+    result = project.run_tick(["emit-library-object", "main.tk", "hosted.o"])
+    assert result.returncode == 0, diagnostics(result)
+    for name, expected in [("target", 42), ("hosted", 0)]:
+        runner = project.write("runner.c", f"unsigned target_probe(void); int main(void) {{ return target_probe() == {expected} ? 0 : 1; }}\n")
+        binary = project.path / (name + "-runner")
+        subprocess.run(["cc", str(runner), str(project.path / (name + ".o")), "-o", str(binary)], check=True)
+        assert_run(binary, 0, b"")
+    invalid = [
+        ('export "C" fn probe() { print(42) }', "E_KERNEL_OPERATION"),
+        ('export "C" fn probe(x: f64): f64 { return x }', "E_KERNEL_TYPE"),
+        ('export "C" fn probe() { mut a: u8[] = array_new() }', "E_KERNEL_TYPE"),
+        ('extern "C" fn getpid(): i32\nexport "C" fn probe(): i32 { return getpid() }', "E_KERNEL_OPERATION"),
+        ('extern "C" fn tick_kernel_flags(): u64\nexport "C" fn probe(): u64 { return tick_kernel_flags() }', "E_KERNEL_OPERATION"),
+    ]
+    for source, code in invalid:
+        project.write("main.tk", source)
+        result = project.run_tick(["emit-kernel-object", "main.tk", "rejected.o"])
+        assert result.returncode != 0 and f"error[{code}]" in diagnostics(result), diagnostics(result)
+        assert not (project.path / "rejected.o").exists()
+
+
+@test
+def kernel_address_and_sdk_bridges():
+    project = Scratch((ROOT / "bootstrap/kernel_address_conformance.tk").read_text())
+    result = project.run_tick(["emit-kernel-object", "main.tk", "address.o"])
+    assert result.returncode == 0, diagnostics(result)
+    obj = project.path / "address.o"
+    subprocess.run(["python3", str(ROOT / "bootstrap/verify_kernel_object.py"), str(obj)], check=True)
+    runner = project.write("runner.c", "int tick_address_test(void); int main(void) { return tick_address_test(); }\n")
+    exe = project.path / "address-runner"
+    subprocess.run(["cc", str(runner), str(obj), "-o", str(exe)], check=True)
+    assert_run(exe, 0, b"")
+    project.write("main.tk", '''
+use std.mem.raw
+use std.sys.kernel
+export "C" fn bridge_probe(base: usize): i32 {
+    if not kernel.supported() { return 1 }
+    if (kernel.flags() & 2) == 0 { return 2 }
+    kernel.pause()
+    let region = raw.assume_mapped(base,8,true) else { return 3 }
+    if not region.write32(0,42) { return 4 }
+    if region.write32(1,99) or region.write32(8,99) { return 5 }
+    let value = region.read32(0) else { return 6 }
+    if value != 42 { return 7 }
+    let ro = region.subregion(0,4) else { return 8 }
+    if ro.write32(0,0) { return 9 }
+    if raw.syscall6(39) != none { return 10 }
+    return 0
+}
+''')
+    result = project.run_tick(["emit-kernel-object", "main.tk", "bridges.o"])
+    assert result.returncode == 0, diagnostics(result)
+    obj = project.path / "bridges.o"
+    symbols = {line.split()[-1] for line in subprocess.check_output(["nm", "-u", str(obj)], text=True).splitlines()}
+    assert symbols == {"tick_kernel_flags", "tick_kernel_pause", "tick_raw_load32", "tick_raw_store32"}, symbols
+    bridge_objects = []
+    for name in ["raw", "kernel"]:
+        bridge = project.path / (name + ".o")
+        subprocess.run(["cc", "-c", str(ROOT / f"native/system/x86_64_{name}.S"), "-o", str(bridge)], check=True)
+        bridge_objects.append(str(bridge))
+    runner = project.write("runner.c", "#include <stdint.h>\nint bridge_probe(uintptr_t); int main(void) { uint64_t area=0; return bridge_probe((uintptr_t)&area); }\n")
+    exe = project.path / "bridge-runner"
+    subprocess.run(["cc", str(runner), str(obj), *bridge_objects, "-o", str(exe)], check=True)
+    # Only unprivileged flags/pause and real RAM are executed on the host.
+    assert_run(exe, 0, b"")
+
+
+@test
+def kernel_limine_elf_layout():
+    import struct
+    project = Scratch('''
+use std.sys.kernel
+export "C" fn kernel_main() {
+    kernel.port_write8(0x3f8,65)
+    kernel.halt()
+}
+''')
+    result = project.run_tick(["build-kernel", "main.tk", "kernel.elf"])
+    assert result.returncode == 0, diagnostics(result)
+    image = project.path / "kernel.elf"
+    data = image.read_bytes()
+    assert data[:6] == b"\x7fELF\x02\x01"
+    kind, machine = struct.unpack_from("<HH", data, 16)
+    assert (kind, machine) == (2, 62)
+    entry, phoff = struct.unpack_from("<QQ", data, 24)
+    size, count = struct.unpack_from("<HH", data, 54)
+    assert size == 56 and count == 3
+    loads = [struct.unpack_from("<IIQQQQQQ", data, phoff+i*size) for i in range(count)]
+    assert all(p[0] == 1 and p[3] >= 0xffffffff80000000 and p[1] != 7 for p in loads), loads
+    assert any(p[1] == 5 and p[3] <= entry < p[3] + p[6] for p in loads)
+    assert any(p[1] == 6 and p[6] >= 65536 for p in loads)
+    assert struct.pack("<QQQ", 0xf9562b2d5c95a6c8, 0x6a7b384944536bdc, 3) in data
+    assert subprocess.check_output(["nm", "-u", str(image)]) == b""
+    assembly = subprocess.check_output(["objdump", "-d", str(image)], text=True)
+    assert not re.search(r"\b(?:syscall|sysenter)\b|%[xyz]mm\d+", assembly)
+    # Building again must not clobber a file, and a wrong entry signature
+    # must be rejected before an output is published.
+    result = project.run_tick(["build-kernel", "main.tk", "kernel.elf"])
+    assert result.returncode != 0 and image.read_bytes() == data
+    project.write("main.tk", 'export "C" fn kernel_main(a: u32): u32 { return a }')
+    result = project.run_tick(["build-kernel", "main.tk", "bad.elf"])
+    assert result.returncode != 0 and "E_KERNEL_ENTRY" in diagnostics(result), diagnostics(result)
+    assert not (project.path / "bad.elf").exists()
+    project.write("main.tk", 'export "C" fn not_kernel() {}')
+    result = project.run_tick(["build-kernel", "main.tk", "missing.elf"])
+    assert result.returncode != 0 and not (project.path / "missing.elf").exists()

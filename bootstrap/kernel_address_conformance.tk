@@ -1,0 +1,27 @@
+use std.mem.address
+
+export "C" fn tick_address_test(): i32 {
+    let p = address.physical(0x12345,48) else { return 1 }
+    let page = p.align_down(4096) else { return 2 }
+    if page.bits() != 0x12000 { return 3 }
+    let next = p.align_up(4096) else { return 4 }
+    if next.bits() != 0x13000 { return 5 }
+    if p.align_up(3) != none or p.align_down(0) != none { return 6 }
+    if address.physical(0x1000000000000,48) != none { return 7 }
+    if address.physical(1,0) != none or address.physical(1,53) != none { return 8 }
+    let boundary = address.physical(0xffffffffffff,48) else { return 9 }
+    if boundary.offset(1) != none or boundary.align_up(4096) != none { return 10 }
+    let high = address.virtual(0xffff800000000001) else { return 11 }
+    let high_page = high.align_down(4096) else { return 12 }
+    if high_page.bits() != 0xffff800000000000 { return 13 }
+    if address.virtual(0x0000800000000000) != none or address.virtual(0xffff7fffffffffff) != none { return 14 }
+    let low = address.virtual(0x7fffffffffff) else { return 15 }
+    if low.offset(1) != none or low.align_up(4096) != none { return 16 }
+    let last = address.virtual(0xffffffffffffffff) else { return 17 }
+    if last.offset(1) != none or last.align_up(4096) != none { return 18 }
+    let la57 = address.virtual(0x00ffffffffffffff,57) else { return 19 }
+    if la57.offset(1) != none { return 20 }
+    if address.virtual(1,49) != none { return 21 }
+    if not address.aligned(0x1000,4096) or address.aligned(0x1001,4096) or address.aligned(0,0) { return 22 }
+    return 0
+}

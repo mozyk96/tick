@@ -27,7 +27,7 @@ fn allocation(m: loader.Module, node: syntax_expr.Node): diag.Diag? {
 
 fn context(base: lower_expr.ExprContext, head: usize): lower_expr.ExprContext {
     return lower_expr.ExprContext(base.source, head, base.pointer_bits, base.windows, base.amd64,
-        base.cpu_name, base.process_args, base.argc, base.argv, base.has_validator, base.validator)
+        base.cpu_name, base.baremetal, base.process_args, base.argc, base.argv, base.has_validator, base.validator)
 }
 
 fn dependencies(ctx: lower_expr.ExprContext, id: usize, depth: usize,
@@ -57,12 +57,12 @@ fn dependencies(ctx: lower_expr.ExprContext, id: usize, depth: usize,
         return failure(m, node, "constant references an unknown qualified constant")
     }
     if node.tag == 8 or node.tag == 9 {
-        let selected = target.evaluate(m, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, node, tokens, nodes)
+        let selected = target.evaluate(m, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, ctx.baremetal, node, tokens, nodes)
         if selected == 1 or selected == 2 { return none }
         if selected == 3 { return failure(m, node, "invalid compile-time target condition") }
     }
     if node.tag == 10 {
-        let selected = target.condition(m, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, node.a, tokens, nodes)
+        let selected = target.condition(m, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, ctx.baremetal, node.a, tokens, nodes)
         if selected == 1 or selected == 2 {
             return dependencies(ctx, if selected == 2 { node.b } else { node.c }, depth + 1,
                 pending, tokens, nodes, imports, declarations, layouts, fields, slots, signatures,

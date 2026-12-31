@@ -8,27 +8,27 @@ fn is_word(m: loader.Module, tokens: ref lexer.Lexeme[], label: usize, expected:
 }
 
 // 0 is a runtime condition, 1 and 2 are false and true, 3 is invalid.
-public fn condition(m: loader.Module, windows: bool, pointer_bits: u8, amd64: bool, cpu_name: text,
+public fn condition(m: loader.Module, windows: bool, pointer_bits: u8, amd64: bool, cpu_name: text, baremetal: bool,
     id: usize, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[]): u8 {
     let test = loader.mod_node(m, nodes, id) else { return 0 }
-    return evaluate(m, windows, pointer_bits, amd64, cpu_name, test, tokens, nodes)
+    return evaluate(m, windows, pointer_bits, amd64, cpu_name, baremetal, test, tokens, nodes)
 }
 
-public fn evaluate(m: loader.Module, windows: bool, pointer_bits: u8, amd64: bool, cpu_name: text,
+public fn evaluate(m: loader.Module, windows: bool, pointer_bits: u8, amd64: bool, cpu_name: text, baremetal: bool,
     test: syntax_expr.Node, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[]): u8 {
     if test.tag == 8 and test.op == 33 {
-        let operand = condition(m, windows, pointer_bits, amd64, cpu_name, test.a, tokens, nodes)
+        let operand = condition(m, windows, pointer_bits, amd64, cpu_name, baremetal, test.a, tokens, nodes)
         if operand == 1 { return 2 }
         if operand == 2 { return 1 }
         return operand
     }
     if test.tag != 9 { return 0 }
     if test.op == 168 or test.op == 169 {
-        let left = condition(m, windows, pointer_bits, amd64, cpu_name, test.a, tokens, nodes)
+        let left = condition(m, windows, pointer_bits, amd64, cpu_name, baremetal, test.a, tokens, nodes)
         if left == 3 { return 3 }
         if test.op == 168 and left == 1 { return 1 }
         if test.op == 169 and left == 2 { return 2 }
-        let right = condition(m, windows, pointer_bits, amd64, cpu_name, test.b, tokens, nodes)
+        let right = condition(m, windows, pointer_bits, amd64, cpu_name, baremetal, test.b, tokens, nodes)
         if right == 3 { return 3 }
         if left == 0 or right == 0 { return 0 }
         if test.op == 168 and (left == 1 or right == 1) { return 1 }
@@ -58,9 +58,11 @@ public fn evaluate(m: loader.Module, windows: bool, pointer_bits: u8, amd64: boo
     if value.tag != 2 { return 3 }
     if os {
         if is_word(m, tokens, value.label, "linux") {
-            matches = not windows
+            matches = not windows and not baremetal
         } elif is_word(m, tokens, value.label, "windows") {
-            matches = windows
+            matches = windows and not baremetal
+        } elif is_word(m, tokens, value.label, "baremetal") {
+            matches = baremetal
         } else { return 3 }
     } else {
         if is_word(m, tokens, value.label, "x86_64") {
@@ -89,12 +91,12 @@ public struct Span {
     public end: usize
 }
 
-public fn inactive_branches(m: loader.Module, windows: bool, pointer_bits: u8, amd64: bool, cpu_name: text,
+public fn inactive_branches(m: loader.Module, windows: bool, pointer_bits: u8, amd64: bool, cpu_name: text, baremetal: bool,
     tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], spans: ref mut Span[]): bool {
     for i in 1..m.node_count {
         let node = loader.mod_node(m, nodes, i) else { return false }
         if node.tag != 10 and node.tag != 24 { continue }
-        let selected = condition(m, windows, pointer_bits, amd64, cpu_name, node.a, tokens, nodes)
+        let selected = condition(m, windows, pointer_bits, amd64, cpu_name, baremetal, node.a, tokens, nodes)
         if selected != 1 and selected != 2 { continue }
         let skipped = if selected == 2 { node.c } else { node.b }
         if skipped == 0 { continue }

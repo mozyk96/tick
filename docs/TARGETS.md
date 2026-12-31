@@ -19,6 +19,12 @@ compiler here; the other execution results in the table are historical.
 | Linux ARMv7-A hard-float | Not implemented | — | — |
 | Windows ARM64 | Not implemented | — | — |
 
+The experimental development-only `x86_64-none` object target is available via
+`emit-kernel-object` or `emit-library-object --target x86_64-none`.
+The separate `build-kernel` command creates a Limine ELF. See [KERNEL.md](KERNEL.md)
+for the supported subset and verification boundaries. It is not a full bare-metal
+release target yet.
+
 The short `*-linux-gnu` spelling and Windows GCC triplets also work. For
 Windows, use the GNU/MinGW target, not MSVC. ARM32 (including hard-float),
 Windows ARM64, musl, macOS, and other targets are rejected.

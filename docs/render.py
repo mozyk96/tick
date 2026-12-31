@@ -34,6 +34,7 @@ MODULES = {
     "sequence": "Generic operations on growable arrays",
     "sync": "Native workers, ordered batches, stream transfer and counting semaphores",
     "random": "Reproducible draws and OS randomness",
+    "mem_address": "Checked x86-64 physical and virtual address arithmetic",
     "mem_raw": "Explicitly trusted mapped memory and Linux syscall boundary",
     "mem_mapping": "Owned anonymous virtual memory slots on Linux and Windows x86-64",
     "mem": "Byte array operations and checked layout",
@@ -82,7 +83,7 @@ MODULES = {
     "hw": "CPU, RAM, storage, display adapters and sensors",
     "testing": "Assertions and elapsed time",
 }
-PAGES = {"API": "API reference", "SDK": "SDK guide", "SPEC": "Language"}
+PAGES = {"API": "API reference", "SDK": "SDK guide", "SPEC": "Language", "KERNEL": "Kernel development"}
 
 
 def declarations(source):
@@ -143,7 +144,7 @@ def reference():
         imports = "\n".join(re.findall(r"^use .+$", source, re.M))
         if len(list(declarations(source))) != len(re.findall(r"^(?:pub|public) ", source, re.M)):
             raise ValueError(path)
-        namespace = name.replace("_", ".") if name.startswith("net_") or name in {"sys_kernel", "cpu_native", "mem_raw", "mem_mapping", "glide_runner", "bits_wide", "binary_wide", "tlgp_font", "tlgp_image", "tlgp_terminal", "tlgp_gpu", "glide_gld", "glide_gpu", "glide_theme", "glide_widgets", "glide_layout", "glide_navigation", "glide_effects", "glide_dialogs", "glide_motion", "glide_animation", "glide_focus", "glide_input", "phys_world", "phys_rigid2", "phys_rigid3", "math_formula", "compress_deflate", "archive_zip", "tlgp_scene"} else name
+        namespace = name.replace("_", ".") if name.startswith("net_") or name in {"sys_kernel", "cpu_native", "mem_raw", "mem_address", "mem_mapping", "glide_runner", "bits_wide", "binary_wide", "tlgp_font", "tlgp_image", "tlgp_terminal", "tlgp_gpu", "glide_gld", "glide_gpu", "glide_theme", "glide_widgets", "glide_layout", "glide_navigation", "glide_effects", "glide_dialogs", "glide_motion", "glide_animation", "glide_focus", "glide_input", "phys_world", "phys_rigid2", "phys_rigid3", "math_formula", "compress_deflate", "archive_zip", "tlgp_scene"} else name
         sections += [f"## {name}", f"{title} · `use std.{namespace}` · [Source](../{path})", "```tick\n" + (imports + "\n\n" if imports else "") + names + "\n```"]
     return "\n\n".join(sections) + "\n"
 

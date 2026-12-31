@@ -65,6 +65,10 @@ current Markdown references.
 
 Run `bin/glide demo` to try the [Glide 2.0 dock controls](docs/SDK.md#glide-20-for-tick-11-on-linux-x86-64). The demo uses Linux OpenGL and librsvg.
 
+## Experimental kernel development
+
+The development checkout includes a restricted AMD64 bare-metal object mode and a Limine ELF build command. See the [kernel guide in English and Ukrainian](docs/KERNEL.md). The stable release and VM verification remain pending.
+
 ## Build and use
 
 The source checkout launcher `bin/tick` verifies and unpacks the native seed

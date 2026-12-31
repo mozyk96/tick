@@ -246,7 +246,7 @@ fn native_function(m: loader.Module, sig: semantic.Signature, pointer_bits: u8,
     return none
 }
 
-public fn function(m: loader.Module, sig: semantic.Signature, pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, module_head: usize, frame_bytes: usize,
+public fn function(m: loader.Module, sig: semantic.Signature, pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, baremetal: bool, module_head: usize, frame_bytes: usize,
     process_args: bool, heap_text: bool, has_validator: bool, validator: usize,
     tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], imports: ref loader.ImportEdge[],
     declarations: ref semantic.Declaration[], layouts: ref mut semantic.Layout[], fields: ref mut semantic.Field[],
@@ -298,7 +298,7 @@ public fn function(m: loader.Module, sig: semantic.Signature, pointer_bits: u8, 
         argv = next_arg
     }
     let entry = reserve(blocks, false) else { return some(semantic.allocation(m.id, body)) }
-    let ctx = lower_expr.ExprContext(m, head, pointer_bits, windows, amd64, cpu_name, process_args, argc, argv, has_validator, validator)
+    let ctx = lower_expr.ExprContext(m, head, pointer_bits, windows, amd64, cpu_name, baremetal, process_args, argc, argv, has_validator, validator)
     if exported and process_args {
         // A C caller supplies no Tick argument vector.
         let zero = lower_expr.emit(exprs, ir.expression(ir.ty_usize(pointer_bits), ir.k_int(), 0,
@@ -652,7 +652,7 @@ fn match_statement(ctx: lower_expr.ExprContext, stmt: syntax_expr.Node, ret: ir.
         }
         let body = loader.mod_node(m, nodes, arm.b) else { return failed(internal(m, arm)) }
         let arm_ctx = lower_expr.ExprContext(m, payload_head, ctx.pointer_bits, ctx.windows, ctx.amd64,
-            ctx.cpu_name, ctx.process_args, ctx.argc, ctx.argv, ctx.has_validator, ctx.validator)
+            ctx.cpu_name, ctx.baremetal, ctx.process_args, ctx.argc, ctx.argv, ctx.has_validator, ctx.validator)
         let result = statements(arm_ctx, body, ret, local_start, head, true, heap_text,
             Flow(yes, arm_start, true), loop_target, tokens, nodes, imports, declarations, layouts, fields,
             slots, signatures, params, bindings, contracts, exprs, args, ops, blocks)
@@ -689,7 +689,7 @@ fn statements(base: lower_expr.ExprContext, body: syntax_expr.Node, ret: ir.Ty,
     let chained = body.tag == 20 or body.tag == 40
     let count = if chained { body.b } else { 1 }
     if body.tag != 40 {
-        let const_base = lower_expr.ExprContext(m, head, base.pointer_bits, base.windows, base.amd64, base.cpu_name,
+        let const_base = lower_expr.ExprContext(m, head, base.pointer_bits, base.windows, base.amd64, base.cpu_name, base.baremetal,
             base.process_args, base.argc, base.argv, base.has_validator, base.validator)
         let constants = const_eval.prepare(const_base, body, scope, tokens, nodes, imports, declarations,
             layouts, fields, slots, signatures, params, bindings, exprs, args)
@@ -708,7 +708,7 @@ fn statements(base: lower_expr.ExprContext, body: syntax_expr.Node, ret: ir.Ty,
         if not flow.live {
             return failed(some(semantic.report(m.id, stmt, "E208", "unreachable statement after control transfer")))
         }
-        let ctx = lower_expr.ExprContext(m, head, base.pointer_bits, base.windows, base.amd64, base.cpu_name, base.process_args,
+        let ctx = lower_expr.ExprContext(m, head, base.pointer_bits, base.windows, base.amd64, base.cpu_name, base.baremetal, base.process_args,
             base.argc, base.argv, base.has_validator, base.validator)
         if stmt.tag == 36 {
             let call = lower_expr.expression(ctx, stmt.a, some(ir.ty_void()), tokens, nodes, imports,
@@ -878,7 +878,7 @@ fn statements(base: lower_expr.ExprContext, body: syntax_expr.Node, ret: ir.Ty,
                             not array_push(ops, ir.IrOp(ir.op_set(), local, error_value.value.id)) {
                             return failed(some(semantic.allocation(m.id, stmt)))
                         }
-                        fallback_ctx = lower_expr.ExprContext(m, array_len(bindings), ctx.pointer_bits, ctx.windows, ctx.amd64, ctx.cpu_name,
+                        fallback_ctx = lower_expr.ExprContext(m, array_len(bindings), ctx.pointer_bits, ctx.windows, ctx.amd64, ctx.cpu_name, ctx.baremetal,
                             ctx.process_args, ctx.argc, ctx.argv, ctx.has_validator, ctx.validator)
                         let body = loader.mod_node(m, nodes, fallback.a) else { return failed(internal(m, stmt)) }
                         fallback = body
@@ -1112,7 +1112,7 @@ fn statements(base: lower_expr.ExprContext, body: syntax_expr.Node, ret: ir.Ty,
             continue
         }
         if stmt.tag == 24 {
-            let selected = target.condition(m, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, stmt.a, tokens, nodes)
+            let selected = target.condition(m, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, ctx.baremetal, stmt.a, tokens, nodes)
             if selected == 3 {
                 return failed(some(semantic.report(m.id, stmt, "E_TARGET", "invalid target condition")))
             }
@@ -1363,7 +1363,7 @@ fn range_loop(ctx: lower_expr.ExprContext, stmt: syntax_expr.Node, ret: ir.Ty,
         if not array_push(contracts, item) or not array_push(bindings, lower_expr.Binding(name, local, loop_head, false, item, 0, 0)) or
             not array_push(ops, ir.IrOp(ir.op_set(), local, element.value.id)) { return failed(internal(m, stmt)) }
     }
-    let inside_ctx = lower_expr.ExprContext(m, array_len(bindings), ctx.pointer_bits, ctx.windows, ctx.amd64, ctx.cpu_name, ctx.process_args,
+    let inside_ctx = lower_expr.ExprContext(m, array_len(bindings), ctx.pointer_bits, ctx.windows, ctx.amd64, ctx.cpu_name, ctx.baremetal, ctx.process_args,
         ctx.argc, ctx.argv, ctx.has_validator, ctx.validator)
     let lowered = statements(inside_ctx, body, ret, local_start, loop_head, true, heap_text,
         Flow(inside, body_start, true), some(LoopTarget(exit, latch, loop_head)),

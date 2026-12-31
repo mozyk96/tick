@@ -57,4 +57,7 @@ FN(tick_kernel_invalidate_page)
 FN(tick_kernel_pause)
     pause
     ret
+FN(tick_kernel_halt)
+    hlt
+    ret
 .section .note.GNU-stack,"",@progbits

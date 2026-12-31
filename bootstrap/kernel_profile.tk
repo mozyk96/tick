@@ -1,0 +1,138 @@
+// Fail-closed initial integer-only kernel object profile with explicit trusted SDK bridges.
+// Validation is on the selected IR, including compiler-generated calls.
+use project.diag
+use project.ir
+use project.ir_walk
+use project.loader
+use project.text_util
+use project.semantic
+
+fn integer_value(ty: ir.Ty, layouts: ref semantic.Layout[], fields: ref semantic.Field[]): bool {
+    if ty.kind == ir.ty_kind_int() or ty.kind == ir.ty_kind_bool() or ty.kind == ir.ty_kind_char() or ty.kind == ir.ty_kind_void() or ty.kind == ir.ty_kind_bytes() or ty.kind == ir.ty_kind_byte_ref() { return true }
+    if ty.kind == ir.ty_kind_opt() or ty.kind == ir.ty_kind_array() {
+        if ty.kind == ir.ty_kind_array() and ty.len == 0 { return false }
+        let inner = ir.ty_inner(ty) else { return false }
+        return integer_value(inner, layouts, fields)
+    }
+    if ty.kind == ir.ty_kind_record() {
+        let layout = array_get(layouts, ty.id) else { return false }
+        if layout.state != 2 and layout.state != 3 { return false }
+        for i in 0..layout.field_count {
+            let index = checked_add(layout.field_start, i) else { return false }
+            let field = array_get(fields, index) else { return false }
+            if not integer_value(field.ty, layouts, fields) { return false }
+        }
+        return true
+    }
+    return false
+}
+
+
+fn raw_symbol(name: text): bool {
+    return text_util.text_eq(name,"tick_raw_load8") or text_util.text_eq(name,"tick_raw_load16") or
+        text_util.text_eq(name,"tick_raw_load32") or text_util.text_eq(name,"tick_raw_load64") or
+        text_util.text_eq(name,"tick_raw_store8") or text_util.text_eq(name,"tick_raw_store16") or
+        text_util.text_eq(name,"tick_raw_store32") or text_util.text_eq(name,"tick_raw_store64") or
+        text_util.text_eq(name,"tick_raw_atomic_exchange32") or text_util.text_eq(name,"tick_raw_atomic_exchange64") or
+        text_util.text_eq(name,"tick_raw_atomic_add32") or text_util.text_eq(name,"tick_raw_atomic_add64") or
+        text_util.text_eq(name,"tick_raw_atomic_cas32") or text_util.text_eq(name,"tick_raw_atomic_cas64") or
+        text_util.text_eq(name,"tick_raw_fence")
+}
+
+fn cpu_symbol(name: text): bool {
+    return text_util.text_eq(name,"tick_kernel_flags") or text_util.text_eq(name,"tick_kernel_irq_save") or
+        text_util.text_eq(name,"tick_kernel_irq_restore") or text_util.text_eq(name,"tick_kernel_in8") or
+        text_util.text_eq(name,"tick_kernel_in16") or text_util.text_eq(name,"tick_kernel_in32") or
+        text_util.text_eq(name,"tick_kernel_out8") or text_util.text_eq(name,"tick_kernel_out16") or
+        text_util.text_eq(name,"tick_kernel_out32") or text_util.text_eq(name,"tick_kernel_fault_address") or
+        text_util.text_eq(name,"tick_kernel_invalidate_page") or text_util.text_eq(name,"tick_kernel_pause") or
+        text_util.text_eq(name,"tick_kernel_halt")
+}
+
+public fn bridge_symbol(name: text): bool { return raw_symbol(name) or cpu_symbol(name) }
+
+fn sdk_bridge(e: ir.IrExpr, imports: ref loader.ImportEdge[]): bool {
+    if e.kind != ir.k_native_call() or e.op != 0 { return false }
+    let module_name = if raw_symbol(e.text_val) { "mem_raw" } elif cpu_symbol(e.text_val) { "sys_kernel" } else { "" }
+    if text_len(module_name) == 0 { return false }
+    for i in 0..array_len(imports) {
+        let edge = array_get(imports,i) else { return false }
+        if edge.to_mod == e.mod_id and text_util.text_eq(edge.sdk_name,module_name) { return true }
+    }
+    return false
+}
+
+fn allowed(e: ir.IrExpr, imports: ref loader.ImportEdge[]): bool {
+    let k = e.kind
+    return k == ir.k_int() or k == ir.k_bool() or k == ir.k_zero_bytes() or
+        k == ir.k_array_fill() or k == ir.k_array_literal() or k == ir.k_array_len() or
+        k == ir.k_array_get() or k == ir.k_array_set() or k == ir.k_borrow_bytes() or
+        k == ir.k_buffer_byte() or k == ir.k_buffer_set() or k == ir.k_local() or
+        k == ir.k_move_local() or k == ir.k_drop_local() or k == ir.k_record() or
+        k == ir.k_field() or k == ir.k_record_read() or k == ir.k_record_write() or
+        k == ir.k_call() or (k == ir.k_native_call() and e.op == 3) or sdk_bridge(e,imports) or
+        k == ir.k_convert() or k == ir.k_checked_convert() or k == ir.k_none() or
+        k == ir.k_some() or k == ir.k_is_some() or k == ir.k_payload() or
+        k == ir.k_checked() or (k == ir.k_unary() and e.op != ir.un_sqrt()) or
+        k == ir.k_binary() or k == ir.k_select() or k == ir.k_fallback() or k == ir.k_bounds_trap()
+}
+
+fn check_expr(id: usize, exprs: ref ir.IrExpr[], args: ref usize[], layouts: ref semantic.Layout[], fields: ref semantic.Field[], imports: ref loader.ImportEdge[]): diag.Diag? {
+    let e = array_get(exprs, id) else { return some(diag.make(0,"E_KERNEL_IR",0,0,"invalid kernel IR expression")) }
+    if not integer_value(e.ty, layouts, fields) or not integer_value(e.extra_ty, layouts, fields) {
+        return some(diag.make(e.mod_id,"E_KERNEL_TYPE",e.start,e.end,"kernel profile requires integer-only, non-allocating types"))
+    }
+    if not allowed(e,imports) {
+        return some(diag.make(e.mod_id,"E_KERNEL_OPERATION",e.start,e.end,"operation is unavailable in the restricted kernel object profile"))
+    }
+    if ir_walk.list(e.kind) {
+        for i in 0..e.b {
+            let index = checked_add(e.a,i) else { return some(diag.make(e.mod_id,"E_KERNEL_IR",e.start,e.end,"invalid kernel IR argument")) }
+            let child = array_get(args,index) else { return some(diag.make(e.mod_id,"E_KERNEL_IR",e.start,e.end,"invalid kernel IR argument")) }
+            let rejected = check_expr(child,exprs,args,layouts,fields,imports)
+            if rejected != none { return rejected }
+        }
+    }
+    for i in 0..usize(ir_walk.operands(e.kind)) {
+        let rejected = check_expr(ir_walk.operand(e,i),exprs,args,layouts,fields,imports)
+        if rejected != none { return rejected }
+    }
+    return none
+}
+
+public fn verify(program: ir.Program, functions: ref ir.IrFunction[], contracts: ref ir.Contract[], blocks: ref ir.IrBlock[],
+    ops: ref ir.IrOp[], exprs: ref ir.IrExpr[], args: ref usize[], layouts: ref semantic.Layout[], fields: ref semantic.Field[], imports: ref loader.ImportEdge[]): diag.Diag? {
+    let internal = diag.make(0,"E_KERNEL_IR",0,0,"invalid kernel IR arena")
+    if not program.library { return some(internal) }
+    for i in 0..array_len(functions) {
+        let f = array_get(functions,i) else { return some(internal) }
+        if text_util.text_eq(f.name,"kernel_main") and (not f.exported or f.param_count != 0 or f.ret.kind != ir.ty_kind_void()) {
+            return some(diag.make(f.mod_id,"E_KERNEL_ENTRY",f.start,f.end,"kernel_main must be export C fn kernel_main() with no arguments or return value"))
+        }
+        if f.argv != 0 or not integer_value(f.ret,layouts,fields) {
+            return some(diag.make(f.mod_id,"E_KERNEL_TYPE",f.start,f.end,"kernel profile cannot use process arguments or hosted types"))
+        }
+        for j in 0..f.local_count {
+            let index = checked_add(f.local_start,j) else { return some(internal) }
+            let local = array_get(contracts,index) else { return some(internal) }
+            if not integer_value(local.ty,layouts,fields) {
+                return some(diag.make(f.mod_id,"E_KERNEL_TYPE",f.start,f.end,"kernel profile requires integer-only, non-allocating locals"))
+            }
+        }
+        for j in 0..f.block_count {
+            let index = checked_add(f.block_start,j) else { return some(internal) }
+            let b = array_get(blocks,index) else { return some(internal) }
+            for k in 0..b.op_count {
+                let op_index = checked_add(b.op_start,k) else { return some(internal) }
+                let op = array_get(ops,op_index) else { return some(internal) }
+                let rejected = check_expr(op.expr,exprs,args,layouts,fields,imports)
+                if rejected != none { return rejected }
+            }
+            if b.term == ir.term_branch() or (b.term == ir.term_return() and f.ret.kind != ir.ty_kind_void()) {
+                let rejected = check_expr(b.term_expr,exprs,args,layouts,fields,imports)
+                if rejected != none { return rejected }
+            }
+        }
+    }
+    return none
+}

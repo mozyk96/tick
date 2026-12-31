@@ -515,7 +515,9 @@ The old chained `else if` spelling is rejected. RC.3 also rejects legacy
 `loop { ... }`, short expression-bodied functions, and implicit C ABI
 function declarations. `let mut` and `mut` remain accepted.
 Target tests such as `if target.os == linux` and `if target.arch == x86_64`
-select their branch during compilation. Target tests support equality,
+select their branch during compilation. The experimental kernel object mode
+recognizes `target.os == baremetal` and does not select Linux or Windows branches.
+See [the kernel guide](KERNEL.md). Target tests support equality,
 inequality, and boolean combinations of target tests. Only the selected
 branch is type checked and emitted. CPU profile tests use the requested
 build profile as a string literal, e.g. `target.cpu == "x86-64-v3"`.

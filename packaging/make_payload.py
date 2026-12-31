@@ -40,6 +40,7 @@ else:
     put(root/"build/windows/tick-setup.exe","bin/tick-setup.exe","core")
 tree("stdlib","core")
 tree("native/system","core")
+tree("native/kernel","core")
 tree("docs","docs",("__pycache__","index.html"))
 for name in ("README.md","VERSION","RELEASE_1.1.0.md","RELEASE_1.1.2.md","RELEASE_1.1.3.md","RELEASE_1.1.4.md","KNOWN_ISSUES.md","INSTALL.md","PROJECT_LAYOUT.md"):
     put(root/name,"docs/"+name,"docs")

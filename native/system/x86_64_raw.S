@@ -73,6 +73,8 @@ FN(tick_raw_atomic_cas64)
 FN(tick_raw_fence)
     mfence
     ret
+/* The hardware-only build excludes the Linux syscall entry entirely. */
+#ifndef TICK_BAREMETAL
 FN(tick_raw_syscall6)
 #ifdef _WIN32
     /* NT syscall numbers are not a supported Win64 interface. */
@@ -88,6 +90,7 @@ FN(tick_raw_syscall6)
     syscall
 #endif
     ret
+#endif
 #if !defined(_WIN32) || defined(__ELF__)
 .section .note.GNU-stack,"",@progbits
 #endif

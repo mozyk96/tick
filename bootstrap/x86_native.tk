@@ -7,6 +7,7 @@ use project.object_bytes
 use project.x86_runtime
 use project.elf_object
 use project.ir
+use project.kernel_profile
 use project.opt_fold
 use project.semantic
 use project.x86_code
@@ -609,7 +610,7 @@ public struct ObjectResult {
 
 public fn object(program: ir.Program, windows: bool, passes: u16, cpu: x86_cpu.Cpu, layouts: ref semantic.Layout[], slots: ref u16[], contracts: ref ir.Contract[], blocks: ref ir.IrBlock[],
     ops: ref ir.IrOp[], exprs: ref ir.IrExpr[], args: ref usize[], functions: ref ir.IrFunction[],
-    out: ref mut u8[], report: ref mut usize[]): ObjectResult {
+    out: ref mut u8[], report: ref mut usize[], kernel_mode: bool = false): ObjectResult {
     let internal = diag.make(0, "E_INTERNAL", 0, 0, "invalid x86-64 object arena or object allocation failed")
     mut code: u8[] = array_new()
     mut data: u8[] = array_new()
@@ -624,6 +625,14 @@ public fn object(program: ir.Program, windows: bool, passes: u16, cpu: x86_cpu.C
         }
         let size = checked_sub(array_len(code), start) else { return ObjectResult(some(internal), false, 0) }
         if not array_push(symbols, elf_object.SymbolRange(start, size, if f.exported or (f.attributes & 8) != 0 { f.name } else { "" })) or not array_push(unwind, frame) { return ObjectResult(some(internal), false, 0) }
+    }
+    if kernel_mode {
+        for i in 0..array_len(relocs) {
+            let reloc = array_get(relocs, i) else { return ObjectResult(some(internal), false, 0) }
+            if reloc.kind != 1 and reloc.kind != 2 and (reloc.kind != 3 or not kernel_profile.bridge_symbol(reloc.name)) {
+                return ObjectResult(some(diag.make(0, "E_KERNEL_EXTERNAL", 0, 0, "kernel object requires an external symbol")), false, 0)
+            }
+        }
     }
     if program.library {
         let conflict = native_symbols.collision(functions, relocs, false)

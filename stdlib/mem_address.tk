@@ -1,0 +1,91 @@
+// Checked x86-64 address arithmetic; no allocation and no memory access.
+// The width must match CPUID and the paging mode selected by the kernel.
+// Representability is not evidence of a mapping or permission to dereference.
+public struct Physical {
+    value: u64
+    width: u8
+
+    public fn bits(self): u64 { return self.value }
+
+    public fn offset(self, bytes: u64): Physical? {
+        let next = checked_add(self.value, bytes) else { return none }
+        return physical(next, self.width)
+    }
+
+    public fn align_down(self, alignment: u64): Physical? {
+        let value = down(self.value, alignment) else { return none }
+        return physical(value, self.width)
+    }
+
+    public fn align_up(self, alignment: u64): Physical? {
+        let value = up(self.value, alignment) else { return none }
+        return physical(value, self.width)
+    }
+}
+
+public struct Virtual {
+    value: u64
+    width: u8
+
+    public fn bits(self): u64 { return self.value }
+
+    public fn offset(self, bytes: u64): Virtual? {
+        let next = checked_add(self.value, bytes) else { return none }
+        let result = virtual(next, self.width) else { return none }
+        // An offset must not jump across the noncanonical hole.
+        if (result.value >> 63) != (self.value >> 63) { return none }
+        return some(result)
+    }
+
+    public fn align_down(self, alignment: u64): Virtual? {
+        let value = down(self.value, alignment) else { return none }
+        let result = virtual(value, self.width) else { return none }
+        if (result.value >> 63) != (self.value >> 63) { return none }
+        return some(result)
+    }
+
+    public fn align_up(self, alignment: u64): Virtual? {
+        let value = up(self.value, alignment) else { return none }
+        let result = virtual(value, self.width) else { return none }
+        if (result.value >> 63) != (self.value >> 63) { return none }
+        return some(result)
+    }
+}
+
+public fn physical(value: u64, width: u8): Physical? {
+    if width == 0 or width > 52 { return none }
+    if (value >> u64(width)) != 0 { return none }
+    return some(Physical(value,width))
+}
+
+public fn virtual(value: u64, width: u8 = 48): Virtual? {
+    if width != 48 and width != 57 { return none }
+    let sign = if width == 48 { (value >> 47) & 1 } else { (value >> 56) & 1 }
+    let high = if width == 48 { value >> 48 } else { value >> 57 }
+    let expected: u64 = if sign == 0 { 0 } elif width == 48 { 0xffff } else { 0x7f }
+    if high != expected { return none }
+    return some(Virtual(value,width))
+}
+
+fn mask(alignment: u64): u64? {
+    let result = checked_sub(alignment,u64(1)) else { return none }
+    if (alignment & result) != 0 { return none }
+    return some(result)
+}
+
+public fn aligned(value: u64, alignment: u64): bool {
+    let m = mask(alignment) else { return false }
+    return (value & m) == 0
+}
+
+fn down(value: u64, alignment: u64): u64? {
+    let m = mask(alignment) else { return none }
+    return some(value & ~m)
+}
+
+fn up(value: u64, alignment: u64): u64? {
+    let m = mask(alignment) else { return none }
+    let extra = checked_sub(alignment, value & m) else { return none }
+    if extra == alignment { return some(value) }
+    return checked_add(value,extra)
+}

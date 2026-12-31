@@ -1,8 +1,8 @@
-# Tick 1.1.0 standard library
+# Tick 1.1.4 standard library
 
 Use the [SDK guide](SDK.md) for error codes, limits, platform support and resource lifetimes. Set `TICK_STDLIB` to the absolute path of `stdlib`. Each section names its canonical `use std.name` import. A public `call` also accepts the import qualifier as its function name. Qualified record types use `.`. The signatures below omit implementation bodies.
 
-[sys](#sys) · [sys_kernel](#sys_kernel) · [file](#file) · [files](#files) · [io](#io) · [stream](#stream) · [phys](#phys) · [phys_world](#phys_world) · [phys_rigid2](#phys_rigid2) · [phys_rigid3](#phys_rigid3) · [compress_deflate](#compress_deflate) · [archive_zip](#archive_zip) · [glide_animation](#glide_animation) · [glide_focus](#glide_focus) · [glide_input](#glide_input) · [tlgp_scene](#tlgp_scene) · [glide_motion](#glide_motion) · [math](#math) · [math_formula](#math_formula) · [text](#text) · [time](#time) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem_raw](#mem_raw) · [mem_mapping](#mem_mapping) · [mem](#mem) · [bits](#bits) · [bits_wide](#bits_wide) · [binary](#binary) · [binary_wide](#binary_wide) · [cpu](#cpu) · [cpu_native](#cpu_native) · [tlgp](#tlgp) · [tlgp_gpu](#tlgp_gpu) · [glide_runner](#glide_runner) · [glide_theme](#glide_theme) · [glide_layout](#glide_layout) · [glide_navigation](#glide_navigation) · [glide_effects](#glide_effects) · [glide_dialogs](#glide_dialogs) · [glide_widgets](#glide_widgets) · [glide_gpu](#glide_gpu) · [tlgp_image](#tlgp_image) · [tlgp_font](#tlgp_font) · [tlgp_terminal](#tlgp_terminal) · [glide](#glide) · [glide_gld](#glide_gld) · [device](#device) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_core](#net_core) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_scoped](#net_scoped) · [net_http](#net_http) · [net_http_fields](#net_http_fields) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
+[sys](#sys) · [sys_kernel](#sys_kernel) · [file](#file) · [files](#files) · [io](#io) · [stream](#stream) · [phys](#phys) · [phys_world](#phys_world) · [phys_rigid2](#phys_rigid2) · [phys_rigid3](#phys_rigid3) · [compress_deflate](#compress_deflate) · [archive_zip](#archive_zip) · [glide_animation](#glide_animation) · [glide_focus](#glide_focus) · [glide_input](#glide_input) · [tlgp_scene](#tlgp_scene) · [glide_motion](#glide_motion) · [math](#math) · [math_formula](#math_formula) · [text](#text) · [time](#time) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem_address](#mem_address) · [mem_raw](#mem_raw) · [mem_mapping](#mem_mapping) · [mem](#mem) · [bits](#bits) · [bits_wide](#bits_wide) · [binary](#binary) · [binary_wide](#binary_wide) · [cpu](#cpu) · [cpu_native](#cpu_native) · [tlgp](#tlgp) · [tlgp_gpu](#tlgp_gpu) · [glide_runner](#glide_runner) · [glide_theme](#glide_theme) · [glide_layout](#glide_layout) · [glide_navigation](#glide_navigation) · [glide_effects](#glide_effects) · [glide_dialogs](#glide_dialogs) · [glide_widgets](#glide_widgets) · [glide_gpu](#glide_gpu) · [tlgp_image](#tlgp_image) · [tlgp_font](#tlgp_font) · [tlgp_terminal](#tlgp_terminal) · [glide](#glide) · [glide_gld](#glide_gld) · [device](#device) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_core](#net_core) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_scoped](#net_scoped) · [net_http](#net_http) · [net_http_fields](#net_http_fields) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
 
 ## Examples
 
@@ -295,6 +295,7 @@ public fn port_write32(port: u16, value: u32)
 public fn fault_address(): usize
 public fn invalidate_page(address: usize)
 public fn pause()
+public fn halt()
 ```
 
 ## file
@@ -1110,6 +1111,65 @@ public fn index(state: State, length: usize): Sample?
 public fn shuffle(state: State, values: ref mut u8[]): State?
 public fn secure_fill(buffer: ref mut u8[256]): Result<void, Error>
 public fn secure_bytes(destination: ref mut u8[], count: usize): Result<void, Error>
+```
+
+## mem_address
+
+Checked x86-64 physical and virtual address arithmetic · `use std.mem.address` · [Source](../stdlib/mem_address.tk)
+
+```tick
+public struct Physical {
+    value: u64
+    width: u8
+
+    public fn bits(self): u64 { return self.value }
+
+    public fn offset(self, bytes: u64): Physical? {
+        let next = checked_add(self.value, bytes) else { return none }
+        return physical(next, self.width)
+    }
+
+    public fn align_down(self, alignment: u64): Physical? {
+        let value = down(self.value, alignment) else { return none }
+        return physical(value, self.width)
+    }
+
+    public fn align_up(self, alignment: u64): Physical? {
+        let value = up(self.value, alignment) else { return none }
+        return physical(value, self.width)
+    }
+}
+public struct Virtual {
+    value: u64
+    width: u8
+
+    public fn bits(self): u64 { return self.value }
+
+    public fn offset(self, bytes: u64): Virtual? {
+        let next = checked_add(self.value, bytes) else { return none }
+        let result = virtual(next, self.width) else { return none }
+        // An offset must not jump across the noncanonical hole.
+        if (result.value >> 63) != (self.value >> 63) { return none }
+        return some(result)
+    }
+
+    public fn align_down(self, alignment: u64): Virtual? {
+        let value = down(self.value, alignment) else { return none }
+        let result = virtual(value, self.width) else { return none }
+        if (result.value >> 63) != (self.value >> 63) { return none }
+        return some(result)
+    }
+
+    public fn align_up(self, alignment: u64): Virtual? {
+        let value = up(self.value, alignment) else { return none }
+        let result = virtual(value, self.width) else { return none }
+        if (result.value >> 63) != (self.value >> 63) { return none }
+        return some(result)
+    }
+}
+public fn physical(value: u64, width: u8): Physical?
+public fn virtual(value: u64, width: u8 = 48): Virtual?
+public fn aligned(value: u64, alignment: u64): bool
 ```
 
 ## mem_raw

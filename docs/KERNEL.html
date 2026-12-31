@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tick 1.1.4 · Kernel development</title><style>
+*{box-sizing:border-box}body{margin:0;color:#192e38;background:#fafbf9;font:17px/1.6 system-ui,sans-serif}
+header{background:#123746;color:white}nav,main{max-width:72rem;margin:auto;padding:1.2rem 5%}
+nav{display:flex;gap:1.4rem;flex-wrap:wrap}nav strong{margin-right:auto}nav a{color:#cef9ed}
+a{color:#00695c;text-underline-offset:.2em}h1,h2,h3{line-height:1.22;letter-spacing:-.025em}
+h1{font-size:clamp(2rem,5vw,3.4rem)}h2{margin-top:2em;border-top:1px solid #afc6be;padding-top:1em}
+pre,code{font: .91em/1.6 ui-monospace,monospace}code{background:#e7f0ec;padding:.12em .24em}
+pre{background:#142e3a;color:#edfaf5;overflow:auto;padding:1.2rem;border-radius:.4rem}
+pre code{font-size:1em;background:none;padding:0}table{display:block;overflow:auto;border-collapse:collapse}
+td,th{border:1px solid #ccdcd7;vertical-align:top;text-align:left;padding:.6em}th{background:#e7f0ec}
+p,li{overflow-wrap:anywhere}main{padding-bottom:6em}h2:target{color:#007361}
+</style></head>
+<body><header><nav><strong>Tick 1.1.4</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a> <a href="KERNEL.html">Kernel development</a></nav></header>
+<main><h1 id="tick-kernel-development--experimental-12-development-checkpoint">Tick kernel development — experimental 1.2 development checkpoint</h1>
+<p><a href="#%D1%83%D0%BA%D1%80%D0%B0%D1%97%D0%BD%D1%81%D1%8C%D0%BA%D0%B0-%D0%B2%D0%B5%D1%80%D1%81%D1%96%D1%8F">Українською</a></p>
+<p>This is an initial development checkpoint, not the Tick 1.2.0 release.
+The existing 1.1.4 seed remains the recovery compiler. Build the development
+compiler from this checkout on x86-64 Linux:</p>
+<pre><code class="language-sh">sh bootstrap/bootstrap.sh --dev
+export TICK_STDLIB=&quot;$PWD/stdlib&quot;
+build/tick --help
+</code></pre>
+<h2 id="build-a-kernel-elf">Build a kernel ELF</h2>
+<p>Create a separate source file, for example <code>kernel.tk</code>:</p>
+<pre><code class="language-tick">export &quot;C&quot; fn kernel_main() {
+}
+</code></pre>
+<p>This empty entry is intentionally not an operating system. You write the
+kernel, memory management, interrupts, scheduler and drivers yourself.</p>
+<pre><code class="language-sh">build/tick build-kernel kernel.tk kernel.elf
+</code></pre>
+<p>The command requires an AMD64 GNU compiler driver (<code>cc</code>) and GNU <code>ld</code>.
+It emits a non-relocatable higher-half ELF64 executable using a minimal
+Limine base revision 3 entry adapter and a 64 KiB initial stack. It never
+writes to your disks, EFI partition, bootloader configuration, or existing
+output file. Choose a new filename for a second build, or remove only your
+previous generated output when ready.</p>
+<p>The output is an ELF, not an ISO, bootable disk, or Linux module. Use a
+separate VM disk or ISO with a compatible Limine installation. Consult the
+<a href="https://github.com/limine-bootloader/limine-protocol/blob/trunk/PROTOCOL.md">Limine protocol specification</a>
+for configuring boot requests and understanding the machine state at entry.
+For example, QEMU can boot an independently prepared BIOS-compatible ISO
+using <code>qemu-system-x86_64 -cdrom kernel-test.iso -m 256M -serial stdio</code>.
+For UEFI, configure an appropriate OVMF firmware image as well. Never use
+your physical system disk as the QEMU disk. Boot and privileged execution
+have <strong>not</strong> been verified in the current environment.</p>
+<p>For custom linker/entry work, use the object workflow instead:</p>
+<pre><code class="language-sh">build/tick emit-kernel-object kernel.tk kernel.o
+# Equivalent:
+build/tick emit-library-object kernel.tk kernel.o --target x86_64-none
+</code></pre>
+<p>These emit an object without Linux process startup or libc. Your linker
+must provide the actual entry and any required SDK bridge symbols. The
+default entry requires exactly <code>export &quot;C&quot; fn kernel_main()</code>; it checks
+the Limine base revision, disables interrupts, clears the direction flag,
+installs an aligned stack and calls that function. If it returns, the CPU
+halts. There is no IDT, paging manager, memory map handoff or panic handler
+yet. Do not reclaim bootloader memory before implementing the proper
+protocol and managing the mappings.</p>
+<h2 id="the-target-is-distinct-from-linux">The target is distinct from Linux</h2>
+<pre><code class="language-tick">const IS_KERNEL = target.os == baremetal
+
+fn page_size(): usize {
+    if target.arch == x86_64 and target.os == baremetal {
+        return 4096
+    }
+    return 0
+}
+</code></pre>
+<p>The experimental object mode selects AMD64, generic CPU, and
+<code>target.os == baremetal</code> (not Linux or Windows). It accepts integer and
+boolean calculations, fixed integer arrays, checked optional results,
+integer-only records, compatible direct calls and selected SDK operations.
+It rejects floating-point/managed text, growable arrays, indirect calls,
+unapproved external calls, hosted I/O and opaque package dependencies.
+The backend checks external relocations before publishing the object.</p>
+<p>The registered SDK hardware calls are trusted boundaries. They are
+permitted only from their actual SDK imports; arbitrary user declarations
+with the same symbol names are rejected. The SDK and native bridge sources
+must be trusted. Kernel hardware privileges and valid mappings cannot be
+proven from integer types alone. The compiler does not prove absence of
+stack overflow or arbitrary data races. No unchecked language block or
+<code>unsafe</code> keyword is introduced.</p>
+<h2 id="physical-and-virtual-addresses">Physical and virtual addresses</h2>
+<pre><code class="language-tick">use std.mem.address
+
+fn page_base(value: u64): u64? {
+    let physical = address.physical(value,48) else { return none }
+    let page = physical.align_down(4096) else { return none }
+    return some(page.bits())
+}
+</code></pre>
+<p><code>Physical</code> and <code>Virtual</code> are different nominal types. Construct them via
+<code>address.physical(value,width)</code> and <code>address.virtual(value,width: 48)</code>.
+The physical width must match CPUID; virtual width is 48 or 57 depending
+on the actual paging mode. Constructors reject invalid representations.
+Methods:</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bits()</code></td>
+<td>The numeric representation without memory access</td>
+</tr>
+<tr>
+<td><code>offset(bytes)</code></td>
+<td>Checked addition, rejecting overflow and invalid addresses</td>
+</tr>
+<tr>
+<td><code>align_down(alignment)</code></td>
+<td>Align downward, or none on invalid alignment</td>
+</tr>
+<tr>
+<td><code>align_up(alignment)</code></td>
+<td>Align upward, or none on invalid alignment/overflow</td>
+</tr>
+</tbody>
+</table>
+<p>Alignments must be nonzero powers of two. Virtual operations reject
+crossing the noncanonical address hole. None of these operations maps,
+allocates, pins, or grants access to memory.</p>
+<h2 id="mapped-ram-and-device-access">Mapped RAM and device access</h2>
+<p>The existing <code>std.mem.raw</code> API has concise receiver syntax:</p>
+<pre><code class="language-tick">use std.mem.raw
+
+fn write_word(mapped: usize): bool {
+    let region = raw.assume_mapped(mapped,16,writable: true) else { return false }
+    return region.write32(4,42)
+}
+</code></pre>
+<p>Offsets are <strong>bytes</strong>. The region operations check bounds, natural
+alignment, overflow and access mode before touching memory. Reads return
+optional values; writes return a success boolean. <code>subregion</code> cannot
+upgrade a read-only region. Reads and writes use the bridge's exact-width
+volatile operations. Atomics must refer to appropriately aligned,
+cacheable ordinary RAM, not device memory. Mapping, lifetime, MMIO ordering
+and freedom from aliasing/races remain the kernel's responsibility.</p>
+<p><code>raw.syscall6</code> returns none under the bare-metal target. The hardware-only
+link omits the Linux syscall bridge entirely.</p>
+<h2 id="cpu-primitives">CPU primitives</h2>
+<p><code>use std.sys.kernel</code> provides <code>flags</code>, <code>irq_save</code>, <code>irq_restore</code>,
+<code>port_read8/16/32</code>, <code>port_write8/16/32</code>, <code>fault_address</code>,
+<code>invalidate_page</code>, <code>pause</code> and <code>halt</code>. Most require kernel privileges;
+do not execute them in a normal Linux process. Restore an interrupt token
+on the same logical CPU. <code>halt()</code> does not return until a wake event;
+with interrupts disabled it can halt indefinitely.</p>
+<p>The initial bare-metal backend is integer-only; it has no inline assembly
+syntax, general typed pointers, interrupt ABI, kernel globals, allocator
+integration or DWARF yet. Keep those gates open before releasing 1.2.0.</p>
+<h2 id="українська-версія">Українська версія</h2>
+<p>Це <strong>проміжна експериментальна версія</strong>, а не готовий реліз 1.2.0.</p>
+<p>Збери компілятор:</p>
+<pre><code class="language-sh">sh bootstrap/bootstrap.sh --dev
+export TICK_STDLIB=&quot;$PWD/stdlib&quot;
+</code></pre>
+<p>Створи власний файл <code>kernel.tk</code>:</p>
+<pre><code class="language-tick">export &quot;C&quot; fn kernel_main() {
+}
+</code></pre>
+<p>Збери ELF однією командою:</p>
+<pre><code class="language-sh">build/tick build-kernel kernel.tk kernel.elf
+</code></pre>
+<p>Потрібні <code>cc</code> та <code>ld</code>. Команда створює ELF для Limine, а не ISO.
+Точка входу встановлює стек і викликає твою функцію <code>kernel_main</code>.
+Якщо файл результату вже існує, команда не перезаписує його.
+Завантажувач та реальні диски вона не змінює.</p>
+<p><code>emit-kernel-object</code> створює лише об'єктний файл, якщо ти хочеш
+сам написати точку входу або налаштувати власний linker script.</p>
+<p>У цьому режимі <code>target.os == baremetal</code>. Звичайний Linux API,
+динамічні масиви, керований текст і числа з рухомою комою заборонені.
+Доступ до пам'яті залишається контрольованим, без блоків <code>unsafe</code>.</p>
+<h3 id="адреси">Адреси</h3>
+<pre><code class="language-tick">use std.mem.address
+
+fn page_base(value: u64): u64? {
+    let addr = address.physical(value,48) else { return none }
+    let page = addr.align_down(4096) else { return none }
+    return some(page.bits())
+}
+</code></pre>
+<ul>
+<li><code>physical</code> та <code>virtual</code> — різні типи адрес.</li>
+<li><code>offset</code> додає байти з перевіркою переповнення.</li>
+<li><code>align_up</code> та <code>align_down</code> приймають вирівнювання, яке є степенем двійки.</li>
+<li><code>bits</code> повертає число, але не дає дозволу читати пам'ять.</li>
+<li>Ширина фізичної адреси має відповідати CPUID, віртуальної — режиму paging.</li>
+</ul>
+<h3 id="память">Пам'ять</h3>
+<pre><code class="language-tick">use std.mem.raw
+
+fn store(mapped: usize): bool {
+    let region = raw.assume_mapped(mapped,16,writable: true) else { return false }
+    return region.write32(4,42)
+}
+</code></pre>
+<p><code>assume_mapped</code> — явно довірена межа: ядро має забезпечити справжнє
+відображення, дозволи й час життя пам'яті. Tick перевіряє межі, типи,
+вирівнювання, переповнення та права запису в області. Він не може
+сам довести дійсність довільного відображення чи відсутність гонок.
+Читай через <code>region.read8/16/32/64(offset)</code>, записуй через
+<code>region.write8/16/32/64(offset,value)</code>. Зміщення в байтах.</p>
+<h3 id="процесор">Процесор</h3>
+<p><code>use std.sys.kernel</code> дає керування портами, прапорами, перериваннями,
+інвалідацією сторінок, <code>pause()</code> та <code>halt()</code>. Привілейовані операції
+працюють тільки з відповідними правами процесора. Не викликай їх у
+звичайній Linux-програмі.</p>
+<p>Для першого власного ядра використовуй окремий образ у QEMU.
+Справжнє завантаження, IRQ, GDB, власні алокатори, статичні змінні,
+повноцінні вказівники та нативний inline ASM поки не завершені.
+Не тестуй цей експериментальний ELF на реальному ноутбуці до VM-перевірки.</p>
+<p>Помилки <code>E_KERNEL_TYPE</code> означають непідтримуваний тип;
+<code>E_KERNEL_OPERATION</code> — неприпустиму операцію; <code>E_KERNEL_EXTERNAL</code> —
+непідтримуваний зовнішній символ; <code>E_KERNEL_ENTRY</code> — неправильну точку
+входу; <code>E_KERNEL_LINK</code> — помилку асемблювання чи компонування.</p>
+</main></body></html>

@@ -59,7 +59,7 @@ fn valid_default(ctx: lower_expr.ExprContext, id: usize, tokens: ref lexer.Lexem
         return semantic.has_symbol(symbol.declaration) or semantic.has_error(symbol.error)
     }
     if node.tag == 10 {
-        let selected = target.condition(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, node.a, tokens, nodes)
+        let selected = target.condition(ctx.source, ctx.windows, ctx.pointer_bits, ctx.amd64, ctx.cpu_name, ctx.baremetal, node.a, tokens, nodes)
         if selected == 1 or selected == 2 {
             return valid_default(ctx, if selected == 2 { node.b } else { node.c }, tokens, nodes, bindings, imports, declarations)
         }
@@ -73,7 +73,7 @@ fn valid_default(ctx: lower_expr.ExprContext, id: usize, tokens: ref lexer.Lexem
     return false
 }
 
-fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text,
+fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, baremetal: bool,
     modules: ref loader.Module[], imports: ref loader.ImportEdge[], tokens: ref lexer.Lexeme[],
     nodes: ref syntax_expr.Node[], declarations: ref semantic.Declaration[], layouts: ref semantic.Layout[],
     fields: ref semantic.Field[], signatures: ref semantic.Signature[], params: ref mut semantic.Parameter[],
@@ -100,7 +100,7 @@ fn lower_defaults(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text,
             let index = checked_add(sig.start, j) else { return some(invalid) }
             let param = array_get(params, index) else { return some(invalid) }
             if j > last { break }
-            let ctx = lower_expr.ExprContext(m, scope, pointer_bits, windows, amd64, cpu_name, false, 0, 0, false, 0)
+            let ctx = lower_expr.ExprContext(m, scope, pointer_bits, windows, amd64, cpu_name, baremetal, false, 0, 0, false, 0)
             if j < last {
                 if not array_push(contracts, param.contract) or not array_push(state, range_state.from_contract(param.contract)) or
                     not array_push(bindings, lower_expr.Binding(param.name, j, scope, false, param.contract, 0, 0)) { return some(invalid) }
@@ -136,7 +136,7 @@ fn token_active(token: lexer.Lexeme, spans: ref target.Span[]): bool {
     return true
 }
 
-fn prepare_constants(index: usize, pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text,
+fn prepare_constants(index: usize, pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, baremetal: bool,
     modules: ref loader.Module[], imports: ref loader.ImportEdge[], tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
     declarations: ref mut semantic.Declaration[], layouts: ref mut semantic.Layout[], fields: ref mut semantic.Field[],
     slots: ref mut u16[], signatures: ref semantic.Signature[], params: ref semantic.Parameter[], bindings: ref mut lower_expr.Binding[],
@@ -149,13 +149,13 @@ fn prepare_constants(index: usize, pointer_bits: u8, windows: bool, amd64: bool,
     for i in 0..array_len(imports) {
         let edge = array_get(imports, i) else { return some(invalid) }
         if edge.from_mod != index { continue }
-        let error = prepare_constants(edge.to_mod, pointer_bits, windows, amd64, cpu_name, modules, imports, tokens, nodes,
+        let error = prepare_constants(edge.to_mod, pointer_bits, windows, amd64, cpu_name, baremetal, modules, imports, tokens, nodes,
             declarations, layouts, fields, slots, signatures, params, bindings, heads, states, exprs, args)
         if semantic.has_error(error) { return error }
     }
     let m = array_get(modules, index) else { return some(invalid) }
     let body = loader.mod_node(m, nodes, m.prog_node) else { return some(invalid) }
-    let ctx = lower_expr.ExprContext(m, 0, pointer_bits, windows, amd64, cpu_name, false, 0, 0, false, 0)
+    let ctx = lower_expr.ExprContext(m, 0, pointer_bits, windows, amd64, cpu_name, baremetal, false, 0, 0, false, 0)
     let prepared = const_eval.prepare(ctx, body, 0, tokens, nodes, imports, declarations,
         layouts, fields, slots, signatures, params, bindings, exprs, args)
     if semantic.has_error(prepared.error) { return prepared.error }
@@ -175,7 +175,7 @@ fn prepare_constants(index: usize, pointer_bits: u8, windows: bool, amd64: bool,
 
 // The caller passes a loaded project and empty output arenas. Discard the
 // output arenas on error.
-public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, frame_bytes: usize, modules: ref mut loader.Module[],
+public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, baremetal: bool, frame_bytes: usize, modules: ref mut loader.Module[],
     imports: ref loader.ImportEdge[], tokens: ref mut lexer.Lexeme[], nodes: ref mut syntax_expr.Node[],
     layouts: ref mut semantic.Layout[], fields: ref mut semantic.Field[], slots: ref mut u16[], contracts: ref mut ir.Contract[],
     exprs: ref mut ir.IrExpr[], args: ref mut usize[], ops: ref mut ir.IrOp[], blocks: ref mut ir.IrBlock[],
@@ -184,7 +184,7 @@ public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, fr
     for i in 0..array_len(modules) {
         let m = array_get(modules, i) else { return internal() }
         mut spans: target.Span[] = array_new()
-        if not target.inactive_branches(m, windows, pointer_bits, amd64, cpu_name, tokens, nodes, spans) { return internal() }
+        if not target.inactive_branches(m, windows, pointer_bits, amd64, cpu_name, baremetal, tokens, nodes, spans) { return internal() }
         for j in 0..m.tok_count {
             let token = loader.mod_token(m, tokens, j)
             let required = if token.token.kind == 5 and lower_expr.has_text_interpolation(m.source, token) { u8(1) } else { runtime_flags(m.source, token) }
@@ -211,11 +211,11 @@ public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, fr
         if not array_push(heads, 0) or not array_push(states, 0) { return internal() }
     }
     for i in 0..array_len(modules) {
-        let error = prepare_constants(i, pointer_bits, windows, amd64, cpu_name, modules, imports, tokens, nodes,
+        let error = prepare_constants(i, pointer_bits, windows, amd64, cpu_name, baremetal, modules, imports, tokens, nodes,
             declarations, layouts, fields, slots, signatures, params, bindings, heads, states, exprs, args)
         if semantic.has_error(error) { return failed(error) }
     }
-    let defaults = lower_defaults(pointer_bits, windows, amd64, cpu_name, modules, imports, tokens, nodes,
+    let defaults = lower_defaults(pointer_bits, windows, amd64, cpu_name, baremetal, modules, imports, tokens, nodes,
         declarations, layouts, fields, signatures, params, bindings, heads, exprs, args)
     if semantic.has_error(defaults) { return failed(defaults) }
     mut validator: usize = 0
@@ -260,7 +260,7 @@ public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, fr
             cursor = constant.previous
         }
         let user = not heap_text or i != validator
-        let error = lower_body.function(m, sig, pointer_bits, windows, amd64, cpu_name, array_len(local_bindings), frame_bytes, process_args and user, heap_text, heap_text,
+        let error = lower_body.function(m, sig, pointer_bits, windows, amd64, cpu_name, baremetal, array_len(local_bindings), frame_bytes, process_args and user, heap_text, heap_text,
             validator, tokens, nodes, imports, declarations, layouts, fields, slots, signatures,
             params, local_bindings, contracts, exprs, args, ops, blocks, functions)
         if semantic.has_error(error) { return failed(error) }
@@ -269,7 +269,7 @@ public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, fr
     for id in 0..array_len(exprs) {
         let call = array_get(exprs, id) else { return internal() }
         if call.flag and (call.kind == ir.k_call() or call.kind == ir.k_native_call()) {
-            let error = default_entry(id, call, heap_text, pointer_bits, windows, amd64, cpu_name, modules, imports, tokens, nodes,
+            let error = default_entry(id, call, heap_text, pointer_bits, windows, amd64, cpu_name, baremetal, modules, imports, tokens, nodes,
                 declarations, layouts, fields, signatures, params, bindings, heads, contracts, exprs, args, ops, blocks, functions)
             if semantic.has_error(error) { return failed(error) }
         }
@@ -282,7 +282,7 @@ public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, fr
 // A default entry receives explicit arguments once in source order. Its
 // remaining locals hold omitted values in declaration order. The final
 // forwarding call preserves the original ABI, including hidden arguments.
-fn default_entry(id: usize, call: ir.IrExpr, heap_text: bool, pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text,
+fn default_entry(id: usize, call: ir.IrExpr, heap_text: bool, pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, baremetal: bool,
     modules: ref loader.Module[], imports: ref loader.ImportEdge[], tokens: ref lexer.Lexeme[],
     nodes: ref syntax_expr.Node[], declarations: ref semantic.Declaration[], layouts: ref semantic.Layout[],
     fields: ref semantic.Field[], signatures: ref semantic.Signature[], params: ref semantic.Parameter[],
@@ -326,7 +326,7 @@ fn default_entry(id: usize, call: ir.IrExpr, heap_text: bool, pointer_bits: u8, 
         let slot = array_get(slots, i) else { return bad }
         mut local = slot
         if slot == call.b {
-            let ctx = lower_expr.ExprContext(m, scope, pointer_bits, windows, amd64, cpu_name, false, 0, 0, false, 0)
+            let ctx = lower_expr.ExprContext(m, scope, pointer_bits, windows, amd64, cpu_name, baremetal, false, 0, 0, false, 0)
             let value = lower_expr.expression(ctx, param.default_node, some(param.contract.ty), tokens,
                 nodes, imports, declarations, layouts, fields, signatures, params, bindings, exprs, args)
             if semantic.has_error(value.error) { return value.error }

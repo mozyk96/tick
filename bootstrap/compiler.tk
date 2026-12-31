@@ -5,6 +5,7 @@ use project.diag
 use project.generics
 use project.host_io
 use project.ir
+use project.kernel_profile
 use project.range
 use project.tss
 use project.unit_ir
@@ -37,6 +38,7 @@ struct Settings {
     public package_root: text
     public library: bool
     public graphics: bool
+    public kernel: bool
     public limits: loader.Limits
 }
 
@@ -91,6 +93,10 @@ fn compile_unit(input: text, source: text, check_only: bool, settings: Settings,
         print("error: invalid project dependencies or tick.lock")
         return Compilation(1, false, 0)
     }
+    if settings.kernel and array_len(dependencies) != 0 {
+        print("error[E_KERNEL_PACKAGE]: kernel objects cannot link opaque package dependencies")
+        return Compilation(1, false, 0)
+    }
     mut library_data: u8[] = array_new()
     mut link_inputs: tkl.LinkInput[] = array_new()
     let loaded = loader.load_with_packages(input, source, modules, imports, tokens, nodes,
@@ -128,7 +134,7 @@ fn compile_unit(input: text, source: text, check_only: bool, settings: Settings,
 fn compile_loaded(check_only: bool, settings: Settings, modules: ref mut loader.Module[], imports: ref loader.ImportEdge[],
     tokens: ref mut lexer.Lexeme[], nodes: ref mut syntax_expr.Node[], bytes: ref mut u8[], cache: build_cache.Entry?,
     scratch: text, library_data: ref u8[], link_inputs: ref tkl.LinkInput[], artifacts: ref mut text[]): Compilation {
-    let expanded = generics.expand(settings.windows, settings.small, settings.arm, settings.cpu_name, settings.limits.generic_instances,
+    let expanded = generics.expand(settings.windows, settings.small, settings.arm, settings.cpu_name, settings.kernel, settings.limits.generic_instances,
         modules, imports, tokens, nodes)
     if semantic.has_error(expanded) {
         let error = expanded else { return Compilation(1, false, 0) }
@@ -158,7 +164,7 @@ fn lower_and_emit(check_only: bool, settings: Settings, modules: ref mut loader.
     mut blocks: ir.IrBlock[] = array_new()
     mut functions: ir.IrFunction[] = array_new()
     let source_count = array_len(modules)
-    let lowered = lower_program.lower(if settings.small { 32 } else { 64 }, settings.windows, not settings.small and not settings.arm, settings.cpu_name,
+    let lowered = lower_program.lower(if settings.small { 32 } else { 64 }, settings.windows, not settings.small and not settings.arm, settings.cpu_name, settings.kernel,
         settings.limits.frame_bytes, modules, imports, tokens, nodes, layouts, fields, slots,
         contracts, exprs, args, ops, blocks, functions)
     if semantic.has_error(lowered.error) {
@@ -179,7 +185,7 @@ fn lower_and_emit(check_only: bool, settings: Settings, modules: ref mut loader.
     }
     let program = ir.Program(lowered.program.entry, lowered.program.heap_text, lowered.program.process_args, settings.library)
     let emitted = emit_object(program, settings, layouts, fields, slots, contracts, blocks,
-        ops, exprs, args, functions, report_counts, bytes)
+        ops, exprs, args, functions, report_counts, bytes, imports)
     if semantic.has_error(emitted.error) {
         let error = emitted.error else { return Compilation(1, false, 0) }
         // A rewrite can lose a path refinement, e.g. by substituting a copy
@@ -196,7 +202,7 @@ fn lower_and_emit(check_only: bool, settings: Settings, modules: ref mut loader.
             }
             if settings.explain { print("  TSS: discarded IR rewrites after loss of a required proof") }
             let safe = Settings(settings.passes & (32 | 64 | 128 | 256 | 512), settings.explain,
-                settings.cpu, settings.cpu_name, settings.windows, settings.small, settings.arm, settings.package_root, settings.library, settings.graphics, settings.limits)
+                settings.cpu, settings.cpu_name, settings.windows, settings.small, settings.arm, settings.package_root, settings.library, settings.graphics, settings.kernel, settings.limits)
             return lower_and_emit(false, safe, original, imports, tokens, nodes, bytes)
         }
         return Compilation(report(error, modules), false, 0)
@@ -212,20 +218,20 @@ fn package_root(root: text): text {
 
 fn emit_object(program: ir.Program, settings: Settings, layouts: ref semantic.Layout[], fields: ref semantic.Field[], slots: ref u16[],
     contracts: ref ir.Contract[], blocks: ref ir.IrBlock[], ops: ref ir.IrOp[], exprs: ref mut ir.IrExpr[],
-    args: ref usize[], functions: ref ir.IrFunction[], report_counts: ref mut usize[], bytes: ref mut u8[]): x86_native.ObjectResult {
+    args: ref usize[], functions: ref ir.IrFunction[], report_counts: ref mut usize[], bytes: ref mut u8[], imports: ref loader.ImportEdge[]): x86_native.ObjectResult {
     mut selected: ir.IrFunction[] = array_new()
     if (settings.passes & 4112) != 0 {
         let pruned = optimize.prune((settings.passes & 4096) != 0, program, functions, blocks, ops, exprs, args, selected, report_counts) else {
             return x86_native.ObjectResult(some(diag.make(0, "E_INTERNAL", 0, 0, "failed to remap called functions")), false, 0)
         }
-        return target_object(pruned, settings, layouts, fields, slots, contracts, blocks, ops, exprs, args, selected, report_counts, bytes)
+        return target_object(pruned, settings, layouts, fields, slots, contracts, blocks, ops, exprs, args, selected, report_counts, bytes, imports)
     }
-    return target_object(program, settings, layouts, fields, slots, contracts, blocks, ops, exprs, args, functions, report_counts, bytes)
+    return target_object(program, settings, layouts, fields, slots, contracts, blocks, ops, exprs, args, functions, report_counts, bytes, imports)
 }
 
 fn target_object(program: ir.Program, settings: Settings, layouts: ref semantic.Layout[], fields: ref semantic.Field[], slots: ref u16[],
     contracts: ref ir.Contract[], blocks: ref ir.IrBlock[], ops: ref ir.IrOp[], exprs: ref mut ir.IrExpr[],
-    args: ref usize[], functions: ref ir.IrFunction[], report_counts: ref mut usize[], bytes: ref mut u8[]): x86_native.ObjectResult {
+    args: ref usize[], functions: ref ir.IrFunction[], report_counts: ref mut usize[], bytes: ref mut u8[], imports: ref loader.ImportEdge[]): x86_native.ObjectResult {
     // Rebuild facts after value/CFG rewrites and function ID remapping.
     // Backend-only switches do not mutate the already verified arenas.
     if rewrites(settings.passes) {
@@ -238,6 +244,10 @@ fn target_object(program: ir.Program, settings: Settings, layouts: ref semantic.
     if settings.explain and (settings.passes & 512) != 0 and not tss.explain(exprs) {
         return x86_native.ObjectResult(some(diag.make(0, "E304", 0, 0, "cannot read safety certificates")), false, 0)
     }
+    if settings.kernel {
+        let rejected = kernel_profile.verify(program, functions, contracts, blocks, ops, exprs, args, layouts, fields, imports)
+        if semantic.has_error(rejected) { return x86_native.ObjectResult(rejected, false, 0) }
+    }
     if settings.arm {
         let result = aarch64_native.object(program, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts)
         return x86_native.ObjectResult(result, false, 0)
@@ -246,7 +256,7 @@ fn target_object(program: ir.Program, settings: Settings, layouts: ref semantic.
         let result = i686_native.object(program, i686_native.Platform(settings.windows, settings.cpu.features), layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, settings.passes, report_counts)
         return x86_native.ObjectResult(result, false, 0)
     }
-    return x86_native.object(program, settings.windows, settings.passes, settings.cpu, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, report_counts)
+    return x86_native.object(program, settings.windows, settings.passes, settings.cpu, layouts, slots, contracts, blocks, ops, exprs, args, functions, bytes, report_counts, settings.kernel)
 }
 
 fn link(object: text, executable: text, libraries: ref text[], settings: Settings, compiled: Compilation, packaged: bool): bool {
@@ -474,6 +484,76 @@ fn compile_and_link(input: text, directory: text, output: text?, run: bool, prog
     return 0
 }
 
+// Build a boot protocol ELF, not a disk image. All writes are confined to
+// a private sibling directory and the requested new output file.
+fn kernel_assemble(source: text, output: text): bool {
+    mut args: text[] = array_new()
+    let values = ["-m64", "-c", "-ffreestanding", "-DTICK_BAREMETAL", source, "-o", output]
+    for arg in values {
+        if not array_push(args,arg) { return false }
+    }
+    let status = process_run("cc",args) else { return false }
+    return status == 0
+}
+
+fn kernel_link(input: text, output: text, sdk: text, directory: text): bool {
+    let entry = text_util.path_join(directory,"entry.o") else { return false }
+    let raw = text_util.path_join(directory,"raw.o") else { return false }
+    let cpu = text_util.path_join(directory,"cpu.o") else { return false }
+    let entry_source = text_util.path_join(sdk,"../native/kernel/limine_entry.S") else { return false }
+    let raw_source = text_util.path_join(sdk,"../native/system/x86_64_raw.S") else { return false }
+    let cpu_source = text_util.path_join(sdk,"../native/system/x86_64_kernel.S") else { return false }
+    let script = text_util.path_join(sdk,"../native/kernel/limine.ld") else { return false }
+    if not kernel_assemble(entry_source,entry) or not kernel_assemble(raw_source,raw) or not kernel_assemble(cpu_source,cpu) {
+        print("error[E_KERNEL_LINK]: cannot assemble SDK bridges; install the AMD64 C compiler")
+        return false
+    }
+    mut args: text[] = array_new()
+    let values = ["-m","elf_x86_64","-static","--fatal-warnings","--gc-sections","-z","max-page-size=0x1000","-z","noexecstack","-T",script,"-o",output,entry,input,raw,cpu]
+    for arg in values {
+        if not array_push(args,arg) { return false }
+    }
+    let status = process_run("ld",args) else { print("error[E_KERNEL_LINK]: cannot start GNU ld")
+        return false }
+    if status != 0 { print("error[E_KERNEL_LINK]: linking failed; define export C fn kernel_main()")
+        return false }
+    return true
+}
+
+fn build_kernel(input: text, output: text): i32 {
+    if not linux_target(host_io.host_target()) {
+        print("error: build-kernel currently requires a Linux x86-64 host")
+        return 1
+    }
+    if text_util.text_eq(input,output) { return 2 }
+    let destination = explicit_path(output) else { return 1 }
+    if host_io.path_test("-e",destination) or host_io.path_test("-L",destination) {
+        print("error: kernel output already exists; choose a new path")
+        return 1
+    }
+    let sdk = host_io.environment("TICK_STDLIB") else {
+        print("error: set TICK_STDLIB to the installed or checkout stdlib directory")
+        return 1
+    }
+    let directory = host_io.reserve_directory(text_util.path_dir(destination),".tick-kernel-") else { return 1 }
+    let object = text_util.path_join(directory,"kernel.o") else { return 1 }
+    let elf = text_util.path_join(directory,"kernel.elf") else { return 1 }
+    let settings = Settings(16,false,x86_cpu.Cpu(0,false),"generic",false,false,false,
+        package_root(text_util.path_dir(input)),true,false,true,loader.default_limits())
+    let status = compile_only(input,object,false,settings)
+    let linked = status == 0 and kernel_link(object,elf,sdk,directory)
+    let published = linked and host_io.link_new(elf,destination)
+    let values = ["kernel.o","kernel.elf","entry.o","raw.o","cpu.o"]
+    for name in values {
+        let file = text_util.path_join(directory,name) else { continue }
+        let _ = host_io.remove_file(file)
+    }
+    let _removed = host_io.remove_directory(directory)
+    if not published { return 1 }
+    print("built kernel ELF {destination} (Limine base revision 3)")
+    return 0
+}
+
 fn help() {
     print("Tick native compiler")
     print("")
@@ -496,6 +576,8 @@ fn help() {
     print("                                      Package a public interface and native objects")
     print("  emit-library-object <source> <object> [--target <triple>]")
     print("                                      Compile exported functions into a native library object")
+    print("  build-kernel <source> <new.elf>       Build an experimental higher-half Limine ELF")
+    print("  emit-kernel-object <source> <object>  Experimental integer-only AMD64 kernel object")
     print("  add <library.tkl|GitHub URL[@pin]>   Add a library to project.tkc and tick.lock")
     print("  --update [--check | --rollback]     Update or restore a managed Linux SDK")
     print("  --update --archive FILE SHA256      Use a verified local SDK archive")
@@ -740,7 +822,7 @@ fn command_target(located: project.Input, target_name: text, architecture_name: 
     }
     let dependencies = if located.manifest { located.root } else { package_root(located.root) }
     let settings = Settings(passes | located.settings.passes, explain or located.settings.explain,
-        cpu, architecture_name, windows, small, arm, dependencies, false, text_len(located.settings.graphics_backend) != 0, located.settings.limits)
+        cpu, architecture_name, windows, small, arm, dependencies, false, text_len(located.settings.graphics_backend) != 0, false, located.settings.limits)
     if not optimize.compatible(settings.passes, not small and not arm, arm) { return 1 }
     if check {
         let status = compile_only(source, "", true, settings)
@@ -1000,7 +1082,7 @@ fn doctor(): i32 {
     let libraries: text[] = array_new()
     let host = host_io.host_target()
     let settings = Settings(0, false, x86_cpu.Cpu(0, false), "generic", windows_target(host) or small_windows(host),
-        small_linux(host) or small_windows(host), arm_linux(host), "", false, false, loader.default_limits())
+        small_linux(host) or small_windows(host), arm_linux(host), "", false, false, false, loader.default_limits())
     let result = if written { build(source, directory, none, true, arguments, libraries, settings) } else { 1 }
     let removed = host_io.remove_file(source)
     let closed = host_io.remove_directory(directory)
@@ -1027,7 +1109,7 @@ fn pack_units(name: text, version: text, path: text, output: text, input: text):
     for code in 1..3 {
         mut artifacts: text[] = array_new()
         mut bytes: u8[] = array_new()
-        let settings = Settings(16, false, x86_cpu.Cpu(0, false), "generic", code == 2, false, false, "", true, false, loader.default_limits())
+        let settings = Settings(16, false, x86_cpu.Cpu(0, false), "generic", code == 2, false, false, "", true, false, false, loader.default_limits())
         let result = compile_unit(input, source, false, settings, "", artifacts, bytes)
         if result.status != 0 or not tkl.encode_object(u8(code), bytes, encoded) { return false }
     }
@@ -1191,6 +1273,21 @@ fn main(): i32 {
         print("added {input}")
         return 0
     }
+    if text_util.text_eq(name,"build-kernel") {
+        if count != 3 { return usage() }
+        let input = arg_at(1) else { return 2 }
+        let output = arg_at(2) else { return 2 }
+        return build_kernel(input,output)
+    }
+    let kernel = text_util.text_eq(name, "emit-kernel-object")
+    if kernel {
+        if count != 3 { return usage() }
+        let input = arg_at(1) else { return 2 }
+        let output = arg_at(2) else { return 2 }
+        if text_util.text_eq(input, output) { return 2 }
+        return compile_only(input, output, false, Settings(16, false, x86_cpu.Cpu(0, false), "generic",
+            false, false, false, package_root(text_util.path_dir(input)), true, false, true, loader.default_limits()))
+    }
     let library = text_util.text_eq(name, "emit-library-object")
     if library or text_util.text_eq(name, "emit-object") {
         if count != 3 and count != 5 { return usage() }
@@ -1205,6 +1302,12 @@ fn main(): i32 {
             let flag = arg_at(3) else { return usage() }
             let target = arg_at(4) else { return usage() }
             if not text_util.text_eq(flag, "--target") { return usage() }
+            if text_util.text_eq(target, "x86_64-none") {
+                if not library { print("error: use emit-kernel-object for this experimental target")
+                    return 2 }
+                return compile_only(input, output, false, Settings(16, false, x86_cpu.Cpu(0, false), "generic",
+                    false, false, false, package_root(text_util.path_dir(input)), true, false, true, loader.default_limits()))
+            }
             arm = arm_linux(target)
             small = small_linux(target) or small_windows(target)
             windows = windows_target(target) or small_windows(target)
@@ -1212,7 +1315,7 @@ fn main(): i32 {
         }
         let passes: u16 = if library { 16 } else { 0 }
         return compile_only(input, output, false, Settings(passes, false, x86_cpu.Cpu(0, false), "generic",
-            windows, small, arm, package_root(text_util.path_dir(input)), library, false, loader.default_limits()))
+            windows, small, arm, package_root(text_util.path_dir(input)), library, false, false, loader.default_limits()))
     }
     return command(name, count)
 }

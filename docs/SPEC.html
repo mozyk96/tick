@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tick 1.1.1 · Language</title><style>
+<title>Tick 1.1.4 · Language</title><style>
 *{box-sizing:border-box}body{margin:0;color:#192e38;background:#fafbf9;font:17px/1.6 system-ui,sans-serif}
 header{background:#123746;color:white}nav,main{max-width:72rem;margin:auto;padding:1.2rem 5%}
 nav{display:flex;gap:1.4rem;flex-wrap:wrap}nav strong{margin-right:auto}nav a{color:#cef9ed}
@@ -13,7 +13,7 @@ pre code{font-size:1em;background:none;padding:0}table{display:block;overflow:au
 td,th{border:1px solid #ccdcd7;vertical-align:top;text-align:left;padding:.6em}th{background:#e7f0ec}
 p,li{overflow-wrap:anywhere}main{padding-bottom:6em}h2:target{color:#007361}
 </style></head>
-<body><header><nav><strong>Tick 1.1.1</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a></nav></header>
+<body><header><nav><strong>Tick 1.1.4</strong><a href="API.html">API reference</a> <a href="SDK.html">SDK guide</a> <a href="SPEC.html">Language</a> <a href="KERNEL.html">Kernel development</a></nav></header>
 <main><h1 id="tick-language--implemented-grammar-rc3">Tick language — implemented grammar (RC.3)</h1>
 <p>RC.1 compatibility spellings are retained temporarily for the RC.3 SDK migration.
 The canonical target syntax is specified in <a href="../RC2_DESIGN.md">RC2_DESIGN</a>.</p>
@@ -509,7 +509,9 @@ The old chained <code>else if</code> spelling is rejected. RC.3 also rejects leg
 <code>loop { ... }</code>, short expression-bodied functions, and implicit C ABI
 function declarations. <code>let mut</code> and <code>mut</code> remain accepted.
 Target tests such as <code>if target.os == linux</code> and <code>if target.arch == x86_64</code>
-select their branch during compilation. Target tests support equality,
+select their branch during compilation. The experimental kernel object mode
+recognizes <code>target.os == baremetal</code> and does not select Linux or Windows branches.
+See <a href="KERNEL.html">the kernel guide</a>. Target tests support equality,
 inequality, and boolean combinations of target tests. Only the selected
 branch is type checked and emitted. CPU profile tests use the requested
 build profile as a string literal, e.g. <code>target.cpu == &quot;x86-64-v3&quot;</code>.
