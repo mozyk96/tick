@@ -1,0 +1,44 @@
+name: Kernel boot gate
+on:
+  push:
+    branches:
+      - master
+      - dev/tick-1.2.0-kernel
+    paths:
+      - 'bootstrap/**'
+      - 'stdlib/**'
+      - 'native/kernel/**'
+      - 'native/system/**'
+      - 'tests/**'
+      - '.github/workflows/kernel-boot.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bios:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install VM tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential zstd qemu-system-x86 xorriso
+      - name: Fetch pinned compatible Limine
+        run: |
+          git init "$RUNNER_TEMP/limine"
+          git -C "$RUNNER_TEMP/limine" remote add origin https://github.com/limine-bootloader/limine.git
+          git -C "$RUNNER_TEMP/limine" fetch --depth 1 origin 7a9013f305de0bea1f6310e76e7baba30499fef0
+          git -C "$RUNNER_TEMP/limine" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/limine" rev-parse HEAD)" = 7a9013f305de0bea1f6310e76e7baba30499fef0
+          make -C "$RUNNER_TEMP/limine"
+          echo "$RUNNER_TEMP/limine" >> "$GITHUB_PATH"
+          echo "TICK_LIMINE_DIR=$RUNNER_TEMP/limine" >> "$GITHUB_ENV"
+      - name: Self-host candidate
+        run: sh bootstrap/bootstrap.sh --dev
+      - name: Kernel compiler tests
+        run: TICK="$PWD/build/tick" python3 -B tests/run_tests.py --filter kernel_
+      - name: Real BIOS boot
+        run: sh bootstrap/verify_kernel_boot.sh build/tick
