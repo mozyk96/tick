@@ -26,7 +26,7 @@ typedef struct {
   uint32_t id; int width,height,pending_w,pending_h,headless,configured,closed,failed;
   int32_t px,py; uint32_t button_serial,clipboard_serial;
   struct wl_display *display; void *registry,*compositor,*wm,*seat,*pointer,*keyboard,*surface,*xdg,*top,*egl_window;
-  void *decoration_manager,*decoration;
+  void *decoration_manager,*decoration; int client_chrome,decoration_mode,maximized;
   void *data_manager,*data_device,*data_source,*data_offer,*pending_offer; int offer_mime,pending_mime; char *clipboard; size_t clipboard_len;
   EGLDisplay ed; EGLContext ec; EGLSurface es;
   GLuint builtin,svg_program,text_program,mesh_program,scene,custom[MAX_SHADERS]; int scene_w,scene_h; TextCache text_cache[TEXT_CACHE]; uint64_t text_clock; char family[256]; uint32_t shader_ids[MAX_SHADERS],next_shader;
@@ -36,6 +36,7 @@ typedef struct {
 } Window;
 static Window windows[MAX_WINDOWS];
 static uint32_t next_id=1;
+static int next_client_chrome;
 static Window *current_context;
 static char global_error[4096];
 static pthread_once_t owner_once=PTHREAD_ONCE_INIT;
@@ -161,11 +162,11 @@ static void global(void*d,void*r,uint32_t name,const char*iface,uint32_t version
   else if(!strcmp(iface,"wl_data_device_manager")&&!w->data_manager)w->data_manager=bind(r,name,&wl_data_device_manager_interface);
   clipboard_init(w);
 }
-static void decoration_configure(void*d,void*p,uint32_t mode){(void)d;(void)p;(void)mode;}
+static void decoration_configure(void*d,void*p,uint32_t mode){(void)p;Window*w=d;w->decoration_mode=(int)mode;}
 static void (*decoration_listener[])(void)={(void(*)(void))decoration_configure};
 static void global_remove(void*d,void*r,uint32_t name){(void)d;(void)r;(void)name;}
 static void (*reg_listener[])(void)={(void(*)(void))global,(void(*)(void))global_remove};
-static void toplevel_configure(void*d,void*p,int32_t width,int32_t height,struct wl_array*states){(void)p;(void)states;Window*w=d;w->pending_w=width;w->pending_h=height;}
+static void toplevel_configure(void*d,void*p,int32_t width,int32_t height,struct wl_array*states){(void)p;Window*w=d;w->pending_w=width;w->pending_h=height;w->maximized=0;if(states&&states->data){const uint32_t*values=states->data;for(size_t i=0;i<states->size/sizeof(*values);i++)if(values[i]==1u)w->maximized=1;}}
 static void toplevel_close(void*d,void*p){(void)p;Window*w=d;w->closed=1;queue(w,1,0,0);}
 static void (*top_listener[])(void)={(void(*)(void))toplevel_configure,(void(*)(void))toplevel_close};
 static void surface_configure(void*d,void*p,uint32_t serial){
@@ -261,7 +262,7 @@ static int init_wayland(Window*w){
   if(w->decoration_manager){
     w->decoration=CREATE(w->decoration_manager,1,zxdg_toplevel_decoration_v1_interface,NULL,w->top);
     if(!w->decoration||LISTEN(w->decoration,decoration_listener,w)<0){fail(w,"Wayland decoration initialization failed");return 0;}
-    REQUEST(w->decoration,1,2u); /* server_side */
+    REQUEST(w->decoration,1,w->client_chrome?1u:2u);
   }
   REQUEST(w->top,2,"Tick");REQUEST(w->top,3,"org.tick.tlgp");REQUEST(w->surface,6);
   for(int i=0;i<50&&!w->configured&&!w->closed;i++)if(!pump(w,100)){fail(w,"Wayland initial configure failed");return 0;}
@@ -297,7 +298,7 @@ uint32_t tlgp_native_open_backend(uint32_t width,uint32_t height,uint32_t headle
   global_error[0]=0;if(!width||!height||width>MAX_SIZE||height>MAX_SIZE||headless>1||backend>2){fail(NULL,"invalid surface dimensions or mode");return 0;}
   Window*w=NULL;for(int i=0;i<MAX_WINDOWS;i++)if(!windows[i].id){w=&windows[i];break;}
   if(!w||!next_id){fail(NULL,"window capacity exhausted");return 0;}
-  w->id=next_id++;w->next_shader=1;w->width=width;w->height=height;w->headless=headless;w->px=w->py=-1;
+  w->id=next_id++;w->next_shader=1;w->width=width;w->height=height;w->headless=headless;w->px=w->py=-1;w->client_chrome=next_client_chrome;next_client_chrome=0;
   scan_adapters();gpu_locked=1;
   if(!headless&&!init_wayland(w)){fail(NULL,w->log[0]?w->log:"Wayland initialization failed");cleanup(w);return 0;}
   int ok=0;
@@ -318,6 +319,10 @@ int32_t tlgp_native_event_a(uint32_t id){Window*w=get(id);return w?w->last.a:0;}
 int32_t tlgp_native_event_b(uint32_t id){Window*w=get(id);return w?w->last.b:0;}
 int32_t tlgp_native_event_x(uint32_t id){Window*w=get(id);return w?w->last.x:-1;}
 int32_t tlgp_native_event_y(uint32_t id){Window*w=get(id);return w?w->last.y:-1;}
+uint32_t tlgp_native_prefer_client_chrome(void){if(!on_thread())return 0;next_client_chrome=1;return 1;}
+uint32_t tlgp_native_client_chrome(uint32_t id){Window*w=get(id);return w&&w->client_chrome&&(!w->decoration_manager||w->decoration_mode!=2);}
+uint32_t tlgp_native_minimize(uint32_t id){Window*w=get(id);if(!w||!w->top)return 0;REQUEST(w->top,13);return 1;}
+uint32_t tlgp_native_maximized(uint32_t id){Window*w=get(id);return w&&w->maximized;}
 uint32_t tlgp_native_move(uint32_t id){Window*w=get(id);if(!w||!w->top||!w->seat||!w->button_serial)return 0;REQUEST(w->top,5,w->seat,w->button_serial);w->button_serial=0;return 1;}
 uint32_t tlgp_native_min_size(uint32_t id,uint32_t width,uint32_t height){Window*w=get(id);if(!w||!w->top||width>MAX_SIZE||height>MAX_SIZE)return 0;REQUEST(w->top,8,(int32_t)width,(int32_t)height);REQUEST(w->surface,6);return 1;}
 uint32_t tlgp_native_maximize(uint32_t id,uint32_t yes){Window*w=get(id);if(!w||!w->top)return 0;if(yes)REQUEST(w->top,9);else REQUEST(w->top,10);return 1;}

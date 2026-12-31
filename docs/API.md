@@ -1787,6 +1787,10 @@ public fn alive(window: Window): bool
 public fn accelerated(window: Window): bool
 public fn size(window: Window): tlgp.Size
 public fn pump(window: Window, milliseconds: u32 = 0): bool
+public fn prefer_client_chrome(): bool
+public fn client_chrome(window: Window): bool
+public fn minimize(window: Window): bool
+public fn maximized(window: Window): bool
 public fn begin_move(window: Window): bool
 public fn minimum_size(window: Window,width: u32,height: u32): bool
 public fn maximize(window: Window, yes: bool = true): bool

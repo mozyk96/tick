@@ -86,7 +86,7 @@ fn launch(worker: text,source: text,prefix: text,options: backend.Options,config
 fn complete(bindings: ref mut gld.Binding[],result: u32,configure_path: bool): bool {
     let title = if result == 0 or result == 8 { "Tick is ready" } else { "Setup failed" }
     let status = if result == 8 { "Installed. PATH integration needs attention." } elif result != 0 { "Setup returned error {result}. See terminal output." } elif configure_path { "Open a new terminal and run tick --version." } else { "Installed. PATH was left unchanged." }
-    return page(bindings,2) and gld.set_binding(bindings,"title",title) and gld.set_binding(bindings,"status",status) and gld.set_binding(bindings,"retry",if result != 0 and result != 8 { "true" } else { "false" }) and gld.set_binding(bindings,"finish",if result != 0 and result != 8 { "Close" } else { "Done" })
+    return page(bindings,2) and gld.set_binding(bindings,"result_icon",if result == 0 or result == 8 { "✓" } else { "!" }) and gld.set_binding(bindings,"result_color",if result == 0 or result == 8 { "#b6efd0" } else { "#ffb7c3" }) and gld.set_binding(bindings,"result_background",if result == 0 or result == 8 { "#252d29" } else { "#39282e" }) and gld.set_binding(bindings,"title",title) and gld.set_binding(bindings,"status",status) and gld.set_binding(bindings,"retry",if result != 0 and result != 8 { "true" } else { "false" }) and gld.set_binding(bindings,"finish",if result != 0 and result != 8 { "Close" } else { "Done" })
 }
 
 fn activity(window: gpu.Window,phase: u64): bool {
@@ -120,9 +120,13 @@ fn main(): i32 {
     if not gld.set_binding(bindings,"font",body_font) or not gld.set_binding(bindings,"titlefont",title_font) { return 2 }
     if not page(bindings,0) or not gld.set_binding(bindings,"prefix",prefix) or not gld.set_binding(bindings,"docs","true") or not gld.set_binding(bindings,"examples","true") or not gld.set_binding(bindings,"graphics","true") or not gld.set_binding(bindings,"path","true") or not gld.set_binding(bindings,"status","") or not gld.set_binding(bindings,"finish","Done") or not gld.set_binding(bindings,"retry","false") or not gld.set_binding(bindings,"title","Tick is ready") { return 2 }
     if not refresh_installation(bindings,prefix) { return 2 }
+    if not preview { let _ = gpu.prefer_client_chrome() }
     let window = if preview { gpu.headless_configured(720,560,gpu.config("opengl","auto",false)) } else { gpu.open_configured("Tick Setup",720,560,gpu.config(if target.os == linux { "opengl" } else { "auto" },"auto",false)) } else error cause { print(gpu.last_error() else "Cannot open window")
         return 3 }
     defer gpu.close_if_open(window)
+    let mut chrome = preview or gpu.client_chrome(window)
+    let mut maximized = false
+    if not gld.set_binding(bindings,"chrome",if chrome { "true" } else { "false" }) or not gld.set_binding(bindings,"max_icon","□") or not gld.set_binding(bindings,"result_icon","✓") or not gld.set_binding(bindings,"result_color","#b6efd0") or not gld.set_binding(bindings,"result_background","#252d29") { return 2 }
     if not preview { let _ = gpu.minimum_size(window,640,560) }
     let mut widgets: glide.Widget[] = array_new()
     let mut actions: gld.Action[] = array_new()
@@ -157,13 +161,29 @@ fn main(): i32 {
     let mut last = time.monotonic_millis() else 0
     while gpu.alive(window) {
         if not gpu.pump(window,8) { return 5 }
+        let current_chrome = gpu.client_chrome(window)
+        let current_maximized = gpu.maximized(window)
+        if current_chrome != chrome or current_maximized != maximized {
+            chrome = current_chrome
+            maximized = current_maximized
+            if not gld.set_binding(bindings,"chrome",if chrome { "true" } else { "false" }) or not gld.set_binding(bindings,"max_icon",if maximized { "❐" } else { "□" }) or not resolve(window,doc,bindings,widgets,actions) { return 4 }
+        }
         while true {
             let event = gpu.next_event(window) else { break }
             if event.kind == gpu.close_event() { return 0 }
             if event.kind == gpu.resize_event() {
                 if not resolve(window,doc,bindings,widgets,actions) { return 4 }
             }
-            if working { continue }
+            if chrome and event.kind == gpu.press_event() and event.a == 272 and event.y >= 24 and event.y < 58 {
+                let size = gpu.size(window)
+                let right = checked_cast<i32>(size.width/2 + 296) else 0
+                let left = checked_sub(right,592) else 0
+                let end = checked_sub(right,126) else 0
+                if event.x >= left and event.x < end {
+                    let _ = gpu.begin_move(window)
+                    continue
+                }
+            }
             let dispatch = gui.dispatch(widgets,event,state)
             state = dispatch.state
             if event.kind == gpu.motion_event() or event.kind == gpu.press_event() or event.kind == gpu.release_event() or event.kind == gpu.leave_event() { drag = animation.pointer_update(drag,state,f64(event.x),f64(event.y)) }
@@ -182,6 +202,11 @@ fn main(): i32 {
             }
             let action = gld.action(actions,id) else ""
             if strings.equal(action,"exit") { return 0 }
+            if strings.equal(action,"minimize") { let _ = gpu.minimize(window)
+                continue }
+            if strings.equal(action,"maximize") { let _ = gpu.maximize(window,not maximized)
+                continue }
+            if working { continue }
             if strings.equal(action,"back") {
                 selection = focus.initial()
                 while motions.len() != 0 { let _ = motions.pop() }

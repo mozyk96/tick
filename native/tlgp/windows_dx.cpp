@@ -294,6 +294,10 @@ EVENT_GET(a,a) EVENT_GET(b,b) EVENT_GET(x,x) EVENT_GET(y,y)
 #undef EVENT_GET
 extern "C" int32_t tlgp_native_x(uint32_t id){Window*w=get(id);return w?w->px:-1;}
 extern "C" int32_t tlgp_native_y(uint32_t id){Window*w=get(id);return w?w->py:-1;}
+extern "C" uint32_t tlgp_native_prefer_client_chrome(void){return 0;}
+extern "C" uint32_t tlgp_native_client_chrome(uint32_t id){(void)id;return 0;}
+extern "C" uint32_t tlgp_native_minimize(uint32_t id){Window*w=get(id);if(!w||!w->hwnd)return 0;ShowWindow(w->hwnd,SW_MINIMIZE);return 1;}
+extern "C" uint32_t tlgp_native_maximized(uint32_t id){Window*w=get(id);return w&&w->hwnd&&IsZoomed(w->hwnd);}
 extern "C" uint32_t tlgp_native_move(uint32_t id){Window*w=get(id);if(!w||!w->hwnd)return 0;ReleaseCapture();PostMessageW(w->hwnd,WM_NCLBUTTONDOWN,HTCAPTION,0);return 1;}
 extern "C" uint32_t tlgp_native_min_size(uint32_t id,uint32_t width,uint32_t height){Window*w=get(id);if(!w||!w->hwnd||width>MAX_SIZE||height>MAX_SIZE)return 0;w->min_width=(int)width;w->min_height=(int)height;return 1;}
 extern "C" uint32_t tlgp_native_maximize(uint32_t id,uint32_t value){Window*w=get(id);if(!w||!w->hwnd)return 0;ShowWindow(w->hwnd,value?SW_MAXIMIZE:SW_RESTORE);return 1;}

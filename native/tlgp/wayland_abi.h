@@ -3,9 +3,10 @@
 /* ABI subset of libwayland-client and stable xdg-shell v1.
    Uses system libraries; no bundled compositor or replacement graphics driver. */
 #include <stdint.h>
+#include <stddef.h>
 struct wl_proxy;
 struct wl_display;
-struct wl_array;
+struct wl_array { size_t size,alloc; void *data; };
 struct wl_interface;
 struct wl_message { const char *name, *signature; const struct wl_interface **types; };
 struct wl_interface { const char *name; int version, method_count; const struct wl_message *methods; int event_count; const struct wl_message *events; };
