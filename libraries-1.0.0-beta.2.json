@@ -1,0 +1,41 @@
+{
+  "libraries": {
+    "glide": {
+      "info": {
+        "requires": {
+          "math": "^1.0.0",
+          "phys": "^1.0.0",
+          "tlgp": "1.1.0"
+        },
+        "version": "2.0.0"
+      },
+      "sha256": "01d6947fe435bc96458a300f64c7305b79ac36a499f9d1e0ff18035977e9fdf5"
+    },
+    "math": {
+      "info": {
+        "requires": {},
+        "version": "1.0.0"
+      },
+      "sha256": "739cdc27817826f5f33c429e196a3ea5bed0050bfb33f47bba1c6d43fc54e8bf"
+    },
+    "phys": {
+      "info": {
+        "requires": {
+          "math": "^1.0.0"
+        },
+        "version": "1.1.0"
+      },
+      "sha256": "3b64d364b894a566a7c0722e009b5f5660777ef2610ea6f39f003f8d2383d9e6"
+    },
+    "tlgp": {
+      "info": {
+        "requires": {
+          "math": "^1.0.0"
+        },
+        "version": "1.1.0"
+      },
+      "sha256": "536657c78b440797bd4ee81300301536b084174c82f76d8d8714fa1d2cdd0e11"
+    }
+  },
+  "sdk": "1.0.0-beta.2"
+}
