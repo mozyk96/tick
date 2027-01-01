@@ -42,3 +42,11 @@ The resulting compiler is build/tick; set TICK_STDLIB to the repository's stdlib
 - Updated HTML and Markdown specification; regression covers a migrated multi-module program.
 
 Verification at checkpoint 5: bootstrap development stage1 == stage2; full native integration suite 174 passed, 0 failed, 4 skipped. This does not certify a new packaged SDK, native Windows/Android or hardware runtime.
+
+## Beta.2 checkpoint 6
+
+- Infer a function return type from a local optional binding with an else value or control-flow block, without requiring a redundant annotation.
+- Retain strict fallback, range, ownership and return-path validation; typed Result/try inference is not extended here.
+- Added positive and negative regression tests and the detailed [agent handoff](AGENT_HANDOFF.md).
+
+Verification at checkpoint 6: self-host stage1 == stage2; native integration suite 175 passed, 0 failed, 4 skipped; generated API/HTML matches current Markdown and VERSION (`/usr/bin/python3 docs/render.py --check`). Not a packaged release or new hardware verification.

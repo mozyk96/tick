@@ -1454,8 +1454,15 @@ fn return_hint(ctx: InferContext, id: usize, modules: ref loader.Module[], token
         }
         if binding.tag != 21 and binding.tag != 22 { return none }
         if binding.a != 0 { return infer_annotation(ctx,binding.a,tokens,nodes,imports,declarations,layouts) }
-        if binding.b == 0 or binding.c != 0 or (binding.op & 10) != 0 { return none }
-        return return_hint(ctx,binding.b,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next)
+        if binding.b == 0 or (binding.op & 10) != 0 { return none }
+        let hint = return_hint(ctx,binding.b,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next) else { return none }
+        if binding.c != 0 {
+            // Ordinary optional bindings expose the payload on success.
+            // Lowering still validates the fallback and all control-flow edges.
+            if hint.kind != ir.ty_kind_opt() { return none }
+            return ir.ty_inner(hint)
+        }
+        return some(hint)
     }
     if node.tag == 7 {
         let name = loader.token_text(ctx.source,tokens,node.label) else { return none }

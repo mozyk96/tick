@@ -12,7 +12,7 @@ fn main() {
 
 ## Build Tick from source
 
-This branch contains buildable development [checkpoints](CHECKPOINTS.md) for beta.2. The latest packaged SDK is beta.1.
+This branch contains buildable development [checkpoints](CHECKPOINTS.md) for beta.2. The latest packaged SDK is beta.1. The [agent handoff](AGENT_HANDOFF.md) defines the active development plan.
 
 The historical 1.0.0–2.0.0 series remains available as **Legacy / Experimental**. The restarted 1.0.0-beta series focuses on language consistency and toolchain quality. See [the release plan](docs/ROADMAP.md) and [changelog](CHANGELOG.md).
 Experimental target and language limitations are documented in [the release notes](RELEASE_2.0.0.md).
@@ -81,7 +81,7 @@ small platform adapters bridge operating-system and graphics APIs.
   digests, GitHub installation, and an append-only community index format.
 - **Setup:** native Glide installation UI and a shared verified CLI backend.
 
-**Tick 1.0.0 establishes the stable 1.x API baseline.**
+**The future stable Tick 1.0.0 will establish the 1.x API baseline.**
 See [2.0.0 changes](RELEASE_2.0.0.md), [1.3.0 changes](RELEASE_1.3.0.md), [1.2.0 changes](RELEASE_1.2.0.md), [1.1.4 changes](RELEASE_1.1.4.md), [1.1.3 changes](RELEASE_1.1.3.md), [1.1.2 changes](RELEASE_1.1.2.md), [1.1.1 changes](RELEASE_1.1.1.md) and [1.1.0 changes](RELEASE_1.1.0.md) and [Linux downloads](https://github.com/mozyk96/tick/tree/linux-x86_64).
 Linux x86-64 is the verified reference host. Physical Vulkan, native
 Windows DirectX and additional hosted architectures require separate runtime

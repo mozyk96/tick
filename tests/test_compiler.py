@@ -4531,3 +4531,31 @@ fn main() {
     p.write("main.tk","fn main() { $ }")
     result = p.run_tick(["migrate","main.tk"])
     assert result.returncode != 0 and not result.stdout
+
+@test
+def beta2_inferred_optional_binding_results():
+    p = Scratch('''fn number(flag: bool): i64? {
+    if flag { return some(i64(42)) }
+    return none
+}
+fn choose(flag: bool) {
+    let value = number(flag) else 0
+    return value
+}
+fn otherwise(flag: bool) {
+    let value = number(flag) else { return i64(9) }
+    return value
+}
+fn text_value() {
+    let value = some("Tick") else "other"
+    return value
+}
+fn main() {
+    print(choose(true))
+    print(choose(false))
+    print(otherwise(false))
+    print(text_value())
+}
+''')
+    assert_run(p.build_binary("optional-inference"),0,b"42\n0\n9\nTick\n")
+    expect_error('fn f() { let v = some(1) else "wrong"\n return v }\nfn main() {}', "E215")
