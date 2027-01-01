@@ -186,6 +186,39 @@ fn compile_loaded(check_only: bool, settings: Settings, modules: ref mut loader.
 
 fn rewrites(passes: u16): bool { return (passes & (31 | 1024 | 2048 | 4096)) != 0 }
 
+// Re-run declaration and body analysis in fresh arenas after an independent
+// body failure. A partial IR is never verified, optimized, cached or emitted.
+// Bound replays so a broken project cannot trigger an unbounded compiler cost.
+fn followup_body_errors(settings: Settings, source_count: usize, start: usize,
+    modules: ref loader.Module[], imports: ref loader.ImportEdge[], tokens: ref mut lexer.Lexeme[], nodes: ref mut syntax_expr.Node[]) {
+    mut cursor = start
+    for _attempt in 0..3 {
+        mut original: loader.Module[] = array_new()
+        for i in 0..source_count {
+            let m = array_get(modules,i) else { return }
+            if not array_push(original,m) { return }
+        }
+        mut layouts: semantic.Layout[] = array_new()
+        mut fields: semantic.Field[] = array_new()
+        mut slots: u16[] = array_new()
+        mut contracts: ir.Contract[] = array_new()
+        mut exprs: ir.IrExpr[] = array_new()
+        mut args: usize[] = array_new()
+        mut ops: ir.IrOp[] = array_new()
+        mut blocks: ir.IrBlock[] = array_new()
+        mut functions: ir.IrFunction[] = array_new()
+        let result = lower_program.lower(if settings.small { 32 } else { 64 },settings.windows,not settings.small and not settings.arm,
+            settings.cpu_name,settings.kernel,settings.limits.frame_bytes,original,imports,tokens,nodes,
+            layouts,fields,slots,contracts,exprs,args,ops,blocks,functions,cursor,true)
+        let error = result.error else { return }
+        let body = result.failed_body else { return }
+        if body < cursor or error.module_id >= source_count or text_util.text_eq(error.code,"E_INTERNAL") { return }
+        let _ = report(error,original)
+        let next = checked_add(body,1) else { return }
+        cursor = next
+    }
+}
+
 fn lower_and_emit(check_only: bool, settings: Settings, modules: ref mut loader.Module[],
     imports: ref loader.ImportEdge[], tokens: ref mut lexer.Lexeme[], nodes: ref mut syntax_expr.Node[], bytes: ref mut u8[]): Compilation {
     mut layouts: semantic.Layout[] = array_new()
@@ -203,7 +236,13 @@ fn lower_and_emit(check_only: bool, settings: Settings, modules: ref mut loader.
         contracts, exprs, args, ops, blocks, functions)
     if semantic.has_error(lowered.error) {
         let error = lowered.error else { return Compilation(1, false, 0) }
-        return Compilation(report(error, modules), false, 0)
+        let status = report(error,modules)
+        let body = lowered.failed_body else { return Compilation(status,false,0) }
+        if error.module_id < source_count and not text_util.text_eq(error.code,"E_INTERNAL") {
+            let next = checked_add(body,1) else { return Compilation(status,false,0) }
+            followup_body_errors(settings,source_count,next,modules,imports,tokens,nodes)
+        }
+        return Compilation(status,false,0)
     }
     if check_only {
         if settings.explain and (settings.passes & 512) != 0 and not tss.explain(exprs) { return Compilation(1, false, 0) }

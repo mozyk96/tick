@@ -20,10 +20,11 @@ use project.utf8_runtime_source
 public struct Result {
     public program: ir.Program
     public error: diag.Diag?
+    public failed_body: usize?
 }
 
 fn failed(error: diag.Diag?): Result {
-    return Result(ir.Program(0, false, false, false), error)
+    return Result(ir.Program(0, false, false, false), error, none)
 }
 
 fn internal(): Result {
@@ -179,7 +180,7 @@ public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, ba
     imports: ref loader.ImportEdge[], tokens: ref mut lexer.Lexeme[], nodes: ref mut syntax_expr.Node[],
     layouts: ref mut semantic.Layout[], fields: ref mut semantic.Field[], slots: ref mut u16[], contracts: ref mut ir.Contract[],
     exprs: ref mut ir.IrExpr[], args: ref mut usize[], ops: ref mut ir.IrOp[], blocks: ref mut ir.IrBlock[],
-    functions: ref mut ir.IrFunction[]): Result {
+    functions: ref mut ir.IrFunction[], diagnostic_start: usize = 0, diagnostic_only: bool = false): Result {
     mut flags: u8 = 0
     for i in 0..array_len(modules) {
         let m = array_get(modules, i) else { return internal() }
@@ -237,7 +238,7 @@ public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, ba
     }
 
     mut entry: usize? = none
-    for i in 0..array_len(signatures) {
+    for i in diagnostic_start..array_len(signatures) {
         let sig = array_get(signatures, i) else { return internal() }
         let decl = sig.declaration
         if decl.id != i { return internal() }
@@ -263,8 +264,9 @@ public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, ba
         let error = lower_body.function(m, sig, pointer_bits, windows, amd64, cpu_name, baremetal, array_len(local_bindings), frame_bytes, process_args and user, heap_text, heap_text,
             validator, tokens, nodes, imports, declarations, layouts, fields, slots, signatures,
             params, local_bindings, contracts, exprs, args, ops, blocks, functions)
-        if semantic.has_error(error) { return failed(error) }
+        if semantic.has_error(error) { return Result(ir.Program(0,false,false,false),error,some(i)) }
     }
+    if diagnostic_only { return Result(ir.Program(0,false,false,false),none,none) }
     let start = entry else { return internal() }
     for id in 0..array_len(exprs) {
         let call = array_get(exprs, id) else { return internal() }
@@ -307,7 +309,7 @@ public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, ba
     }
     let verified = range.verify(functions, contracts, blocks, ops, exprs, args, layouts, fields, slots, heap_text, windows and amd64)
     if semantic.has_error(verified) { return failed(verified) }
-    return Result(ir.Program(start, heap_text, process_args, false), none)
+    return Result(ir.Program(start, heap_text, process_args, false), none, none)
 }
 
 // A default entry receives explicit arguments once in source order. Its

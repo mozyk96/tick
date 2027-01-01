@@ -4427,3 +4427,22 @@ def beta1_suggestions_and_lexical_recovery():
     assert result.returncode != 0 and message.count("unterminated quoted literal") == 2 and "main.tk:2:" in message and "main.tk:3:" in message, message
     result = p.run_tick(["build","--profile","fast"])
     assert result.returncode == 2 and "expected debug or release" in diagnostics(result), diagnostics(result)
+
+@test
+def beta2_independent_function_diagnostics():
+    p = Scratch('''fn first(): i32 { return "wrong" }
+fn second(): bool { return "wrong" }
+fn third(): i32 { return "wrong" }
+fn main(): i32 { return 0 }
+''')
+    result = p.run_tick(["check","main.tk"])
+    message = diagnostics(result)
+    assert result.returncode != 0 and message.count("error[E215]") == 3, message
+    assert all(f"main.tk:{line}:" in message for line in (1,2,3)), message
+    result = p.run_tick(["build","main.tk","-o","bad"])
+    assert result.returncode != 0 and not (p.path/"bad").exists(), diagnostics(result)
+    p.write("main.tk", '''fn first(): i32 { return 1 }
+fn second(): bool { return true }
+fn main(): i32 { print(first())\n return 0 }
+''')
+    assert_run(p.build_binary("good"),0,b"1\n")
