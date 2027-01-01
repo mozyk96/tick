@@ -70,3 +70,9 @@ Verification at checkpoint 6: self-host stage1 == stage2; native integration sui
 - Focused tests cover three independent errors, a clean declaration between failures, suppression of cascades after unmatched delimiters, and no executable on failure.
 
 Verification at checkpoint 9: stage1 == stage2; full native integration suite 178 passed, 0 failed, 4 skipped; generated documentation check passed.
+
+## Beta.2 checkpoint 10
+
+- Infer the result from a local `let value = call() else error cause { ... }` when the direct callee explicitly returns `Result<T, E>` with a supported success-payload type.
+- Works for imported calls and text/scalar payloads; normal lowering checks the handler and return paths. Does not infer a propagated Result contract for `try`, create speculative layout, or resolve arbitrary generic/method signatures.
+- Focused tests: 7 passed, 0 failed.

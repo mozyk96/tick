@@ -562,7 +562,7 @@ retain their original checking rules.</p>
 <p>Ordinary unannotated functions infer a result from literals, typed
 parameters, lexical local bindings, constants, arithmetic and conditional
 expressions, scalar conversions, optional constructors, record constructors
-and fields, ordinary calls including forward and imported calls, and the payload of an ordinary optional binding with an else fallback, and elements read from local fixed arrays or annotated array parameters. The fallback and the success path are still checked by normal lowering.
+and fields, ordinary calls including forward and imported calls, and the payload of an ordinary optional binding with an else fallback, and elements read from local fixed arrays or annotated array parameters. An explicit Result-returning direct call handled with <code>else error cause</code> can also supply an inferred success-payload type. The fallback and the success path are still checked by normal lowering. An unannotated function using <code>try</code> must still declare its propagated error contract.
 Numeric literals may take a concrete numeric operand's type; an explicitly
 typed value is never implicitly converted. Unresolved/cyclic signatures,
 incompatible returns, and unsupported expressions report <code>E_INFER</code> and

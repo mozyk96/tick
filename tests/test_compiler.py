@@ -4626,3 +4626,32 @@ fn main() {}
     p.write("main.tk", 'fn first() { print(1) }\nfn main() { first() }')
     assert_run(p.build_binary("good"),0,b"1\n")
 
+@test
+def beta2_inferred_result_handler_payload():
+    p = Scratch('''use project.api
+fn choose(flag: bool) {
+    let value = api.read(flag) else error cause { return i64(11) }
+    return value
+}
+fn message(flag: bool) {
+    let value = api.message(flag) else error cause { return "fallback" }
+    return value
+}
+fn main() {
+    print(choose(true))
+    print(choose(false))
+    print(message(true))
+    print(message(false))
+}
+''')
+    p.write("api.tk",'''public fn read(flag: bool): Result<i64, text> {
+    if flag { return i64(42) }
+    return error("no value")
+}
+public fn message(flag: bool): Result<text, i32> {
+    if flag { return "Tick" }
+    return error(1)
+}
+''')
+    assert_run(p.build_binary("handler-payload"),0,b"42\n11\nTick\nfallback\n")
+    expect_error('fn read(): Result<i32, text> { return 1 }\nfn f() { let x = try read()\n return x }\nfn main() {}', "E_INFER")

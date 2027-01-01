@@ -6,7 +6,7 @@
 - Explain malformed call arguments and incompatible backend options with corrective hints.
 - Add structured JSON compiler diagnostics using `TICK_DIAGNOSTICS=json` or `--diagnostics=json`.
 - Add non-destructive `tick migrate` for compatible and historical keyword/operator spellings.
-- Infer function results through ordinary optional bindings with else fallbacks and indexed array elements.
+- Infer function results through ordinary optional bindings with else fallbacks indexed array elements, and handlers of explicitly typed Result calls.
 - Prefer `mut` and `else if` while retaining existing valid equivalents.
 - See [buildable checkpoints](CHECKPOINTS.md) for the verified scope and limitations.
 

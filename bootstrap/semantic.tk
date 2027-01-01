@@ -1430,6 +1430,31 @@ fn infer_global(ctx: InferContext,name: text,tokens: ref lexer.Lexeme[],nodes: r
     return none
 }
 
+// A direct call with an explicitly declared Result has a known success
+// payload even before the Result layout has been interned. Do not infer an
+// error-propagating function signature or invent a Result layout here.
+fn result_call_payload(ctx: InferContext, id: usize, modules: ref loader.Module[], tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
+    imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref Layout[], params: ref Parameter[]): ir.Ty? {
+    let call = loader.mod_node(ctx.source,nodes,id) else { return none }
+    if call.tag != 6 or (call.op & 48) != 0 { return none }
+    let name = loader.token_text(ctx.source,tokens,call.label) else { return none }
+    if call.label == call.c {
+        if infer_local(ctx,call.start,name,tokens,nodes) != none or infer_parameter(ctx,name,tokens,nodes,imports,declarations,layouts,params) != none { return none }
+    }
+    let resolved = resolve_call(ctx.source,call,name,tokens,imports,declarations)
+    let callee = resolved.declaration else { return none }
+    if has_error(resolved.error) or callee.node.tag != 42 or callee.node.b == 0 or synthetic_name(callee.name) { return none }
+    let m = array_get(modules,callee.mod_id) else { return none }
+    let annotation = loader.mod_node(m,nodes,callee.node.b) else { return none }
+    if annotation.tag != 12 or annotation.op != 32 or not lexer.spelling(m.source,loader.mod_token(m,tokens,annotation.label),"Result") { return none }
+    let generic = loader.mod_node(m,nodes,annotation.c) else { return none }
+    if generic.op != 0 or generic.b == 0 or generic.c != generic.label { return none }
+    let sub = InferContext(m,callee.node,array_len(params),ctx.pointer_bits,ctx.wide_scalars)
+    let payload = infer_annotation(sub,generic.a,tokens,nodes,imports,declarations,layouts) else { return none }
+    if payload.kind == ir.ty_kind_void() { return none }
+    return some(payload)
+}
+
 fn return_hint(ctx: InferContext, id: usize, modules: ref loader.Module[], tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
     imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref Layout[], fields: ref Field[], params: ref Parameter[], fuel: ref mut u32[1], depth: u8): ir.Ty? {
     if depth >= 32 { return none }
@@ -1455,7 +1480,10 @@ fn return_hint(ctx: InferContext, id: usize, modules: ref loader.Module[], token
         }
         if binding.tag != 21 and binding.tag != 22 { return none }
         if binding.a != 0 { return infer_annotation(ctx,binding.a,tokens,nodes,imports,declarations,layouts) }
-        if binding.b == 0 or (binding.op & 10) != 0 { return none }
+        if binding.b == 0 or (binding.op & 8) != 0 { return none }
+        if (binding.op & 2) != 0 {
+            return result_call_payload(ctx,binding.b,modules,tokens,nodes,imports,declarations,layouts,params)
+        }
         let hint = return_hint(ctx,binding.b,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next) else { return none }
         if binding.c != 0 {
             // Ordinary optional bindings expose the payload on success.
