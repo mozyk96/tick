@@ -542,14 +542,18 @@ operator restrictions still apply, so `**=` cannot use a mutable base.
 
 ### Inferred function results (2.0 development)
 
-An unannotated root `main()` with a valued return has an `i32` exit status;
+An unannotated root `main()` with a non-void return uses an `i32` exit status;
 falling through that inferred entry returns zero. A root main with no
-valued return retains its void behavior. Explicit result annotations
+valued return, or only a known void expression, retains its void behavior. Explicit result annotations
 retain their original checking rules.
 
-Ordinary unannotated functions infer a result from supported scalar
-literals, typed parameters, explicit scalar conversions, and comparison
-or logical expressions. Complex expressions that cannot be inferred still
+Ordinary unannotated functions infer a result from literals, typed
+parameters, lexical local bindings, constants, arithmetic and conditional
+expressions, scalar conversions, optional constructors, record constructors
+and fields, and ordinary calls including forward and imported calls.
+Numeric literals may take a concrete numeric operand's type; an explicitly
+typed value is never implicitly converted. Unresolved/cyclic signatures,
+incompatible returns, and unsupported expressions report `E_INFER` and
 require an explicit result type; public interfaces and foreign ABI
 declarations should remain explicitly typed. Inference does not authorize
 unchecked numeric conversions or bypass range, ownership, and return-path

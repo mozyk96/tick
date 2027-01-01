@@ -1,0 +1,250 @@
+// Native REPL state is a set of serialized scalar values, not re-executed
+// initializers. No process-owned resources are carried across cell executions.
+use std.text as unicode
+use project.diag
+use project.generics
+use project.host_io
+use project.ir
+use project.lexer
+use project.loader
+use project.lower_program
+use project.semantic
+use project.source_loader
+use project.syntax_expr
+use project.text_util as t
+
+public struct Binding {
+    public name: text
+    public annotation: text
+    public kind: text
+    public mutable: bool
+    public literal: text
+}
+
+public struct Cell {
+    // 1 declaration, 2 binding, 3 assignment, 4 expression, 5 statement.
+    public kind: u8
+    public name: text
+    public annotation: text
+    public mutable: bool
+}
+
+fn report(problem: diag.Diag, modules: ref loader.Module[]) {
+    let message = loader.render_diag(problem,modules) else { print(problem.message)
+        return }
+    print(message)
+}
+
+public fn classify(source: text): Cell? {
+    mut modules: loader.Module[] = array_new()
+    mut tokens: lexer.Lexeme[] = array_new()
+    mut nodes: syntax_expr.Node[] = array_new()
+    let parsed = loader.parse_into(0,"repl","<repl>",source,modules,tokens,nodes)
+    if semantic.has_error(parsed) {
+        let problem = parsed else { return none }
+        report(problem,modules)
+        return none
+    }
+    let m = array_get(modules,0) else { return none }
+    let root = loader.mod_node(m,nodes,m.prog_node) else { return none }
+    if root.b != 1 { print("error: enter one REPL declaration, binding, assignment or expression at a time")
+        return none }
+    let link = loader.mod_node(m,nodes,root.a) else { return none }
+    let item = loader.mod_node(m,nodes,link.a) else { return none }
+    if item.tag == 21 {
+        if item.b == 0 or item.c != 0 or (item.op & 10) != 0 {
+            print("error: session bindings require an initialized scalar; use a function for control-flow bindings")
+            return none
+        }
+        let name = loader.token_text(m,tokens,item.label) else { return none }
+        mut annotation = ""
+        if item.a != 0 {
+            let ty = loader.mod_node(m,nodes,item.a) else { return none }
+            annotation = t.text_slice(source,ty.start,ty.end) else ""
+        }
+        return some(Cell(2,name,annotation,(item.op & 1) != 0))
+    }
+    if item.tag == 29 {
+        let name = loader.token_text(m,tokens,item.label) else { return none }
+        return some(Cell(3,name,"",false))
+    }
+    if item.tag == 22 or item.tag == 41 or item.tag == 42 or item.tag == 43 or item.tag == 45 or item.tag == 46 {
+        return some(Cell(1,"","",false))
+    }
+    if item.tag == 28 {
+        let expr = loader.mod_node(m,nodes,item.a) else { return none }
+        if expr.tag == 6 and expr.label == expr.c {
+            let name = loader.token_text(m,tokens,expr.label) else { return none }
+            if t.text_eq(name,"print") { return some(Cell(5,"","",false)) }
+        }
+        return some(Cell(4,"","",false))
+    }
+    print("error: unsupported REPL cell; put control flow in a function")
+    return none
+}
+
+fn scalar_name(ty: ir.Ty): text? {
+    if ty.kind == ir.ty_kind_int() {
+        let prefix = if ty.signed { "i" } else { "u" }
+        let bits = t.u64_to_text(u64(ty.bits)) else { return none }
+        return t.text_cat(prefix,bits)
+    }
+    if ty.kind == ir.ty_kind_bool() { return some("bool") }
+    if ty.kind == ir.ty_kind_text() { return some("text") }
+    if ty.kind == ir.ty_kind_char() { return some("char") }
+    if ty.kind == ir.ty_kind_f32() { return some("f32") }
+    if ty.kind == ir.ty_kind_f64() { return some("f64") }
+    return none
+}
+
+// Read the real lowered type of the single probe name, rather than guessing
+// it from syntax or the child's printed output. The probe is never executed.
+public fn probe(path: text,source: text,start: usize,end: usize): text? {
+    mut modules: loader.Module[] = array_new()
+    mut imports: loader.ImportEdge[] = array_new()
+    mut tokens: lexer.Lexeme[] = array_new()
+    mut nodes: syntax_expr.Node[] = array_new()
+    let loaded = loader.load_project(path,source,modules,imports,tokens,nodes)
+    if semantic.has_error(loaded) {
+        let problem = loaded else { return none }
+        report(problem,modules)
+        return none
+    }
+    let limits = loader.default_limits()
+    let expanded = generics.expand(false,false,false,"generic",false,limits.generic_instances,modules,imports,tokens,nodes)
+    if semantic.has_error(expanded) {
+        let problem = expanded else { return none }
+        report(problem,modules)
+        return none
+    }
+    mut layouts: semantic.Layout[] = array_new()
+    mut fields: semantic.Field[] = array_new()
+    mut slots: u16[] = array_new()
+    mut contracts: ir.Contract[] = array_new()
+    mut exprs: ir.IrExpr[] = array_new()
+    mut args: usize[] = array_new()
+    mut ops: ir.IrOp[] = array_new()
+    mut blocks: ir.IrBlock[] = array_new()
+    mut functions: ir.IrFunction[] = array_new()
+    let lowered = lower_program.lower(64,false,true,"generic",false,limits.frame_bytes,modules,imports,tokens,nodes,layouts,fields,slots,contracts,exprs,args,ops,blocks,functions)
+    if semantic.has_error(lowered.error) {
+        let problem = lowered.error else { return none }
+        report(problem,modules)
+        return none
+    }
+    for i in 0..array_len(exprs) {
+        let expr = array_get(exprs,i) else { return none }
+        if expr.mod_id == 0 and expr.start == start and expr.end == end and expr.kind == ir.k_local() {
+            let kind = scalar_name(expr.ty) else { print("error: persistent REPL bindings require scalar values")
+                return none }
+            return some(kind)
+        }
+    }
+    print("error: cannot determine the lowered REPL binding type")
+    return none
+}
+
+public fn prelude(declarations: text,bindings: ref Binding[],out: ref mut u8[]): bool {
+    if not t.bytes_push_text(out,"use std.files as tick_repl_files\n") or
+        not t.bytes_push_text(out,declarations) or not t.bytes_push_text(out,"\nfn main(): i32 {{\n") { return false }
+    for i in 0..array_len(bindings) {
+        let b = array_get(bindings,i) else { return false }
+        let keyword = if b.mutable { "mut" } else { "let" }
+        if not t.bytes_push_text(out,"    {keyword} {b.name}: {b.annotation} = {b.literal}\n") { return false }
+    }
+    return true
+}
+
+public fn snapshot_path(dir: text,index: usize): text? {
+    let id = t.u64_to_text(u64(index)) else { return none }
+    let file = t.text_cat("value-",id) else { return none }
+    return t.path_join(dir,file)
+}
+
+public fn emit_snapshot(dir: text,index: usize,name: text,out: ref mut u8[]): bool {
+    let path = snapshot_path(dir,index) else { return false }
+    return t.bytes_push_text(out,"    if not tick_repl_files.write_text(\"{path}\", \"{{") and
+        t.bytes_push_text(out,name) and t.bytes_push_text(out,"}}\") {{ return 1 }}\n")
+}
+
+fn quote(value: text): text? {
+    mut bytes: u8[] = array_new()
+    if not array_push(bytes,34) { return none }
+    for i in 0..text_len(value) {
+        let b = text_byte(value,i) else { return none }
+        if b == 123 or b == 125 or b == 64 or b == 34 or b == 92 {
+            let prefix: u8 = if b == 34 or b == 92 { 92 } else { b }
+            if not array_push(bytes,prefix) or not array_push(bytes,b) { return none }
+        } elif b < 32 {
+            let hi = b / 16
+            let lo = b % 16
+            let h = text_byte("0123456789abcdef",usize(hi)) else { return none }
+            let l = text_byte("0123456789abcdef",usize(lo)) else { return none }
+            if not t.bytes_push_text(bytes,"\\u{{") or not array_push(bytes,h) or not array_push(bytes,l) or not array_push(bytes,125) { return none }
+        } else {
+            if not array_push(bytes,b) { return none }
+        }
+    }
+    if not array_push(bytes,34) { return none }
+    return text_from_utf8(bytes)
+}
+
+fn char_literal(value: text): text? {
+    let scalar = unicode.next_scalar(value,0) else { return none }
+    if scalar.next != text_len(value) { return none }
+    mut out: u8[] = array_new()
+    if not t.bytes_push_text(out,"'\\u{{") { return none }
+    for i in 0..6 {
+        let shift = (5-i)*4
+        let digit = (scalar.value >> u32(shift)) & 15
+        let byte = text_byte("0123456789abcdef",usize(digit)) else { return none }
+        if not array_push(out,byte) { return none }
+    }
+    if not t.bytes_push_text(out,"}}'") { return none }
+    return text_from_utf8(out)
+}
+
+fn float_literal(value: text): text? {
+    // The native print representation uses 9/17 significant digits for
+    // binary32/binary64, enough to round-trip finite IEEE values. Require
+    // one canonical decimal token; NaN and infinities are not source literals.
+    if text_len(value) == 0 or text_len(value) > 64 { return none }
+    let start: usize = if (text_byte(value,0) else 0) == 45 { 1 } else { 0 }
+    let item = lexer.next_lexeme(value,start)
+    if item.start != start or lexer.token_end(item.token) != text_len(value) { return none }
+    if item.token.kind == 4 { return some(value) }
+    if item.token.kind == 3 {
+        for i in start..text_len(value) {
+            let b = text_byte(value,i) else { return none }
+            if b < 48 or b > 57 { return none }
+        }
+        return t.text_cat(value,".0")
+    }
+    return none
+}
+
+fn scalar_literal(kind: text,value: text): text? {
+    if t.text_eq(kind,"text") { return quote(value) }
+    if t.text_eq(kind,"char") { return char_literal(value) }
+    if t.text_eq(kind,"f32") or t.text_eq(kind,"f64") { return float_literal(value) }
+    if t.text_eq(kind,"bool") {
+        if t.text_eq(value,"true") or t.text_eq(value,"false") { return some(value) }
+        return none
+    }
+    if text_len(value) == 0 or text_len(value) > 21 { return none }
+    mut start: usize = 0
+    if (text_byte(value,0) else 0) == 45 { start = 1 }
+    if start == text_len(value) { return none }
+    for i in start..text_len(value) {
+        let b = text_byte(value,i) else { return none }
+        if b < 48 or b > 57 { return none }
+    }
+    return some(value)
+}
+
+public fn read_snapshot(dir: text,index: usize,binding: Binding): Binding? {
+    let path = snapshot_path(dir,index) else { return none }
+    let value = source_loader.read_path_limited(path,65536).source else { return none }
+    let literal = scalar_literal(binding.kind,value) else { return none }
+    return some(Binding(binding.name,binding.annotation,binding.kind,binding.mutable,literal))
+}

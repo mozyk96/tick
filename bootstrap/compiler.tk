@@ -10,6 +10,7 @@ use project.host_io
 use project.ir
 use project.kernel_profile
 use project.range
+use project.repl_state
 use project.tss
 use project.unit_ir
 use project.lexer
@@ -649,7 +650,7 @@ fn help() {
     print("  --update --archive FILE SHA256      Use a verified local SDK archive")
     print("  bind-c HEADER OUTPUT.tk SYMBOL...   Generate validated scalar C declarations (GCC)")
     print("  eval <expression>                   Compile and evaluate one expression")
-    print("  repl                                Experimental expression console")
+    print("  repl                                Native interactive console (scalar session state)")
     print("  completions <bash|fish|zsh>         Print shell completions")
     print("  update <index> <name> <version>     Upgrade one locked registry library")
     print("  libraries                           List installed SDK libraries")
@@ -1303,27 +1304,192 @@ fn eval_expression(expression: text): i32 {
     return status
 }
 
-fn repl(): i32 {
-    if not linux_target(host_io.host_target()) { print("error: repl is currently supported on Linux x86-64")
-        return 2 }
-    print("Tick expression REPL (experimental): expressions run independently; :quit to exit.")
+fn repl_settings(): Settings {
+    return Settings(0,false,x86_cpu.Cpu(0,false),"generic",false,false,false,"",false,false,false,loader.default_limits())
+}
+
+fn repl_clear_snapshots(directory: text,count: usize): bool {
+    if count == 0 { return true }
+    mut args: text[] = array_new()
+    if not array_push(args,"-f") or not array_push(args,"--") { return false }
+    for i in 0..count {
+        let path = repl_state.snapshot_path(directory,i) else { return false }
+        if not array_push(args,path) { return false }
+    }
+    let status = process_run("/bin/rm",args) else { return false }
+    return status == 0
+}
+
+fn repl_commit(directory: text,bindings: ref mut repl_state.Binding[],added: repl_state.Binding?): bool {
+    mut next: repl_state.Binding[] = array_new()
+    for i in 0..array_len(bindings) {
+        let binding = array_get(bindings,i) else { return false }
+        let updated = repl_state.read_snapshot(directory,i,binding) else { return false }
+        if not array_push(next,updated) { return false }
+    }
+    if added != none {
+        let binding = added else { return false }
+        let updated = repl_state.read_snapshot(directory,array_len(bindings),binding) else { return false }
+        if not array_push(next,updated) { return false }
+    }
+    mut size: usize = 0
+    for i in 0..array_len(next) {
+        let entry = array_get(next,i) else { return false }
+        let name_size = checked_add(text_len(entry.name),text_len(entry.annotation)) else { return false }
+        let value_size = checked_add(name_size,text_len(entry.literal)) else { return false }
+        let total = checked_add(size,value_size) else { return false }
+        if total > 262144 { print("error: REPL persistent state exceeds 256 KiB")
+            return false }
+        size = total
+    }
+    if added != none {
+        // Reserve the only new slot before replacing any old values.
+        let updated = array_get(next,array_len(bindings)) else { return false }
+        if not array_push(bindings,updated) { return false }
+    }
+    for i in 0..array_len(next) {
+        let value = array_get(next,i) else { return false }
+        if not array_set(bindings,i,value) { return false }
+    }
+    return true
+}
+
+fn repl_cell(directory: text,path: text,declarations: text,bindings: ref mut repl_state.Binding[],line: text,statement: bool): text {
+    let cell = repl_state.classify(line) else { return declarations }
+    let settings = repl_settings()
+    mut source: u8[] = array_new()
+    if cell.kind == 1 {
+        let candidate = text_util.text_cat3(declarations,line,"\n") else { return declarations }
+        if text_len(candidate) > 262144 { print("error: REPL declaration limit (256 KiB)")
+            return declarations }
+        if not repl_state.prelude(candidate,bindings,source) or not text_util.bytes_push_text(source,"    return 0\n}}\n") or not host_io.write_file(path,source) { return declarations }
+        if compile_only(path,"",true,settings) != 0 { return declarations }
+        let _notice = console.write("defined\n")
+        return candidate
+    }
+    if not repl_state.prelude(declarations,bindings,source) { return declarations }
+    mut added: repl_state.Binding? = none
+    if cell.kind == 2 {
+        if array_len(bindings) >= 128 { print("error: REPL binding limit (128)")
+            return declarations }
+        // Type-check the original initializer without executing it.
+        mut probe: u8[] = array_new()
+        if not repl_state.prelude(declarations,bindings,probe) or not text_util.bytes_push_text(probe,line) or
+            not text_util.bytes_push_text(probe,"\n    print(") { return declarations }
+        let start = array_len(probe)
+        if not text_util.bytes_push_text(probe,cell.name) { return declarations }
+        let end = array_len(probe)
+        if not text_util.bytes_push_text(probe,")\n    return 0\n}}\n") { return declarations }
+        let code = text_from_utf8(probe) else { return declarations }
+        let kind = repl_state.probe(path,code,start,end) else { return declarations }
+        let annotation = if text_len(cell.annotation) == 0 { kind } else { cell.annotation }
+        added = some(repl_state.Binding(cell.name,annotation,kind,cell.mutable,""))
+    }
+    if cell.kind == 4 and not statement {
+        if not text_util.bytes_push_text(source,"    print(") or not text_util.bytes_push_text(source,line) or
+            not text_util.bytes_push_text(source,"\n)\n") { return declarations }
+    } else {
+        if not text_util.bytes_push_text(source,line) or not text_util.bytes_push_text(source,"\n") { return declarations }
+    }
+    for i in 0..array_len(bindings) {
+        let binding = array_get(bindings,i) else { return declarations }
+        if not repl_state.emit_snapshot(directory,i,binding.name,source) { return declarations }
+    }
+    let count = checked_add(array_len(bindings),if added != none { usize(1) } else { usize(0) }) else { return declarations }
+    if added != none {
+        let binding = added else { return declarations }
+        if not repl_state.emit_snapshot(directory,array_len(bindings),binding.name,source) { return declarations }
+    }
+    if not text_util.bytes_push_text(source,"    return 0\n}}\n") or not repl_clear_snapshots(directory,count) or not host_io.write_file(path,source) { return declarations }
+    let args: text[] = array_new()
+    let libraries: text[] = array_new()
+    let status = build(path,directory,none,true,args,libraries,settings)
+    if status == 0 and not repl_commit(directory,bindings,added) {
+        print("error: cannot commit REPL state; previous bindings retained (external side effects cannot be rolled back)")
+    }
+    let _cleaned = repl_clear_snapshots(directory,count)
+    return declarations
+}
+
+fn repl_loop(directory: text,path: text): i32 {
+    let _welcome = console.write("Tick native REPL: let/mut, constants, functions and expressions. :help for commands.\n")
     let mut buffer = zero_bytes(2048)
     let mut state: usize[2] = [0,0]
+    mut declarations = ""
+    mut bindings: repl_state.Binding[] = array_new()
+    mut multiline = false
+    mut pending = ""
     while true {
-        print("tick>")
+        let _prompt = console.write(if multiline { "...\n" } else { "tick>\n" })
         let input = console.read_line(buffer,state,65536) else error cause {
             print("error: could not read expression (error {cause.code})")
             if cause.code == 1 or cause.code == 3 { return 1 }
             continue
         }
         let line = input else { return 0 }
+        if multiline {
+            if text_util.text_eq(line,":cancel") { multiline = false
+                pending = ""
+                continue }
+            if text_util.text_eq(line,":end") {
+                declarations = repl_cell(directory,path,declarations,bindings,pending,false)
+                multiline = false
+                pending = ""
+                continue
+            }
+            let joined = text_util.text_cat3(pending,line,"\n") else { return 1 }
+            if text_len(joined) > 65536 { print("error: multiline cell exceeds 65536 bytes")
+                multiline = false
+                pending = ""
+            } else { pending = joined }
+            continue
+        }
         if text_util.text_eq(line,":quit") or text_util.text_eq(line,":q") { return 0 }
-        if text_util.text_eq(line,":help") { print("Enter a Tick expression; :quit exits. Variables are not retained between expressions.")
+        if text_util.text_eq(line,":help") {
+            print("Expressions; let/mut name = value; name = value; const/use/fn/type/struct/enum. Persistent values: integers, finite floats, bool, char, text.")
+            print(":begin / :end multiline declaration; :cancel; :do <expression> without printing; :vars; :reset; :quit.")
+            continue
+        }
+        if text_util.text_eq(line,":vars") {
+            for i in 0..array_len(bindings) {
+                let binding = array_get(bindings,i) else { return 1 }
+                let keyword = if binding.mutable { "mut" } else { "let" }
+                print("{keyword} {binding.name}: {binding.annotation} = {binding.literal}")
+            }
+            continue
+        }
+        if text_util.text_eq(line,":reset") {
+            while array_len(bindings) != 0 {
+                let _removed = array_pop(bindings) else { return 1 }
+            }
+            declarations = ""
+            print("session reset")
+            continue
+        }
+        if text_util.text_eq(line,":begin") { multiline = true
+            pending = ""
             continue }
         if text_len(line) == 0 { continue }
-        let _status = eval_expression(line)
+        if text_util.text_starts_with(line,":do ") {
+            let expr = text_util.text_slice(line,4,text_len(line)) else { return 1 }
+            declarations = repl_cell(directory,path,declarations,bindings,expr,true)
+        } else {
+            declarations = repl_cell(directory,path,declarations,bindings,line,false)
+        }
     }
     return 0
+}
+
+fn repl(): i32 {
+    if not linux_target(host_io.host_target()) { print("error: repl is currently supported on Linux x86-64")
+        return 2 }
+    let directory = host_io.reserve_directory("/tmp",".tick-repl-") else { return 1 }
+    let path = text_util.path_join(directory,"cell.tk") else { return 1 }
+    let status = repl_loop(directory,path)
+    let cleaned = repl_clear_snapshots(directory,129)
+    let removed = host_io.remove_file(path)
+    let closed = host_io.remove_directory(directory)
+    return if cleaned and removed and closed { status } else { 1 }
 }
 
 fn main(): i32 {

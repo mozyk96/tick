@@ -1267,59 +1267,292 @@ fn function_attributes(source: text, start: usize): u8 {
     }
 }
 
-// Infer simple return expressions before lowering. This is deliberately
-// conservative: no cross-function guessing, implicit cast, or ownership change.
-fn return_hint(m: loader.Module, id: usize, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], params: ref Parameter[], first: usize, pointer_bits: u8, depth: u8): ir.Ty? {
+// Infer signatures without lowering bodies or introducing implicit conversions.
+// The regular body/type/range checks remain authoritative. A bounded search
+// follows lexical locals and ordinary callees; unsupported or cyclic values
+// require an explicit annotation.
+struct InferContext {
+    public source: loader.Module
+    public function: syntax_expr.Node
+    public first: usize
+    public pointer_bits: u8
+}
+
+fn infer_annotation(ctx: InferContext, id: usize, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
+    imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref Layout[]): ir.Ty? {
+    let node = loader.mod_node(ctx.source,nodes,id) else { return none }
+    if node.tag != 12 or (node.op & 238) != 0 { return none }
+    let named = resolve(ctx.source,node,node.c,tokens,imports,declarations)
+    if has_error(named.error) { return none }
+    let typed = type_result(ctx.source,node,named.declaration,tokens,layouts,ctx.pointer_bits,type_result_context())
+    if has_error(typed.error) or ir.ty_is_region(typed.contract.ty) { return none }
+    return some(typed.contract.ty)
+}
+
+// Find the closest enclosing direct declaration, not a same-named local
+// in a sibling branch. A declaration's own initializer sees the outer scope.
+fn infer_local(ctx: InferContext, at: usize, name: text, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[]): syntax_expr.Node? {
+    mut best: syntax_expr.Node? = none
+    mut scope_start: usize = 0
+    mut index = ctx.function.c
+    while index > 0 {
+        let item = loader.mod_node(ctx.source,nodes,index) else { return none }
+        if item.start < ctx.function.start { break }
+        index -= 1
+        if item.start > at or item.end <= at { continue }
+        if item.tag == 26 or item.tag == 32 {
+            let binder = loader.token_text(ctx.source,tokens,item.label) else { continue }
+            if text_util.text_eq(binder,name) and item.start >= scope_start {
+                let body = loader.mod_node(ctx.source,nodes,if item.tag == 26 { item.c } else { item.a }) else { continue }
+                if body.start <= at and at < body.end {
+                    best = some(item)
+                    scope_start = item.start
+                }
+            }
+        }
+        if item.tag == 35 and item.start >= scope_start {
+            let body = loader.mod_node(ctx.source,nodes,item.b) else { continue }
+            let pattern = loader.mod_node(ctx.source,nodes,item.a) else { continue }
+            if pattern.tag == 6 and body.start <= at and at < body.end {
+                mut arg = pattern.a
+                while arg != 0 {
+                    let link = loader.mod_node(ctx.source,nodes,arg) else { return none }
+                    arg = link.b
+                    let variable = loader.mod_node(ctx.source,nodes,link.a) else { return none }
+                    if variable.tag != 2 { continue }
+                    let pname = loader.token_text(ctx.source,tokens,variable.label) else { return none }
+                    if text_util.text_eq(pname,name) {
+                        best = some(item)
+                        scope_start = item.start
+                    }
+                }
+            }
+        }
+        if item.tag != 20 or item.start < scope_start { continue }
+        mut link = item.a
+        while link != 0 {
+            let child = loader.mod_node(ctx.source,nodes,link) else { return none }
+            link = child.b
+            let stmt = loader.mod_node(ctx.source,nodes,child.a) else { return none }
+            if stmt.tag != 21 and stmt.tag != 22 { continue }
+            if stmt.tag == 21 and stmt.end >= at { continue }
+            let local = loader.token_text(ctx.source,tokens,stmt.label) else { return none }
+            if text_util.text_eq(local,name) {
+                best = some(stmt)
+                scope_start = item.start
+            }
+        }
+    }
+    return best
+}
+
+fn infer_parameter(ctx: InferContext, name: text, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
+    imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref Layout[], params: ref Parameter[]): ir.Ty? {
+    if ctx.function.tag != 42 { return none }
+    for i in ctx.first..array_len(params) {
+        let p = array_get(params,i) else { return none }
+        if text_util.text_eq(p.name,name) {
+            if ir.ty_is_region(p.contract.ty) { return none }
+            return some(p.contract.ty)
+        }
+    }
+    mut next = ctx.function.a
+    while next != 0 {
+        let link = loader.mod_node(ctx.source,nodes,next) else { return none }
+        next = link.b
+        let param = loader.mod_node(ctx.source,nodes,link.a) else { return none }
+        let pname = loader.token_text(ctx.source,tokens,param.label) else { return none }
+        if text_util.text_eq(pname,name) and param.op == 0 { return infer_annotation(ctx,param.a,tokens,nodes,imports,declarations,layouts) }
+    }
+    return none
+}
+
+fn plain_literal(ctx: InferContext,id: usize,tokens: ref lexer.Lexeme[],nodes: ref syntax_expr.Node[],depth: u8): u8 {
+    if depth >= 8 { return 0 }
+    let node = loader.mod_node(ctx.source,nodes,id) else { return 0 }
+    if node.tag == 3 { return 1 }
+    if node.tag == 4 { return 2 }
+    if node.tag == 8 and node.op == 45 { return plain_literal(ctx,node.a,tokens,nodes,depth+1) }
+    return 0
+}
+
+fn infer_merge(ctx: InferContext,a: usize,b: usize,lhs: ir.Ty,rhs: ir.Ty,tokens: ref lexer.Lexeme[],nodes: ref syntax_expr.Node[]): ir.Ty? {
+    if ir.ty_eq(lhs,rhs) { return some(lhs) }
+    let al = plain_literal(ctx,a,tokens,nodes,0)
+    let bl = plain_literal(ctx,b,tokens,nodes,0)
+    if al == 1 and rhs.kind == ir.ty_kind_int() { return some(rhs) }
+    if bl == 1 and lhs.kind == ir.ty_kind_int() { return some(lhs) }
+    if al == 2 and (rhs.kind == ir.ty_kind_f32() or rhs.kind == ir.ty_kind_f64()) { return some(rhs) }
+    if bl == 2 and (lhs.kind == ir.ty_kind_f32() or lhs.kind == ir.ty_kind_f64()) { return some(lhs) }
+    return none
+}
+
+fn infer_global(ctx: InferContext,name: text,tokens: ref lexer.Lexeme[],nodes: ref syntax_expr.Node[],visible: bool): syntax_expr.Node? {
+    let root = loader.mod_node(ctx.source,nodes,ctx.source.prog_node) else { return none }
+    mut link = root.a
+    while link != 0 {
+        let item = loader.mod_node(ctx.source,nodes,link) else { return none }
+        link = item.b
+        let constant = loader.mod_node(ctx.source,nodes,item.a) else { return none }
+        if constant.tag != 22 or (visible and (constant.op & 1) == 0) { continue }
+        let cname = loader.token_text(ctx.source,tokens,constant.label) else { return none }
+        if text_util.text_eq(name,cname) { return some(constant) }
+    }
+    return none
+}
+
+fn return_hint(ctx: InferContext, id: usize, modules: ref loader.Module[], tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
+    imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref Layout[], fields: ref Field[], params: ref Parameter[], fuel: ref mut u32[1], depth: u8): ir.Ty? {
     if depth >= 32 { return none }
-    let node = loader.mod_node(m,nodes,id) else { return none }
+    let remaining = array_get(fuel,0) else { return none }
+    if remaining == 0 or not array_set(fuel,0,remaining-1) { return none }
+    let node = loader.mod_node(ctx.source,nodes,id) else { return none }
     if node.tag == 3 { return some(ir.ty_i32()) }
     if node.tag == 4 { return some(ir.ty_f64()) }
     if node.tag == 5 { return some(ir.ty_text()) }
     if node.tag == 153 { return some(ir.ty_char()) }
     if node.tag == 144 or node.tag == 145 { return some(ir.ty_bool()) }
+    let next = depth+1
     if node.tag == 2 {
-        let name = loader.token_text(m,tokens,node.label) else { return none }
-        for i in first..array_len(params) {
-            let p = array_get(params,i) else { return none }
-            if text_util.text_eq(p.name,name) and not ir.ty_is_region(p.contract.ty) { return some(p.contract.ty) }
+        let name = loader.token_text(ctx.source,tokens,node.label) else { return none }
+        let binding = infer_local(ctx,node.start,name,tokens,nodes) else {
+            let param = if ctx.function.tag == 42 { infer_parameter(ctx,name,tokens,nodes,imports,declarations,layouts,params) } else { none }
+            if param != none { return param }
+            let constant = infer_global(ctx,name,tokens,nodes,false) else { return none }
+            let root = loader.mod_node(ctx.source,nodes,ctx.source.prog_node) else { return none }
+            let global = InferContext(ctx.source,root,array_len(params),ctx.pointer_bits)
+            if constant.a != 0 { return infer_annotation(global,constant.a,tokens,nodes,imports,declarations,layouts) }
+            return return_hint(global,constant.b,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next)
         }
+        if binding.tag != 21 and binding.tag != 22 { return none }
+        if binding.a != 0 { return infer_annotation(ctx,binding.a,tokens,nodes,imports,declarations,layouts) }
+        if binding.b == 0 or binding.c != 0 or (binding.op & 10) != 0 { return none }
+        return return_hint(ctx,binding.b,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next)
+    }
+    if node.tag == 7 {
+        let name = loader.token_text(ctx.source,tokens,node.label) else { return none }
+        let base = return_hint(ctx,node.a,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next) else {
+            let base_node = loader.mod_node(ctx.source,nodes,node.a) else { return none }
+            if base_node.tag != 2 { return none }
+            let qualifier = loader.token_text(ctx.source,tokens,base_node.label) else { return none }
+            if infer_local(ctx,node.start,qualifier,tokens,nodes) != none or infer_parameter(ctx,qualifier,tokens,nodes,imports,declarations,layouts,params) != none { return none }
+            let target = loader.find_import(imports,ctx.source.id,qualifier) else { return none }
+            let m = array_get(modules,target) else { return none }
+            let root = loader.mod_node(m,nodes,m.prog_node) else { return none }
+            let global = InferContext(m,root,array_len(params),ctx.pointer_bits)
+            let constant = infer_global(global,name,tokens,nodes,true) else { return none }
+            if constant.a != 0 { return infer_annotation(global,constant.a,tokens,nodes,imports,declarations,layouts) }
+            return return_hint(global,constant.b,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next)
+        }
+        let field = find_field(base,name,layouts,fields) else { return none }
+        return some(field.ty)
     }
     if node.tag == 8 {
         if node.op == 33 { return some(ir.ty_bool()) }
-        return return_hint(m,node.a,tokens,nodes,params,first,pointer_bits,depth + 1)
+        return return_hint(ctx,node.a,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next)
     }
     if node.tag == 9 {
         if node.op == 60 or node.op == 62 or (node.op >= 164 and node.op <= 169) { return some(ir.ty_bool()) }
     }
-    if node.tag == 6 and node.label == node.c and node.b == 1 {
-        let name = loader.token_text(m,tokens,node.label) else { return none }
-        if text_util.text_eq(name,"char") { return some(ir.ty_char()) }
-        let int = integer_type(name,pointer_bits)
-        if int != none { return int }
-        return float_type(name)
+    if node.tag == 9 or node.tag == 10 {
+        let a = if node.tag == 10 { node.b } else { node.a }
+        let b = if node.tag == 10 { node.c } else { node.b }
+        let lhs = return_hint(ctx,a,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next) else { return none }
+        let rhs = return_hint(ctx,b,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next) else { return none }
+        return infer_merge(ctx,a,b,lhs,rhs,tokens,nodes)
+    }
+    if node.tag == 17 {
+        let ty = return_hint(ctx,node.a,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next) else { return none }
+        if ty.kind != ir.ty_kind_opt() { return none }
+        return ir.ty_inner(ty)
+    }
+    if node.tag == 6 {
+        let name = loader.token_text(ctx.source,tokens,node.label) else { return none }
+        if node.label == node.c {
+            if text_util.text_eq(name,"print") { return some(ir.ty_void()) }
+            if infer_local(ctx,node.start,name,tokens,nodes) != none or infer_parameter(ctx,name,tokens,nodes,imports,declarations,layouts,params) != none { return none }
+            if text_util.text_eq(name,"text_len") or text_util.text_eq(name,"arg_count") { return some(ir.ty_usize(ctx.pointer_bits)) }
+            if node.b == 1 {
+                let checked = checked_conversion(name,ctx.pointer_bits)
+                if checked != none {
+                    let ty = checked else { return none }
+                    return ir.ty_optional(ty)
+                }
+                if text_util.text_eq(name,"char") { return some(ir.ty_char()) }
+                let int = integer_type(name,ctx.pointer_bits)
+                if int != none { return int }
+                let floating = float_type(name)
+                if floating != none { return floating }
+                if text_util.text_eq(name,"some") {
+                    let arg = loader.mod_node(ctx.source,nodes,node.a) else { return none }
+                    let ty = return_hint(ctx,arg.a,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next) else { return none }
+                    return ir.ty_optional(ty)
+                }
+            }
+        }
+        if (node.op & 48) != 0 { return none }
+        let resolved = resolve_call(ctx.source,node,name,tokens,imports,declarations)
+        let callee = resolved.declaration else { return none }
+        if callee.node.tag == 43 {
+            let layout = array_get(layouts,callee.id) else { return none }
+            if layout.state != 2 { return none }
+            return some(ir.ty_record(callee.id,layout.meta.words))
+        }
+        if callee.node.tag != 42 or synthetic_name(callee.name) { return none }
+        let m = array_get(modules,callee.mod_id) else { return none }
+        let sub = InferContext(m,callee.node,array_len(params),ctx.pointer_bits)
+        if callee.node.b != 0 { return infer_annotation(sub,callee.node.b,tokens,nodes,imports,declarations,layouts) }
+        if m.id == ctx.source.id and callee.node.start == ctx.function.start { return none }
+        return infer_returns(sub,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next)
     }
     return none
 }
 
-fn inferred_result(m: loader.Module, node: syntax_expr.Node, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], params: ref Parameter[], first: usize, pointer_bits: u8): TypeResult {
+fn infer_returns(ctx: InferContext, modules: ref loader.Module[], tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
+    imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref Layout[], fields: ref Field[], params: ref Parameter[], fuel: ref mut u32[1], depth: u8): ir.Ty? {
     mut inferred: ir.Ty? = none
-    mut index = node.c
+    mut representative: usize = 0
+    mut valued = false
+    mut index = ctx.function.c
     while index > 1 {
-        index = index - 1
-        let item = loader.mod_node(m,nodes,index) else { break }
-        if item.start < node.start { break }
+        index -= 1
+        let item = loader.mod_node(ctx.source,nodes,index) else { break }
+        if item.start < ctx.function.start { break }
         if item.tag != 23 or item.a == 0 { continue }
-        let hint = return_hint(m,item.a,tokens,nodes,params,first,pointer_bits,0) else { continue }
-        let previous = inferred
-        if previous != none {
-            let ty = previous else { return checked_type(ir.ty_void()) }
-            if not ir.ty_eq(ty,hint) {
-                return bad_type(report(m.id,item,"E_INFER","return expressions have different types; declare a result type explicitly"))
+        valued = true
+        let hint = return_hint(ctx,item.a,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,depth) else { continue }
+        let old = inferred
+        if old != none {
+            let ty = old else { return none }
+            let merged = infer_merge(ctx,representative,item.a,ty,hint,tokens,nodes) else { return none }
+            if plain_literal(ctx,representative,tokens,nodes,0) != 0 and plain_literal(ctx,item.a,tokens,nodes,0) == 0 {
+                representative = item.a
             }
+            inferred = some(merged)
+        } else {
+            inferred = some(hint)
+            representative = item.a
         }
-        inferred = some(hint)
     }
-    return checked_type(inferred else ir.ty_void())
+    if not valued { return some(ir.ty_void()) }
+    return inferred
+}
+
+fn inferred_result(ctx: InferContext, modules: ref loader.Module[], tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
+    imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref Layout[], fields: ref Field[], params: ref Parameter[]): TypeResult {
+    let mut fuel: u32[1] = [4096]
+    let hint = infer_returns(ctx,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,0)
+    if hint != none { return checked_type(hint else ir.ty_void()) }
+    mut index = ctx.function.c
+    while index > 1 {
+        index -= 1
+        let item = loader.mod_node(ctx.source,nodes,index) else { break }
+        if item.start < ctx.function.start { break }
+        if item.tag == 23 and item.a != 0 {
+            return bad_type(report(ctx.source.id,item,"E_INFER","cannot infer one return type; add a result annotation (for example : i32)"))
+        }
+    }
+    return checked_type(ir.ty_void())
 }
 
 public fn signature(decl: Declaration, modules: ref loader.Module[], tokens: ref lexer.Lexeme[],
@@ -1394,12 +1627,13 @@ public fn signature(decl: Declaration, modules: ref loader.Module[], tokens: ref
             for i in 1..m.node_count {
                 let item = loader.mod_node(m,nodes,i) else { continue }
                 if item.tag == 23 and item.a != 0 and item.start >= node.start and item.end <= node.end {
-                    result = checked_type(ir.ty_i32())
+                    let inferred = inferred_result(InferContext(m,node,start,pointer_bits),modules,tokens,nodes,imports,declarations,layouts,fields,params)
+                    if has_error(inferred.error) or inferred.contract.ty.kind != ir.ty_kind_void() { result = checked_type(ir.ty_i32()) }
                     break
                 }
             }
         } else {
-            result = inferred_result(m,node,tokens,nodes,params,start,pointer_bits)
+            result = inferred_result(InferContext(m,node,start,pointer_bits),modules,tokens,nodes,imports,declarations,layouts,fields,params)
         }
     }
     if has_error(result.error) { return result.error }

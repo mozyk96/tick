@@ -3665,3 +3665,116 @@ int alien(int) __attribute__((ms_abi));
         assert result.returncode != 0 and not (p.path / "invalid.tk").exists(), diagnostics(result)
     result = p.run_tick(["bind-c", "api.h", "bindings.tk", "abs"])
     assert result.returncode != 0 and (p.path / "bindings.tk").read_text() == generated
+
+@test
+def tick20_inference_lexical_locals_and_calls():
+    p = Scratch('''
+use project.helpers as h
+struct Point {
+    public x: i32
+    public y: i32
+}
+type Counter = i64
+const base = 3
+fn construct() { return Point(4, 5) }
+fn field() { let point = construct()
+    return point.y }
+fn constants() { return base + h.count }
+fn alias(value: Counter) { return value }
+fn void_effect() { return print("effect") }
+fn arithmetic() { return 1 + 2 }
+fn forward() { return later() }
+fn local() {
+    let value: i64 = 20
+    let result = value + 2
+    return result
+}
+fn shadow() {
+    let value = "outer"
+    if false {
+        let value = 2
+        print(value)
+    }
+    return value
+}
+fn conditional(flag: bool) { return if flag { 3 } else { 4 } }
+fn typed_return(flag: bool, value: i64) {
+    if flag { return 3 }
+    return value
+}
+fn maybe(flag: bool) {
+    if flag { return some(5) }
+    return none
+}
+fn later() { return h.answer() }
+fn main() {
+    print(arithmetic())
+    print(field())
+    print(constants())
+    print(alias(9))
+    void_effect()
+    print(forward())
+    print(local())
+    print(shadow())
+    print(conditional(false))
+    print(typed_return(false, 12))
+    let n = maybe(true) else 0
+    print(n)
+}
+''')
+    p.write("helpers.tk", 'public const count = 6\npublic fn answer() { return 40 + 2 }')
+    assert_run(p.build_binary("infer"), 0, b"3\n5\n9\n9\neffect\n42\n22\nouter\n4\n12\n5\n")
+    p.write("main.tk", 'fn main() { return print("void") }')
+    assert_run(p.build_binary("void"), 0, b"void\n")
+    expect_error('fn f(x: i64) { return x + 1 }\nfn main() {}', "E305")
+    expect_error('fn a() { return b() }\nfn b() { return a() }\nfn main() {}', "E_INFER")
+    expect_error('fn f(x: bool) { if x { return "x" }\nreturn 5 }\nfn main() {}', "E_INFER")
+
+@test
+def tick20_repl_state_and_no_replay():
+    p = Scratch()
+    cells = [
+        'fn once() { print("once")\n return 7 }',
+        'let x = once()',
+        'x + 5',
+        'mut y: i32[0..=10] = 2',
+        'y += 3',
+        'y',
+        'y = 50',
+        'y',
+        'x = 100',
+        'x',
+        'let flag = true',
+        'flag',
+        "let ch = '☃'",
+        'ch',
+        'let precise = 0.12345678901234567',
+        'precise == 0.12345678901234567',
+        'let narrow: f32 = 0.1',
+        'narrow == f32(0.1)',
+        r'let message = "a {{b}} @@line@@ \n\t\u{2603} \" \\"',
+        'message',
+        ':begin',
+        'fn twice(n: i32[0..=100]) {',
+        '    return n * 2',
+        '}',
+        ':end',
+        'twice(y)',
+        'const scale = 8',
+        'scale + y',
+        ':vars',
+        ':reset',
+        'x',
+        ':quit',
+    ]
+    # The first multiline function also uses the explicit multiline protocol.
+    cells = [':begin', *cells[0].splitlines(), ':end', *cells[1:]]
+    result = p.run_tick(["repl"], stdin=("\n".join(cells)+"\n").encode())
+    assert result.returncode == 0, diagnostics(result)
+    lines = result.stdout.splitlines()
+    assert lines.count(b"once") == 1, diagnostics(result)
+    assert b"12" in lines and lines.count(b"5") == 2 and b"7" in lines and lines.count(b"true") >= 3, diagnostics(result)
+    assert b"10" in lines and b"13" in lines and "☃".encode() in lines, diagnostics(result)
+    assert b"a {b} @line@" in result.stdout and "☃".encode() in result.stdout, diagnostics(result)
+    assert b"mut y: i32[0..=10] = 5" in result.stdout, diagnostics(result)
+    assert "E305" in diagnostics(result) and "E210" in diagnostics(result) and "unknown name `x`" in diagnostics(result), diagnostics(result)

@@ -41,18 +41,46 @@ adapter artifact and system runtime libraries must be available.
 
 ## Compiler quality
 
-- No result annotation is needed for entry-point exit codes or supported
-  simple return expressions in ordinary functions. Explicit annotations
-  remain available, especially for complex functions, exported ABI and
-  generic signatures.
+- No result annotation is needed for entry-point exit codes or ordinary
+  literals, arithmetic, local bindings, constants, conditionals, record
+  construction/fields, optional values and supported function calls.
+  Explicit annotations remain available, and are required for unresolved,
+  cyclic, incompatible or unsupported return types and concrete native ABI
+  signatures. The compiler still verifies all overflow and ownership rules.
 - E215 reports expected and actual types, with conversion guidance only
   for numeric mismatches.
 - TKC parser errors identify the file, line, column and offending token.
   Schema errors include field paths and actual/expected types; nested
   existing fields are located at their keys.
-- Try checked arithmetic in the experimental stateless native expression
-  console: `tick repl`, or `tick eval '6 * 7'`. It compiles each expression
-  independently; variables and functions are not retained.
+## Native interactive console
+
+```text
+tick repl
+let x = 10
+mut y = 2
+y += 3
+x + y
+fn twice(n: i32[0..=100]) { return n * 2 }
+twice(y)
+:vars
+:quit
+```
+
+Each cell is compiled to native code and executed once. Persistent scalar
+bindings (integers, finite floats, bool, char and text) retain their values
+and declared types; earlier initializers are not replayed. Constants,
+functions, SDK imports and type declarations are retained as checked
+declarations. Use `:begin` / `:end` for one multiline declaration,
+`:cancel` to discard it, `:do <expression>` for a statement without
+printing, and `:reset` to clear the session. `tick eval '6 * 7'` remains
+a one-shot expression command.
+
+The REPL is Linux x86-64 only. Each successful cell snapshots scalar
+values in a private directory. Failed cells retain the prior session
+state; external I/O cannot be rolled back. Process-owned handles,
+arrays, aggregates, optional values and nonfinite float state are not yet
+persisted. Local project modules are resolved from the temporary cell
+directory, not the invoking project's folder.
 
 ## Import a C header
 
@@ -85,10 +113,10 @@ or semantic contract; headers and libraries must be trusted.
 | Area | Development state |
 |---|---|
 | Glide app lifecycle | Implemented; one window and named action callback; live bindings/multiple windows remain |
-| Return-type inference | Implemented for main and limited scalar cases; full expression, parameter and generic inference remains |
+| Return-type inference | Main, scalar expressions, lexical locals, constants, record construction/fields, optionals and ordinary calls; parameter inference and unsupported recursive/generic signatures remain |
 | Result / Option | Already supported as Result<T,E> and T?; no duplicate spelling introduced |
 | Diagnostics and TKC | Improved; terminal color, all codes, multi-error recovery still pending |
-| REPL | Native stateless expressions; persistent declarations, multiline input and state pending |
+| REPL | Native persistent scalar values, mutable assignment, declarations and multiline cells; aggregate/handle state and portability remain |
 | async/await | Not implemented; requires state-machine lowering, ownership across suspension, executor and cancellation |
 | WebAssembly | Not implemented; requires a backend, host ABI and executable tests |
 | C interop | GCC-assisted scalar header import with ABI validation on Linux x86-64; pointer/record ownership contracts and cross-target import remain |
