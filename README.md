@@ -1,4 +1,4 @@
-# Tick 1.3.0
+# Tick — 2.0 development
 
 **A native, self-hosted systems programming language.**
 
@@ -10,7 +10,33 @@ fn main() {
 }
 ```
 
-## Try Tick in minutes
+## Try the 2.0 development candidate
+
+This branch is not a stable release. The published SDK remains 1.3.0;
+`bin/tick` is the existing bootstrap seed launcher, not the new compiler.
+
+```sh
+sh bootstrap/bootstrap.sh --dev
+export TICK_STDLIB="$PWD/stdlib"
+build/tick --help
+```
+
+For the current language, Glide window API, async, REPL, WebAssembly,
+and release verification status, see [Tick 2.0](docs/TICK_2_0.md).
+
+```tick
+use std.glide.app as glide
+
+fn main() {
+    return glide.run("Side", width: 1000, height: 700, backend: "vulkan")
+}
+```
+
+The local development-candidate gate is
+`bash bootstrap/verify_2x_candidate.sh --package`. It does not publish
+a release or replace the verified seed.
+
+## Install the published 1.3.0 SDK
 
 Download the [Linux x86-64 1.3.0 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-1.3.0-Linux-x86_64.tar.gz), verify its [published SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/SHA256SUMS), and extract it:
 
@@ -72,6 +98,32 @@ Write Glide UI and Tick logic; the Android build driver generates Material 3 Com
 ## Experimental kernel development
 
 The development checkout includes a restricted AMD64 bare-metal object mode and a Limine ELF build command. See the [kernel guide in English and Ukrainian](docs/KERNEL.md). The 1.2.0 SDK ships this feature as experimental; real VM boot and privileged runtime verification remain pending.
+
+## Implementation and verification
+
+Tick is not a C transpiler or an LLVM wrapper. The compiler sources in
+`bootstrap/*.tk` implement the frontend, IR, optimizations and native
+x86-64/i686/AArch64 object emission. The SDK is in `stdlib/*.tk`.
+C/C++ adapters supply platform and graphics interfaces; Python and shell
+scripts support testing, package management, Android tooling and distribution.
+The repository's language bar is not a reliable measurement of .tk source.
+
+Count tracked source lines directly (including blanks and comments):
+
+```sh
+git ls-files -z '*.tk' | xargs -0 wc -l | tail -1
+git ls-files -z 'bootstrap/*.tk' | xargs -0 wc -l | tail -1
+git ls-files -z 'stdlib/*.tk' | xargs -0 wc -l | tail -1
+```
+
+At the 1.3.0 release the Linux AMD64 compiler was bootstrapped from a
+verified seed, with seed == stage1 == stage2. The reference linker is Debian
+13 GCC 14.2 with GNU ld and matching startup objects, not Zig. The release
+passed 142 native integration tests (4 skipped); setup installation, upgrade
+and rollback were tested separately. Current AArch64/Windows hosted fixed
+points and Android device execution are not established by those tests.
+Version numbers track the project's compatibility baseline, not maturity
+equivalent to a long-established production compiler.
 
 ## Build and use
 

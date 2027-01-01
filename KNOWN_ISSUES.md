@@ -1,6 +1,21 @@
 # Known issues
 
-## Current 1.0.0 development boundaries
+## Tick 2.0 development boundaries
+
+- The development compiler self-hosts to a stage1/stage2 fixed point.
+  The stable SDK and bootstrap seed are still 1.3.0.
+- Linux AMD64, software EGL, installed SDK and dynamic Glide window sessions
+  have local regression coverage. Physical Vulkan, native Windows,
+  cross-host bootstraps and strict release prerequisites remain unverified.
+- Async functions use native scalar coroutine frames; nested suspension,
+  managed frames and cancellation-aware resource cleanup are not implemented.
+- Freestanding WebAssembly supports scalar host imports/exports but not
+  linear-memory values, WASI or native system operations.
+- Literal-default parameter inference is not unannotated polymorphism;
+  recursive/generic result inference still has limitations.
+- See [the 2.0 checkpoint](docs/TICK_2_0.md) for the current release gates.
+
+## SDK development boundaries (historical 1.x and ongoing)
 
 - Linux Wayland and software EGL are tested. Physical Vulkan and native Windows DirectX/Setup still require runtime verification.
 - Phys provides translational and angular 2D/3D bodies (circles/spheres and oriented boxes) with distance joints. General mesh collision, multi-point manifolds, continuous collision detection and other joint varieties are not implemented.
