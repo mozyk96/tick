@@ -1,4 +1,4 @@
-# Tick 2.0.0
+# Tick 1.0.0-beta.1
 
 **A native, self-hosted systems programming language.**
 
@@ -12,11 +12,11 @@ fn main() {
 
 ## Build Tick from source
 
-The 2.0.0 release focuses on the core native Linux SDK and a simpler Glide API.
+The historical 1.0.0–2.0.0 series remains available as **Legacy / Experimental**. The restarted 1.0.0-beta series focuses on language consistency and toolchain quality. See [the release plan](docs/ROADMAP.md) and [changelog](CHANGELOG.md).
 Experimental target and language limitations are documented in [the release notes](RELEASE_2.0.0.md).
 
 ```sh
-sh bootstrap/bootstrap.sh
+sh bootstrap/bootstrap.sh --dev
 export TICK_STDLIB="$PWD/stdlib"
 build/tick --help
 ```
@@ -38,12 +38,14 @@ a release or replace the verified seed.
 
 ## Install the Linux SDK
 
-Download the [Linux x86-64 2.0.0 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-2.0.0-Linux-x86_64.tar.gz), verify its [published SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/SHA256SUMS), and extract it:
+For the historical SDK, download the [Linux x86-64 2.0.0 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-2.0.0-Linux-x86_64.tar.gz), verify its [published SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/SHA256SUMS), and extract it:
 
 ```sh
 tar -xzf Tick-2.0.0-Linux-x86_64.tar.gz
 sh Tick-Setup/install.sh
 ```
+
+The first beta requires explicit installation through its Setup archive; the legacy updater cannot interpret prerelease versions. Build and package the candidate locally until the new release is published.
 
 Open a new shell and create your first project:
 

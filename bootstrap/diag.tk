@@ -143,5 +143,8 @@ public fn render(diag: Diag, path: text, source: text, color: bool = false): tex
         if not array_push(out, 94) { return none }
     }
     if color and not text_util.bytes_push_text(out,"\u{1b}[0m") { return none }
+    if text_util.text_eq(diag.code,"E215") and text_util.text_eq(diag.message,"type mismatch; implicit numeric conversions are not supported") {
+        if not text_util.bytes_push_text(out,"\n  help: use a matching numeric type or an explicit checked conversion, e.g. i32(value)") { return none }
+    }
     return text_from_utf8(out)
 }

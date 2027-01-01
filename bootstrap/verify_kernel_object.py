@@ -21,6 +21,33 @@ def command(*args):
                                    env={**os.environ, 'LC_ALL': 'C'})
 
 
+def baseline_gnu_property(note):
+    """Recognize only the read-only GNU x86 baseline usage metadata."""
+    if not note:
+        return False
+    offset = 0
+    while offset < len(note):
+        if len(note) - offset < 16:
+            return False
+        namesz, descsz, kind = struct.unpack_from('<III', note, offset)
+        if (namesz, kind) != (4, 5) or note[offset + 12:offset + 16] != b'GNU\0':
+            return False
+        end = offset + 16 + descsz
+        if descsz not in (16, 32) or end > len(note):
+            return False
+        seen = set()
+        for pos in range(offset + 16, end, 16):
+            prop, size, value, padding = struct.unpack_from('<IIII', note, pos)
+            # GNU_PROPERTY_X86_FEATURE_2_USED (x86) and ISA_1_USED (baseline).
+            if prop not in (0xc0010001, 0xc0010002) or prop in seen:
+                return False
+            if size != 4 or value != 1 or padding:
+                return False
+            seen.add(prop)
+        offset = end
+    return True
+
+
 def sections(path):
     data = path.read_bytes()
     if len(data) < 64 or data[:6] != b'\x7fELF\x02\x01' or struct.unpack_from('<HH', data, 16) != (1, 62):
@@ -47,6 +74,9 @@ def sections(path):
                 text_size = size
             elif size == 0 and name in ('.data', '.bss') and flags == 3 and kind in (1, 8):
                 pass  # assemblers can emit empty default sections
+            elif (name == '.note.gnu.property' and flags == 2 and kind == 7
+                  and baseline_gnu_property(data[start:start + size])):
+                pass  # GNU as may emit baseline ISA/feature usage notes
             elif name != '.rodata' or flags != 2 or kind != 1:
                 raise Reject(f'unexpected allocatable section: {name}')
         elif name == '.note.GNU-stack' and flags & 4:

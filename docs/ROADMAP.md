@@ -1,5 +1,17 @@
 # Roadmap
 
+## Restarted 1.0 release line
+
+- Beta.1: diagnostics, CLI quality and isolated release channel.
+- Beta.2: unify language syntax and semantics, remove redundant spellings with migration support.
+- Beta.3: complete and audit standard libraries and Glide APIs.
+- Beta.4: finish FFI (C, C++, Rust bridges), async, Wasm and native tooling; develop the linker and dependency resolver.
+- RC: freeze new features, verify supported targets and real applications; publish compatibility and migration rules.
+- 1.0.0: first stable release, distinct from the historical Legacy / Experimental line.
+- Later: formal semantics and mathematical verification engine.
+
+The remainder of this page records historical plans rather than current release milestones.
+
 The [RC.4 milestone](../RC4_PROGRESS.md) is the final planned candidate before
 1.0.0. No RC.5 or RC.6 is planned. Stability and verification take priority
 over performance optimization; core physics is now in 1.0, and AI remains deferred to 1.1.

@@ -187,10 +187,10 @@ public fn render_error(input: Input, problem: diag.Diag, color: bool = false): t
     if input.manifest {
         let path = text_util.path_join(input.root,"project.tkc") else { return problem.message }
         if text_util.text_eq(problem.code,"TKC_PARSE") or (text_util.text_eq(problem.code,"TKC_VALIDATION") and problem.end != 0) {
-            let source = tkc.read_path(path) else error cause { return "{path}: error[{problem.code}]: {problem.message}" }
-            return diag.render(problem,path,source,color) else "{path}: error[{problem.code}]: {problem.message}"
+            let source = tkc.read_path(path) else error cause { return "{path}:1:1: error[{problem.code}]: {problem.message}" }
+            return diag.render(problem,path,source,color) else "{path}:1:1: error[{problem.code}]: {problem.message}"
         }
-        return "{path}: error[{problem.code}]: {problem.message}"
+        return "{path}:1:1: error[{problem.code}]: {problem.message}"
     }
     return "error: {problem.message}"
 }

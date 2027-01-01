@@ -2625,8 +2625,16 @@ fn main() {
 }
 """)
     assert_run(sample.build_binary("native"), 0, b"2\n5\n")
-    expect_error("fn main() { if false { print(1) } else if true { print(2) } }", "E_SYNTAX")
-    expect_error("fn main() { let v = if false { 1 } else if true { 2 } else { 3 }\n print(v) }", "E_SYNTAX")
+    alternative = Scratch("""
+fn main() {
+    if false { print(1) }
+    else if true { print(2) }
+    else { print(3) }
+    let n = if false { 4 } else if true { 5 } else { 6 }
+    print(n)
+}
+""")
+    assert_run(alternative.build_binary("native"), 0, b"2\n5\n")
 
 
 @test
@@ -2963,6 +2971,19 @@ def lumios_kernel_object_gate():
         assert (result.returncode == 0) == success and reason in message, message
     audit(valid.path / "core.o", True, "kernel object preflight passed")
     audit(valid.path / "core.o", False, "combined call stack exceeds", ["--max-stack", "200"])
+    # Some GNU assemblers add this note automatically; accept only baseline
+    # usage metadata, not executable data or stronger ISA requirements.
+    for bits, success in [(1, True), (2, False)]:
+        note = Scratch()
+        note.write("probe.S", ".text\n.globl probe\n.type probe,@function\nprobe:\n"
+                   "pushq %rbp\nmovq %rsp,%rbp\nsubq $0,%rsp\nmovl $0,%eax\nleave\nret\n"
+                   ".size probe,.-probe\n.section .note.GNU-stack,\"\",@progbits\n"
+                   ".section .note.gnu.property,\"a\",@note\n.p2align 3\n"
+                   ".long 4,16,5\n.asciz \"GNU\"\n"
+                   f".long 0xc0010002,4,{bits},0\n")
+        subprocess.run(["cc", "-c", "probe.S", "-o", "probe.o"], cwd=note.path, check=True)
+        audit(note.path / "probe.o", success, "kernel object preflight passed" if success else "unexpected allocatable section")
+
     result = valid.run_tick(["emit-library-object", "main.tk", "win.o",
                             "--target", "x86_64-pc-windows-gnu"])
     assert result.returncode == 0, diagnostics(result)
@@ -4373,3 +4394,21 @@ fn main() {
     p.write("main.tk", 'fn main() { print("a" < "b") }')
     result = p.run_tick(["check","main.tk"])
     assert result.returncode == 1 and "E216" in diagnostics(result), diagnostics(result)
+
+@test
+def beta1_cli_and_lexical_diagnostics():
+    p = Scratch('fn main() { print("missing) }\n')
+    result = p.run_tick(["check","main.tk"])
+    message = diagnostics(result)
+    assert result.returncode != 0 and "main.tk:1:" in message and "unterminated quoted literal" in message, message
+    result = p.run_tick(["build","--not-an-option"])
+    assert result.returncode == 2 and "unknown option: --not-an-option" in diagnostics(result), diagnostics(result)
+    result = p.run_tick(["build","--target"])
+    assert result.returncode == 2 and "missing value" in diagnostics(result), diagnostics(result)
+    result = p.run_tick(["build","--help"])
+    assert result.returncode == 0 and b"Usage: tick build" in result.stdout, diagnostics(result)
+    result = p.run_tick(["help","update"])
+    assert result.returncode == 0 and b"Usage: tick update" in result.stdout, diagnostics(result)
+    p.write("broken.tkc", '{project: {name: "test" entry: }}')
+    result = p.run_tick(["fmt","broken.tkc"])
+    assert result.returncode != 0 and "broken.tkc:1:" in diagnostics(result), diagnostics(result)

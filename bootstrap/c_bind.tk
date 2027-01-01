@@ -43,7 +43,7 @@ struct Scalar {
 }
 fn scalar(s: text): Scalar? {
     if t.text_eq(s,"void") { return some(Scalar("void","void")) }
-    if t.text_eq(s,"_Bool") { return some(Scalar("bool","_Bool")) }
+    if t.text_eq(s,"_Bool") or t.text_eq(s,"bool") { return some(Scalar("bool","_Bool")) }
     if t.text_eq(s,"float") { return some(Scalar("f32","float")) }
     if t.text_eq(s,"double") { return some(Scalar("f64","double")) }
     if t.text_eq(s,"int8_t") or t.text_eq(s,"signed char") { return some(Scalar("i8","int8_t")) }
@@ -164,7 +164,7 @@ fn generate(header: text, output: text, symbols: ref text[], dir: text): bool {
     let relative = t.text_cat("./",header) else { return false }
     let input = if t.path_absolute(header) { header } else { relative }
     mut args: text[] = array_new()
-    if not array_push(args,"-x") or not array_push(args,"c") or not array_push(args,"-fno-builtin") or not array_push(args,"-fsyntax-only") or not array_push(args,"-aux-info") or not array_push(args,aux_path) or not array_push(args,input) { return false }
+    if not array_push(args,"-x") or not array_push(args,"c") or not array_push(args,"-std=gnu17") or not array_push(args,"-fno-builtin") or not array_push(args,"-fsyntax-only") or not array_push(args,"-aux-info") or not array_push(args,aux_path) or not array_push(args,input) { return false }
     let status = process_run("gcc",args) else { print("error: bind-c requires GCC")
         return false }
     if status != 0 { return false }
@@ -189,7 +189,7 @@ fn generate(header: text, output: text, symbols: ref text[], dir: text): bool {
     }
     if not host_io.write_file(probe_path,probe) { return false }
     mut verify: text[] = array_new()
-    if not array_push(verify,"-x") or not array_push(verify,"c") or not array_push(verify,"-fno-builtin") or not array_push(verify,"-S") or not array_push(verify,"-fno-pic") or not array_push(verify,"-fno-pie") or not array_push(verify,"-Werror") or not array_push(verify,"-include") or not array_push(verify,input) or not array_push(verify,probe_path) or not array_push(verify,"-o") or not array_push(verify,asm_path) { return false }
+    if not array_push(verify,"-x") or not array_push(verify,"c") or not array_push(verify,"-std=gnu17") or not array_push(verify,"-fno-builtin") or not array_push(verify,"-S") or not array_push(verify,"-fno-pic") or not array_push(verify,"-fno-pie") or not array_push(verify,"-Werror") or not array_push(verify,"-include") or not array_push(verify,input) or not array_push(verify,probe_path) or not array_push(verify,"-o") or not array_push(verify,asm_path) { return false }
     let checked = process_run("gcc",verify) else { return false }
     if checked != 0 { return false }
     let assembly = source_loader.read_path(asm_path) else { return false }

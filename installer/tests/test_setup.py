@@ -10,7 +10,7 @@ class Setup(unittest.TestCase):
     def tearDown(self): self.temp.cleanup()
     def package(self, data=b"tick-v1", bad=False):
         files = {"bin/tick": ("core", data), "docs/manual.md": ("docs", b"manual"),"stdlib/sys.tk":("core",b"stdlib")}
-        rows = ["TICK-SETUP-1", "linux-x86_64", "2.0.0"]
+        rows = ["TICK-SETUP-1", "linux-x86_64", "1.0.0-beta.1"]
         for name,(group,content) in files.items():
             p = self.payload / name
             p.parent.mkdir(parents=True,exist_ok=True)
@@ -39,18 +39,26 @@ class Setup(unittest.TestCase):
         self.assertIn("missing",self.run_setup("status").stdout)
         self.run_setup("update","--source",self.payload,ok=False)
         self.install()
-        self.assertIn("installed 2.0.0",self.run_setup("status").stdout)
+        self.assertIn("installed 1.0.0-beta.1",self.run_setup("status").stdout)
         self.assertIn("already current",self.run_setup("update","--source",self.payload).stdout)
         manifest=self.prefix/"current/setup.manifest"
-        manifest.write_text(manifest.read_text().replace("2.0.0","1.3.0",1))
-        self.assertIn("installed 1.3.0",self.run_setup("status").stdout)
+        manifest.write_text(manifest.read_text().replace("1.0.0-beta.1","2.0.0",1))
+        self.assertIn("installed 2.0.0",self.run_setup("status").stdout)
         self.package(b"tick-updated")
         self.run_setup("update","--source",self.payload)
-        self.assertIn("installed 2.0.0",self.run_setup("status").stdout)
+        self.assertIn("installed 1.0.0-beta.1",self.run_setup("status").stdout)
         self.run_setup("rollback")
-        self.assertIn("installed 1.3.0",self.run_setup("status").stdout)
+        self.assertIn("installed 2.0.0",self.run_setup("status").stdout)
         (self.prefix/"current/bin/tick").write_bytes(b"broken")
         self.assertIn("damaged",self.run_setup("status").stdout)
+    def test_prerelease_manifest_compatibility(self):
+        self.package(); self.install()
+        manifest = self.prefix/"current/setup.manifest"
+        for version, valid in [("1.0.0-beta.10",True),("1.0.0-rc.1",True),("1.0.0-beta.0",False),("1.0.0-rc.x",False)]:
+            rows = manifest.read_text().splitlines()
+            rows[2] = version
+            manifest.write_text("\n".join(rows)+"\n")
+            self.run_setup("verify",ok=valid)
     def test_online_update_dispatch(self):
         self.package(b"#!/bin/sh\n[ \"$1\" = --update ] && echo online-update\n")
         self.install()

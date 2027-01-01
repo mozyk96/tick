@@ -1,6 +1,6 @@
 # Tick Setup 1.1
 
-Tick Setup installs Tick 2.0.0 and recognizes managed 1.0.0, 1.1.0, 1.1.1, 1.1.2, 1.1.3, 1.1.4, 1.2.0 and 1.3.0 installations. Its
+Tick Setup installs Tick 1.0.0-beta.1 and recognizes managed legacy 1.0.0–2.0.0 installations (the previously shipped releases). Its
 installation policy lives in Tick (installer/backend.tk). A narrow native
 filesystem bridge supplies file-kind and executable permission operations.
 
@@ -145,3 +145,7 @@ If a library has no newer version, the command reports that without reinstalling
 ### Setup detection and updates
 
 Use `tick-setup status --prefix DIR` to detect a managed installation, and `tick-setup update --source PAYLOAD --prefix DIR` to install a newer verified local package. On Linux, `tick-setup update --prefix DIR` checks the stable online SDK channel using the installed compiler. GUI Setup detects the selected installation and offers Update, Repair, or Check updates. Independent libraries still use `tick update NAME`.
+
+## Restarted release line
+
+The former 1.0.0–2.0.0 releases are Legacy / Experimental. To migrate, explicitly run the verified beta Setup installer; it preserves the current installation for rollback. The old updater cannot interpret beta versions and stays on the old channel. The new updater uses isolated sdk-v1-channel.txt metadata and compares beta, RC and stable versions in order. Library releases are pinned to the exact SDK generation.
