@@ -67,23 +67,26 @@ struct wl_display *wl_display_connect(const char *name) {
     shim_so = work / "connect.so"
     subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
                     str(shim), "-Wl,-l:libwayland-client.so.0", "-o", str(shim_so)], check=True)
-    pairs = [socket.socketpair(), socket.socketpair()]
-    server_fds = [a.fileno() for a, b in pairs]
-    app_fds = [b.fileno() for a, b in pairs]
-    server = subprocess.Popen([str(fixture), *map(str,server_fds)], env=env,
-                              pass_fds=server_fds, stderr=subprocess.PIPE, text=True)
-    for a, b in pairs:
-        a.close()
-    try:
-        result = subprocess.run([str(exe)], cwd=work,
-                                env={**env, "LD_PRELOAD":str(shim_so),
-                                     "TICK_FIXTURE_SOCKET_FDS":",".join(map(str,app_fds))},
-                                pass_fds=app_fds, capture_output=True, text=True, timeout=30)
-    finally:
-        for a,b in pairs:
-            b.close()
-        server.terminate()
-        _, trace = server.communicate(timeout=5)
+    def run_session(exe, count):
+        pairs = [socket.socketpair() for _ in range(count)]
+        server_fds = [a.fileno() for a, b in pairs]
+        app_fds = [b.fileno() for a, b in pairs]
+        server = subprocess.Popen([str(fixture), *map(str,server_fds)], env=env,
+                                  pass_fds=server_fds, stderr=subprocess.PIPE, text=True)
+        for a, b in pairs:
+            a.close()
+        try:
+            result = subprocess.run([str(exe)], cwd=work,
+                                    env={**env, "LD_PRELOAD":str(shim_so),
+                                         "TICK_FIXTURE_SOCKET_FDS":",".join(map(str,app_fds))},
+                                    pass_fds=app_fds, capture_output=True, text=True, timeout=30)
+        finally:
+            for a,b in pairs:
+                b.close()
+            server.terminate()
+            _, trace = server.communicate(timeout=5)
+        return result, trace
+    result, trace = run_session(exe, 2)
     assert result.returncode == 0, (result, trace)
     assert result.stdout.splitlines() == ["first:Initial", "second:Changed", "Changed"], (result, trace)
     for marker in ("metadata First", "metadata Second", "surface 0 frame 5", "surface 1 frame 8"):
@@ -91,3 +94,37 @@ struct wl_display *wl_display_connect(const char *name) {
     assert "ERROR" not in trace, trace
     assert trace.index("surface 0 frame 5") < trace.index("surface 1 frame 8"), trace
     print("Glide: two windows, independent event dispatch, shared binding updates, staggered close verified")
+
+    # Close the source window and open a replacement from the actual click
+    # handler. The freed native slot is reused but the public ID is not.
+    (work / "three.gld").write_text('Column { Button { text: $caption; on-click: "third" } }')
+    (work / "dynamic.tk").write_text('''use std.glide.app as glide
+fn action(id: usize,name: text,data: ref mut glide.Binding[],requests: ref mut glide.WindowRequest[]): bool {
+    let value = glide.get(data,"caption") else "missing"
+    print("{id}:{name}:{value}")
+    if id == 0 {
+        return glide.set(data,"caption","Second") and glide.close(requests,id) and glide.open(requests,glide.window("Replacement",96,64,"two.gld"))
+    }
+    if id == 1 {
+        return glide.set(data,"caption","Third") and glide.close(requests,0) and glide.set_title(requests,id,"Renamed") and glide.maximize(requests,id) and glide.maximize(requests,id,false) and glide.minimize(requests,id) and glide.open(requests,glide.window("Final",96,64,"three.gld"))
+    }
+    return glide.close(requests,1) and glide.close(requests,id)
+}
+fn main() {
+    let mut windows: glide.Window[] = array_new()
+    let mut data: glide.Binding[] = array_new()
+    if not glide.set(data,"caption","Initial") { return 1 }
+    if not windows.push(glide.window("Original",96,64,"one.gld")) { return 2 }
+    return glide.run_session(windows,data,action,backend:"opengl",hardware:false)
+}
+''')
+    dynamic = work / "dynamic"
+    subprocess.run([str(TICK), "build", "dynamic.tk", "--release", "-o", str(dynamic)],
+                   cwd=work, env=env, check=True)
+    result, trace = run_session(dynamic, 3)
+    assert result.returncode == 0, (result, trace)
+    assert result.stdout.splitlines() == ["0:first:Initial", "1:second:Second", "2:third:Third"], (result, trace)
+    for marker in ("metadata Original", "metadata Replacement", "metadata Final", "metadata Renamed", "maximized 1", "maximized 0", "minimize"):
+        assert marker in trace, trace
+    assert "ERROR" not in trace, trace
+    print("Glide: dynamic open and close, native slot reuse, stable window IDs and shared state verified")

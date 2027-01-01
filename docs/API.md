@@ -1936,6 +1936,13 @@ public fn run_stateful(title: text, interface: text, bindings: ref mut Binding[]
 public type Window = runner.WindowSpec
 public fn window(title: text, width: u32 = 800, height: u32 = 600, interface: text = ""): Window
 public fn run_windows(windows: ref Window[], bindings: ref mut Binding[], on_action: fn(text, ref mut Binding[]): bool, backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32
+public type WindowRequest = runner.WindowRequest
+public fn open(requests: ref mut WindowRequest[], spec: Window): bool
+public fn close(requests: ref mut WindowRequest[], id: usize): bool
+public fn run_session(windows: ref Window[], bindings: ref mut Binding[], on_action: fn(usize,text,ref mut Binding[],ref mut WindowRequest[]): bool, backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32
+public fn set_title(requests: ref mut WindowRequest[], id: usize, title: text): bool
+public fn minimize(requests: ref mut WindowRequest[], id: usize): bool
+public fn maximize(requests: ref mut WindowRequest[], id: usize, yes: bool = true): bool
 ```
 
 ## glide_runner
@@ -1966,7 +1973,18 @@ public struct WindowSpec {
     public height: u32
     public interface: text
 }
+public struct WindowRequest {
+    kind: u8
+    id: usize
+    spec: WindowSpec
+}
+public fn request_open(requests: ref mut WindowRequest[], spec: WindowSpec): bool
+public fn request_close(requests: ref mut WindowRequest[], id: usize): bool
+public fn request_title(requests: ref mut WindowRequest[], id: usize, title: text): bool
+public fn request_minimize(requests: ref mut WindowRequest[], id: usize): bool
+public fn request_maximize(requests: ref mut WindowRequest[], id: usize, yes: bool = true): bool
 public fn run_windows(specs: ref WindowSpec[], bindings: ref mut gld.Binding[], on_state: fn(text,ref mut gld.Binding[]): bool, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool): i32
+public fn run_session(specs: ref WindowSpec[], bindings: ref mut gld.Binding[], on_action: fn(usize,text,ref mut gld.Binding[],ref mut WindowRequest[]): bool, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool): i32
 ```
 
 ## glide_theme

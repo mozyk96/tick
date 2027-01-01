@@ -35,3 +35,29 @@ public fn window(title: text, width: u32 = 800, height: u32 = 600, interface: te
 public fn run_windows(windows: ref Window[], bindings: ref mut Binding[], on_action: fn(text, ref mut Binding[]): bool, backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32 {
     return runner.run_windows(windows,bindings,on_action,backend,adapter,theme,fps,hardware)
 }
+
+public type WindowRequest = runner.WindowRequest
+
+public fn open(requests: ref mut WindowRequest[], spec: Window): bool {
+    return runner.request_open(requests,spec)
+}
+
+public fn close(requests: ref mut WindowRequest[], id: usize): bool {
+    return runner.request_close(requests,id)
+}
+
+public fn run_session(windows: ref Window[], bindings: ref mut Binding[], on_action: fn(usize,text,ref mut Binding[],ref mut WindowRequest[]): bool, backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32 {
+    return runner.run_session(windows,bindings,on_action,backend,adapter,theme,fps,hardware)
+}
+
+public fn set_title(requests: ref mut WindowRequest[], id: usize, title: text): bool {
+    return runner.request_title(requests,id,title)
+}
+
+public fn minimize(requests: ref mut WindowRequest[], id: usize): bool {
+    return runner.request_minimize(requests,id)
+}
+
+public fn maximize(requests: ref mut WindowRequest[], id: usize, yes: bool = true): bool {
+    return runner.request_maximize(requests,id,yes)
+}

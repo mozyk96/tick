@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, hashlib, pathlib, shutil, subprocess
+import argparse, hashlib, os, pathlib, shutil, subprocess, tempfile
 root = pathlib.Path(__file__).resolve().parents[1]
 p = argparse.ArgumentParser()
 p.add_argument("--output",type=pathlib.Path,required=True)
@@ -56,7 +56,12 @@ for f in sorted((root/"examples").rglob("*")):
         put(f,name,"graphics" if f.relative_to(root/"examples").as_posix() in required_examples else "examples")
 tree("native/tlgp","graphics", ("__pycache__", "wayland_gpu.o", "windows_dx.o"))
 if a.platform == "linux":
-    put(root/"native/tlgp/wayland_gpu.o","native/tlgp/wayland_gpu.o","graphics")
+    # Never pair updated Tick SDK sources with an old checked-in adapter.
+    with tempfile.TemporaryDirectory(prefix="tick-payload-adapter-") as tmp:
+        adapter = pathlib.Path(tmp)/"wayland_gpu.o"
+        subprocess.run([os.environ.get("CC","cc"),"-std=gnu11","-O2","-Wall","-Wextra","-Werror",
+                        "-c",str(root/"native/tlgp/wayland_gpu.c"),"-o",str(adapter)],check=True)
+        put(adapter,"native/tlgp/wayland_gpu.o","graphics")
 else:
     put(root/"build/windows/windows_dx.o","native/tlgp/windows_dx.o","graphics")
 tree("registry","docs", ("__pycache__",))

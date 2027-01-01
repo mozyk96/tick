@@ -1,0 +1,7 @@
+Column {
+    padding: 24
+    gap: 12
+    Text { text: "Independent preview"; font-size: 24 }
+    Button { text: "Change title"; on-click: "rename-window" }
+    Button { text: "Close preview"; on-click: "close-window" }
+}

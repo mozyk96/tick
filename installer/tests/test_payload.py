@@ -37,6 +37,20 @@ with tempfile.TemporaryDirectory(prefix="tick-sdk-install-") as tmp:
     run(launch / "glide", "demo", work / "dock.ppm")
     assert (work / "dock.ppm").read_bytes().startswith(b"P6")
     run(launch / "glide", "build", work / "glide-app")
+    app = work / "app.tk"
+    app.write_text('''use std.glide.app as glide
+fn action(id: usize,name: text,data: ref mut glide.Binding[],requests: ref mut glide.WindowRequest[]): bool {
+    return glide.set_title(requests,id,name) and glide.maximize(requests,id) and glide.minimize(requests,id) and glide.close(requests,id)
+}
+fn main() {
+    let mut windows: glide.Window[] = array_new()
+    let mut data: glide.Binding[] = array_new()
+    if not windows.push(glide.window("Installed SDK")) { return 1 }
+    return glide.run_session(windows,data,action)
+}
+''')
+    run(launch / "tick", "build", app, "--release", "-o", work / "installed-app")
+    assert (work / "installed-app").read_bytes().startswith(b"\x7fELF")
     assert not (sdk / "build").exists()
     run(launch / "tick-setup", "verify", "--prefix", prefix)
     run(root / "build/tick-setup", "uninstall", "--prefix", prefix, "--path")

@@ -1,0 +1,18 @@
+use std.glide.app as glide
+use std.text as strings
+
+fn action(id: usize, name: text, data: ref mut glide.Binding[], requests: ref mut glide.WindowRequest[]): bool {
+    if strings.equal(name, "open-preview") {
+        return glide.open(requests, glide.window("Preview", 480, 320, "preview.gld"))
+    }
+    if strings.equal(name, "close-window") { return glide.close(requests, id) }
+    if strings.equal(name, "rename-window") { return glide.set_title(requests, id, "Updated preview") }
+    return true
+}
+
+fn main() {
+    let mut windows: glide.Window[] = array_new()
+    let mut bindings: glide.Binding[] = array_new()
+    if not windows.push(glide.window("Glide session", 800, 600, "interface.gld")) { return 1 }
+    return glide.run_session(windows, bindings, action, backend: "auto")
+}

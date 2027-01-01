@@ -1,0 +1,7 @@
+Column {
+    padding: 24
+    gap: 12
+    Text { text: "Glide session"; font-size: 24 }
+    Button { text: "Open preview"; on-click: "open-preview" }
+    Button { text: "Close"; on-click: "close-window" }
+}

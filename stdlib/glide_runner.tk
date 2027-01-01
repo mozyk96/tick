@@ -51,7 +51,8 @@ fn elapsed(start: u64): f32 {
     return f32(u32(ms & 0xffffffff))/1000.0
 }
 
-fn dispatch_action(action: text, bindings: ref mut gld.Binding[], on_action: fn(text): void, on_state: fn(text, ref mut gld.Binding[]): bool, stateful: bool): bool {
+fn dispatch_action(action: text, bindings: ref mut gld.Binding[], on_action: fn(text): void, on_state: fn(text, ref mut gld.Binding[]): bool, stateful: bool, dynamic: bool, id: usize, requests: ref mut WindowRequest[], on_session: fn(usize,text,ref mut gld.Binding[],ref mut WindowRequest[]): bool): bool {
+    if dynamic { return on_session(id,action,bindings,requests) }
     if stateful { return on_state(action,bindings) }
     on_action(action)
     return true
@@ -59,6 +60,7 @@ fn dispatch_action(action: text, bindings: ref mut gld.Binding[], on_action: fn(
 
 fn no_state(action: text, bindings: ref mut gld.Binding[]): bool { return true }
 fn no_action(action: text) {}
+fn no_session(id: usize,action: text,bindings: ref mut gld.Binding[],requests: ref mut WindowRequest[]): bool { return true }
 
 struct FrameState {
     source: text
@@ -81,7 +83,7 @@ struct FrameState {
     last_frame: u64
 }
 
-fn step_window(window: gpu.Window, path: text, shader_path: text, shader_name: text, fps: u32, palette: theme.Palette, quality: u8, cli: bool, on_action: fn(text): void, bindings: ref mut gld.Binding[], on_state: fn(text, ref mut gld.Binding[]): bool, stateful: bool, previous: FrameState, widgets: ref mut glide.Widget[], actions: ref mut gld.Action[], effects: ref mut gui.Effect[], motions: ref mut animation.Interaction[]): Result<FrameState,i32> {
+fn step_window(window: gpu.Window, path: text, shader_path: text, shader_name: text, fps: u32, palette: theme.Palette, quality: u8, cli: bool, on_action: fn(text): void, bindings: ref mut gld.Binding[], on_state: fn(text, ref mut gld.Binding[]): bool, stateful: bool, dynamic: bool, window_id: usize, requests: ref mut WindowRequest[], on_session: fn(usize,text,ref mut gld.Binding[],ref mut WindowRequest[]): bool, previous: FrameState, widgets: ref mut glide.Widget[], actions: ref mut gld.Action[], effects: ref mut gui.Effect[], motions: ref mut animation.Interaction[]): Result<FrameState,i32> {
     let mut source = previous.source
     let mut attempted = previous.attempted
     let mut attempted_shader = previous.attempted_shader
@@ -102,6 +104,7 @@ fn step_window(window: gpu.Window, path: text, shader_path: text, shader_name: t
     let mut last_frame = previous.last_frame
     let frame_start = time.monotonic_millis() else { return error(i32(8)) }
     if not gpu.pump(window,0) { return error(i32(9)) }
+    maximized = gpu.maximized(window)
     while true {
         let event = gpu.next_event(window) else { break }
         if event.kind == gpu.close_event() { return error(i32(0)) }
@@ -170,7 +173,7 @@ fn step_window(window: gpu.Window, path: text, shader_path: text, shader_name: t
                         if not gld.apply_text(bindings,selected,edited.value) or not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return error(i32(11)) }
                         let changed = gld.action(actions,selected.id) else ""
                         if text_len(changed) != 0 {
-                            if not dispatch_action(changed,bindings,on_action,on_state,stateful) { return error(i32(11)) }
+                            if not dispatch_action(changed,bindings,on_action,on_state,stateful,dynamic,window_id,requests,on_session) { return error(i32(11)) }
                             if stateful and not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return error(i32(11)) }
                         }
                     }
@@ -191,6 +194,10 @@ fn step_window(window: gpu.Window, path: text, shader_path: text, shader_name: t
         }
         let action = gld.action(actions,id) else { continue }
         if strings.equal(action,"exit") { return error(i32(0)) }
+        if strings.equal(action,"minimize") {
+            if not gpu.minimize(window) { return error(i32(9)) }
+            continue
+        }
         if strings.equal(action,"maximize") {
             maximized = not maximized
             let _ = gpu.maximize(window,maximized)
@@ -211,7 +218,7 @@ fn step_window(window: gpu.Window, path: text, shader_path: text, shader_name: t
             if not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return error(i32(11)) }
             state = glide.initial_state()
         } else {
-            if not dispatch_action(action,bindings,on_action,on_state,stateful) { return error(i32(11)) }
+            if not dispatch_action(action,bindings,on_action,on_state,stateful,dynamic,window_id,requests,on_session) { return error(i32(11)) }
             if stateful {
                 if not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return error(i32(11)) }
                 state = glide.initial_state()
@@ -273,6 +280,7 @@ fn step_window(window: gpu.Window, path: text, shader_path: text, shader_name: t
 }
 
 fn loop_window(window: gpu.Window, path: text, shader_path: text, shader_name: text, fps: u32, palette: theme.Palette, quality: u8, cli: bool, on_action: fn(text): void, bindings: ref mut gld.Binding[], on_state: fn(text, ref mut gld.Binding[]): bool, stateful: bool): i32 {
+    let mut requests: WindowRequest[] = array_new()
     let mut source = try_source(path) else { return 3 }
     let mut attempted = source
     let mut effects: gui.Effect[] = array_new()
@@ -316,7 +324,7 @@ fn loop_window(window: gpu.Window, path: text, shader_path: text, shader_name: t
     let mut last_frame = start
     let mut frame = FrameState(source,attempted,attempted_shader,state,counter,start,last_reload,menu_open,maximized,animate,scene_time,drag,selection,active_editor,control,edit_clipboard,editor,last_frame)
     while gpu.alive(window) {
-        let next = step_window(window,path,shader_path,shader_name,fps,palette,quality,cli,on_action,bindings,on_state,stateful,frame,widgets,actions,effects,motions) else error cause { return cause }
+        let next = step_window(window,path,shader_path,shader_name,fps,palette,quality,cli,on_action,bindings,on_state,stateful,false,0,requests,no_session,frame,widgets,actions,effects,motions) else error cause { return cause }
         frame = next
     }
     return 0
@@ -421,7 +429,36 @@ public struct WindowSpec {
     public interface: text
 }
 
+// Requests are processed between frame rounds, never while native input
+// is being dispatched. IDs are monotonic and never reused.
+public struct WindowRequest {
+    kind: u8
+    id: usize
+    spec: WindowSpec
+}
+
+public fn request_open(requests: ref mut WindowRequest[], spec: WindowSpec): bool {
+    return requests.len() < 32 and spec.width > 0 and spec.height > 0 and requests.push(WindowRequest(0,0,spec))
+}
+
+public fn request_close(requests: ref mut WindowRequest[], id: usize): bool {
+    return requests.len() < 32 and requests.push(WindowRequest(1,id,WindowSpec("",0,0,"")))
+}
+
+public fn request_title(requests: ref mut WindowRequest[], id: usize, title: text): bool {
+    return requests.len() < 32 and text_len(title) <= 4096 and requests.push(WindowRequest(2,id,WindowSpec(title,0,0,"")))
+}
+
+public fn request_minimize(requests: ref mut WindowRequest[], id: usize): bool {
+    return requests.len() < 32 and requests.push(WindowRequest(3,id,WindowSpec("",0,0,"")))
+}
+
+public fn request_maximize(requests: ref mut WindowRequest[], id: usize, yes: bool = true): bool {
+    return requests.len() < 32 and requests.push(WindowRequest(if yes { u8(4) } else { u8(5) },id,WindowSpec("",0,0,"")))
+}
+
 struct SessionWindow {
+    id: usize
     window: gpu.Window
     spec: WindowSpec
     frame: FrameState
@@ -525,7 +562,9 @@ fn close_session(windows: ref SessionWindow[]) {
     }
 }
 
-fn session_loop(windows: ref mut SessionWindow[], bindings: ref mut gld.Binding[], on_state: fn(text,ref mut gld.Binding[]): bool, palette: theme.Palette, fps: u32): i32 {
+fn session_loop(windows: ref mut SessionWindow[], bindings: ref mut gld.Binding[], on_state: fn(text,ref mut gld.Binding[]): bool, on_session: fn(usize,text,ref mut gld.Binding[],ref mut WindowRequest[]): bool, dynamic: bool, palette: theme.Palette, fps: u32, options: gpu.Config): i32 {
+    let mut requests: WindowRequest[] = array_new()
+    let mut next_id = windows.len()
     let mut widget_cache: CacheEntry<CachedWidget>[] = array_new()
     let mut action_cache: CacheEntry<CachedAction>[] = array_new()
     let mut motion_cache: CacheEntry<CachedMotion>[] = array_new()
@@ -544,7 +583,7 @@ fn session_loop(windows: ref mut SessionWindow[], bindings: ref mut gld.Binding[
             if not item.active { continue }
             if not gpu.alive(item.window) {
                 gpu.close_if_open(item.window)
-                if not array_set(windows,i,SessionWindow(item.window,item.spec,item.frame,false,item.revision)) or not clear_cache<CachedWidget>(widget_cache,i) or not clear_cache<CachedAction>(action_cache,i) or not clear_cache<CachedMotion>(motion_cache,i) { return 6 }
+                if not array_set(windows,i,SessionWindow(item.id,item.window,item.spec,item.frame,false,item.revision)) or not clear_cache<CachedWidget>(widget_cache,i) or not clear_cache<CachedAction>(action_cache,i) or not clear_cache<CachedMotion>(motion_cache,i) { return 6 }
                 continue
             }
             live = true
@@ -565,7 +604,7 @@ fn session_loop(windows: ref mut SessionWindow[], bindings: ref mut gld.Binding[
                     }
                 }
             }
-            let next = step_window(item.window,item.spec.interface,"","",0,palette,1,false,no_action,bindings,on_state,true,frame,widgets,actions,effects,motions) else error cause {
+            let next = step_window(item.window,item.spec.interface,"","",0,palette,1,false,no_action,bindings,on_state,true,dynamic,item.id,requests,on_session,frame,widgets,actions,effects,motions) else error cause {
                 if cause != 0 { return cause }
                 gpu.close_if_open(item.window)
                 if not same_bindings(bindings,snapshot) {
@@ -573,7 +612,7 @@ fn session_loop(windows: ref mut SessionWindow[], bindings: ref mut gld.Binding[
                     revision = version
                     if not copy_bindings(bindings,snapshot) { return 6 }
                 }
-                if not array_set(windows,i,SessionWindow(item.window,item.spec,frame,false,revision)) or not clear_cache<CachedWidget>(widget_cache,i) or not clear_cache<CachedAction>(action_cache,i) or not clear_cache<CachedMotion>(motion_cache,i) { return 6 }
+                if not array_set(windows,i,SessionWindow(item.id,item.window,item.spec,frame,false,revision)) or not clear_cache<CachedWidget>(widget_cache,i) or not clear_cache<CachedAction>(action_cache,i) or not clear_cache<CachedMotion>(motion_cache,i) { return 6 }
                 continue
             }
             if not same_bindings(bindings,snapshot) {
@@ -581,8 +620,44 @@ fn session_loop(windows: ref mut SessionWindow[], bindings: ref mut gld.Binding[
                 revision = version
                 if not copy_bindings(bindings,snapshot) { return 6 }
             }
-            if not array_set(windows,i,SessionWindow(item.window,item.spec,next,true,revision)) or not write_cache<CachedWidget>(widget_cache,i,widgets) or not write_cache<CachedAction>(action_cache,i,actions) or not write_cache<CachedMotion>(motion_cache,i,motions) { return 6 }
+            if not array_set(windows,i,SessionWindow(item.id,item.window,item.spec,next,true,revision)) or not write_cache<CachedWidget>(widget_cache,i,widgets) or not write_cache<CachedAction>(action_cache,i,actions) or not write_cache<CachedMotion>(motion_cache,i,motions) { return 6 }
         }
+        // Apply commands in callback order. A close followed by an open
+        // can reuse a freed native slot, but not its public window ID.
+        for at in usize(0)..requests.len() {
+            let request = requests.get(at) else { return 6 }
+            if request.kind != 0 {
+                for i in usize(0)..windows.len() {
+                    let item = windows.get(i) else { return 6 }
+                    if item.active and item.id == request.id {
+                        if request.kind == 1 {
+                            gpu.close_if_open(item.window)
+                            if not array_set(windows,i,SessionWindow(item.id,item.window,item.spec,item.frame,false,item.revision)) or not clear_cache<CachedWidget>(widget_cache,i) or not clear_cache<CachedAction>(action_cache,i) or not clear_cache<CachedMotion>(motion_cache,i) { return 6 }
+                        } elif request.kind == 2 {
+                            if not gpu.set_title(item.window,request.spec.title) { return 2 }
+                        } elif request.kind == 3 {
+                            if not gpu.minimize(item.window) { return 2 }
+                        } elif request.kind == 4 or request.kind == 5 {
+                            if not gpu.maximize(item.window,request.kind == 4) { return 2 }
+                        } else { return 1 }
+                        break
+                    }
+                }
+            } else {
+                let slot = available_slot(windows) else { print("Glide: maximum of eight active windows")
+                    return 1 }
+                let item = make_window(request.spec,options,fps,next_id) else error cause { return cause }
+                let following = checked_add(next_id,usize(1)) else { gpu.close_if_open(item.window)
+                    return 6 }
+                next_id = following
+                if not install_window(windows,slot,item) {
+                    gpu.close_if_open(item.window)
+                    return 6
+                }
+                live = true
+            }
+        }
+        while requests.len() != 0 { let _ = requests.pop() }
         if not live { return 0 }
         if fps != 0 {
             let now = time.monotonic_millis() else { return 8 }
@@ -597,7 +672,33 @@ fn session_loop(windows: ref mut SessionWindow[], bindings: ref mut gld.Binding[
     }
 }
 
-public fn run_windows(specs: ref WindowSpec[], bindings: ref mut gld.Binding[], on_state: fn(text,ref mut gld.Binding[]): bool, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool): i32 {
+fn available_slot(windows: ref SessionWindow[]): usize? {
+    for i in usize(0)..windows.len() {
+        let item = windows.get(i) else { return none }
+        if not item.active { return some(i) }
+    }
+    return if windows.len() < 8 { some(windows.len()) } else { none }
+}
+
+fn make_window(spec: WindowSpec, options: gpu.Config, fps: u32, id: usize): Result<SessionWindow,i32> {
+    if spec.width == 0 or spec.height == 0 { return error(i32(1)) }
+    let source = try_source(spec.interface) else { return error(i32(3)) }
+    let frame = initial_frame(source) else { return error(i32(8)) }
+    let window = gpu.open_configured(spec.title,spec.width,spec.height,options) else error cause {
+        print("Glide: could not open window (error {cause.code})")
+        print(gpu.last_error() else "")
+        return error(i32(2))
+    }
+    if fps != 0 { let _ = gpu.vsync(window,false) }
+    return SessionWindow(id,window,spec,frame,true,0)
+}
+
+fn install_window(windows: ref mut SessionWindow[],slot: usize,item: SessionWindow): bool {
+    if slot == windows.len() { return windows.push(item) }
+    return array_set(windows,slot,item)
+}
+
+fn run_session_configured(specs: ref WindowSpec[], bindings: ref mut gld.Binding[], on_state: fn(text,ref mut gld.Binding[]): bool, on_session: fn(usize,text,ref mut gld.Binding[],ref mut WindowRequest[]): bool, dynamic: bool, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool): i32 {
     if specs.len() == 0 or specs.len() > 8 or fps > 1000 { print("Glide: require one to eight windows and FPS <= 1000")
         return 1 }
     let palette = theme.named(palette_name) else { return 1 }
@@ -608,26 +709,23 @@ public fn run_windows(specs: ref WindowSpec[], bindings: ref mut gld.Binding[], 
     for i in usize(0)..specs.len() {
         let spec = specs.get(i) else { status = 1
             break }
-        if spec.width == 0 or spec.height == 0 { status = 1
+        let item = make_window(spec,options,fps,i) else error cause { status = cause
             break }
-        let source = try_source(spec.interface) else { status = 3
-            break }
-        let frame = initial_frame(source) else { status = 8
-            break }
-        let window = gpu.open_configured(spec.title,spec.width,spec.height,options) else error cause {
-            print("Glide: could not open window (error {cause.code})")
-            print(gpu.last_error() else "")
-            status = 2
-            break
-        }
-        if fps != 0 { let _ = gpu.vsync(window,false) }
-        if not windows.push(SessionWindow(window,spec,frame,true,0)) {
-            gpu.close_if_open(window)
+        if not windows.push(item) {
+            gpu.close_if_open(item.window)
             status = 6
             break
         }
     }
-    if status == 0 { status = session_loop(windows,bindings,on_state,palette,fps) }
+    if status == 0 { status = session_loop(windows,bindings,on_state,on_session,dynamic,palette,fps,options) }
     close_session(windows)
     return status
+}
+
+public fn run_windows(specs: ref WindowSpec[], bindings: ref mut gld.Binding[], on_state: fn(text,ref mut gld.Binding[]): bool, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool): i32 {
+    return run_session_configured(specs,bindings,on_state,no_session,false,backend,adapter,palette_name,fps,hardware)
+}
+
+public fn run_session(specs: ref WindowSpec[], bindings: ref mut gld.Binding[], on_action: fn(usize,text,ref mut gld.Binding[],ref mut WindowRequest[]): bool, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool): i32 {
+    return run_session_configured(specs,bindings,no_state,on_action,true,backend,adapter,palette_name,fps,hardware)
 }

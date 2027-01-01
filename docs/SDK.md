@@ -1030,7 +1030,11 @@ drawing, events, resizing, input, hot reload and cleanup. Use
 `glide.Binding` and a callback to update application data using
 `glide.get` and `glide.set`. `glide.window` creates a window description;
 `glide.run_windows` runs up to eight independently rendered windows with
-shared application bindings. See [the development tutorial](TICK_2_0.md).
+shared application bindings. Use `glide.run_session` for dynamic window
+requests in an action callback: `glide.open`, `glide.close`,
+`glide.set_title`, `glide.minimize`, and `glide.maximize`. Callback IDs
+are stable, and commands execute between frames. See [the development
+tutorial](TICK_2_0.md).
 
 The shared Glide runner is `std.glide.runner.run()`. Both platform entry
 points use it; Win64 uses HLSL rather than GLSL for custom effects.

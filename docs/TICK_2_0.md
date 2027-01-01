@@ -21,8 +21,12 @@ TICK="$PWD/build/tick" sh packaging/package_linux.sh build/candidate-linux
 
 Without an explicit compiler, the packaging script first requires the
 strict seed fixed point. The payload builder rejects missing compilers,
-wrong binary formats and Linux version mismatches. The candidate archive
-is not published automatically.
+wrong binary formats and Linux version mismatches. The Linux payload
+rebuilds the native graphics adapter from source. The candidate archive
+is not published automatically. To run the full local 2.x candidate gate
+from the verified seed, including an optional package, use
+`bash bootstrap/verify_2x_candidate.sh --package`. This is not the strict
+release gate: the explicit hardware and cross-host checks remain mandatory.
 
 ## First window
 
@@ -89,10 +93,31 @@ own native surface, independent input, focus, layout and animation state;
 all share the supplied application bindings and action callback. A change
 to shared bindings invalidates the other layouts. Closing a window leaves
 the remaining windows alive. The runner returns when all close or an
-error occurs; it closes already opened windows if startup fails. Dynamic
-window creation after startup and per-window shader registration are not
-yet exposed. Window actions should use distinct names when their meanings
-differ between layouts. Multi-window runtime was exercised using a real
+error occurs; it closes already opened windows if startup fails.
+For dynamic windows use `glide.run_session`. Its callback receives the
+source window's stable ID and a request queue. For example:
+
+```tick
+use std.text as strings
+
+fn action(id: usize, name: text, data: ref mut glide.Binding[], requests: ref mut glide.WindowRequest[]): bool {
+    if strings.equal(name, "new-window") {
+        return glide.open(requests, glide.window("Preview", 600, 400, "preview.gld"))
+    }
+    if strings.equal(name, "close-window") { return glide.close(requests, id) }
+    return true
+}
+```
+
+The queue also supports `glide.set_title`, `glide.minimize`, and
+`glide.maximize(requests, id, false)` to restore. Requests run between
+frame rounds in order. IDs start at zero and are never recycled, even
+when native slots are reused. Closing an already closed ID is a no-op.
+There are at most eight live windows and thirty-two queued requests per
+round; an unsuccessful native operation ends the session with a nonzero
+status and all windows are closed. Per-window shader registration remains
+unexposed. See [examples/glide-session](../examples/glide-session) for a
+complete project. Multi-window runtime was exercised using a real
 Wayland protocol fixture and software OpenGL; hardware Vulkan and Windows
 multi-window behavior still require verification.
 
@@ -285,7 +310,7 @@ other hosted targets and portable package interop require verification.
 
 | Area | Development state |
 |---|---|
-| Glide app lifecycle | Implemented; named callbacks, live shared bindings, one-to-eight-window sessions; dynamic window creation and hardware verification remain |
+| Glide app lifecycle | Implemented; named callbacks, live shared bindings, one-to-eight-window sessions, dynamic window creation and controls; per-window shaders and hardware verification remain |
 | Return-type inference | Main, scalar expressions, lexical locals, constants, record construction/fields, optionals and ordinary calls; parameter inference and unsupported recursive/generic signatures remain |
 | Result / Option | Already supported as Result<T,E> and T?; no duplicate spelling introduced |
 | Diagnostics and TKC | Improved; color, stderr, token spans, tab alignment; multi-error recovery pending |
