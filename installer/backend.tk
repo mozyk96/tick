@@ -20,7 +20,7 @@ public struct Entry {
     public path: text
 }
 
-public fn version(): text { return "1.0.0-beta.1" }
+public fn version(): text { return "1.0.0-beta.2" }
 public fn all_components(): Options { return Options(true,true,true) }
 public fn kind(path: text): u32 {
     let mut buf = zero_bytes(4096)

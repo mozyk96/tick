@@ -6,8 +6,8 @@
 
 - Репозиторій: https://github.com/mozyk96/tick
 - Гілка роботи: **dev/tick-1.0-stable**. Починай з її актуального HEAD, а не зі старого локального checkout чи master.
-- Останній упакований SDK: 1.0.0-beta.1. Поточна розробка: beta.2, checkpoint 12. VERSION і вивід `--version` поки відповідають упакованій beta.1; не видавати проміжний source-checkpoint за встановлений реліз.
-- `master` — опублікована beta.1, `linux-x86_64` — архіви SDK. Новий канал `sdk-v1-channel.txt` окремий від історичного `channel.txt`. Не перезаписувати старі релізи, теги чи архіви.
+- Останній SDK: 1.0.0-beta.2. Наступна розробка: beta.3. VERSION і `--version` залишаються beta.2 до наступного пакування.
+- `master` — гілка опублікованих SDK, `linux-x86_64` — архіви SDK. Новий канал `sdk-v1-channel.txt` окремий від історичного `channel.txt`. Не перезаписувати старі релізи, теги чи архіви.
 - GitHub Actions у власника не працюють. Збірки, перевірки й release packaging робити локально. Не використовувати під-агентів без прямого прохання.
 - Linux x86-64 / glibc 2.34+ — reference host. У Кирила Arch Linux, Fish, Paru, Ryzen 5 5600H, GTX 1650M, KDE Wayland. Він може перевірити реальний Vulkan/Wayland на своєму ноутбуці.
 
@@ -53,7 +53,7 @@ TICK="$PWD/build/tick" python3 tests/run_tests.py
 
 ## 4. План виконання
 
-### Beta.2 — завершити мову й інструменти (поточний етап)
+### Beta.2 — мова й інструменти (завершений релізний етап; залишкові задачі не скасовані)
 Працюй невеликими конкретними зрізами.
 1. Інференс: перевір optional і Result/try, методи, індексацію, generic call results, scope/shadowing, defaults. Додай підтримку лише там, де тип однозначний; очікуваний тип і знайдений тип в E215, E_INFER з причиною і можливим виправленням. Не обіцяти arbitrary inference/поліморфізм.
 2. Діагностика: parser recovery на надійних межах (declaration/block), без каскаду хибних повідомлень, структуровані labels/notes/help для IDE, коректні spans у Unicode і після async lowering. Зрозуміло пояснювати missing return, імпорти, wrong argument names, типи, checked range failure, schema TKC path + рядок/колонка; корисні suggestions лише коли є доказова підказка.
@@ -61,7 +61,7 @@ TICK="$PWD/build/tick" python3 tests/run_tests.py
 4. Синтаксис: аудит lexer/parser/spec/examples/stdlib. Єдиний рекомендований стиль, мінімум дублювань, міграція з dry-run; не видаляти сумісні токени до перевірки власних джерел і користувацьких програм. Не вигадувати API приклади — компілювати їх.
 5. Закриття beta.2: self-host fixed point, інтеграційний прогін, docs/render.py --check, базовий SDK smoke; тільки потім оновити версію, seed, контрольні суми, пакет/Setup, окремий канал релізу. Випустити справжню beta.2 після проходження gate, не просто перейменувати beta.1.
 
-### Beta.3 — SDK та Glide
+### Beta.3 — SDK та Glide (поточний етап)
 - Інвентаризація public API: типи, ownership, помилки, naming, параметри, дублікати модулів, документація, examples. Зберегти низькорівневі capability, прибрати лише підтверджені дублікати з migration.
 - Glide: єдине природне high-level API для вікна, життєвого циклу, подій, canvas/координат, layout, drawing, UI controls, тексту, клавіатури, focus, clipboard, ресурсів і multiwindow; звичайний користувач не має викликати gpu.open/pump/close вручну. TLGP доступний окремо як backend. Почати від реального `std.glide.app`, не вигадувати нові сигнатури без перевірки.
 - Side як реальний reference app: вікно, координатне малювання, editor/text input, Unicode, scroller, selection, file I/O; не створювати сам Side без потреби. LumiOS use cases — системні ресурси, процеси, пам'ять, GPU.

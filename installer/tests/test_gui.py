@@ -14,7 +14,7 @@ for width, height, upgrade, decoration in [(720, 560, 0, 1), (640, 560, 0, 1), (
         files = {"bin/tick": b"compiler fixture", "stdlib/sys.tk": b"SDK fixture"}
         if upgrade == 2:
             files["bin/tick"] = b"#!/bin/sh\n[ \"$1\" = --update ] && echo GUI-ONLINE-UPDATE\n"
-        records = ["TICK-SETUP-1", "linux-x86_64", "1.0.0-beta.1"]
+        records = ["TICK-SETUP-1", "linux-x86_64", "1.0.0-beta.2"]
         for name, data in files.items():
             dest = payload / name
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -25,7 +25,7 @@ for width, height, upgrade, decoration in [(720, 560, 0, 1), (640, 560, 0, 1), (
             subprocess.run([root / "build/tick-setup", "install", "--source", payload, "--prefix", prefix], check=True)
             if upgrade == 1:
                 manifest = prefix / "current/setup.manifest"
-                manifest.write_text(manifest.read_text().replace("1.0.0-beta.1","2.0.0",1))
+                manifest.write_text(manifest.read_text().replace("1.0.0-beta.2","2.0.0",1))
         server = d / "fixture"
         subprocess.run(["cc", "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
                         str(root / "native/tlgp/wayland_test_server.c"),
@@ -48,7 +48,7 @@ for width, height, upgrade, decoration in [(720, 560, 0, 1), (640, 560, 0, 1), (
             assert (prefix / "current/bin/tick").read_bytes() == files["bin/tick"]
             subprocess.run([root / "build/tick-setup", "verify", "--prefix", prefix], check=True)
             if upgrade == 1:
-                assert "installed 1.0.0-beta.1" in subprocess.check_output([root / "build/tick-setup","status","--prefix",prefix],text=True)
+                assert "installed 1.0.0-beta.2" in subprocess.check_output([root / "build/tick-setup","status","--prefix",prefix],text=True)
                 assert (prefix / "previous/setup.manifest").read_text().splitlines()[2] == "2.0.0"
             if upgrade == 2:
                 assert "GUI-ONLINE-UPDATE" in result.stdout

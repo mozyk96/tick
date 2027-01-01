@@ -1,6 +1,6 @@
 # Tick Setup 1.1
 
-Tick Setup installs Tick 1.0.0-beta.1 and recognizes managed legacy 1.0.0–2.0.0 installations (the previously shipped releases). Its
+Tick Setup installs Tick 1.0.0-beta.2 and recognizes managed legacy 1.0.0–2.0.0 installations (the previously shipped releases). Its
 installation policy lives in Tick (installer/backend.tk). A narrow native
 filesystem bridge supplies file-kind and executable permission operations.
 

@@ -1,4 +1,4 @@
-# Tick language — implemented grammar (1.0.0-beta.2 development)
+# Tick language — implemented grammar (1.0.0-beta.2)
 
 The current grammar documents the restarted beta line. Historical spellings and the non-destructive migration command are described below.
 

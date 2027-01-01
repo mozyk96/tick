@@ -1,4 +1,4 @@
-# Tick — 1.0.0-beta.2 development
+# Tick 1.0.0-beta.2
 
 **A native, self-hosted systems programming language.**
 
@@ -12,13 +12,13 @@ fn main() {
 
 ## Build Tick from source
 
-This branch contains buildable development [checkpoints](CHECKPOINTS.md) for beta.2. The latest packaged SDK is beta.1. The [agent handoff](AGENT_HANDOFF.md) defines the active development plan.
+The beta.2 release closes the compiler and language-coherence milestone. See [development checkpoints](CHECKPOINTS.md). The [agent handoff](AGENT_HANDOFF.md) defines the active development plan.
 
 The historical 1.0.0–2.0.0 series remains available as **Legacy / Experimental**. The restarted 1.0.0-beta series focuses on language consistency and toolchain quality. See [the release plan](docs/ROADMAP.md) and [changelog](CHANGELOG.md).
 Experimental target and language limitations are documented in [the release notes](RELEASE_2.0.0.md).
 
 ```sh
-sh bootstrap/bootstrap.sh --dev
+sh bootstrap/bootstrap.sh
 export TICK_STDLIB="$PWD/stdlib"
 build/tick --help
 ```
@@ -40,10 +40,10 @@ a release or replace the verified seed.
 
 ## Install the Linux SDK
 
-Download the [Linux x86-64 1.0.0-beta.1 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-1.0.0-beta.1-Linux-x86_64.tar.gz) and verify its [SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/sdk-v1-channel.txt).
+Download the [Linux x86-64 1.0.0-beta.2 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-1.0.0-beta.2-Linux-x86_64.tar.gz) and verify its [SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/sdk-v1-channel.txt).
 
 ```sh
-tar -xzf Tick-1.0.0-beta.1-Linux-x86_64.tar.gz
+tar -xzf Tick-1.0.0-beta.2-Linux-x86_64.tar.gz
 sh Tick-Setup/install.sh
 ```
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0-beta.2 — development, not an SDK release
+## 1.0.0-beta.2 — experimental prerelease
 
 - Report up to four independent native function-body errors or balanced top-level parser errors in one invocation.
 - Explain malformed call arguments and incompatible backend options with corrective hints.

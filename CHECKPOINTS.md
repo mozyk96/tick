@@ -1,7 +1,7 @@
 # Development checkpoints
 
 These commits are buildable source snapshots, not released SDKs.
-The last released SDK version remains in VERSION until the next beta is packaged.
+VERSION tracks the packaged SDK; development checkpoints between releases retain its value.
 
 ## Beta.2 checkpoint 1
 
@@ -90,3 +90,11 @@ Verification at checkpoint 11: stage1 == stage2; full native integration suite 1
 - Infer function results from explicitly typed declared methods on concrete local or parameter record receivers, including imported records.
 - Namespace imports keep priority; normal lowering continues to enforce visibility, argument contracts and writable receiver ownership. Generic, unannotated and implicit module-level method cases are not extended.
 - Focused tests: 4 passed, 0 failed.
+
+## Beta.2 release
+
+- Release compiler, installer, cache version and verified seed: 1.0.0-beta.2.
+- Strict bootstrap: seed == stage1 == stage2.
+- Full native compiler integration: 181 passed, 0 failed, 4 skipped.
+- Local SDK regression gate passed, including 872 preserved API declarations, native install/update/uninstall and Glide. Physical Vulkan skipped because no compatible ICD was available.
+- Next development stage: beta.3 SDK and Glide.

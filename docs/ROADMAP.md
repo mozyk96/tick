@@ -3,8 +3,8 @@
 ## Restarted 1.0 release line
 
 - Beta.1: diagnostics, CLI quality and isolated release channel (released).
-- Beta.2: unify language syntax and semantics, inference, diagnostic/CLI quality and migration (in development).
-- Beta.3: complete and audit standard libraries and Glide/TLGP APIs.
+- Beta.2: unify language syntax and semantics, inference, diagnostic/CLI quality and migration (released).
+- Beta.3: complete and audit standard libraries and Glide/TLGP APIs (next).
 - Beta.4: native async/concurrency and C, C++, Rust FFI bridges.
 - Beta.5: native linker, dependency resolver and independent toolchain.
 - Beta.6: validate bare-metal, Linux, Windows, ARM, Android and Wasm support, preserving explicit experimental status where appropriate.

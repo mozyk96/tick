@@ -47,7 +47,7 @@ tree("native/system","core")
 tree("native/kernel","core")
 tree("native/android","core",("__pycache__",))
 tree("docs","docs",("__pycache__","index.html"))
-for name in ("README.md","VERSION","RELEASE_1.1.0.md","RELEASE_1.1.2.md","RELEASE_1.1.3.md","RELEASE_1.1.4.md","RELEASE_1.2.0.md","RELEASE_1.3.0.md","RELEASE_2.0.0.md","CHANGELOG.md","RELEASE_1.0.0-beta.1.md","KNOWN_ISSUES.md","INSTALL.md","PROJECT_LAYOUT.md"):
+for name in ("README.md","VERSION","RELEASE_1.1.0.md","RELEASE_1.1.2.md","RELEASE_1.1.3.md","RELEASE_1.1.4.md","RELEASE_1.2.0.md","RELEASE_1.3.0.md","RELEASE_2.0.0.md","CHANGELOG.md","RELEASE_1.0.0-beta.1.md","RELEASE_1.0.0-beta.2.md","KNOWN_ISSUES.md","INSTALL.md","PROJECT_LAYOUT.md"):
     put(root/name,"docs/"+name,"docs")
 required_examples = {"glide2.tk","glide2.gld","window.gld","aurora.glsl","aurora.hlsl","glide_check.tk","glide_wayland.tk","glide.tk"}
 for f in sorted((root/"examples").rglob("*")):
