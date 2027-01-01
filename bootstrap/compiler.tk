@@ -3,6 +3,7 @@ use std.io as console
 use project.android_profile
 use project.artifacts
 use project.build_cache
+use project.c_bind
 use project.diag
 use project.generics
 use project.host_io
@@ -646,6 +647,7 @@ fn help() {
     print("  add <library.tkl|GitHub URL[@pin]>   Add a library to project.tkc and tick.lock")
     print("  --update [--check | --rollback]     Update or restore a managed Linux SDK")
     print("  --update --archive FILE SHA256      Use a verified local SDK archive")
+    print("  bind-c HEADER OUTPUT.tk SYMBOL...   Generate validated scalar C declarations (GCC)")
     print("  eval <expression>                   Compile and evaluate one expression")
     print("  repl                                Experimental expression console")
     print("  completions <bash|fish|zsh>         Print shell completions")
@@ -1160,7 +1162,7 @@ fn doctor(): i32 {
 fn has_command(name: text): bool {
     return text_util.text_eq(name, "init") or text_util.text_eq(name, "new") or
         text_util.text_eq(name, "build") or text_util.text_eq(name, "run") or
-        text_util.text_eq(name, "check") or text_util.text_eq(name, "test") or text_util.text_eq(name,"eval") or text_util.text_eq(name,"repl") or
+        text_util.text_eq(name, "check") or text_util.text_eq(name, "test") or text_util.text_eq(name,"eval") or text_util.text_eq(name,"repl") or text_util.text_eq(name,"bind-c") or
         text_util.text_eq(name, "fmt") or text_util.text_eq(name, "clean") or text_util.text_eq(name, "doctor") or
         text_util.text_eq(name, "pack") or text_util.text_eq(name, "add") or text_util.text_eq(name, "outdated") or text_util.text_eq(name, "registry")
 }
@@ -1264,7 +1266,7 @@ fn android_command(count: usize): i32 {
 }
 
 fn completions(shell: text): i32 {
-    let words = "init new android new-kernel build-kernel run-kernel emit-kernel-object build run check test fmt clean doctor pack add registry outdated update rollback libraries eval repl completions version help --update --version --help"
+    let words = "init new android new-kernel build-kernel run-kernel emit-kernel-object build run check test fmt clean doctor pack add registry outdated update rollback libraries bind-c eval repl completions version help --update --version --help"
     if text_util.text_eq(shell,"fish") {
         print("complete -c tick -n '__fish_use_subcommand' -a '{words}'")
         print("complete -c tick -n '__fish_seen_subcommand_from registry' -a 'add check'")
@@ -1347,6 +1349,17 @@ fn main(): i32 {
             help()
             return 0
         }
+    }
+    if text_util.text_eq(name,"bind-c") {
+        if count < 4 { return usage() }
+        let header = arg_at(1) else { return 2 }
+        let output = arg_at(2) else { return 2 }
+        mut symbols: text[] = array_new()
+        for i in 3..count {
+            let symbol = arg_at(i) else { return 2 }
+            if not array_push(symbols,symbol) { return 1 }
+        }
+        return c_bind.run(header,output,symbols)
     }
     if text_util.text_eq(name,"eval") {
         if count != 2 { return usage() }

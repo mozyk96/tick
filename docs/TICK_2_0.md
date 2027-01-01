@@ -54,6 +54,32 @@ adapter artifact and system runtime libraries must be available.
   console: `tick repl`, or `tick eval '6 * 7'`. It compiles each expression
   independently; variables and functions are not retained.
 
+## Import a C header
+
+On Linux x86-64 with GCC installed, select the external scalar functions
+you actually need:
+
+```sh
+tick bind-c api.h bindings.tk abs labs
+```
+
+```tick
+use project.bindings as c
+
+fn main() {
+    print(c.abs(-42))
+}
+```
+
+The generated file uses ordinary public `extern "C" fn` declarations.
+GCC parses the header and checks the exact C function pointer types and
+assembler symbol names. The generator does not overwrite existing files.
+Pointers, records, variadic and old-style prototypes, nonstandard calling
+conventions, and renamed symbols are rejected. Use reviewed explicit FFI
+for unsupported signatures. Link the actual C library separately where
+needed. These checks validate the ABI, not the C library's memory safety
+or semantic contract; headers and libraries must be trusted.
+
 ## Release gates from the Qwen review
 
 | Area | Development state |
@@ -65,7 +91,7 @@ adapter artifact and system runtime libraries must be available.
 | REPL | Native stateless expressions; persistent declarations, multiline input and state pending |
 | async/await | Not implemented; requires state-machine lowering, ownership across suspension, executor and cancellation |
 | WebAssembly | Not implemented; requires a backend, host ABI and executable tests |
-| C interop | Existing explicit safe FFI remains; restricted header import with ABI validation pending |
+| C interop | GCC-assisted scalar header import with ABI validation on Linux x86-64; pointer/record ownership contracts and cross-target import remain |
 | Bootstrap | Preserves verified seed and fixed-point dev build; full release update pending |
 | Android / bare-metal | Existing explicit experimental build commands remain separate; platform-specific runtime tests pending |
 | Syntax consistency | Keep braces and newline statements; prefer let/mut, dot namespaces and T?; audit legacy elif/else if, mut parameter forms and special-case receiver APIs before removing anything |

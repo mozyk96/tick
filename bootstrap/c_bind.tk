@@ -1,0 +1,215 @@
+// Restricted GCC-assisted scalar C header import, host AMD64 SysV only.
+use project.host_io
+use project.source_loader
+use project.text_util as t
+use project.lexer
+
+fn space(b: u8): bool { return b == 32 or b == 9 or b == 13 }
+fn trim(s: text): text {
+    mut a: usize = 0
+    mut b = text_len(s)
+    while a < b {
+        let c = text_byte(s,a) else { break }
+        if not space(c) { break }
+        a += 1
+    }
+    while b > a {
+        let c = text_byte(s,b-1) else { break }
+        if not space(c) { break }
+        b -= 1
+    }
+    return t.text_slice(s,a,b) else ""
+}
+
+fn find(s: text, byte: u8, start: usize): usize? {
+    for i in start..text_len(s) {
+        if (text_byte(s,i) else 0) == byte { return some(i) }
+    }
+    return none
+}
+fn identifier(s: text): bool {
+    if text_len(s) == 0 { return false }
+    for i in 0..text_len(s) {
+        let b = text_byte(s,i) else { return false }
+        if not (b == 95 or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (i > 0 and b >= 48 and b <= 57)) { return false }
+    }
+    let tok = lexer.next_lexeme(s,0)
+    return tok.token.kind == 2 and lexer.token_end(tok.token) == text_len(s)
+}
+
+struct Scalar {
+    public tick: text
+    public c: text
+}
+fn scalar(s: text): Scalar? {
+    if t.text_eq(s,"void") { return some(Scalar("void","void")) }
+    if t.text_eq(s,"_Bool") { return some(Scalar("bool","_Bool")) }
+    if t.text_eq(s,"float") { return some(Scalar("f32","float")) }
+    if t.text_eq(s,"double") { return some(Scalar("f64","double")) }
+    if t.text_eq(s,"int8_t") or t.text_eq(s,"signed char") { return some(Scalar("i8","int8_t")) }
+    if t.text_eq(s,"uint8_t") or t.text_eq(s,"unsigned char") { return some(Scalar("u8","uint8_t")) }
+    if t.text_eq(s,"int16_t") or t.text_eq(s,"short int") or t.text_eq(s,"short") { return some(Scalar("i16","int16_t")) }
+    if t.text_eq(s,"uint16_t") or t.text_eq(s,"short unsigned int") { return some(Scalar("u16","uint16_t")) }
+    if t.text_eq(s,"int32_t") or t.text_eq(s,"int") { return some(Scalar("i32","int32_t")) }
+    if t.text_eq(s,"uint32_t") or t.text_eq(s,"unsigned int") { return some(Scalar("u32","uint32_t")) }
+    if t.text_eq(s,"int64_t") or t.text_eq(s,"long int") or t.text_eq(s,"long") { return some(Scalar("i64","int64_t")) }
+    if t.text_eq(s,"uint64_t") or t.text_eq(s,"long unsigned int") { return some(Scalar("u64","uint64_t")) }
+    if t.text_eq(s,"size_t") { return some(Scalar("usize","size_t")) }
+    return none
+}
+
+struct Prototype {
+    public result: text
+    public arguments: text
+}
+// GCC aux-info emits prototypes, not original source tokens. Old-style
+// declarations and internal linkage never enter the admitted subset.
+fn prototype(line: text, symbol: text): Prototype? {
+    let end = find(line,42,0) else { return none }
+    if end != 1 { return none }
+    let stop = find(line,42,2) else { return none }
+    let comment = t.text_slice(line,0,stop) else { return none }
+    if not t.text_ends_with(comment,":NC ") { return none }
+    let after_comment = checked_add(stop,2) else { return none }
+    let decl = t.text_slice(line,after_comment,text_len(line)) else { return none }
+    let d = trim(decl)
+    if not t.text_starts_with(d,"extern ") { return none }
+    let open = find(d,40,7) else { return none }
+    let after_open = checked_add(open,1) else { return none }
+    let close = find(d,41,after_open) else { return none }
+    let after_close = checked_add(close,1) else { return none }
+    if not t.text_eq(trim(t.text_slice(d,after_close,text_len(d)) else ""),";") { return none }
+    let name_end = trim(t.text_slice(d,7,open) else "")
+    let suffix = t.text_cat(" ",symbol) else { return none }
+    if not t.text_ends_with(name_end,suffix) { return none }
+    let result_end = checked_sub(text_len(name_end),text_len(suffix)) else { return none }
+    let result = trim(t.text_slice(name_end,0,result_end) else "")
+    let args = trim(t.text_slice(d,after_open,close) else "")
+    return some(Prototype(result,args))
+}
+
+fn declaration(aux: text, symbol: text): Prototype? {
+    mut start: usize = 0
+    mut found: Prototype? = none
+    while start < text_len(aux) {
+        let end = find(aux,10,start) else text_len(aux)
+        let line = t.text_slice(aux,start,end) else { return none }
+        let next = checked_add(end,1) else { return none }
+        start = next
+        let p = prototype(line,symbol) else { continue }
+        let old = found else { found = some(p)
+            continue }
+        if not t.text_eq(old.result,p.result) or not t.text_eq(old.arguments,p.arguments) { return none }
+    }
+    return found
+}
+
+fn emit(p: Prototype, symbol: text, out: ref mut u8[], probe: ref mut u8[]): bool {
+    let r = scalar(p.result) else { return false }
+    if not t.bytes_push_text(out,"public extern \"C\" fn {symbol}(") { return false }
+    if not t.bytes_push_text(probe,"_Static_assert(__builtin_types_compatible_p(__typeof__(&{symbol}), {r.c} (*)(") { return false }
+    if t.text_eq(p.arguments,"void") {
+        if not t.bytes_push_text(probe,"void") { return false }
+    } else {
+        if text_len(p.arguments) == 0 { return false }
+        mut start: usize = 0
+        mut count: u64 = 0
+        while start < text_len(p.arguments) {
+            let end = find(p.arguments,44,start) else text_len(p.arguments)
+            let a = scalar(trim(t.text_slice(p.arguments,start,end) else "")) else { return false }
+            if t.text_eq(a.tick,"void") { return false }
+            if count > 0 {
+                if not t.bytes_push_text(out,", ") or not t.bytes_push_text(probe,", ") { return false }
+            }
+            if not t.bytes_push_text(out,"arg{count}: {a.tick}") or not t.bytes_push_text(probe,a.c) { return false }
+            let next_count = checked_add(count,1) else { return false }
+            count = next_count
+            if end == text_len(p.arguments) { break }
+            let next = checked_add(end,1) else { return false }
+            start = next
+        }
+    }
+    return t.bytes_push_text(out,"): {r.tick}\n") and
+        t.bytes_push_text(probe,")), \"unsupported C ABI: {symbol}\");\nstatic __typeof__(&{symbol}) const __attribute__((used)) tick_bind_ref_{symbol} = &{symbol};\n")
+}
+
+fn verify_symbols(assembly: text, symbols: ref text[]): bool {
+    for i in 0..array_len(symbols) {
+        let symbol = array_get(symbols,i) else { return false }
+        let expected = t.text_cat(".quad\t",symbol) else { return false }
+        let label = t.text_cat3("tick_bind_ref_",symbol,":") else { return false }
+        mut start: usize = 0
+        mut found = false
+        while start < text_len(assembly) {
+            let end = find(assembly,10,start) else text_len(assembly)
+            if t.text_eq(trim(t.text_slice(assembly,start,end) else ""),label) {
+                let from = checked_add(end,1) else { return false }
+                let until = find(assembly,10,from) else text_len(assembly)
+                found = t.text_eq(trim(t.text_slice(assembly,from,until) else ""),expected)
+                break
+            }
+            let next = checked_add(end,1) else { return false }
+            start = next
+        }
+        if not found { print("error: C symbol {symbol} has an unsupported assembler name or linkage")
+            return false }
+    }
+    return true
+}
+
+fn generate(header: text, output: text, symbols: ref text[], dir: text): bool {
+    let aux_path = t.path_join(dir,"header.aux") else { return false }
+    let probe_path = t.path_join(dir,"probe.c") else { return false }
+    let asm_path = t.path_join(dir,"probe.s") else { return false }
+    let relative = t.text_cat("./",header) else { return false }
+    let input = if t.path_absolute(header) { header } else { relative }
+    mut args: text[] = array_new()
+    if not array_push(args,"-x") or not array_push(args,"c") or not array_push(args,"-fno-builtin") or not array_push(args,"-fsyntax-only") or not array_push(args,"-aux-info") or not array_push(args,aux_path) or not array_push(args,input) { return false }
+    let status = process_run("gcc",args) else { print("error: bind-c requires GCC")
+        return false }
+    if status != 0 { return false }
+    let aux = source_loader.read_path(aux_path) else { print("error: cannot read GCC declarations (limit 1 MiB)")
+        return false }
+    mut out: u8[] = array_new()
+    mut probe: u8[] = array_new()
+    if not t.bytes_push_text(out,"// Generated by tick bind-c for Linux x86-64 SysV. Review the C library contract.\n") or
+        not t.bytes_push_text(probe,"#include <stdint.h>\n#include <stddef.h>\n#if !defined(__x86_64__) || !defined(__linux__) || !defined(__LP64__)\n#error unsupported C target\n#endif\n_Static_assert(sizeof(float)==4 && sizeof(double)==8 && sizeof(size_t)==8, \"unsupported C target\");\n") { return false }
+    for i in 0..array_len(symbols) {
+        let symbol = array_get(symbols,i) else { return false }
+        if not identifier(symbol) or t.text_eq(symbol,"main") or t.text_eq(symbol,"_start") { print("error: unsupported Tick/C identifier: {symbol}")
+            return false }
+        for j in 0..i {
+            if t.text_eq(symbol,array_get(symbols,j) else "") { print("error: duplicate symbol: {symbol}")
+                return false }
+        }
+        let p = declaration(aux,symbol) else { print("error: no unambiguous external C prototype for {symbol}")
+            return false }
+        if not emit(p,symbol,out,probe) { print("error: unsupported C signature for {symbol}; use explicit FFI")
+            return false }
+    }
+    if not host_io.write_file(probe_path,probe) { return false }
+    mut verify: text[] = array_new()
+    if not array_push(verify,"-x") or not array_push(verify,"c") or not array_push(verify,"-fno-builtin") or not array_push(verify,"-S") or not array_push(verify,"-fno-pic") or not array_push(verify,"-fno-pie") or not array_push(verify,"-Werror") or not array_push(verify,"-include") or not array_push(verify,input) or not array_push(verify,probe_path) or not array_push(verify,"-o") or not array_push(verify,asm_path) { return false }
+    let checked = process_run("gcc",verify) else { return false }
+    if checked != 0 { return false }
+    let assembly = source_loader.read_path(asm_path) else { return false }
+    if not verify_symbols(assembly,symbols) { return false }
+    if not host_io.write_new_file(output,out) { print("error: cannot create {output}; existing files are not replaced")
+        return false }
+    print("generated {output}")
+    return true
+}
+
+public fn run(header: text, output: text, symbols: ref text[]): i32 {
+    if not t.text_eq(host_io.host_target(),"x86_64-unknown-linux-gnu") { print("error: bind-c currently supports Linux x86-64")
+        return 2 }
+    if not t.text_ends_with(output,".tk") or array_len(symbols) == 0 { print("error: usage: tick bind-c HEADER OUTPUT.tk SYMBOL [SYMBOL...]")
+        return 2 }
+    let dir = host_io.reserve_directory("/tmp",".tick-bind-") else { return 1 }
+    let ok = generate(header,output,symbols,dir)
+    let a = host_io.remove_file(t.path_join(dir,"header.aux") else "")
+    let b = host_io.remove_file(t.path_join(dir,"probe.c") else "")
+    let c = host_io.remove_file(t.path_join(dir,"probe.s") else "")
+    let d = host_io.remove_directory(dir)
+    return if ok and a and b and c and d { 0 } else { 1 }
+}

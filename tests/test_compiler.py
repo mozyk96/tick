@@ -3622,3 +3622,46 @@ def tick20_native_expression_repl():
     assert result.returncode == 0 and b"5" in result.stdout.splitlines() and b"true" in result.stdout.splitlines(), diagnostics(result)
     result = p.run_tick(["eval", "1 / 0"])
     assert result.returncode != 0 and "E303" in diagnostics(result), diagnostics(result)
+
+@test
+def tick20_c_header_binding():
+    import shutil
+    from harness import Skip
+    if not shutil.which("gcc"):
+        raise Skip("GCC is required for bind-c")
+    p = Scratch('use project.bindings as c\nfn main() { print(c.abs(-42))\n let value: i64 = -9000000000\n print(c.labs(value)) }')
+    p.write("api.h", """#include <stdint.h>
+#include <stdbool.h>
+int abs(int);
+long labs(long);
+void no_result(void);
+bool flag(bool);
+float scalar_f32(float);
+int32_t fixed(int32_t);
+int pointer(int *);
+int variadic(int, ...);
+int old();
+static int hidden(int);
+int alias(int) __asm__("different_name");
+int swapped(int) __asm__("other");
+int other(int) __asm__("swapped");
+int alien(int) __attribute__((ms_abi));
+""")
+    result = p.run_tick(["bind-c", "api.h", "bindings.tk", "abs", "labs", "no_result", "flag", "scalar_f32", "fixed"])
+    assert result.returncode == 0, diagnostics(result)
+    generated = (p.path / "bindings.tk").read_text()
+    assert 'fn abs(arg0: i32): i32' in generated and 'fn no_result(): void' in generated
+    assert 'fn flag(arg0: bool): bool' in generated and 'fn scalar_f32(arg0: f32): f32' in generated
+    result = p.run_tick(["check", "main.tk"])
+    assert result.returncode == 0, diagnostics(result)
+    result = p.run_tick(["bind-c", "api.h", "libc.tk", "abs", "labs"])
+    assert result.returncode == 0, diagnostics(result)
+    main = (p.path / "main.tk").read_text().replace("project.bindings", "project.libc")
+    p.write("main.tk", main)
+    assert_run(p.build_binary("binding"), 0, b"42\n9000000000\n")
+    for symbols in [("pointer",), ("variadic",), ("old",), ("hidden",), ("alias",),
+                    ("alien",), ("swapped", "other"), ("missing",), ("abs", "abs")]:
+        result = p.run_tick(["bind-c", "api.h", "invalid.tk", *symbols])
+        assert result.returncode != 0 and not (p.path / "invalid.tk").exists(), diagnostics(result)
+    result = p.run_tick(["bind-c", "api.h", "bindings.tk", "abs"])
+    assert result.returncode != 0 and (p.path / "bindings.tk").read_text() == generated
