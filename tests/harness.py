@@ -120,8 +120,8 @@ def assert_run(executable, code, stdout, stdin=b""):
 def diagnostics(result):
     """Decode the diagnostic text of a compiler run.
 
-    The compiler currently writes diagnostics on standard output; read both
-    streams so the suite does not depend on that choice.
+    Read both streams because compiler errors and command status messages
+    may use different output streams.
     """
     return (result.stdout + result.stderr).decode(errors="replace")
 

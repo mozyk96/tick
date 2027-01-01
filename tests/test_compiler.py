@@ -3889,3 +3889,92 @@ def tick20_wasm_rejects_unsupported_and_preserves_checks():
     assert len(built) == 1 and built[0].read_bytes()[:8] == b"\0asm\1\0\0\0"
     result = p.run_tick(["clean"])
     assert result.returncode == 0 and not built[0].exists(), diagnostics(result)
+
+@suite.test
+def tick20_terminal_diagnostic_color_and_tabs():
+    scratch = Scratch('fn main() {\n\tlet x: text = 123\n}\n')
+    plain = scratch.run_tick(["check", "main.tk"], env={"TICK_COLOR": "never"})
+    assert plain.returncode == 1 and b"error[E215]" in plain.stderr, plain
+    assert b"\x1b" not in plain.stderr and b"\t" not in plain.stderr
+    lines = plain.stderr.splitlines()
+    assert lines[1].index(b"123") == lines[2].index(b"^"), lines
+    colored = scratch.run_tick(["check", "main.tk"], env={"TICK_COLOR": "always"})
+    assert colored.returncode == 1 and b"\x1b[1;31merror[E215]\x1b[0m" in colored.stderr, colored
+    assert b"\x1b[1;31m^^^\x1b[0m" in colored.stderr, colored
+    auto = scratch.run_tick(["check", "main.tk"], env={"TICK_COLOR":"auto","TERM":"xterm","NO_COLOR":"1"})
+    assert auto.returncode == 1 and b"\x1b" not in auto.stderr, auto
+    scratch.write("main.tk", 'fn main() {\n    let x: text = 123 // ' + chr(27) + '[2J\n}\n')
+    hostile = scratch.run_tick(["check", "main.tk"],env={"TICK_COLOR":"never"})
+    assert hostile.returncode == 1 and b"\x1b" not in hostile.stderr, hostile
+
+@test
+def tick20_inferred_main_implicit_status_cleans_up():
+    scratch = Scratch('''
+struct State { public count: u64 }
+fn finish() { print("cleanup") }
+fn main() {
+    let mut values: State[] = array_new()
+    defer finish()
+    if not values.push(State(1)) { return 1 }
+    let value = values.get(0) else { return 2 }
+    print(value.count)
+}
+''')
+    for flags, name in [((), "debug"), (("--release",), "release")]:
+        assert_run(scratch.build_binary(name,flags),0,b"1\ncleanup\n")
+
+@test
+def tick20_discard_binding_not_a_named_local():
+    scratch = Scratch('''
+fn side_effect(value: i32): i32 {
+    print(value)
+    return value
+}
+fn maybe(): i32? { return none }
+fn main() {
+    let _ = side_effect(1)
+    let _ = maybe() else side_effect(2)
+    let _ = side_effect(3)
+}
+''')
+    assert_run(scratch.build_binary("discard"),0,b"1\n2\n3\n")
+    result = Scratch('fn main() {\n    let _ = 1\n    print(_)\n}').run_tick(["check","main.tk"])
+    assert result.returncode == 1 and "unknown" in diagnostics(result), result
+
+@test
+def tick20_cooperative_task_executor():
+    scratch = Scratch('''
+use std.task
+
+fn worker(f: task.Frame, now: u64): task.Step {
+    print(f.a)
+    if f.pc == 0 {
+        return task.suspend(task.Frame(1,f.a,0,0,0),10)
+    }
+    return task.ready(i32(f.a & 127))
+}
+
+fn main() {
+    let mut tasks: task.Task[] = array_new()
+    let a = task.spawn_with_frame(tasks,worker,task.Frame(0,11,0,0,0)) else error cause { return 1 }
+    let b = task.spawn_with_frame(tasks,worker,task.Frame(0,22,0,0,0)) else error cause { return 2 }
+    let c = task.spawn_with_frame(tasks,worker,task.Frame(0,33,0,0,0)) else error cause { return 3 }
+    if not task.cancel(tasks,c) { return 4 }
+    let first = task.advance(tasks,100) else error cause { return 5 }
+    let early = task.advance(tasks,109) else error cause { return 6 }
+    let later = task.advance(tasks,110) else error cause { return 7 }
+    let finished = task.advance(tasks,999) else error cause { return 8 }
+    if first != 2 or early != 0 or later != 2 or finished != 0 { return 9 }
+    let x = task.outcome(tasks,a) else { return 10 }
+    let y = task.outcome(tasks,b) else { return 11 }
+    let z = task.outcome(tasks,c) else { return 12 }
+    if x.status != task.completed() or x.value != 11 or y.status != task.completed() or y.value != 22 or z.status != task.canceled() { return 13 }
+    if task.cancel(tasks,a) or task.next_deadline(tasks) != none { return 14 }
+    let d = task.spawn_with_frame(tasks,worker,task.Frame(0,44,0,0,0)) else error cause { return 15 }
+    let _ = task.run(tasks) else error cause { return 16 }
+    let w = task.outcome(tasks,d) else { return 17 }
+    if w.status != task.completed() or w.value != 44 { return 18 }
+}
+''')
+    for flags, name in [((), "debug"), (("--release",), "release")]:
+        assert_run(scratch.build_binary(name,flags),0,b"11\n22\n11\n22\n44\n44\n")

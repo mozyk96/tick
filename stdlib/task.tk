@@ -1,0 +1,129 @@
+// Cooperative, single-threaded native task executor. No hidden threads,
+// borrowed stack addresses or managed resources survive a suspension.
+use std.time
+
+public struct Frame {
+    public pc: u32
+    public a: u64
+    public b: u64
+    public c: u64
+    public d: u64
+}
+
+public struct Step {
+    frame: Frame
+    status: u8
+    delay: u32
+    value: i32
+}
+
+public struct Task {
+    poll: fn(Frame,u64): Step
+    frame: Frame
+    status: u8
+    wake: u64
+    value: i32
+}
+
+public struct Outcome {
+    public status: u8
+    public value: i32
+}
+
+public struct Error {
+    public code: u8
+}
+
+public fn frame(): Frame { return Frame(0,0,0,0,0) }
+public fn pending(): u8 { return 0 }
+public fn completed(): u8 { return 1 }
+public fn failed(): u8 { return 2 }
+public fn canceled(): u8 { return 3 }
+
+public fn suspend(next: Frame, milliseconds: u32 = 0): Step {
+    return Step(next,pending(),milliseconds,0)
+}
+
+public fn ready(value: i32 = 0): Step {
+    return Step(frame(),completed(),0,value)
+}
+
+public fn fail(code: i32): Step {
+    return Step(frame(),failed(),0,code)
+}
+
+// IDs remain stable until the caller drops the executor's array. Terminal
+// entries are never reused, so an old ID cannot cancel a newer task.
+public fn spawn_with_frame(tasks: ref mut Task[], poll: fn(Frame,u64): Step, initial: Frame): Result<usize,Error> {
+    let id = tasks.len()
+    if not tasks.push(Task(poll,initial,pending(),0,0)) { return error(Error(1)) }
+    return id
+}
+
+public fn spawn(tasks: ref mut Task[], poll: fn(Frame,u64): Step): Result<usize,Error> {
+    let id = spawn_with_frame(tasks,poll,frame()) else error cause { return error(cause) }
+    return id
+}
+
+public fn outcome(tasks: ref Task[], id: usize): Outcome? {
+    let task = tasks.get(id) else { return none }
+    return some(Outcome(task.status,task.value))
+}
+
+public fn cancel(tasks: ref mut Task[], id: usize): bool {
+    let task = tasks.get(id) else { return false }
+    if task.status != pending() { return false }
+    return array_set(tasks,id,Task(task.poll,frame(),canceled(),0,0))
+}
+
+// One fair round: each ready task gets at most one call. The caller may
+// integrate this with a GUI or use run() to drive the executor. 'now'
+// is monotonic milliseconds; callbacks may use it to calculate deadlines.
+public fn advance(tasks: ref mut Task[], now: u64): Result<usize,Error> {
+    let count = tasks.len()
+    let mut polled: usize = 0
+    for id in usize(0)..count {
+        let task = tasks.get(id) else { return error(Error(1)) }
+        if task.status != pending() or now < task.wake { continue }
+        let poll = task.poll
+        let step = poll(task.frame,now)
+        let wake = if step.status == pending() { checked_add(now,u64(step.delay)) } else { some(u64(0)) }
+        let deadline = wake else {
+            // Preserve the terminal failure, never replay a side-effecting poll.
+            if not array_set(tasks,id,Task(task.poll,frame(),failed(),0,-1)) { return error(Error(1)) }
+            return error(Error(2))
+        }
+        if not array_set(tasks,id,Task(task.poll,step.frame,step.status,deadline,step.value)) { return error(Error(1)) }
+        let next = checked_add(polled,usize(1)) else { return error(Error(1)) }
+        polled = next
+    }
+    return polled
+}
+
+public fn next_deadline(tasks: ref Task[]): u64? {
+    let mut first: u64? = none
+    for id in usize(0)..tasks.len() {
+        let task = tasks.get(id) else { return none }
+        if task.status != pending() { continue }
+        let previous = first else {
+            first = some(task.wake)
+            continue
+        }
+        if task.wake < previous { first = some(task.wake) }
+    }
+    return first
+}
+
+public fn run(tasks: ref mut Task[]): Result<void,Error> {
+    while true {
+        let now = time.monotonic_millis() else { return error(Error(3)) }
+        let _ = advance(tasks,now) else error cause { return error(cause) }
+        let wake = next_deadline(tasks) else { return }
+        let later = time.monotonic_millis() else { return error(Error(3)) }
+        let delay = checked_sub(wake,later) else 0
+        // A zero-delay cooperative yield still allows other tasks to run,
+        // but does not busy-loop at full CPU utilization.
+        let chunk = if delay == 0 { u32(1) } elif delay < 1000 { u32(delay & 1023) } else { u32(1000) }
+        if not time.sleep_millis(chunk) { return error(Error(3)) }
+    }
+}

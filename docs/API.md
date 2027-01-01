@@ -2,7 +2,7 @@
 
 Use the [SDK guide](SDK.md) for error codes, limits, platform support and resource lifetimes. Set `TICK_STDLIB` to the absolute path of `stdlib`. Each section names its canonical `use std.name` import. A public `call` also accepts the import qualifier as its function name. Qualified record types use `.`. The signatures below omit implementation bodies.
 
-[sys](#sys) · [mem_mmio](#mem_mmio) · [android](#android) · [sys_state](#sys_state) · [sys_interrupt](#sys_interrupt) · [mem_paging](#mem_paging) · [sys_pci](#sys_pci) · [sys_acpi](#sys_acpi) · [boot_limine](#boot_limine) · [sys_kernel](#sys_kernel) · [file](#file) · [files](#files) · [io](#io) · [stream](#stream) · [phys](#phys) · [phys_world](#phys_world) · [phys_rigid2](#phys_rigid2) · [phys_rigid3](#phys_rigid3) · [compress_deflate](#compress_deflate) · [archive_zip](#archive_zip) · [glide_animation](#glide_animation) · [glide_focus](#glide_focus) · [glide_input](#glide_input) · [tlgp_scene](#tlgp_scene) · [glide_motion](#glide_motion) · [math](#math) · [math_formula](#math_formula) · [text](#text) · [time](#time) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem_address](#mem_address) · [mem_raw](#mem_raw) · [mem_mapping](#mem_mapping) · [mem](#mem) · [bits](#bits) · [bits_wide](#bits_wide) · [binary](#binary) · [binary_wide](#binary_wide) · [cpu](#cpu) · [cpu_native](#cpu_native) · [tlgp](#tlgp) · [tlgp_gpu](#tlgp_gpu) · [glide_app](#glide_app) · [glide_runner](#glide_runner) · [glide_theme](#glide_theme) · [glide_layout](#glide_layout) · [glide_navigation](#glide_navigation) · [glide_effects](#glide_effects) · [glide_dialogs](#glide_dialogs) · [glide_widgets](#glide_widgets) · [glide_gpu](#glide_gpu) · [tlgp_image](#tlgp_image) · [tlgp_font](#tlgp_font) · [tlgp_terminal](#tlgp_terminal) · [glide](#glide) · [glide_gld](#glide_gld) · [device](#device) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_core](#net_core) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_scoped](#net_scoped) · [net_http](#net_http) · [net_http_fields](#net_http_fields) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
+[sys](#sys) · [mem_mmio](#mem_mmio) · [android](#android) · [sys_state](#sys_state) · [sys_interrupt](#sys_interrupt) · [mem_paging](#mem_paging) · [sys_pci](#sys_pci) · [sys_acpi](#sys_acpi) · [boot_limine](#boot_limine) · [sys_kernel](#sys_kernel) · [file](#file) · [files](#files) · [io](#io) · [stream](#stream) · [phys](#phys) · [phys_world](#phys_world) · [phys_rigid2](#phys_rigid2) · [phys_rigid3](#phys_rigid3) · [compress_deflate](#compress_deflate) · [archive_zip](#archive_zip) · [glide_animation](#glide_animation) · [glide_focus](#glide_focus) · [glide_input](#glide_input) · [tlgp_scene](#tlgp_scene) · [glide_motion](#glide_motion) · [math](#math) · [math_formula](#math_formula) · [text](#text) · [time](#time) · [task](#task) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem_address](#mem_address) · [mem_raw](#mem_raw) · [mem_mapping](#mem_mapping) · [mem](#mem) · [bits](#bits) · [bits_wide](#bits_wide) · [binary](#binary) · [binary_wide](#binary_wide) · [cpu](#cpu) · [cpu_native](#cpu_native) · [tlgp](#tlgp) · [tlgp_gpu](#tlgp_gpu) · [glide_app](#glide_app) · [glide_runner](#glide_runner) · [glide_theme](#glide_theme) · [glide_layout](#glide_layout) · [glide_navigation](#glide_navigation) · [glide_effects](#glide_effects) · [glide_dialogs](#glide_dialogs) · [glide_widgets](#glide_widgets) · [glide_gpu](#glide_gpu) · [tlgp_image](#tlgp_image) · [tlgp_font](#tlgp_font) · [tlgp_terminal](#tlgp_terminal) · [glide](#glide) · [glide_gld](#glide_gld) · [device](#device) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_core](#net_core) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_scoped](#net_scoped) · [net_http](#net_http) · [net_http_fields](#net_http_fields) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
 
 ## Examples
 
@@ -1260,6 +1260,57 @@ public fn parse_utc(value: text): Result<i64, Error>
 public fn format_utc(seconds: i64): Result<text, Error>
 public fn frame_delta(previous_ms: u64, now_ms: u64, limit_ms: u64): u64
 public fn next_frame(deadline_ms: u64, now_ms: u64, period_ms: u64): u64?
+```
+
+## task
+
+Cooperative native task executor and cancellation · `use std.task` · [Source](../stdlib/task.tk)
+
+```tick
+use std.time
+
+public struct Frame {
+    public pc: u32
+    public a: u64
+    public b: u64
+    public c: u64
+    public d: u64
+}
+public struct Step {
+    frame: Frame
+    status: u8
+    delay: u32
+    value: i32
+}
+public struct Task {
+    poll: fn(Frame,u64): Step
+    frame: Frame
+    status: u8
+    wake: u64
+    value: i32
+}
+public struct Outcome {
+    public status: u8
+    public value: i32
+}
+public struct Error {
+    public code: u8
+}
+public fn frame(): Frame
+public fn pending(): u8
+public fn completed(): u8
+public fn failed(): u8
+public fn canceled(): u8
+public fn suspend(next: Frame, milliseconds: u32 = 0): Step
+public fn ready(value: i32 = 0): Step
+public fn fail(code: i32): Step
+public fn spawn_with_frame(tasks: ref mut Task[], poll: fn(Frame,u64): Step, initial: Frame): Result<usize,Error>
+public fn spawn(tasks: ref mut Task[], poll: fn(Frame,u64): Step): Result<usize,Error>
+public fn outcome(tasks: ref Task[], id: usize): Outcome?
+public fn cancel(tasks: ref mut Task[], id: usize): bool
+public fn advance(tasks: ref mut Task[], now: u64): Result<usize,Error>
+public fn next_deadline(tasks: ref Task[]): u64?
+public fn run(tasks: ref mut Task[]): Result<void,Error>
 ```
 
 ## collections

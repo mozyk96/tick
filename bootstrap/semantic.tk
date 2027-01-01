@@ -1293,6 +1293,7 @@ fn infer_annotation(ctx: InferContext, id: usize, tokens: ref lexer.Lexeme[], no
 // Find the closest enclosing direct declaration, not a same-named local
 // in a sibling branch. A declaration's own initializer sees the outer scope.
 fn infer_local(ctx: InferContext, at: usize, name: text, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[]): syntax_expr.Node? {
+    if text_util.text_eq(name,"_") { return none }
     mut best: syntax_expr.Node? = none
     mut scope_start: usize = 0
     mut index = ctx.function.c

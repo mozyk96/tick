@@ -81,11 +81,11 @@ public fn find_namespace(imports: ref ImportEdge[], from_mod: usize, name: text,
     return none
 }
 
-public fn render_diag(d: diag.Diag, modules: ref Module[]): text? {
+public fn render_diag(d: diag.Diag, modules: ref Module[], color: bool = false): text? {
     let m = array_get(modules, d.module_id) else {
-        return diag.render(d, "<source>", "")
+        return diag.render(d, "<source>", "", color)
     }
-    return diag.render(d, m.path, m.source)
+    return diag.render(d, m.path, m.source, color)
 }
 
 fn find_module_by_path(modules: ref Module[], path: text): usize? {

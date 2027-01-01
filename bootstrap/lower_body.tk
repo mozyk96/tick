@@ -150,6 +150,7 @@ fn has_owned(searches: bool, heap_text: bool, layouts: ref semantic.Layout[],
 }
 
 fn duplicate_in_scope(bindings: ref lower_expr.Binding[], head: usize, stop: usize, name: text): bool {
+    if text_util.text_eq(name,"_") { return false }
     mut cursor = head
     while cursor != stop {
         let index = checked_sub(cursor, 1) else { return false }
@@ -309,14 +310,14 @@ public fn function(m: loader.Module, sig: semantic.Signature, pointer_bits: u8, 
             return some(semantic.allocation(m.id, decl.node))
         }
     }
-    let lowered = statements(ctx, body, sig.result.ty, local_start, if body.tag == 40 { 0 } else { module_head }, sig.result.ty.kind == ir.ty_kind_void(), heap_text,
+    let implicit_status = m.id == 0 and text_util.text_eq(decl.name,"main") and decl.node.b == 0 and ir.ty_eq(sig.result.ty,ir.ty_i32())
+    let lowered = statements(ctx, body, sig.result.ty, local_start, if body.tag == 40 { 0 } else { module_head }, sig.result.ty.kind == ir.ty_kind_void() or implicit_status, heap_text,
         Flow(entry, op_start, true), none, tokens, nodes, imports, declarations, layouts, fields,
         slots, signatures, params, bindings, contracts, exprs, args, ops, blocks)
     if semantic.has_error(lowered.error) { return lowered.error }
     let flow = lowered.flow
     let budget_error = check_storage(m, decl.node, pointer_bits, frame_bytes, contracts, local_start)
     if semantic.has_error(budget_error) { return budget_error }
-    let implicit_status = m.id == 0 and text_util.text_eq(decl.name,"main") and decl.node.b == 0 and ir.ty_eq(sig.result.ty,ir.ty_i32())
     let missing = flow.live and sig.result.ty.kind != ir.ty_kind_void() and not implicit_status
     if flow.live {
         let term = if missing { ir.term_unreachable() } else { ir.term_return() }
@@ -865,7 +866,7 @@ fn statements(base: lower_expr.ExprContext, body: syntax_expr.Node, ret: ir.Ty,
                             if semantic.has_error(dropped) { return failed(dropped) }
                         }
                         if not finish(blocks, Flow(yes, success_start, true), array_len(ops), ir.term_jump(), 0, join, 0) or
-                            not array_push(bindings, lower_expr.Binding(name, local, head, (stmt.op & 1) != 0, contract, 0, 0)) {
+                            not array_push(bindings, lower_expr.Binding(if text_util.text_eq(name,"_") { "" } else { name }, local, head, (stmt.op & 1) != 0, contract, 0, 0)) {
                             return failed(internal(m, stmt))
                         }
                         head = array_len(bindings)
@@ -910,7 +911,7 @@ fn statements(base: lower_expr.ExprContext, body: syntax_expr.Node, ret: ir.Ty,
                         if duplicate_in_scope(bindings, head, scope, name) {
                             return failed(some(semantic.report(m.id, stmt, "E207", "duplicate owned resource binding")))
                         }
-                        if not array_push(bindings, lower_expr.Binding(name, owner, head, (stmt.op & 1) != 0, contract, stream_module, 0)) {
+                        if not array_push(bindings, lower_expr.Binding(if text_util.text_eq(name,"_") { "" } else { name }, owner, head, (stmt.op & 1) != 0, contract, stream_module, 0)) {
                             return failed(some(semantic.allocation(m.id, stmt)))
                         }
                         head = array_len(bindings)
@@ -983,7 +984,7 @@ fn statements(base: lower_expr.ExprContext, body: syntax_expr.Node, ret: ir.Ty,
                 return failed(some(semantic.report(m.id, stmt, "E207", semantic.named_message("duplicate local `", name, "` in the same scope"))))
             }
             let local = checked_sub(array_len(contracts), local_start) else { return failed(internal(m, stmt)) }
-            if not array_push(contracts, contract) or not array_push(bindings, lower_expr.Binding(name, local, head, writable, contract, 0, 0)) or not array_push(ops, ir.IrOp(ir.op_set(), local, initial.id)) {
+            if not array_push(contracts, contract) or not array_push(bindings, lower_expr.Binding(if text_util.text_eq(name,"_") { "" } else { name }, local, head, writable, contract, 0, 0)) or not array_push(ops, ir.IrOp(ir.op_set(), local, initial.id)) {
                 return failed(some(semantic.allocation(m.id, stmt)))
             }
             head = array_len(bindings)

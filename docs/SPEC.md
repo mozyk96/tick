@@ -513,7 +513,10 @@ left unless noted):
 The old chained `else if` spelling is rejected. RC.3 also rejects legacy
 `pub`, parenthesized imports, `::` qualification, `&&`/`||`/`!`,
 `loop { ... }`, short expression-bodied functions, and implicit C ABI
-function declarations. `let mut` and `mut` remain accepted.
+function declarations. `let mut` and `mut` remain accepted. A local
+`let _ = expression` evaluates the expression but introduces no usable
+name. Multiple discards in one scope are valid; owned values still
+receive normal cleanup.
 Target tests such as `if target.os == linux` and `if target.arch == x86_64`
 select their branch during compilation. The experimental kernel object mode
 recognizes `target.os == baremetal` and does not select Linux or Windows branches.

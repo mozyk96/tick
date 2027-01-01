@@ -75,7 +75,14 @@ adapter artifact and system runtime libraries must be available.
   cyclic, incompatible or unsupported return types and concrete native ABI
   signatures. The compiler still verifies all overflow and ownership rules.
 - E215 reports expected and actual types, with conversion guidance only
-  for numeric mismatches.
+  for numeric mismatches. Source diagnostics use stderr, expand tab stops,
+  suppress source control characters, and color errors red on a detected
+  terminal. `TICK_COLOR=always` or `TICK_COLOR=never` overrides detection;
+  `NO_COLOR` disables automatic color.
+- An inferred main's implicit zero status executes normal ownership
+  cleanup and deferred calls, just like explicit return.
+- Repeated `let _ = expression` discards the name, not the expression's
+  side effects. Normal owned-value cleanup still applies.
 - TKC parser errors identify the file, line, column and offending token.
   Schema errors include field paths and actual/expected types; nested
   existing fields are located at their keys.
@@ -160,6 +167,38 @@ Unsupported runtime operations, aggregates, memory, host imports and
 WASI are rejected rather than silently emulated. This is not yet a browser
 UI or WASI application backend.
 
+## Cooperative task runtime
+
+```tick
+use std.task
+
+fn work(state: task.Frame, now: u64): task.Step {
+    if state.pc == 0 {
+        print("Starting")
+        return task.suspend(task.Frame(1, 42, 0, 0, 0), 100)
+    }
+    print("Finished")
+    return task.ready(i32(state.a & 127))
+}
+
+fn main() {
+    let mut tasks: task.Task[] = array_new()
+    let id = task.spawn(tasks, work) else error cause { return 1 }
+    let _ = task.run(tasks) else error cause { return 2 }
+    let result = task.outcome(tasks, id) else { return 3 }
+    print(result.value)
+}
+```
+
+This native single-thread executor runs each runnable task at most once per
+round, retains its scalar frame across suspension, waits for monotonic
+deadlines and supports cancellation without replaying the callback.
+Task IDs stay stable until the owning array is dropped. An application can
+drive `advance` itself with its monotonic clock instead of calling `run`.
+Callbacks must cooperate; there is no preemption or readiness-based I/O.
+Only scalar frames and i32 outcomes are supported. This is the runtime
+foundation, not yet compiler-generated `async fn` or `await`.
+
 ## Release gates from the Qwen review
 
 | Area | Development state |
@@ -167,9 +206,9 @@ UI or WASI application backend.
 | Glide app lifecycle | Implemented; named callbacks and caller-owned live bindings; multiple windows remain |
 | Return-type inference | Main, scalar expressions, lexical locals, constants, record construction/fields, optionals and ordinary calls; parameter inference and unsupported recursive/generic signatures remain |
 | Result / Option | Already supported as Result<T,E> and T?; no duplicate spelling introduced |
-| Diagnostics and TKC | Improved; terminal color, all codes, multi-error recovery still pending |
+| Diagnostics and TKC | Improved; color, stderr, token spans, tab alignment; multi-error recovery pending |
 | REPL | Native persistent scalar values, mutable assignment, declarations and multiline cells; aggregate/handle state and portability remain |
-| async/await | Not implemented; requires state-machine lowering, ownership across suspension, executor and cancellation |
+| async/await | Cooperative scalar executor and cancellation implemented; compiler state-machine lowering and ownership across suspension remain |
 | WebAssembly | Direct freestanding scalar backend, Node execution tests; memory, aggregate ABI, imports and WASI remain |
 | C interop | GCC-assisted scalar header import with ABI validation on Linux x86-64; pointer/record ownership contracts and cross-target import remain |
 | Bootstrap | Preserves verified seed and fixed-point dev build; full release update pending |

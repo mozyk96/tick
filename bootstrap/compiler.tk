@@ -47,13 +47,22 @@ struct Settings {
     public limits: loader.Limits
 }
 
+fn diagnostic_color(): bool {
+    let mode = host_io.environment("TICK_COLOR") else "auto"
+    if text_util.text_eq(mode,"always") { return true }
+    if text_util.text_eq(mode,"never") { return false }
+    if host_io.environment("NO_COLOR") != none { return false }
+    let terminal = host_io.environment("TERM") else ""
+    if text_len(terminal) == 0 or text_util.text_eq(terminal,"dumb") or __tick_host_win64() { return false }
+    let mut args: text[] = array_new()
+    if not array_push(args,"-t") or not array_push(args,"2") { return false }
+    let status = process_run("/usr/bin/test",args) else { return false }
+    return status == 0
+}
+
 fn report(error: diag.Diag, modules: ref loader.Module[]): i32 {
-    let message = loader.render_diag(error, modules) else {
-        print(error.code)
-        print(error.message)
-        return 1
-    }
-    print(message)
+    let message = loader.render_diag(error, modules, diagnostic_color()) else "{error.code}: {error.message}"
+    let _ = console.write_error("{message}\n")
     return 1
 }
 
@@ -817,7 +826,8 @@ fn command(name: text, count: usize): i32 {
     let located = project.locate(input, targets)
     if semantic.has_error(located.error) {
         let error = located.error else { return 1 }
-        print(project.render_error(located,error))
+        let message = project.render_error(located,error,diagnostic_color())
+        let _ = console.write_error("{message}\n")
         return 1
     }
     if clean { return artifacts.clean(located.root) }

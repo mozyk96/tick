@@ -38,6 +38,7 @@ MODULES = {
     "math_formula": "Exact integer polynomial identities and symbolic derivatives",
     "text": "UTF-8 bytes, Unicode scalars and decimal conversion",
     "time": "Monotonic time, durations and UTC",
+    "task": "Cooperative native task executor and cancellation",
     "collections": "Integer sequences, sorted sets and ordered text maps",
     "sequence": "Generic operations on growable arrays",
     "sync": "Native workers, ordered batches, stream transfer and counting semaphores",
