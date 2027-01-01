@@ -970,10 +970,12 @@ fn main() {
 <p>An optional <code>interface: &quot;interface.gld&quot;</code> supplies a GLD layout. Use
 <code>glide.run_with_actions(title, interface, callback, ...)</code> to receive named
 widget actions in a typed <code>fn(text): void</code> callback. The API owns opening,
-drawing, events, resizing, input, hot reload and cleanup. It is currently
-a single-window runner. Use <code>glide.run_stateful</code> with a mutable array of
+drawing, events, resizing, input, hot reload and cleanup. Use
+<code>glide.run_stateful</code> with a mutable array of
 <code>glide.Binding</code> and a callback to update application data using
-<code>glide.get</code> and <code>glide.set</code>; multi-window sessions are not exposed yet. See <a href="TICK_2_0.md">the development tutorial</a>.</p>
+<code>glide.get</code> and <code>glide.set</code>. <code>glide.window</code> creates a window description;
+<code>glide.run_windows</code> runs up to eight independently rendered windows with
+shared application bindings. See <a href="TICK_2_0.md">the development tutorial</a>.</p>
 <p>The shared Glide runner is <code>std.glide.runner.run()</code>. Both platform entry
 points use it; Win64 uses HLSL rather than GLSL for custom effects.
 Build <code>examples/glide-windows</code> via bootstrap/build_tlgp_windows.sh on a

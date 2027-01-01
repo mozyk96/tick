@@ -1897,6 +1897,9 @@ public fn run_with_actions(title: text, interface: text, on_action: fn(text): vo
 public fn get(bindings: ref Binding[], name: text): text?
 public fn set(bindings: ref mut Binding[], name: text, value: text): bool
 public fn run_stateful(title: text, interface: text, bindings: ref mut Binding[], on_action: fn(text, ref mut Binding[]): bool, width: u32 = 800, height: u32 = 600, backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32
+public type Window = runner.WindowSpec
+public fn window(title: text, width: u32 = 800, height: u32 = 600, interface: text = ""): Window
+public fn run_windows(windows: ref Window[], bindings: ref mut Binding[], on_action: fn(text, ref mut Binding[]): bool, backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32
 ```
 
 ## glide_runner
@@ -1921,6 +1924,13 @@ use std.time
 public fn run_window(title: text, width: u32, height: u32, path: text, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool, on_action: fn(text): void): i32
 public fn run_stateful(title: text, width: u32, height: u32, path: text, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool, bindings: ref mut gld.Binding[], on_state: fn(text, ref mut gld.Binding[]): bool): i32
 public fn run(): i32
+public struct WindowSpec {
+    public title: text
+    public width: u32
+    public height: u32
+    public interface: text
+}
+public fn run_windows(specs: ref WindowSpec[], bindings: ref mut gld.Binding[], on_state: fn(text,ref mut gld.Binding[]): bool, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool): i32
 ```
 
 ## glide_theme

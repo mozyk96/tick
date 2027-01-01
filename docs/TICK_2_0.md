@@ -62,6 +62,28 @@ the layout after successful actions, and retains the caller's data
 after closing. Callbacks return false to report failure and stop the
 runner. `glide.get` reads the current value; `glide.set` inserts or
 updates it. The application's bindings are not populated with demo values.
+For multiple windows in the same process, create the window descriptions
+and run the session once:
+
+```tick
+let mut windows: glide.Window[] = array_new()
+if not windows.push(glide.window("Editor", 1000, 700, "editor.gld")) { return 1 }
+if not windows.push(glide.window("Preview", 600, 400, "preview.gld")) { return 1 }
+return glide.run_windows(windows, data, action, backend: "vulkan")
+```
+
+The session handles one to eight initially opened windows. Each has its
+own native surface, independent input, focus, layout and animation state;
+all share the supplied application bindings and action callback. A change
+to shared bindings invalidates the other layouts. Closing a window leaves
+the remaining windows alive. The runner returns when all close or an
+error occurs; it closes already opened windows if startup fails. Dynamic
+window creation after startup and per-window shader registration are not
+yet exposed. Window actions should use distinct names when their meanings
+differ between layouts. Multi-window runtime was exercised using a real
+Wayland protocol fixture and software OpenGL; hardware Vulkan and Windows
+multi-window behavior still require verification.
+
 Hardware remains required unless `hardware: false` is explicitly
 selected. Auto-linking supports the native AMD64 desktop adapters; the SDK
 adapter artifact and system runtime libraries must be available.
@@ -203,7 +225,7 @@ foundation, not yet compiler-generated `async fn` or `await`.
 
 | Area | Development state |
 |---|---|
-| Glide app lifecycle | Implemented; named callbacks and caller-owned live bindings; multiple windows remain |
+| Glide app lifecycle | Implemented; named callbacks, live shared bindings, one-to-eight-window sessions; dynamic window creation and hardware verification remain |
 | Return-type inference | Main, scalar expressions, lexical locals, constants, record construction/fields, optionals and ordinary calls; parameter inference and unsupported recursive/generic signatures remain |
 | Result / Option | Already supported as Result<T,E> and T?; no duplicate spelling introduced |
 | Diagnostics and TKC | Improved; color, stderr, token spans, tab alignment; multi-error recovery pending |

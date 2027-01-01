@@ -3978,3 +3978,14 @@ fn main() {
 ''')
     for flags, name in [((), "debug"), (("--release",), "release")]:
         assert_run(scratch.build_binary(name,flags),0,b"11\n22\n11\n22\n44\n44\n")
+
+@test
+def tick20_pruning_retains_callback_representation():
+    scratch = Scratch('''
+fn target(value: text) { print(value) }
+fn call_unused(callback: fn(text): void) { callback("not reached") }
+fn unused() { call_unused(target) }
+fn main() { print(42) }
+''')
+    for switches, name in [(("--release",), "release"), (("--prune-functions",), "prune"), (("--whole-program",), "whole")]:
+        assert_run(scratch.build_binary(name,switches),0,b"42\n")

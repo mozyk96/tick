@@ -201,13 +201,14 @@ public fn prune(whole: bool, program: ir.Program, functions: ref ir.IrFunction[]
     for _i in 0..count {
         if not array_push(live, false) { return none }
     }
-    if whole {
-        // Include address-taken targets even when a later pass removed the
-        // corresponding source call or the consumer is an opaque C object.
-        for i in 0..array_len(exprs) {
-            let e = array_get(exprs, i) else { return none }
-            if e.kind == ir.k_function_ref() and not enqueue(e.c, live, queue) { return none }
-        }
+    // The representation verifier intentionally checks the entire expression
+    // arena, including dead expressions. Preserve address-taken targets even
+    // for ordinary pruning; otherwise remapping a dead reference could point
+    // at an unrelated function with a different callback ABI. Opaque C users
+    // of callbacks also require conservatively retaining these targets.
+    for i in 0..array_len(exprs) {
+        let e = array_get(exprs, i) else { return none }
+        if e.kind == ir.k_function_ref() and not enqueue(e.c, live, queue) { return none }
     }
     if not enqueue(program.entry, live, queue) { return none }
     for i in 0..count {

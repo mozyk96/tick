@@ -34,7 +34,7 @@ fn main() {
 }
 ''')
     exe = work / "app"
-    subprocess.run([str(TICK), "build", "-o", str(exe)], cwd=work, env=env, check=True)
+    subprocess.run([str(TICK), "build", "--release", "-o", str(exe)], cwd=work, env=env, check=True)
     a, b = socket.socketpair()
     fixture = subprocess.Popen([str(server), str(a.fileno())], env=env, pass_fds=[a.fileno()], stderr=subprocess.PIPE)
     a.close()

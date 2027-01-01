@@ -40,6 +40,8 @@ bash bootstrap/verify_registry.sh "$TICK"
 sh bootstrap/build_tlgp_wayland.sh bootstrap/stdlib_tlgp_liquid_conformance.tk "$work/liquid"
 LIBGL_ALWAYS_SOFTWARE=1 "$work/liquid" opengl
 python3 bootstrap/verify_tlgp_wayland.py
+python3 bootstrap/verify_glide_app.py
+python3 bootstrap/verify_glide_multi.py
 sh packaging/build_cli.sh
 sh packaging/build_gui.sh
 python3 installer/tests/test_gui.py

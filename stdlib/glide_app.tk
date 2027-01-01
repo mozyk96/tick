@@ -25,3 +25,13 @@ public fn set(bindings: ref mut Binding[], name: text, value: text): bool {
 public fn run_stateful(title: text, interface: text, bindings: ref mut Binding[], on_action: fn(text, ref mut Binding[]): bool, width: u32 = 800, height: u32 = 600, backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32 {
     return runner.run_stateful(title,width,height,interface,backend,adapter,theme,fps,hardware,bindings,on_action)
 }
+
+public type Window = runner.WindowSpec
+
+public fn window(title: text, width: u32 = 800, height: u32 = 600, interface: text = ""): Window {
+    return runner.WindowSpec(title,width,height,interface)
+}
+
+public fn run_windows(windows: ref Window[], bindings: ref mut Binding[], on_action: fn(text, ref mut Binding[]): bool, backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32 {
+    return runner.run_windows(windows,bindings,on_action,backend,adapter,theme,fps,hardware)
+}

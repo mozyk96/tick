@@ -28,12 +28,15 @@ extern struct wl_client *wl_resource_get_client(struct wl_resource *);
 extern void wl_resource_post_event(struct wl_resource *,uint32_t,...);
 extern void wl_client_post_no_memory(struct wl_client *);
 static struct wl_display *display;
-static struct wl_resource *pointer,*keyboard,*clipboard_device;
+static struct wl_resource *pointers[16],*keyboard,*clipboard_device;
+static struct wl_resource *client_pointer(struct wl_client*c){for(unsigned i=0;i<16;i++)if(pointers[i]&&wl_resource_get_client(pointers[i])==c)return pointers[i];return NULL;}
+static unsigned surface_count;
+static int stagger_close;
 static FILE*clipboard_capture;
 static int clipboard_mode,clipboard_sent;
 static int keyboard_enabled,keyboard_tab,fixture_scroll;
 static int fixture_width=96,fixture_height=64,click_x=24,click_y=32,close_frame=2;
-typedef struct {struct wl_resource *surface,*xdg,*top,*buffer,*callback,*decoration;int configured,acked,frames,entered;} Surface;
+typedef struct {struct wl_resource *surface,*xdg,*top,*buffer,*callback,*decoration;int configured,acked,frames,entered;unsigned ordinal;} Surface;
 static void destroy_req(struct wl_client*c,struct wl_resource*r){(void)c;wl_resource_destroy(r);}
 static void region_rect(struct wl_client*c,struct wl_resource*r,int32_t x,int32_t y,int32_t w,int32_t h){(void)c;(void)r;(void)x;(void)y;(void)w;(void)h;}
 static void (*region_impl[])(void)={(void(*)(void))destroy_req,(void(*)(void))region_rect,(void(*)(void))region_rect};
@@ -76,15 +79,17 @@ static void commit(struct wl_client*c,struct wl_resource*r){
   if(clipboard_mode&&s->frames==1)clipboard_offer(c);
   if(clipboard_capture&&!clipboard_sent){char text[128];if(fseek(clipboard_capture,0,SEEK_SET)==0){size_t n=fread(text,1,sizeof(text)-1,clipboard_capture);text[n]=0;if(!strcmp(text,"Привіт")){clipboard_sent=1;fprintf(stderr,"clipboard sent\n");}clearerr(clipboard_capture);}}
   if(keyboard&&!s->entered){struct wl_array keys={0,0,NULL};uint32_t serial=wl_display_next_serial(display);wl_resource_post_event(keyboard,1,serial,r,&keys);wl_resource_post_event(keyboard,4,serial,0u,0u,0u,0u);if(keyboard_tab){wl_resource_post_event(keyboard,3,serial,0u,15u,1u);wl_resource_post_event(keyboard,3,serial,0u,15u,0u);}wl_resource_post_event(keyboard,3,serial,1u,30u,1u);wl_resource_post_event(keyboard,3,serial,2u,30u,0u);wl_resource_post_event(keyboard,4,serial,0u,0u,0u,1u);wl_resource_post_event(keyboard,3,serial,3u,30u,1u);wl_resource_post_event(keyboard,3,serial,4u,30u,0u);}
+  struct wl_resource*pointer=client_pointer(c);
   if(pointer&&!s->entered){uint32_t serial=wl_display_next_serial(display);wl_resource_post_event(pointer,0,serial,r,(click_x-4)*256,(click_y-2)*256);wl_resource_post_event(pointer,2,4,click_x*256,click_y*256);if(fixture_scroll)wl_resource_post_event(pointer,4,4u,0u,2560);wl_resource_post_event(pointer,3,serial,5,272,1);wl_resource_post_event(pointer,3,wl_display_next_serial(display),6,272,0);s->entered=1;}
   wl_resource_post_event(s->buffer,0);s->buffer=NULL;
-  if(s->frames==close_frame)wl_resource_post_event(s->top,1);
+  if(stagger_close)fprintf(stderr,"surface %u frame %d\n",s->ordinal,s->frames);
+  if(s->frames==close_frame+(stagger_close?(int)s->ordinal*3:0))wl_resource_post_event(s->top,1);
  }
  if(s->callback){wl_resource_post_event(s->callback,0,16*s->frames);wl_resource_destroy(s->callback);s->callback=NULL;}
 }
 static void (*surface_impl[])(void)={(void(*)(void))destroy_req,(void(*)(void))attach,(void(*)(void))damage,(void(*)(void))frame,(void(*)(void))region,(void(*)(void))region,(void(*)(void))commit};
 static void free_surface(struct wl_resource*r){free(wl_resource_get_user_data(r));}
-static void create_surface(struct wl_client*c,struct wl_resource*r,uint32_t id){(void)r;Surface*s=calloc(1,sizeof(*s));if(!s){wl_client_post_no_memory(c);return;}s->surface=wl_resource_create(c,&wl_surface_interface,1,id);if(!s->surface){free(s);wl_client_post_no_memory(c);return;}wl_resource_set_implementation(s->surface,surface_impl,s,free_surface);}
+static void create_surface(struct wl_client*c,struct wl_resource*r,uint32_t id){(void)r;Surface*s=calloc(1,sizeof(*s));if(!s){wl_client_post_no_memory(c);return;}s->ordinal=surface_count++;s->surface=wl_resource_create(c,&wl_surface_interface,1,id);if(!s->surface){free(s);wl_client_post_no_memory(c);return;}wl_resource_set_implementation(s->surface,surface_impl,s,free_surface);}
 static void create_region(struct wl_client*c,struct wl_resource*r,uint32_t id){(void)r;struct wl_resource*n=wl_resource_create(c,&wl_region_interface,1,id);wl_resource_set_implementation(n,region_impl,NULL,NULL);}
 static void (*compositor_impl[])(void)={(void(*)(void))create_surface,(void(*)(void))create_region};
 static void compositor_bind(struct wl_client*c,void*d,uint32_t version,uint32_t id){(void)d;(void)version;struct wl_resource*r=wl_resource_create(c,&wl_compositor_interface,1,id);wl_resource_set_implementation(r,compositor_impl,NULL,NULL);}
@@ -107,8 +112,8 @@ static void (*decoration_manager_impl[])(void)={(void(*)(void))destroy_req,(void
 static void decoration_bind(struct wl_client*c,void*d,uint32_t version,uint32_t id){(void)d;(void)version;struct wl_resource*r=wl_resource_create(c,&zxdg_decoration_manager_v1_interface,1,id);wl_resource_set_implementation(r,decoration_manager_impl,NULL,NULL);}
 static void set_cursor(struct wl_client*c,struct wl_resource*r,uint32_t serial,struct wl_resource*surf,int32_t x,int32_t y){(void)c;(void)r;(void)serial;(void)surf;(void)x;(void)y;}
 static void (*pointer_impl[])(void)={(void(*)(void))set_cursor};
-static void pointer_destroy(struct wl_resource*r){if(pointer==r)pointer=NULL;}
-static void get_pointer(struct wl_client*c,struct wl_resource*r,uint32_t id){(void)r;pointer=wl_resource_create(c,&wl_pointer_interface,1,id);wl_resource_set_implementation(pointer,pointer_impl,NULL,pointer_destroy);}
+static void pointer_destroy(struct wl_resource*r){for(unsigned i=0;i<16;i++)if(pointers[i]==r)pointers[i]=NULL;}
+static void get_pointer(struct wl_client*c,struct wl_resource*r,uint32_t id){(void)r;for(unsigned i=0;i<16;i++)if(!pointers[i]){struct wl_resource*p=wl_resource_create(c,&wl_pointer_interface,1,id);if(!p){wl_client_post_no_memory(c);return;}pointers[i]=p;wl_resource_set_implementation(p,pointer_impl,NULL,pointer_destroy);return;}wl_client_post_no_memory(c);}
 struct xkb_names { const char*rules,*model,*layout,*variant,*options; };
 static void get_keyboard(struct wl_client*c,struct wl_resource*r,uint32_t id){
  (void)r;keyboard=wl_resource_create(c,&wl_keyboard_interface,1,id);wl_resource_set_implementation(keyboard,NULL,NULL,NULL);
@@ -128,7 +133,7 @@ static void seat_bind(struct wl_client*c,void*d,uint32_t version,uint32_t id){(v
 int main(int argc,char**argv){
  const char*width=getenv("TLGP_FIXTURE_WIDTH"),*height=getenv("TLGP_FIXTURE_HEIGHT");if(width)fixture_width=atoi(width);if(height)fixture_height=atoi(height);
  const char*x=getenv("TLGP_FIXTURE_CLICK_X"),*y=getenv("TLGP_FIXTURE_CLICK_Y"),*frames=getenv("TLGP_FIXTURE_CLOSE_FRAME");if(x)click_x=atoi(x);if(y)click_y=atoi(y);if(frames)close_frame=atoi(frames);
- keyboard_enabled=getenv("TLGP_FIXTURE_KEYBOARD")!=NULL;keyboard_tab=getenv("TLGP_FIXTURE_TAB")!=NULL;fixture_scroll=getenv("TLGP_FIXTURE_SCROLL")!=NULL;clipboard_mode=getenv("TLGP_FIXTURE_CLIPBOARD")!=NULL;
+ stagger_close=getenv("TLGP_FIXTURE_STAGGER")!=NULL;keyboard_enabled=getenv("TLGP_FIXTURE_KEYBOARD")!=NULL;keyboard_tab=getenv("TLGP_FIXTURE_TAB")!=NULL;fixture_scroll=getenv("TLGP_FIXTURE_SCROLL")!=NULL;clipboard_mode=getenv("TLGP_FIXTURE_CLIPBOARD")!=NULL;
  display=wl_display_create();if(!display)return 1;
  if(wl_display_init_shm(display)<0){perror("wl_display_init_shm");return 3;}
  wl_global_create(display,&wl_compositor_interface,1,NULL,compositor_bind);
@@ -136,7 +141,7 @@ int main(int argc,char**argv){
  if(!getenv("TLGP_FIXTURE_NO_DECORATION"))wl_global_create(display,&zxdg_decoration_manager_v1_interface,1,NULL,decoration_bind);
  wl_global_create(display,&wl_seat_interface,1,NULL,seat_bind);
  if(clipboard_mode)wl_global_create(display,&wl_data_device_manager_interface,1,NULL,manager_bind);
- if(argc==2){int fd=atoi(argv[1]);if(fd<3||!wl_client_create(display,fd))return 4;}
+ if(argc>=2){for(int i=1;i<argc;i++){int fd=atoi(argv[i]);if(fd<3||!wl_client_create(display,fd))return 4;}}
  else {const char*socket=wl_display_add_socket_auto(display);if(!socket){perror("wl_display_add_socket_auto");return 2;}printf("%s\n",socket);fflush(stdout);}
  wl_display_run(display);wl_display_destroy(display);return 0;
 }

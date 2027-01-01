@@ -1698,6 +1698,9 @@ public fn run_with_actions(title: text, interface: text, on_action: fn(text): vo
 public fn get(bindings: ref Binding[], name: text): text?
 public fn set(bindings: ref mut Binding[], name: text, value: text): bool
 public fn run_stateful(title: text, interface: text, bindings: ref mut Binding[], on_action: fn(text, ref mut Binding[]): bool, width: u32 = 800, height: u32 = 600, backend: text = &quot;auto&quot;, adapter: text = &quot;auto&quot;, theme: text = &quot;dark&quot;, fps: u32 = 60, hardware: bool = true): i32
+public type Window = runner.WindowSpec
+public fn window(title: text, width: u32 = 800, height: u32 = 600, interface: text = &quot;&quot;): Window
+public fn run_windows(windows: ref Window[], bindings: ref mut Binding[], on_action: fn(text, ref mut Binding[]): bool, backend: text = &quot;auto&quot;, adapter: text = &quot;auto&quot;, theme: text = &quot;dark&quot;, fps: u32 = 60, hardware: bool = true): i32
 </code></pre>
 <h2 id="glide_runner">glide_runner</h2>
 <p>Shared Linux and Win64 GLD application runner · <code>use std.glide.runner</code> · <a href="../stdlib/glide_runner.tk">Source</a></p>
@@ -1718,6 +1721,13 @@ use std.time
 public fn run_window(title: text, width: u32, height: u32, path: text, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool, on_action: fn(text): void): i32
 public fn run_stateful(title: text, width: u32, height: u32, path: text, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool, bindings: ref mut gld.Binding[], on_state: fn(text, ref mut gld.Binding[]): bool): i32
 public fn run(): i32
+public struct WindowSpec {
+    public title: text
+    public width: u32
+    public height: u32
+    public interface: text
+}
+public fn run_windows(specs: ref WindowSpec[], bindings: ref mut gld.Binding[], on_state: fn(text,ref mut gld.Binding[]): bool, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool): i32
 </code></pre>
 <h2 id="glide_theme">glide_theme</h2>
 <p>Custom Glide palettes and named light/dark themes · <code>use std.glide.theme</code> · <a href="../stdlib/glide_theme.tk">Source</a></p>
