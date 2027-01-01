@@ -221,3 +221,49 @@ public fn type_identity(value: text): TypeIdentity? {
     }
     return none
 }
+
+
+// Conservative typo matching: one ASCII insertion, deletion, substitution
+// or adjacent transposition. Do not suggest edits for short or non-ASCII names.
+public fn one_name_edit(a: text, b: text): bool {
+    let al = text_len(a)
+    let bl = text_len(b)
+    if al < 3 or bl < 3 or al > 128 or bl > 128 { return false }
+    for i in 0..al { if (text_byte(a,i) else 255) >= 128 { return false } }
+    for i in 0..bl { if (text_byte(b,i) else 255) >= 128 { return false } }
+    if al == bl {
+        mut first: usize = al
+        mut last: usize = al
+        mut count: usize = 0
+        for i in 0..al {
+            if (text_byte(a,i) else 0) == (text_byte(b,i) else 0) { continue }
+            if count == 0 { first = i }
+            last = i
+            count += 1
+            if count > 2 { return false }
+        }
+        if count == 1 { return true }
+        return count == 2 and last == first + 1 and (text_byte(a,first) else 0) == (text_byte(b,last) else 0) and (text_byte(a,last) else 0) == (text_byte(b,first) else 0)
+    }
+    let small = if al < bl { a } else { b }
+    let large = if al < bl { b } else { a }
+    let n = text_len(small)
+    let longer = checked_add(n,1) else { return false }
+    if text_len(large) != longer { return false }
+    mut skipped = false
+    mut j: usize = 0
+    for i in 0..n {
+        let x = text_byte(small,i) else { return false }
+        let y = text_byte(large,j) else { return false }
+        if x != y {
+            if skipped { return false }
+            skipped = true
+            let next = checked_add(j,1) else { return false }
+            j = next
+            if x != (text_byte(large,j) else 0) { return false }
+        }
+        let next = checked_add(j,1) else { return false }
+        j = next
+    }
+    return true
+}

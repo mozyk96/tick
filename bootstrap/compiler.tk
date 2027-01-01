@@ -63,6 +63,22 @@ fn diagnostic_color(): bool {
 fn report(error: diag.Diag, modules: ref loader.Module[]): i32 {
     let message = loader.render_diag(error, modules, diagnostic_color()) else "{error.code}: {error.message}"
     let _ = console.write_error("{message}\n")
+    if text_util.text_eq(error.code,"E_SYNTAX") {
+        let m = array_get(modules,error.module_id) else { return 1 }
+        if m.prog_node == 0 {
+            mut lex_errors: diag.Diag[] = array_new()
+            if loader.lexical_errors(m,lex_errors) {
+                let first = array_get(lex_errors,0) else { return 1 }
+                if first.start == error.start and text_util.text_eq(first.message,error.message) {
+                    for i in usize(1)..array_len(lex_errors) {
+                        let extra = array_get(lex_errors,i) else { break }
+                        let rendered = loader.render_diag(extra,modules,diagnostic_color()) else { break }
+                        let _ = console.write_error("{rendered}\n")
+                    }
+                }
+            }
+        }
+    }
     return 1
 }
 
@@ -803,13 +819,13 @@ fn command(name: text, count: usize): i32 {
             elif pending == 2 {
                 if text_util.text_eq(argument, "0") { level = 1 }
                 elif text_util.text_eq(argument, "3") { level = 2 }
-                else { return usage() }
+                else { return cli_error(name,"invalid optimization level `{argument}`; expected 0 or 3") }
             } elif pending == 3 {
                 if text_util.text_eq(argument, "debug") { profile = 1 }
                 elif text_util.text_eq(argument, "release") { profile = 2 }
-                else { return usage() }
+                else { return cli_error(name,"invalid profile `{argument}`; expected debug or release") }
             } elif pending == 4 {
-                if not text_util.text_eq(argument, "native") { return usage() }
+                if not text_util.text_eq(argument, "native") { return cli_error(name,"invalid backend `{argument}`; expected native") }
                 backend_seen = true
             } elif pending == 5 {
                 target_override = some(argument)
@@ -824,24 +840,24 @@ fn command(name: text, count: usize): i32 {
         } elif run and text_util.text_eq(argument, "--") {
             after_separator = true
         } elif build_options and text_util.text_eq(argument, "--release") {
-            if profile != 0 { return usage() }
+            if profile != 0 { return cli_error(name,"profile specified more than once") }
             profile = 2
         } elif build_options and text_util.text_eq(argument, "--explain-opt") {
             explain = true
         } elif build_command and (text_util.text_eq(argument, "--linux") or text_util.text_eq(argument, "--windows")) {
-            if has_text(target_override) { return usage() }
+            if has_text(target_override) { return cli_error(name,"target specified more than once") }
             target_override = some(if text_util.text_eq(argument, "--linux") { "x86_64-linux-gnu" } else { "x86_64-pc-windows-gnu" })
         } elif text_util.text_starts_with(argument, "-") {
             if not build_options and not (check and text_util.text_eq(argument, "--target")) { return cli_error(name,"option not supported: {argument}") }
             let value_flag = takes_value(argument)
             if value_flag != 0 {
-                if value_flag == 1 and (not build_command or has_text(output)) { return usage() }
-                if value_flag == 2 and level != 0 { return usage() }
-                if value_flag == 3 and profile != 0 { return usage() }
-                if value_flag == 4 and backend_seen { return usage() }
-                if value_flag == 5 and has_text(target_override) { return usage() }
-                if value_flag == 6 and has_text(architecture) { return usage() }
-                if value_flag == 8 and (not test or has_text(test_filter)) { return usage() }
+                if value_flag == 1 and (not build_command or has_text(output)) { return cli_error(name,"output option is only valid once with build") }
+                if value_flag == 2 and level != 0 { return cli_error(name,"duplicate option: {argument}") }
+                if value_flag == 3 and profile != 0 { return cli_error(name,"duplicate option: {argument}") }
+                if value_flag == 4 and backend_seen { return cli_error(name,"duplicate option: {argument}") }
+                if value_flag == 5 and has_text(target_override) { return cli_error(name,"duplicate option: {argument}") }
+                if value_flag == 6 and has_text(architecture) { return cli_error(name,"duplicate option: {argument}") }
+                if value_flag == 8 and (not test or has_text(test_filter)) { return cli_error(name,"--filter is only valid once with test") }
                 pending = value_flag
             } else {
                 let pass = optimize.option(argument)

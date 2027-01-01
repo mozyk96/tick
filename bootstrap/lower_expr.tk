@@ -242,10 +242,25 @@ fn lowered_integer(ctx: ExprContext, node: syntax_expr.Node, tokens: ref lexer.L
     return literal(ctx, node, exprs, int_context(expected), value)
 }
 
+fn name_hint(bindings: ref Binding[], head: usize, name: text): text {
+    mut cursor = head
+    mut candidate = ""
+    while cursor != 0 {
+        let index = checked_sub(cursor,1) else { break }
+        let binding = array_get(bindings,index) else { break }
+        cursor = binding.previous
+        if binding.constant == 4 or binding.constant == 5 or not text_util.one_name_edit(name,binding.name) { continue }
+        if text_len(candidate) != 0 and not text_util.text_eq(candidate,binding.name) { return "unknown name `{name}`" }
+        candidate = binding.name
+    }
+    if text_len(candidate) != 0 { return "unknown name `{name}`; did you mean `{candidate}`?" }
+    return "unknown name `{name}`"
+}
+
 public fn name_value(ctx: ExprContext, node: syntax_expr.Node, bindings: ref Binding[],
     exprs: ref mut ir.IrExpr[], name: text): Result {
     let binding = lookup(bindings, ctx.binding, name) else {
-        return error(ctx, node, "E218", semantic.named_message("unknown name `", name, "`"))
+        return error(ctx,node,"E218",name_hint(bindings,ctx.binding,name))
     }
     if binding.constant != 0 {
         if binding.constant != 3 { return error(ctx, node, "E_CONST", "unresolved constant") }
@@ -1114,6 +1129,8 @@ fn bind_arguments(ctx: ExprContext, node: syntax_expr.Node, first: usize, count:
                 return some(semantic.allocation(ctx.source.id, link))
             }
             slot = count
+            mut candidate = ""
+            mut ambiguous = false
             for j in 0..count {
                 let index = checked_add(first, j) else { return some(semantic.allocation(ctx.source.id, link)) }
                 mut name = ""
@@ -1128,9 +1145,14 @@ fn bind_arguments(ctx: ExprContext, node: syntax_expr.Node, first: usize, count:
                     slot = j
                     break
                 }
+                if text_util.one_name_edit(label,name) {
+                    if text_len(candidate) != 0 and not text_util.text_eq(candidate,name) { ambiguous = true }
+                    candidate = name
+                }
             }
             if slot == count {
-                return some(semantic.report(ctx.source.id, link, "E224", semantic.named_message("unknown named argument `", label, "`")))
+                let message = if not ambiguous and text_len(candidate) != 0 { "unknown named argument `{label}`; did you mean `{candidate}`?" } else { "unknown named argument `{label}`" }
+                return some(semantic.report(ctx.source.id,link,"E224",message))
             }
         } elif named or (record and node.op != 0) {
             return some(semantic.report(ctx.source.id, link, "E224", "positional arguments must precede named arguments; constructors cannot mix forms"))

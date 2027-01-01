@@ -1,5 +1,11 @@
 # Known issues
 
+## Restarted 1.0 beta line
+
+- Beta.1 is an experimental quality milestone. Lexical recovery is limited to unterminated quoted literals; parser and semantic checks still stop at the first failure.
+- The 2.0.0 hardware report verified Vulkan on one NVIDIA GTX 1650 under Wayland, not all GPU configurations.
+- The historical release channel is separate. Initial migration must be explicit using the new Setup installer.
+
 ## Tick 2.0.0 release boundaries
 
 - The Linux AMD64 compiler self-hosts to a stage1/stage2 fixed point.

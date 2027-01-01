@@ -4412,3 +4412,18 @@ def beta1_cli_and_lexical_diagnostics():
     p.write("broken.tkc", '{project: {name: "test" entry: }}')
     result = p.run_tick(["fmt","broken.tkc"])
     assert result.returncode != 0 and "broken.tkc:1:" in diagnostics(result), diagnostics(result)
+
+@test
+def beta1_suggestions_and_lexical_recovery():
+    p = Scratch('fn main() {\n let width = 12\n print(widht)\n}')
+    result = p.run_tick(["check","main.tk"])
+    assert result.returncode != 0 and 'did you mean `width`?' in diagnostics(result), diagnostics(result)
+    p.write("main.tk", 'fn size(width: i32): i32 { return width }\nfn main() { print(size(widht: 12)) }')
+    result = p.run_tick(["check","main.tk"])
+    assert result.returncode != 0 and 'did you mean `width`?' in diagnostics(result), diagnostics(result)
+    p.write("main.tk", 'fn main() {\n print("first)\n print("second)\n}\n')
+    result = p.run_tick(["check","main.tk"])
+    message = diagnostics(result)
+    assert result.returncode != 0 and message.count("unterminated quoted literal") == 2 and "main.tk:2:" in message and "main.tk:3:" in message, message
+    result = p.run_tick(["build","--profile","fast"])
+    assert result.returncode == 2 and "expected debug or release" in diagnostics(result), diagnostics(result)

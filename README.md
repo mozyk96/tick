@@ -16,7 +16,7 @@ The historical 1.0.0–2.0.0 series remains available as **Legacy / Experimental
 Experimental target and language limitations are documented in [the release notes](RELEASE_2.0.0.md).
 
 ```sh
-sh bootstrap/bootstrap.sh --dev
+sh bootstrap/bootstrap.sh
 export TICK_STDLIB="$PWD/stdlib"
 build/tick --help
 ```
@@ -38,14 +38,14 @@ a release or replace the verified seed.
 
 ## Install the Linux SDK
 
-For the historical SDK, download the [Linux x86-64 2.0.0 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-2.0.0-Linux-x86_64.tar.gz), verify its [published SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/SHA256SUMS), and extract it:
+Download the [Linux x86-64 1.0.0-beta.1 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-1.0.0-beta.1-Linux-x86_64.tar.gz) and verify its [SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/sdk-v1-channel.txt).
 
 ```sh
-tar -xzf Tick-2.0.0-Linux-x86_64.tar.gz
+tar -xzf Tick-1.0.0-beta.1-Linux-x86_64.tar.gz
 sh Tick-Setup/install.sh
 ```
 
-The first beta requires explicit installation through its Setup archive; the legacy updater cannot interpret prerelease versions. Build and package the candidate locally until the new release is published.
+The first beta requires explicit installation through Setup. The legacy updater stays on the historical channel; the new SDK uses separate release metadata.
 
 Open a new shell and create your first project:
 

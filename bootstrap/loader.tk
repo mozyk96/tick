@@ -229,6 +229,33 @@ fn syntax_diag(mod_id: usize, parsed: syntax_expr.Parsed): diag.Diag {
     return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "invalid syntax")
 }
 
+// Recover only at a physical line boundary after a malformed token.
+// Parser/type errors still terminate the current compilation.
+public fn lexical_errors(m: Module, output: ref mut diag.Diag[]): bool {
+    mut pos: usize = 0
+    while pos < text_len(m.source) and array_len(output) < 8 {
+        let t = lexer.next_lexeme(m.source,pos)
+        let k = t.token.kind
+        if k == 0 { break }
+        if k < 224 {
+            let end = lexer.token_end(t.token)
+            if end <= pos { break }
+            pos = end
+            continue
+        }
+        if not array_push(output,syntax_diag(m.id,syntax_expr.diagnostic(k,t))) { return false }
+        if k != 227 { break }
+        pos = t.start
+        while pos < text_len(m.source) {
+            let byte = text_byte(m.source,pos) else { break }
+            let next = checked_add(pos,1) else { return false }
+            pos = next
+            if byte == 10 or byte == 13 { break }
+        }
+    }
+    return true
+}
+
 fn read_dependency(path: text, limit: usize): source_loader.SourceRead {
     let fd = host_io.open_regular(path) else { return source_loader.SourceRead(none, 0, false) }
     let result = source_loader.read_limited(fd, limit)
