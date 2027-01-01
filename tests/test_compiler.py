@@ -4106,3 +4106,23 @@ fn main() {
 ''')
     for flags, name in [((), "debug"), (("--release",), "release")]:
         assert_run(scratch.build_binary(name,flags),0,b"-17\n")
+
+
+@test
+def tick20_async_entry_point():
+    scratch = Scratch("""
+use std.task
+async fn main() {
+    print("start")
+    let wait = await task.sleep(2)
+    print(wait)
+    return 7
+}
+""")
+    for flags, name in [((), "debug"), (("--release",), "release")]:
+        assert_run(scratch.build_binary(name,flags),7,b"start\n0\n")
+    scratch = Scratch("async fn main() { print(42) }")
+    assert_run(scratch.build_binary("void"),0,b"42\n")
+    scratch = Scratch("async fn main(x: i32) { return x }")
+    result = scratch.run_tick(["check","main.tk"])
+    assert result.returncode == 1 and "async main must have no parameters" in diagnostics(result), diagnostics(result)

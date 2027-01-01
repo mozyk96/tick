@@ -1337,6 +1337,7 @@ public fn join(id: usize): Awaitable
 public fn suspend_await(next: Frame,wait: Awaitable,slot: u8 = 255): Step
 public fn create(poll: fn(Frame,u64): Step, initial: Frame): Task
 public fn schedule(tasks: ref mut Task[], future: Task): Result<usize,Error>
+public fn execute(future: Task): i32
 ```
 
 ## collections

@@ -9,9 +9,19 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT HUP INT TERM
 stage="$work/Tick-Setup"
 mkdir "$stage"
+# The package must use the same native compiler to build and install the SDK.
+# Default to a strict fixed-point bootstrap; an explicit TICK selects a
+# separately verified development candidate for local packaging tests.
+if [ -z "${TICK:-}" ]; then
+    sh bootstrap/bootstrap.sh -o build/tick
+    TICK="$root/build/tick"
+else
+    TICK=$(realpath "$TICK")
+fi
+export TICK
 sh packaging/build_cli.sh
 sh packaging/build_gui.sh
-python3 packaging/make_payload.py --output "$stage/payload"
+python3 packaging/make_payload.py --output "$stage/payload" --compiler "$TICK"
 install -m755 build/tick-setup build/tick-setup-gui packaging/install.sh packaging/setup-gui.sh "$stage"
 install -m644 installer/ui/setup.gld INSTALL.md "$stage"
 mkdir "$stage/fonts"

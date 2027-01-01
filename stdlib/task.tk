@@ -238,3 +238,14 @@ public fn schedule(tasks: ref mut Task[], future: Task): Result<usize,Error> {
     if not tasks.push(future) { return error(Error(1)) }
     return id
 }
+
+// Run one lazy future to completion, returning its native process status.
+// The explicit executor remains available for concurrent tasks.
+public fn execute(future: Task): i32 {
+    let mut tasks: Task[] = array_new()
+    let id = schedule(tasks,future) else error cause { return 1 }
+    let _ = run(tasks) else error cause { return 1 }
+    let result = outcome(tasks,id) else { return 1 }
+    if result.status != completed() { return 1 }
+    return result.value
+}

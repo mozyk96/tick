@@ -1206,6 +1206,7 @@ public fn join(id: usize): Awaitable
 public fn suspend_await(next: Frame,wait: Awaitable,slot: u8 = 255): Step
 public fn create(poll: fn(Frame,u64): Step, initial: Frame): Task
 public fn schedule(tasks: ref mut Task[], future: Task): Result&lt;usize,Error&gt;
+public fn execute(future: Task): i32
 </code></pre>
 <h2 id="collections">collections</h2>
 <p>Integer sequences, sorted sets and ordered text maps · <code>use std.collections</code> · <a href="../stdlib/collections.tk">Source</a></p>

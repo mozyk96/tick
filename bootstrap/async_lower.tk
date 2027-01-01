@@ -207,7 +207,8 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
         if kind(tokens,fn_at) != 128 or kind(tokens,name_at) != 2 {
             return invalid(id,x,"expected async fn name(parameters)")
         }
-        if t.text_eq(name,"main") { return invalid(id,x,"async main requires an explicit executor in synchronous main") }
+        let entry = id == 0 and t.text_eq(name,"main")
+        let factory = if entry { "_tick_async_main_future" } else { name }
         let open = skip(tokens,advance(name_at))
         if kind(tokens,open) != 40 { return invalid(id,token(tokens,open),"async functions currently require a concrete parameter list") }
         mut cursor = skip(tokens,advance(open))
@@ -227,6 +228,7 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
             if kind(tokens,cursor) != 44 { return invalid(id,token(tokens,cursor),"expected comma or closing parenthesis in async parameters") }
             cursor = skip(tokens,advance(cursor))
         }
+        if entry and slots.len() != 0 { return invalid(id,x,"async main must have no parameters") }
         let close = token(tokens,cursor)
         let param_end = lexer.token_end(close.token)
         cursor = skip(tokens,advance(cursor))
@@ -243,7 +245,9 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
         if kind(tokens,cursor) != 123 { return invalid(id,token(tokens,cursor),"expected async body") }
         let body_open = token(tokens,cursor)
         let helper = "_tick_async_poll_{serial}"
-        if not generated(out,map,"{visibility}fn {name}",begin) or not copy(source,token(tokens,open).start,param_end,out,map) or
+        if entry and not generated(out,map,"{visibility}fn main(): i32 {{ return _tick_async_task.execute({factory}()) }}\n",begin) { return storage(id) }
+        let factory_visibility = if entry { "" } else { visibility }
+        if not generated(out,map,"{factory_visibility}fn {factory}",begin) or not copy(source,token(tokens,open).start,param_end,out,map) or
             not generated(out,map,": _tick_async_task.Task {{\nreturn _tick_async_task.create({helper},",begin) or not frame(slots,0,out,map,begin) or
             not generated(out,map,")\n}}\nfn {helper}(_tick_async_frame: _tick_async_task.Frame, _tick_async_now: u64): _tick_async_task.Step {{\nif _tick_async_frame.pc == 0 {{\n",begin) or
             not restore(slots,out,map) { return storage(id) }
@@ -277,14 +281,14 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
                 while true {
                     let sk = kind(tokens,stop)
                     if sk == 0 or (parens == 0 and (sk == 10 or sk == 125)) { break }
-                    if sk == 123 or sk == 125 or sk == 150 { return invalid(id,token(tokens,stop),"await requires a timer expression without nested suspension") }
+                    if sk == 123 or sk == 125 or sk == 150 { return invalid(id,token(tokens,stop),"await requires an awaitable expression without nested suspension") }
                     if sk == 40 or sk == 91 {
                         let n = checked_add(parens,usize(1)) else { return storage(id) }
                         parens = n
                     } elif sk == 41 or sk == 93 { parens = checked_sub(parens,usize(1)) else 0 }
                     stop = advance(stop)
                 }
-                if stop == expr_at { return invalid(id,current,"await requires a task.Timer expression") }
+                if stop == expr_at { return invalid(id,current,"await requires a task.Awaitable expression") }
                 let next_pc = checked_add(pc,usize(1)) else { return storage(id) }
                 if next_pc > 256 { return invalid(id,current,"async suspension limit is 256") }
                 if not generated(out,map,"let _tick_async_timer: _tick_async_task.Awaitable = ",current.start) or

@@ -659,7 +659,8 @@ joined task's i32 outcome; timers produce zero, and unsuccessful dependencies pr
 cancellation. The frame currently supports up to sixteen `u32`, `u64`,
 `i32` or `bool` parameters/locals and up to 256 suspension points. Simple
 local initializer types may be inferred. The outcome is `i32` (or zero for
-`void`). Async `main`, nested suspension, directly awaiting an unscheduled
+`void`). A parameterless async `main` runs through a native executor and returns its
+process status. Nested suspension, directly awaiting an unscheduled
 future and resource-bearing frames are rejected rather than emulated with
 blocking. See [Tick 2.0](TICK_2_0.md) for the executor
 and current restrictions.

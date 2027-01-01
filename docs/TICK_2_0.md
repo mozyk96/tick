@@ -11,6 +11,18 @@ build/tick --help
 
 The SDK version and installer remain 1.3.0 until a complete 2.0 release is
 verified. Use the freshly built compiler, not the previous packaged seed.
+The local SDK gate installs that exact compiler into an isolated home and
+checks byte identity, native builds, Glide and uninstall. To generate a
+local candidate archive from a separately verified development build:
+
+```sh
+TICK="$PWD/build/tick" sh packaging/package_linux.sh build/candidate-linux
+```
+
+Without an explicit compiler, the packaging script first requires the
+strict seed fixed point. The payload builder rejects missing compilers,
+wrong binary formats and Linux version mismatches. The candidate archive
+is not published automatically.
 
 ## First window
 
@@ -259,7 +271,9 @@ scheduled task; `let value = await task.join(id)` restores its i32 result
 without replaying either task. Failure/cancellation propagates to the
 waiter, and invalid or cyclic dependency IDs fail the task. A timer has the void completion value zero.
 Nested suspension, directly awaiting an unscheduled future, capturing closures, managed
-resources or `defer` across suspension, and async main are rejected. These
+resources or `defer` across suspension are rejected. Parameterless
+`async fn main()` is supported: the compiler generates the native executor
+entry point and forwards its completed i32 result as the process status. These
 restrictions are intentional until the typed frame and cancellation model
 can represent those cases safely. Hosted Linux AMD64 execution is tested;
 other hosted targets and portable package interop require verification.

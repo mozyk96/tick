@@ -1,11 +1,25 @@
 #!/usr/bin/env python3
-import argparse, hashlib, pathlib, shutil, subprocess, tempfile
+import argparse, hashlib, pathlib, shutil, subprocess
 root = pathlib.Path(__file__).resolve().parents[1]
 p = argparse.ArgumentParser()
 p.add_argument("--output",type=pathlib.Path,required=True)
 p.add_argument("--platform",choices=["linux","windows"],default="linux")
-p.add_argument("--compiler",type=pathlib.Path)
+p.add_argument("--compiler",type=pathlib.Path,required=True,help="verified native candidate executable")
 a = p.parse_args()
+version = (root/"VERSION").read_text().strip()
+if not a.compiler.is_file() or a.compiler.is_symlink():
+    p.error("compiler must be a native executable, not a symlink")
+if a.platform == "linux":
+    with a.compiler.open("rb") as image:
+        if image.read(4) != b"\x7fELF":
+            p.error("Linux payload requires a native ELF executable")
+    reported = subprocess.check_output([str(a.compiler.resolve()),"--version"],text=True).strip()
+    if reported != f"tick {version}":
+        p.error(f"compiler reports {reported!r}, expected tick {version}")
+else:
+    with a.compiler.open("rb") as image:
+        if image.read(2) != b"MZ":
+            p.error("Windows payload requires a native PE executable")
 out = a.output.resolve()
 out.mkdir(parents=True,exist_ok=False)
 records = {}
@@ -20,17 +34,7 @@ def tree(name,component,exclude=()):
     for f in sorted((root/name).rglob("*")):
         if f.is_file() and not any(part in exclude for part in f.relative_to(root/name).parts):
             put(f,f.relative_to(root).as_posix(),component)
-if a.platform == "windows" and not a.compiler:
-    p.error("Windows requires an explicitly supplied native Tick 1.0 compiler")
-if a.compiler:
-    put(a.compiler,"bin/tick.exe" if a.platform=="windows" else "bin/tick","core")
-else:
-    # The Git checkout keeps a compact verified seed rather than a duplicate
-    # 15 MiB ELF. Install the real native executable, never the checkout wrapper.
-    name = "tick-1.3.0-x86_64-linux-gnu"
-    with tempfile.TemporaryDirectory(prefix="tick-payload-seed-") as tmp:
-        subprocess.run(["sh", root/"bootstrap/unpack_seed.sh", name], cwd=tmp, check=True)
-        put(pathlib.Path(tmp)/name,"bin/tick","core")
+put(a.compiler,"bin/tick.exe" if a.platform=="windows" else "bin/tick","core")
 if a.platform == "linux":
     put(root/"build/tick-setup","bin/tick-setup","core")
     put(root/"packaging/tick-update","bin/tick-update","core")
@@ -64,6 +68,6 @@ else:
     for name in ("glide-native.exe", "glide-check.exe"):
         put(root/"build/windows"/name,"bin/"+name,"graphics")
     put(root/"bootstrap/build_tlgp_windows.sh","bootstrap/build_tlgp_windows.sh","graphics")
-rows = ["TICK-SETUP-1",a.platform+"-x86_64","1.3.0"]
+rows = ["TICK-SETUP-1",a.platform+"-x86_64",version]
 rows += [f"{component}|{digest}|{name}" for name,(component,digest) in sorted(records.items())]
 (out/"setup.manifest").write_text("\n".join(rows)+"\n")

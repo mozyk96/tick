@@ -7,6 +7,8 @@ import sys
 import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
+compiler = pathlib.Path(os.environ.get("TICK", root / "build/tick")).resolve()
+assert compiler.is_file(), f"Build the candidate compiler first: {compiler}"
 with tempfile.TemporaryDirectory(prefix="tick-sdk-install-") as tmp:
     work = pathlib.Path(tmp)
     home = work / "home"
@@ -19,10 +21,11 @@ with tempfile.TemporaryDirectory(prefix="tick-sdk-install-") as tmp:
     env.pop("TICK_STDLIB", None)
     def run(*args):
         return subprocess.run(args, cwd=work, env=env, check=True, text=True, timeout=180)
-    run(sys.executable, root / "packaging/make_payload.py", "--output", payload)
+    run(sys.executable, root / "packaging/make_payload.py", "--output", payload, "--compiler", compiler)
     run(root / "build/tick-setup", "install", "--source", payload, "--prefix", prefix, "--path")
     launch = home / ".local/bin"
     sdk = prefix / "current"
+    assert (sdk / "bin/tick").read_bytes() == compiler.read_bytes(), "Installed compiler differs from candidate"
     run(launch / "tick", "--version")
     run(launch / "tick", "build", root / "bootstrap/stdlib_phys_rigid3_conformance.tk", "--release", "-o", work / "rigid3")
     run(work / "rigid3")

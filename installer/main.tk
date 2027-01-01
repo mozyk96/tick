@@ -4,7 +4,8 @@ use std.sys
 use std.text as strings
 
 fn help(): i32 {
-    print("Tick Setup 1.0 | LumiOS")
+    let v = backend.version()
+    print("Tick Setup {v} | LumiOS")
     print("  install --source DIR [--prefix DIR] [--path]")
     print("  status  [--prefix DIR]")
     print("  update  [--source DIR] [--prefix DIR] [--path]")
@@ -61,28 +62,32 @@ fn main(): i32 {
         return 0
     }
     if install or update or repair {
-        let found = backend.detect(prefix)
         if update {
+            let found = backend.detect(prefix)
             if not strings.equal(found.state,"installed") { print("No intact managed Tick installation; use install or repair.")
                 return 4 }
             if text_len(source) == 0 {
                 if target.os != linux { print("Online SDK updates are currently Linux-only; use --source.")
                     return 2 }
-                let current = backend.join(prefix,"current") else { return 4 }
-                let bin = backend.join(current,"bin") else { return 4 }
-                let tick = backend.join(bin,"tick") else { return 4 }
-                let mut args: text[] = array_new()
-                if not args.push("--update") { return 9 }
-                let mut child: usize[1] = [0]
-                let _ = sys.spawn(tick,args,child) else error cause { return 9 }
-                let result = sys.wait(child) else error cause { return 9 }
-                let code = result.code else { return 9 }
-                return checked_cast<i32>(code) else 9
+                else {
+                    let current = backend.join(prefix,"current") else { return 4 }
+                    let bin = backend.join(current,"bin") else { return 4 }
+                    let tick = backend.join(bin,"tick") else { return 4 }
+                    let mut args: text[] = array_new()
+                    if not args.push("--update") { return 9 }
+                    let mut child: usize[1] = [0]
+                    let _ = sys.spawn(tick,args,child) else error cause { return 9 }
+                    let result = sys.wait(child) else error cause { return 9 }
+                    let code = result.code else { return 9 }
+                    return checked_cast<i32>(code) else 9
+                }
             }
             if strings.equal(found.version,backend.version()) { print("Tick {found.version} is already current. Use tick update --all for SDK libraries.")
                 return 0 }
+            print("Detected: {found.state} {found.version}")
+        } else {
+            print(if repair { "Preparing repair..." } else { "Preparing installation..." })
         }
-        print("Detected: {found.state} {found.version}")
         if text_len(source) == 0 { print("Set --source to the absolute payload directory")
             return 2 }
         let result = backend.install(source,prefix,options,repair)
