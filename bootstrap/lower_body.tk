@@ -258,13 +258,13 @@ public fn function(m: loader.Module, sig: semantic.Signature, pointer_bits: u8, 
     let exported = (decl.node.op & 4) != 0
     let foreign = (decl.node.op & 2) != 0
     if not amd64 and (exported or foreign) {
-        if sig.result.ty.kind != ir.ty_kind_void() and not (semantic.portable_c_scalar(sig.result.ty, pointer_bits) or (semantic.native_layout(sig.result.ty, layouts) != none)) {
+        if sig.result.ty.kind != ir.ty_kind_void() and not (semantic.portable_c_scalar(sig.result.ty, pointer_bits, text_util.text_eq(cpu_name,"wasm32")) or (semantic.native_layout(sig.result.ty, layouts) != none)) {
             return some(semantic.report(m.id, decl.node, "E_TARGET", "C ABI result is not supported on this target"))
         }
         for i in 0..sig.count {
             let at = checked_add(sig.start, i) else { return internal(m, decl.node) }
             let param = array_get(params, at) else { return internal(m, decl.node) }
-            if not (semantic.portable_c_scalar(param.contract.ty, pointer_bits) or (semantic.native_layout(param.contract.ty, layouts) != none)) {
+            if not (semantic.portable_c_scalar(param.contract.ty, pointer_bits, text_util.text_eq(cpu_name,"wasm32")) or (semantic.native_layout(param.contract.ty, layouts) != none)) {
                 return some(semantic.report(m.id, decl.node, "E_TARGET", "C ABI parameter is not supported on this target"))
             }
         }
@@ -733,7 +733,7 @@ fn statements(base: lower_expr.ExprContext, body: syntax_expr.Node, ret: ir.Ty,
             mut contract = ir.contract_from_ty(ir.ty_void())
             if stmt.a != 0 {
                 let type_node = loader.mod_node(m, nodes, stmt.a) else { return failed(internal(m, stmt)) }
-                let resolved = semantic.resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, base.pointer_bits, semantic.type_local())
+                let resolved = semantic.resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, base.pointer_bits, semantic.type_local(), text_util.text_eq(base.cpu_name,"wasm32"))
                 if semantic.has_error(resolved.error) { return failed(resolved.error) }
                 contract = resolved.contract
                 annotation = some(contract.ty)

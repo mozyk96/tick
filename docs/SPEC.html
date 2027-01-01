@@ -315,7 +315,7 @@ resources may use their SDK cleanup functions with <code>defer</code>.</p>
 <code>i32</code>, <code>i64</code>, <code>u8</code>, <code>u16</code>, <code>u32</code>, <code>u64</code>, <code>isize</code>, and <code>usize</code>. <code>void</code> is a
 function result, not a value that can be bound or passed. <code>isize</code> and
 <code>usize</code> are aliases for the signed and unsigned pointer-width integers:
-<code>i64</code>/<code>u64</code> on 64-bit targets and <code>i32</code>/<code>u32</code> on i686. The i686 code generators
+<code>i64</code>/<code>u64</code> on 64-bit targets and <code>i32</code>/<code>u32</code> on i686 and wasm32. The i686 code generators
 reject explicit <code>i64</code>, <code>u64</code>, <code>f64</code>, and their optional forms; use a 64-bit
 target or change the program to use narrower types explicitly.</p>
 <p>Integer literals can be decimal, <code>0x</code> hexadecimal, or <code>0b</code> binary. Separators
@@ -510,8 +510,14 @@ The old chained <code>else if</code> spelling is rejected. RC.3 also rejects leg
 function declarations. <code>let mut</code> and <code>mut</code> remain accepted.
 Target tests such as <code>if target.os == linux</code> and <code>if target.arch == x86_64</code>
 select their branch during compilation. The experimental kernel object mode
-recognizes <code>target.os == baremetal</code> and does not select Linux or Windows branches.
-See <a href="KERNEL.html">the kernel guide</a>. Target tests support equality,
+recognizes <code>target.os == baremetal</code> and does not select Linux or Windows branches.</p>
+<p>The freestanding <code>wasm32-unknown-unknown</code> target selects
+<code>target.arch == wasm32</code> and <code>target.os == wasm</code>, not a hosted OS.
+It emits executable WebAssembly modules with scalar functions and control
+flow, supports i64/u64/f64 despite 32-bit addresses, and exposes explicit C
+exports with full-width scalar host arguments. Memory-backed values,
+host imports, WASI and native system operations are not supported.</p>
+<p>See <a href="KERNEL.html">the kernel guide</a>. Target tests support equality,
 inequality, and boolean combinations of target tests. Only the selected
 branch is type checked and emitted. CPU profile tests use the requested
 build profile as a string literal, e.g. <code>target.cpu == &quot;x86-64-v3&quot;</code>.

@@ -104,7 +104,7 @@ fn resolve(ctx: lower_expr.ExprContext, index: usize, depth: usize,
     if node.a != 0 {
         let annotation = loader.mod_node(m, nodes, node.a) else { return allocation(m, node) }
         let typed = semantic.resolve_type(m, annotation, tokens, nodes, imports, declarations,
-            layouts, fields, slots, ctx.pointer_bits, semantic.type_local())
+            layouts, fields, slots, ctx.pointer_bits, semantic.type_local(), text_util.text_eq(ctx.cpu_name,"wasm32"))
         if semantic.has_error(typed.error) { return typed.error }
         contract = typed.contract
         expected = some(contract.ty)

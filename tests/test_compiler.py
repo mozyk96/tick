@@ -3778,3 +3778,114 @@ def tick20_repl_state_and_no_replay():
     assert b"a {b} @line@" in result.stdout and "☃".encode() in result.stdout, diagnostics(result)
     assert b"mut y: i32[0..=10] = 5" in result.stdout, diagnostics(result)
     assert "E305" in diagnostics(result) and "E210" in diagnostics(result) and "unknown name `x`" in diagnostics(result), diagnostics(result)
+
+@test
+def tick20_wasm_scalar_module():
+    import shutil
+    from harness import Skip
+    p = Scratch('''
+fn last(n: i32[0..=10]): i32[0..=10] {
+    mut result: i32[0..=10] = 0
+    for i in 0..n { result = i }
+    return result
+}
+fn choose(flag: bool): i32[3..=7] { return if flag { 7 } else { 3 } }
+fn pick(a: i32, b: i32, c: i32 = 9): i32 {
+    return if a == 2 { b } else { c }
+}
+fn narrow_u(value: u8): u8 { return ~value }
+fn narrow_i(value: i8): i8 { return ~value }
+fn forever(): bool { return forever() }
+fn mixed(n: i32, value: f32): f32 { return f32(n) + value }
+fn codepoint(c: char): u32 { return u32(c) }
+export "C" fn floating(value: f32): f32 {
+    let n: f32 = 2.0
+    let r = mixed(value: value, n: 3)
+    return if r > n { r * n } else { -r }
+}
+export "C" fn character(): u32 { return codepoint('☃') }
+export "C" fn wide_signed(value: i64): i64 { return value >> 1 }
+export "C" fn wide_unsigned(value: u64): u64 { return value >> 1 }
+export "C" fn widen(value: i32): i64 { return i64(value) }
+export "C" fn min64(): i64 { return -9223372036854775808 }
+export "C" fn double_value(value: f64): f64 {
+    let a: f32 = 0.5
+    return value * f64(a) + f64(i64(9007199254740992))
+}
+export "C" fn address_bits(): u32 { let n: usize = 4294967295
+ return u32(n) }
+export "C" fn answer(): i32 { return 42 }
+export "C" fn signed_shift(value: i32): i32 { return value >> 1 }
+export "C" fn unsigned_shift(value: u32): u32 { return value >> 1 }
+export "C" fn narrow_unsigned(): i32 { return i32(narrow_u(1)) }
+export "C" fn narrow_signed(): i32 { return i32(narrow_i(1)) }
+export "C" fn named(): i32 { return pick(b: 7, a: pick(b: 2, a: 2)) }
+export "C" fn reordered(): i32 { return pick(c: 3, b: pick(c: 5, b: 4, a: 2), a: 2) }
+export "C" fn lazy(): i32 {
+    if false and forever() { return 1 }
+    return 2
+}
+fn main() {
+    if target.arch == wasm32 and target.os == wasm and target.cpu == "generic" {
+        return choose(true) + last(5)
+    } else { return 1 }
+}
+''')
+    target = ["--target", "wasm32-unknown-unknown"]
+    result = p.run_tick(["check", "main.tk", *target])
+    assert result.returncode == 0, diagnostics(result)
+    result = p.run_tick(["build", "main.tk", *target, "-o", "main.wasm"])
+    assert result.returncode == 0, diagnostics(result)
+    blob = (p.path / "main.wasm").read_bytes()
+    assert blob[:8] == b"\0asm\1\0\0\0"
+    result = p.run_tick(["build", "main.tk", *target, "-o", "main.wasm"])
+    assert result.returncode != 0 and (p.path / "main.wasm").read_bytes() == blob
+    assert_run(p.build_binary("native"), 1, b"")
+    result = p.run_tick(["build", "main.tk", *target, "--release", "-o", "release.wasm"])
+    assert result.returncode == 0, diagnostics(result)
+    node = shutil.which("node")
+    if not node:
+        raise Skip("compiled Wasm header; Node.js runtime unavailable")
+    js = """
+const fs = require('fs');
+const data = fs.readFileSync(process.argv[1]);
+if (!WebAssembly.validate(data)) throw Error('invalid module');
+const module = new WebAssembly.Module(data);
+if (WebAssembly.Module.imports(module).length) throw Error('unexpected imports');
+const ex = new WebAssembly.Instance(module).exports;
+const actual = [ex.main(), ex.answer(), ex.signed_shift(-8), ex.unsigned_shift(-1) >>> 0,
+    ex.narrow_unsigned(), ex.narrow_signed(), ex.named(), ex.reordered(), ex.lazy(), ex.floating(1.5), ex.character()];
+const expected = [11, 42, -4, 2147483647, 254, -2, 7, 4, 2, 9, 9731];
+if (JSON.stringify(actual) !== JSON.stringify(expected)) throw Error(JSON.stringify(actual));
+if (ex.wide_signed(-8n) !== -4n || ex.wide_unsigned(-1n) !== 9223372036854775807n ||
+    ex.widen(-42) !== -42n || ex.min64() !== -9223372036854775808n ||
+    ex.double_value(4) !== 9007199254740994 || (ex.address_bits() >>> 0) !== 4294967295) throw Error('wide scalar failure');
+"""
+    for artifact in ("main.wasm", "release.wasm"):
+        subprocess.run([node, "-e", js, artifact], cwd=p.path, check=True, capture_output=True, timeout=20)
+
+@test
+def tick20_wasm_rejects_unsupported_and_preserves_checks():
+    p = Scratch()
+    target = ["--target", "wasm32-unknown-unknown"]
+    cases = [
+        ('fn main() { print("no host console") }', "E_WASM_UNSUPPORTED"),
+        ('extern "C" fn abs(value: i32): i32\nfn main() { return abs(-3) }', "E_WASM_UNSUPPORTED"),
+        ('export "C" fn value(x: bool): bool { return x }\nfn main() {}', "E_WASM_UNSUPPORTED"),
+        ('export "C" fn value(x: u8): u8 { return x }\nfn main() {}', "E_WASM_UNSUPPORTED"),
+        ('fn main() { let x: i32 = 2147483647\n return x + 1 }', "E305"),
+        ('fn main() { let x: usize = 4294967296\n return 0 }', "E305"),
+    ]
+    for source, code in cases:
+        p.write("main.tk", source)
+        result = p.run_tick(["build", "main.tk", *target, "-o", "invalid.wasm"])
+        assert result.returncode != 0 and code in diagnostics(result), diagnostics(result)
+        assert not (p.path/"invalid.wasm").exists()
+    p.write("main.tk", 'fn main() { return 42 }')
+    p.write("project.tkc", '{project: {name: "wasm", entry: "main.tk"}, build: {target: "wasm32-unknown-unknown"}}')
+    result = p.run_tick(["build"])
+    assert result.returncode == 0, diagnostics(result)
+    built = list((p.path/"build").glob("tick-build-*/program.wasm"))
+    assert len(built) == 1 and built[0].read_bytes()[:8] == b"\0asm\1\0\0\0"
+    result = p.run_tick(["clean"])
+    assert result.returncode == 0 and not built[0].exists(), diagnostics(result)

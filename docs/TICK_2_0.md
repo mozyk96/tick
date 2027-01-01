@@ -35,7 +35,34 @@ Column {
 Glide handles the native window, frame presentation, resizing, input,
 animation, reloading, and cleanup. See [examples/glide-app](../examples/glide-app).
 `run_with_actions` additionally accepts a function taking the action name
-as text. Hardware remains required unless `hardware: false` is explicitly
+as text. For live data, use a mutable array of bindings:
+
+```tick
+use std.glide.app as glide
+
+fn action(name: text, data: ref mut glide.Binding[]): bool {
+    return glide.set(data, "caption", "Updated")
+}
+
+fn main() {
+    let mut data: glide.Binding[] = array_new()
+    if not glide.set(data, "caption", "Click me") { return 1 }
+    return glide.run_stateful("Side", "interface.gld", data, action)
+}
+```
+
+```
+Column {
+    Button { text: $caption; on-click: "update" }
+}
+```
+
+Glide applies bound input changes before invoking the callback, reloads
+the layout after successful actions, and retains the caller's data
+after closing. Callbacks return false to report failure and stop the
+runner. `glide.get` reads the current value; `glide.set` inserts or
+updates it. The application's bindings are not populated with demo values.
+Hardware remains required unless `hardware: false` is explicitly
 selected. Auto-linking supports the native AMD64 desktop adapters; the SDK
 adapter artifact and system runtime libraries must be available.
 
@@ -108,17 +135,42 @@ for unsupported signatures. Link the actual C library separately where
 needed. These checks validate the ABI, not the C library's memory safety
 or semantic contract; headers and libraries must be trusted.
 
+## Freestanding WebAssembly
+
+```tick
+fn main() {
+    return 42
+}
+```
+
+```sh
+tick build main.tk --target wasm32-unknown-unknown -o main.wasm
+node -e 'WebAssembly.instantiate(require("fs").readFileSync("main.wasm")).then(({instance}) => console.log(instance.exports.main()))'
+```
+
+The compiler emits WebAssembly directly, without LLVM or a native linker.
+Debug and release profiles support verified scalar IR: signed and unsigned
+integers through 64 bits, f32/f64, bool, char, scalar functions, conditions,
+loops and short-circuit expressions. The target uses 32-bit addresses
+(`target.arch == wasm32`, `target.os == wasm`). Explicit C exports accept
+host parameters of i32/u32/i64/u64/f32/f64; narrower types, bool and char
+are restricted to internal arguments. The module exports `main` and any
+explicit C exports. Run it in an external WebAssembly engine.
+Unsupported runtime operations, aggregates, memory, host imports and
+WASI are rejected rather than silently emulated. This is not yet a browser
+UI or WASI application backend.
+
 ## Release gates from the Qwen review
 
 | Area | Development state |
 |---|---|
-| Glide app lifecycle | Implemented; one window and named action callback; live bindings/multiple windows remain |
+| Glide app lifecycle | Implemented; named callbacks and caller-owned live bindings; multiple windows remain |
 | Return-type inference | Main, scalar expressions, lexical locals, constants, record construction/fields, optionals and ordinary calls; parameter inference and unsupported recursive/generic signatures remain |
 | Result / Option | Already supported as Result<T,E> and T?; no duplicate spelling introduced |
 | Diagnostics and TKC | Improved; terminal color, all codes, multi-error recovery still pending |
 | REPL | Native persistent scalar values, mutable assignment, declarations and multiline cells; aggregate/handle state and portability remain |
 | async/await | Not implemented; requires state-machine lowering, ownership across suspension, executor and cancellation |
-| WebAssembly | Not implemented; requires a backend, host ABI and executable tests |
+| WebAssembly | Direct freestanding scalar backend, Node execution tests; memory, aggregate ABI, imports and WASI remain |
 | C interop | GCC-assisted scalar header import with ABI validation on Linux x86-64; pointer/record ownership contracts and cross-target import remain |
 | Bootstrap | Preserves verified seed and fixed-point dev build; full release update pending |
 | Android / bare-metal | Existing explicit experimental build commands remain separate; platform-specific runtime tests pending |

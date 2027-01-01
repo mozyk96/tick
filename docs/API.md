@@ -1838,9 +1838,14 @@ High-level window lifecycle and application actions · `use std.glide.app` · [S
 
 ```tick
 use std.glide.runner as runner
+use std.glide.gld as gld
 
+public type Binding = gld.Binding
 public fn run(title: text, width: u32 = 800, height: u32 = 600, interface: text = "", backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32
 public fn run_with_actions(title: text, interface: text, on_action: fn(text): void, width: u32 = 800, height: u32 = 600, backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32
+public fn get(bindings: ref Binding[], name: text): text?
+public fn set(bindings: ref mut Binding[], name: text, value: text): bool
+public fn run_stateful(title: text, interface: text, bindings: ref mut Binding[], on_action: fn(text, ref mut Binding[]): bool, width: u32 = 800, height: u32 = 600, backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32
 ```
 
 ## glide_runner
@@ -1863,6 +1868,7 @@ use std.text as strings
 use std.time
 
 public fn run_window(title: text, width: u32, height: u32, path: text, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool, on_action: fn(text): void): i32
+public fn run_stateful(title: text, width: u32, height: u32, path: text, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool, bindings: ref mut gld.Binding[], on_state: fn(text, ref mut gld.Binding[]): bool): i32
 public fn run(): i32
 ```
 
@@ -2161,6 +2167,7 @@ public fn resolve_document(source: text, bounds: tlgp.Rect, bindings: ref Bindin
 public fn parse(source: text, bounds: tlgp.Rect, widgets: ref mut glide.Widget[], actions: ref mut Action[]): Result<usize, Error>
 public fn action(actions: ref Action[], id: usize): text?
 public fn widget_named(widgets: ref glide.Widget[], name: text): glide.Widget?
+public fn binding_value(bindings: ref Binding[], name: text): text?
 public fn set_binding(bindings: ref mut Binding[], name: text, value: text): bool
 public fn widget_id(widgets: ref glide.Widget[], id: usize): glide.Widget?
 public fn apply_value(bindings: ref mut Binding[], widget: glide.Widget, value: u8): bool

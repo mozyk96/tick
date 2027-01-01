@@ -26,6 +26,7 @@ use project.text_util
 use project.tkc
 use project.tkc_parse
 use project.tkl
+use project.wasm_emit
 use project.x86_native
 use project.i686_native
 use project.aarch64_native
@@ -623,6 +624,7 @@ fn help() {
     print("  init                                Scaffold a project here")
     print("  new <name>                          Scaffold a new project directory")
     print("  build [path]                        Build a project or .tk file; honors build.targets")
+    print("  build --target wasm32-unknown-unknown  Experimental freestanding scalar WebAssembly")
     print("  build --linux / --windows           Build only the selected x86-64 OS")
     print("  run [path] [-- <args>...]            Build and run a project or .tk file")
     print("  check [path]                        Check a project or .tk file")
@@ -830,7 +832,7 @@ fn command(name: text, count: usize): i32 {
         for i in 0..array_len(targets) {
             let target_name = array_get(targets, i) else { return 1 }
             if not valid_target(target_name) {
-                print("error: unsupported native target {target_name}")
+                print("error: unsupported target {target_name}")
                 return 1
             }
             if not graphics_target(located.settings.graphics_backend,target_name) { return 1 }
@@ -851,8 +853,121 @@ fn command(name: text, count: usize): i32 {
     return command_target(located, target_name, architecture_name, passes, explain, check, run, test, output, program_args, libraries, test_filter)
 }
 
+fn wasm_target(name: text): bool {
+    return text_util.text_eq(name,"wasm32-unknown-unknown")
+}
+
+fn wasm_command(located: project.Input,architecture: text,passes: u16,explain: bool,check: bool,run: bool,test: bool,
+    output: text?,libraries: ref text[]): i32 {
+    if run or test {
+        print("error: freestanding WebAssembly needs a host WebAssembly engine; build a .wasm module instead")
+        return 2
+    }
+    let selected = passes | located.settings.passes
+    if not text_util.text_eq(architecture,"generic") or (selected & ~(u16(31 | 1024 | 4096))) != 0 or array_len(libraries) != 0 {
+        print("error: experimental WebAssembly supports the generic CPU, target-independent IR passes and no native libraries")
+        return 2
+    }
+    let source = located.settings.entry
+    let limits = located.settings.limits
+    let read = source_loader.read_path_limited(source,loader.source_allowance(limits,0))
+    let body = read.source else { print("error: cannot read WebAssembly source {source}")
+        return 1 }
+    mut dependencies: tkl.Dependency[] = array_new()
+    let root = if located.manifest { located.root } else { package_root(located.root) }
+    if not packages.dependencies(root,dependencies) or array_len(dependencies) != 0 {
+        print("error: freestanding WebAssembly cannot consume native .tkl dependencies")
+        return 1
+    }
+    mut modules: loader.Module[] = array_new()
+    mut imports: loader.ImportEdge[] = array_new()
+    mut tokens: lexer.Lexeme[] = array_new()
+    mut nodes: syntax_expr.Node[] = array_new()
+    mut library_data: u8[] = array_new()
+    mut link_inputs: tkl.LinkInput[] = array_new()
+    let loaded = loader.load_with_packages(source,body,modules,imports,tokens,nodes,0,false,limits,dependencies,library_data,link_inputs)
+    if semantic.has_error(loaded) {
+        let problem = loaded else { return 1 }
+        return report(problem,modules)
+    }
+    let expanded = generics.expand(false,true,false,"wasm32",false,limits.generic_instances,modules,imports,tokens,nodes)
+    if semantic.has_error(expanded) {
+        let problem = expanded else { return 1 }
+        return report(problem,modules)
+    }
+    mut layouts: semantic.Layout[] = array_new()
+    mut fields: semantic.Field[] = array_new()
+    mut slots: u16[] = array_new()
+    mut contracts: ir.Contract[] = array_new()
+    mut exprs: ir.IrExpr[] = array_new()
+    mut args: usize[] = array_new()
+    mut ops: ir.IrOp[] = array_new()
+    mut blocks: ir.IrBlock[] = array_new()
+    mut functions: ir.IrFunction[] = array_new()
+    let lowered = lower_program.lower(32,false,false,"wasm32",false,limits.frame_bytes,modules,imports,tokens,nodes,layouts,fields,slots,contracts,exprs,args,ops,blocks,functions)
+    if semantic.has_error(lowered.error) {
+        let problem = lowered.error else { return 1 }
+        return report(problem,modules)
+    }
+    mut data: u8[] = array_new()
+    // Use the same target-independent optimizer and re-establish every
+    // safety certificate after rewrites before emitting any WebAssembly.
+    mut reports: usize[] = array_new()
+    for _i in 0..optimize.report_size() {
+        if not array_push(reports,0) { return 1 }
+    }
+    if not optimize.run(lowered.program.entry,selected,functions,blocks,ops,exprs,args,reports) {
+        print("error: WebAssembly IR optimization failed")
+        return 1
+    }
+    mut retained: ir.IrFunction[] = array_new()
+    mut verified_program = lowered.program
+    if (selected & 4112) != 0 {
+        let pruned = optimize.prune((selected & 4096) != 0,lowered.program,functions,blocks,ops,exprs,args,retained,reports) else { return 1 }
+        verified_program = pruned
+    } else {
+        for i in 0..array_len(functions) {
+            let f = array_get(functions,i) else { return 1 }
+            if not array_push(retained,f) { return 1 }
+        }
+    }
+    if selected != 0 {
+        if not tss.invalidate(exprs) { return 1 }
+        let verified = range.verify(retained,contracts,blocks,ops,exprs,args,layouts,fields,slots,verified_program.heap_text,false)
+        if semantic.has_error(verified) {
+            let problem = verified else { return 1 }
+            return report(problem,modules)
+        }
+    }
+    let emitted = wasm_emit.object(verified_program,contracts,blocks,ops,exprs,args,retained,data)
+    if semantic.has_error(emitted) {
+        let problem = emitted else { return 1 }
+        return report(problem,modules)
+    }
+    if (explain or located.settings.explain) and not optimize.explain(selected,reports,false,0) { return 1 }
+    if check { print("checked {source} (wasm32-unknown-unknown)")
+        return 0 }
+    let destination = output else {
+        let parent = text_util.path_join(located.root,"build") else { return 1 }
+        if host_io.path_test("-L",parent) or not host_io.mkdir_p(parent) { return 1 }
+        let directory = host_io.reserve_directory(parent,"tick-build-") else { return 1 }
+        let path = text_util.path_join(directory,"program.wasm") else { return 1 }
+        if not host_io.write_new_file(path,data) or not artifacts.mark(directory,"program.wasm") {
+            let _file = host_io.remove_file(path)
+            let _dir = host_io.remove_directory(directory)
+            return 1
+        }
+        print("built {path}")
+        return 0
+    }
+    if not host_io.write_new_file(destination,data) { print("error: cannot create {destination}; existing files are not replaced")
+        return 1 }
+    print("built {destination}")
+    return 0
+}
+
 fn valid_target(name: text): bool {
-    return arm_linux(name) or small_linux(name) or small_windows(name) or windows_target(name) or linux_target(name)
+    return wasm_target(name) or arm_linux(name) or small_linux(name) or small_windows(name) or windows_target(name) or linux_target(name)
 }
 
 fn graphics_target(backend: text, name: text): bool {
@@ -874,6 +989,7 @@ fn command_target(located: project.Input, target_name: text, architecture_name: 
     output: text?, program_args: ref text[], libraries: ref text[], test_filter: text?): i32 {
     let source = located.settings.entry
     if not graphics_target(located.settings.graphics_backend,target_name) { return 1 }
+    if wasm_target(target_name) { return wasm_command(located,architecture_name,passes,explain,check,run,test,output,libraries) }
     let arm = arm_linux(target_name)
     let small = small_linux(target_name) or small_windows(target_name)
     let windows = windows_target(target_name) or small_windows(target_name)

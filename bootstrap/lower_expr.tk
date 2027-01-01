@@ -1212,7 +1212,7 @@ public fn call_arguments(ctx: ExprContext, node: syntax_expr.Node, symbol: seman
         result = sig.result.ty
     }
     let exported = not record and (symbol.node.op & 4) != 0
-    mut native_export = exported and (result.kind == ir.ty_kind_record() or (ctx.pointer_bits == 32 and result.kind == ir.ty_kind_f32()))
+    mut native_export = exported and (result.kind == ir.ty_kind_record() or (ctx.pointer_bits == 32 and result.kind == ir.ty_kind_f32() and not text_util.text_eq(ctx.cpu_name,"wasm32")))
     let implicit: usize = if method { 1 } else { 0 }
     let explicit = checked_sub(count, implicit) else { return error(ctx, node, "E_METHOD", "method needs a receiver parameter") }
     let fixed = if typed_variadic { checked_sub(explicit, 1) } else { some(explicit) }
@@ -1584,7 +1584,7 @@ fn native_measure(ctx: ExprContext, node: syntax_expr.Node, name: text, tokens: 
     let type_name = loader.token_text(ctx.source, tokens, type_token) else { return oom(ctx, node) }
     let decl = semantic.find_symbol(declarations, ctx.source.id, type_name)
     let annotation = syntax_expr.Node(12, 0, node.start, node.end, 0, 0, type_token, type_token)
-    let result = semantic.type_result(ctx.source, annotation, decl, tokens, layouts, ctx.pointer_bits, semantic.type_local())
+    let result = semantic.type_result(ctx.source, annotation, decl, tokens, layouts, ctx.pointer_bits, semantic.type_local(), text_util.text_eq(ctx.cpu_name,"wasm32"))
     if semantic.has_error(result.error) {
         let problem = result.error else { return oom(ctx, node) }
         return failed(problem)
@@ -1886,7 +1886,8 @@ fn numeric_cast(ctx: ExprContext, node: syntax_expr.Node, name: text, destinatio
         layouts, fields, signatures, params, bindings, exprs, args)
     if semantic.has_error(value.error) { return value }
     let target = if destination.kind == ir.ty_kind_opt() { ir.ty_inner(destination) else ir.ty_void() } else { destination }
-    if not ctx.amd64 and (destination.kind != ir.ty_kind_opt() or
+    let wasm_float = text_util.text_eq(ctx.cpu_name,"wasm32") and (target.kind == ir.ty_kind_f32() or target.kind == ir.ty_kind_f64()) and numeric(value.value.ty)
+    if not ctx.amd64 and not wasm_float and (destination.kind != ir.ty_kind_opt() or
         (value.value.ty.kind != ir.ty_kind_int() and value.value.ty.kind != ir.ty_kind_char())) {
         return error(ctx, node, "E_TARGET", "floating-point conversions require Linux or Windows x86-64")
     }

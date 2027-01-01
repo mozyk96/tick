@@ -1,0 +1,418 @@
+// Direct WebAssembly MVP emitter for checked, freestanding scalar Tick IR.
+// No C compiler, LLVM, JS generator, host memory or unchecked host imports.
+use project.diag
+use project.ir
+use project.object_bytes as bytes
+use project.text_util as t
+
+fn uleb(out: ref mut u8[],v: usize): bool {
+    if v > 0xffffffff { return false }
+    mut n = u64(v)
+    while true {
+        let low = u8(n & 127)
+        n = n >> 7
+        if n == 0 { return array_push(out,low) }
+        if not array_push(out,low | 128) { return false }
+    }
+}
+fn sleb32(out: ref mut u8[],v: u32): bool {
+    mut n = v
+    let negative = (v & 0x80000000) != 0
+    while true {
+        let low = u8(n & 127)
+        n = (n >> 7) | (if negative { u32(0xfe000000) } else { u32(0) })
+        let done = (n == 0 and (low & 64) == 0) or (n == 0xffffffff and (low & 64) != 0)
+        if done { return array_push(out,low) }
+        if not array_push(out,low | 128) { return false }
+    }
+}
+fn sleb64(out: ref mut u8[],v: u64): bool {
+    mut n = v
+    let negative = (v & 0x8000000000000000) != 0
+    while true {
+        let low = u8(n & 127)
+        n = (n >> 7) | (if negative { u64(0xfe00000000000000) } else { u64(0) })
+        let done = (n == 0 and (low & 64) == 0) or (n == 0xffffffffffffffff and (low & 64) != 0)
+        if done { return array_push(out,low) }
+        if not array_push(out,low | 128) { return false }
+    }
+}
+fn integer_constant(out: ref mut u8[],ty: ir.Ty,bits: u64): bool {
+    if ty.kind == ir.ty_kind_int() and ty.bits == 64 { return array_push(out,0x42) and sleb64(out,bits) }
+    return constant(out,u32(bits & 0xffffffff))
+}
+fn constant(out: ref mut u8[],bits: u32): bool {
+    return array_push(out,0x41) and sleb32(out,bits)
+}
+fn indexed(out: ref mut u8[],opcode: u8,index: usize): bool {
+    return array_push(out,opcode) and uleb(out,index)
+}
+fn section(out: ref mut u8[],kind: u8,data: ref u8[]): bool {
+    return array_push(out,kind) and uleb(out,array_len(data)) and bytes.append(out,data)
+}
+fn scalar(ty: ir.Ty): bool {
+    return ty.kind == ir.ty_kind_bool() or ty.kind == ir.ty_kind_char() or ty.kind == ir.ty_kind_f32() or ty.kind == ir.ty_kind_f64() or
+        (ty.kind == ir.ty_kind_int() and (ty.bits == 8 or ty.bits == 16 or ty.bits == 32 or ty.bits == 64))
+}
+fn valtype(ty: ir.Ty): u8 {
+    if ty.kind == ir.ty_kind_f32() { return 0x7d }
+    if ty.kind == ir.ty_kind_f64() { return 0x7c }
+    if ty.kind == ir.ty_kind_int() and ty.bits == 64 { return 0x7e }
+    return 0x7f
+}
+fn supported_result(ty: ir.Ty): bool { return scalar(ty) or ty.kind == ir.ty_kind_void() }
+fn function_error(f: ir.IrFunction,message: text): diag.Diag {
+    return diag.make(f.mod_id,"E_WASM_UNSUPPORTED",f.start,f.end,message)
+}
+fn expr_error(f: ir.IrFunction,id: usize,exprs: ref ir.IrExpr[]): diag.Diag {
+    let e = array_get(exprs,id) else { return function_error(f,"invalid expression in WebAssembly IR") }
+    return diag.make(e.mod_id,"E_WASM_UNSUPPORTED",e.start,e.end,"expression is outside the freestanding scalar WebAssembly subset")
+}
+
+fn normalize(out: ref mut u8[],ty: ir.Ty): bool {
+    if ty.kind != ir.ty_kind_int() or ty.bits == 32 or ty.bits == 64 { return true }
+    if ty.bits != 8 and ty.bits != 16 { return false }
+    if not ty.signed {
+        let mask: u32 = if ty.bits == 8 { 255 } else { 65535 }
+        return constant(out,mask) and array_push(out,0x71)
+    }
+    let shift: u32 = if ty.bits == 8 { 24 } else { 16 }
+    return constant(out,shift) and array_push(out,0x74) and constant(out,shift) and array_push(out,0x75)
+}
+
+fn opcode(op: u8,signed: bool): u8? {
+    if op == ir.bin_add() { return some(u8(0x6a)) }
+    if op == ir.bin_sub() { return some(u8(0x6b)) }
+    if op == ir.bin_mul() { return some(u8(0x6c)) }
+    if op == ir.bin_div() { return some(if signed { u8(0x6d) } else { u8(0x6e) }) }
+    if op == ir.bin_rem() { return some(if signed { u8(0x6f) } else { u8(0x70) }) }
+    if op == ir.bin_bit_and() { return some(u8(0x71)) }
+    if op == ir.bin_bit_or() { return some(u8(0x72)) }
+    if op == ir.bin_bit_xor() { return some(u8(0x73)) }
+    if op == ir.bin_shl() { return some(u8(0x74)) }
+    if op == ir.bin_shr() { return some(if signed { u8(0x75) } else { u8(0x76) }) }
+    if op == ir.bin_eq() { return some(u8(0x46)) }
+    if op == ir.bin_ne() { return some(u8(0x47)) }
+    if op == ir.bin_lt() { return some(if signed { u8(0x48) } else { u8(0x49) }) }
+    if op == ir.bin_gt() { return some(if signed { u8(0x4a) } else { u8(0x4b) }) }
+    if op == ir.bin_le() { return some(if signed { u8(0x4c) } else { u8(0x4d) }) }
+    if op == ir.bin_ge() { return some(if signed { u8(0x4e) } else { u8(0x4f) }) }
+    return none
+}
+
+fn wide_opcode(op: u8,signed: bool): u8? {
+    if op == ir.bin_add() { return some(u8(0x7c)) }
+    if op == ir.bin_sub() { return some(u8(0x7d)) }
+    if op == ir.bin_mul() { return some(u8(0x7e)) }
+    if op == ir.bin_div() { return some(if signed { u8(0x7f) } else { u8(0x80) }) }
+    if op == ir.bin_rem() { return some(if signed { u8(0x81) } else { u8(0x82) }) }
+    if op == ir.bin_bit_and() { return some(u8(0x83)) }
+    if op == ir.bin_bit_or() { return some(u8(0x84)) }
+    if op == ir.bin_bit_xor() { return some(u8(0x85)) }
+    if op == ir.bin_shl() { return some(u8(0x86)) }
+    if op == ir.bin_shr() { return some(if signed { u8(0x87) } else { u8(0x88) }) }
+    if op == ir.bin_eq() { return some(u8(0x51)) }
+    if op == ir.bin_ne() { return some(u8(0x52)) }
+    if op == ir.bin_lt() { return some(if signed { u8(0x53) } else { u8(0x54) }) }
+    if op == ir.bin_gt() { return some(if signed { u8(0x55) } else { u8(0x56) }) }
+    if op == ir.bin_le() { return some(if signed { u8(0x57) } else { u8(0x58) }) }
+    if op == ir.bin_ge() { return some(if signed { u8(0x59) } else { u8(0x5a) }) }
+    return none
+}
+
+fn double_opcode(op: u8): u8? {
+    if op == ir.bin_add() { return some(u8(0xa0)) }
+    if op == ir.bin_sub() { return some(u8(0xa1)) }
+    if op == ir.bin_mul() { return some(u8(0xa2)) }
+    if op == ir.bin_div() { return some(u8(0xa3)) }
+    if op == ir.bin_eq() { return some(u8(0x61)) }
+    if op == ir.bin_ne() { return some(u8(0x62)) }
+    if op == ir.bin_lt() { return some(u8(0x63)) }
+    if op == ir.bin_gt() { return some(u8(0x64)) }
+    if op == ir.bin_le() { return some(u8(0x65)) }
+    if op == ir.bin_ge() { return some(u8(0x66)) }
+    return none
+}
+
+fn float_opcode(op: u8): u8? {
+    if op == ir.bin_add() { return some(u8(0x92)) }
+    if op == ir.bin_sub() { return some(u8(0x93)) }
+    if op == ir.bin_mul() { return some(u8(0x94)) }
+    if op == ir.bin_div() { return some(u8(0x95)) }
+    if op == ir.bin_eq() { return some(u8(0x5b)) }
+    if op == ir.bin_ne() { return some(u8(0x5c)) }
+    if op == ir.bin_lt() { return some(u8(0x5d)) }
+    if op == ir.bin_gt() { return some(u8(0x5e)) }
+    if op == ir.bin_le() { return some(u8(0x5f)) }
+    if op == ir.bin_ge() { return some(u8(0x60)) }
+    return none
+}
+
+fn emit_expr(id: usize,f: ir.IrFunction,exprs: ref ir.IrExpr[],args: ref usize[],functions: ref ir.IrFunction[],out: ref mut u8[],temps: ref mut u8[],depth: u16): bool {
+    if depth >= 256 { return false }
+    let e = array_get(exprs,id) else { return false }
+    if not supported_result(e.ty) { return false }
+    let next = depth+1
+    if e.kind == ir.k_int() or e.kind == ir.k_bool() {
+        return scalar(e.ty) and integer_constant(out,e.ty,e.uval)
+    }
+    if e.kind == ir.k_float() {
+        if e.ty.kind == ir.ty_kind_f32() { return array_push(out,0x43) and bytes.le(out,e.uval,4) }
+        return e.ty.kind == ir.ty_kind_f64() and array_push(out,0x44) and bytes.le(out,e.uval,8)
+    }
+    if e.kind == ir.k_local() {
+        return scalar(e.ty) and e.a < f.local_count and indexed(out,0x20,e.a)
+    }
+    if e.kind == ir.k_unary() {
+        if e.ty.kind == ir.ty_kind_f32() or e.ty.kind == ir.ty_kind_f64() {
+            let double = e.ty.kind == ir.ty_kind_f64()
+            if not emit_expr(e.a,f,exprs,args,functions,out,temps,next) { return false }
+            if e.op == ir.un_neg() { return array_push(out,if double { 0x9a } else { 0x8c }) }
+            if e.op == ir.un_sqrt() { return array_push(out,if double { 0x9f } else { 0x91 }) }
+            return false
+        }
+        let wide = e.ty.kind == ir.ty_kind_int() and e.ty.bits == 64
+        if e.op == ir.un_neg() {
+            return integer_constant(out,e.ty,0) and emit_expr(e.a,f,exprs,args,functions,out,temps,next) and
+                array_push(out,if wide { 0x7d } else { 0x6b }) and normalize(out,e.ty)
+        }
+        if not emit_expr(e.a,f,exprs,args,functions,out,temps,next) { return false }
+        if e.op == ir.un_not() { return array_push(out,0x45) }
+        if e.op == ir.un_bit_not() { return integer_constant(out,e.ty,0xffffffffffffffff) and array_push(out,if wide { 0x85 } else { 0x73 }) and normalize(out,e.ty) }
+        return false
+    }
+    if e.kind == ir.k_binary() {
+        let left = array_get(exprs,e.a) else { return false }
+        if not scalar(left.ty) or not emit_expr(e.a,f,exprs,args,functions,out,temps,next) { return false }
+        if e.op == ir.bin_and() or e.op == ir.bin_or() {
+            // WebAssembly if is lazy; do not evaluate the unused operand.
+            if not array_push(out,0x04) or not array_push(out,0x7f) { return false }
+            if e.op == ir.bin_and() {
+                if not emit_expr(e.b,f,exprs,args,functions,out,temps,next) or not array_push(out,0x05) or not constant(out,0) { return false }
+            } else {
+                if not constant(out,1) or not array_push(out,0x05) or not emit_expr(e.b,f,exprs,args,functions,out,temps,next) { return false }
+            }
+            return array_push(out,0x0b)
+        }
+        let selected = if left.ty.kind == ir.ty_kind_f32() { float_opcode(e.op) }
+            elif left.ty.kind == ir.ty_kind_f64() { double_opcode(e.op) }
+            elif left.ty.kind == ir.ty_kind_int() and left.ty.bits == 64 { wide_opcode(e.op,left.ty.signed) }
+            else { opcode(e.op,left.ty.signed) }
+        let op = selected else { return false }
+        return emit_expr(e.b,f,exprs,args,functions,out,temps,next) and array_push(out,op) and normalize(out,e.ty)
+    }
+    if e.kind == ir.k_select() {
+        return scalar(e.ty) and emit_expr(e.a,f,exprs,args,functions,out,temps,next) and
+            array_push(out,0x04) and array_push(out,valtype(e.ty)) and emit_expr(e.b,f,exprs,args,functions,out,temps,next) and
+            array_push(out,0x05) and emit_expr(e.c,f,exprs,args,functions,out,temps,next) and array_push(out,0x0b)
+    }
+    if e.kind == ir.k_convert() {
+        let inner = array_get(exprs,e.a) else { return false }
+        if not scalar(inner.ty) { return false }
+        // Optional checked floating-to-integer conversions need an
+        // optional-value representation, and are deliberately not emitted.
+        if not emit_expr(e.a,f,exprs,args,functions,out,temps,next) { return false }
+        if e.ty.kind == ir.ty_kind_f32() {
+            if inner.ty.kind == ir.ty_kind_f64() { return array_push(out,0xb6) }
+            if inner.ty.kind == ir.ty_kind_f32() { return true }
+            if inner.ty.kind != ir.ty_kind_int() { return false }
+            let op: u8 = if inner.ty.bits == 64 { if inner.ty.signed { 0xb4 } else { 0xb5 } }
+                else { if inner.ty.signed { 0xb2 } else { 0xb3 } }
+            return array_push(out,op)
+        }
+        if e.ty.kind == ir.ty_kind_f64() {
+            if inner.ty.kind == ir.ty_kind_f32() { return array_push(out,0xbb) }
+            if inner.ty.kind == ir.ty_kind_f64() { return true }
+            if inner.ty.kind != ir.ty_kind_int() { return false }
+            let op: u8 = if inner.ty.bits == 64 { if inner.ty.signed { 0xb9 } else { 0xba } }
+                else { if inner.ty.signed { 0xb7 } else { 0xb8 } }
+            return array_push(out,op)
+        }
+        if e.ty.kind != ir.ty_kind_int() and e.ty.kind != ir.ty_kind_char() { return false }
+        if inner.ty.kind != ir.ty_kind_int() and inner.ty.kind != ir.ty_kind_char() { return false }
+        let from_wide = inner.ty.kind == ir.ty_kind_int() and inner.ty.bits == 64
+        let to_wide = e.ty.kind == ir.ty_kind_int() and e.ty.bits == 64
+        if from_wide and not to_wide and not array_push(out,0xa7) { return false }
+        if to_wide and not from_wide and not array_push(out,if inner.ty.signed { 0xac } else { 0xad }) { return false }
+        return normalize(out,e.ty)
+    }
+    if e.kind == ir.k_call() {
+        let target = array_get(functions,e.c) else { return false }
+        if e.flag or e.b != target.param_count { return false }
+        if e.d == 0 {
+            for i in 0..e.b {
+                let index = checked_add(e.a,i) else { return false }
+                let arg = array_get(args,index) else { return false }
+                if not emit_expr(arg,f,exprs,args,functions,out,temps,next) { return false }
+            }
+        } else {
+            // Allocate typed scratch locals per reordered expression. A
+            // nested call appends a disjoint range; no operand is replayed.
+            let base = checked_add(f.local_count,1) else { return false }
+            let first = checked_add(base,array_len(temps)) else { return false }
+            let available = checked_add(array_len(temps),e.b) else { return false }
+            if available > 65536 { return false }
+            for i in 0..e.b {
+                let at = checked_add(e.a,i) else { return false }
+                let id = array_get(args,at) else { return false }
+                let arg = array_get(exprs,id) else { return false }
+                if not scalar(arg.ty) or not array_push(temps,valtype(arg.ty)) { return false }
+            }
+            for step in 0..e.b {
+                let pos = ir.argument_position(e,step,args) else { return false }
+                let index = checked_add(e.a,pos) else { return false }
+                let arg = array_get(args,index) else { return false }
+                let slot = checked_add(first,pos) else { return false }
+                if not emit_expr(arg,f,exprs,args,functions,out,temps,next) or not indexed(out,0x21,slot) { return false }
+            }
+            for i in 0..e.b {
+                let slot = checked_add(first,i) else { return false }
+                if not indexed(out,0x20,slot) { return false }
+            }
+        }
+        return indexed(out,0x10,e.c)
+    }
+    return false
+}
+
+fn relative(f: ir.IrFunction,target: usize): u32? {
+    let offset = checked_sub(target,f.block_start) else { return none }
+    if offset >= f.block_count or offset > 0x7fffffff { return none }
+    return some(u32(offset))
+}
+fn emit_term(block: ir.IrBlock,f: ir.IrFunction,exprs: ref ir.IrExpr[],args: ref usize[],functions: ref ir.IrFunction[],out: ref mut u8[],temps: ref mut u8[]): bool {
+    if block.term == ir.term_unreachable() { return array_push(out,0x00) }
+    if block.term == ir.term_return() {
+        if f.ret.kind != ir.ty_kind_void() {
+            if not emit_expr(block.term_expr,f,exprs,args,functions,out,temps,0) { return false }
+        } elif block.term_expr != 0 { return false }
+        return array_push(out,0x0f)
+    }
+    let a = relative(f,block.term_a) else { return false }
+    if block.term == ir.term_branch() {
+        let b = relative(f,block.term_b) else { return false }
+        if not emit_expr(block.term_expr,f,exprs,args,functions,out,temps,0) or not array_push(out,0x04) or
+            not array_push(out,0x7f) or not constant(out,a) or not array_push(out,0x05) or
+            not constant(out,b) or not array_push(out,0x0b) { return false }
+    } elif block.term == ir.term_jump() {
+        if not constant(out,a) { return false }
+    } else { return false }
+    return indexed(out,0x21,f.local_count) and indexed(out,0x0c,1)
+}
+
+fn emit_body(f: ir.IrFunction,contracts: ref ir.Contract[],blocks: ref ir.IrBlock[],ops: ref ir.IrOp[],exprs: ref ir.IrExpr[],args: ref usize[],functions: ref ir.IrFunction[],out: ref mut u8[]): diag.Diag? {
+    let oom = function_error(f,"WebAssembly function encoding failed")
+    if f.block_count == 0 or f.block_count > 65536 or f.local_count > 65536 { return some(oom) }
+    if not supported_result(f.ret) { return some(function_error(f,"WebAssembly functions currently return 8/16/32/64-bit integers, f32/f64, char, bool or void")) }
+    for i in 0..f.local_count {
+        let at = checked_add(f.local_start,i) else { return some(oom) }
+        let c = array_get(contracts,at) else { return some(oom) }
+        if not scalar(c.ty) { return some(function_error(f,"WebAssembly locals currently require 8/16/32/64-bit integers, f32/f64, char or bool")) }
+        if f.exported and i < f.param_count and (c.ty.kind != ir.ty_kind_f32() and c.ty.kind != ir.ty_kind_f64() and (c.ty.kind != ir.ty_kind_int() or (c.ty.bits != 32 and c.ty.bits != 64))) {
+            return some(function_error(f,"host-exported WebAssembly parameters must be i32, u32, i64, u64, f32 or f64; narrow host values need validation"))
+        }
+    }
+    let locals = checked_sub(f.local_count,f.param_count) else { return some(oom) }
+    mut temps: u8[] = array_new()
+    mut code: u8[] = array_new()
+    if not constant(code,0) or not indexed(code,0x21,f.local_count) or
+        not array_push(code,0x03) or not array_push(code,0x40) { return some(oom) }
+    for i in 0..f.block_count {
+        let at = checked_add(f.block_start,i) else { return some(oom) }
+        let block = array_get(blocks,at) else { return some(oom) }
+        let pc = checked_u32(i) else { return some(oom) }
+        if not indexed(code,0x20,f.local_count) or not constant(code,pc) or not array_push(code,0x46) or
+            not array_push(code,0x04) or not array_push(code,0x40) { return some(oom) }
+        for j in 0..block.op_count {
+            let index = checked_add(block.op_start,j) else { return some(oom) }
+            let op = array_get(ops,index) else { return some(oom) }
+            if not emit_expr(op.expr,f,exprs,args,functions,code,temps,0) { return some(expr_error(f,op.expr,exprs)) }
+            if op.kind == ir.op_set() {
+                if op.local >= f.local_count or not indexed(code,0x21,op.local) { return some(oom) }
+            } elif op.kind == ir.op_eval() {
+                let expr = array_get(exprs,op.expr) else { return some(oom) }
+                if expr.ty.kind != ir.ty_kind_void() and not array_push(code,0x1a) { return some(oom) }
+            } else { return some(oom) }
+        }
+        if not emit_term(block,f,exprs,args,functions,code,temps) {
+            if block.term == ir.term_return() or block.term == ir.term_branch() { return some(expr_error(f,block.term_expr,exprs)) }
+            return some(oom)
+        }
+        if not array_push(code,0x0b) { return some(oom) }
+    }
+    // A verified CFG cannot reach a nonexistent block; fail closed if it does.
+    if not array_push(code,0x00) or not array_push(code,0x0b) or not array_push(code,0x00) or not array_push(code,0x0b) { return some(oom) }
+    let base = checked_add(locals,1) else { return some(oom) }
+    let total = checked_add(base,array_len(temps)) else { return some(oom) }
+    if total > 65536 { return some(oom) }
+    mut body: u8[] = array_new()
+    // Explicit typed local groups, then the i32 dispatcher PC and scratch.
+    if not uleb(body,total) { return some(oom) }
+    for i in f.param_count..f.local_count {
+        let index = checked_add(f.local_start,i) else { return some(oom) }
+        let local = array_get(contracts,index) else { return some(oom) }
+        if not uleb(body,1) or not array_push(body,valtype(local.ty)) { return some(oom) }
+    }
+    if not uleb(body,1) or not array_push(body,0x7f) { return some(oom) }
+    for i in 0..array_len(temps) {
+        let kind = array_get(temps,i) else { return some(oom) }
+        if not uleb(body,1) or not array_push(body,kind) { return some(oom) }
+    }
+    if not bytes.append(body,code) or not uleb(out,array_len(body)) or not bytes.append(out,body) { return some(oom) }
+    return none
+}
+
+fn export_name(out: ref mut u8[],name: text,index: usize): bool {
+    return uleb(out,text_len(name)) and t.bytes_push_text(out,name) and array_push(out,0) and uleb(out,index)
+}
+
+public fn object(program: ir.Program,contracts: ref ir.Contract[],blocks: ref ir.IrBlock[],ops: ref ir.IrOp[],exprs: ref ir.IrExpr[],args: ref usize[],functions: ref ir.IrFunction[],out: ref mut u8[]): diag.Diag? {
+    let failure = diag.make(0,"E_WASM_UNSUPPORTED",0,0,"WebAssembly module encoding failed")
+    let entry = array_get(functions,program.entry) else { return some(failure) }
+    if program.heap_text or program.process_args or program.library or entry.param_count != 0 {
+        return some(function_error(entry,"WebAssembly freestanding mode has no text heap, process arguments or native libraries"))
+    }
+    let count = array_len(functions)
+    if count == 0 or count > 65536 { return some(failure) }
+    let header: u8[8] = [0,97,115,109,1,0,0,0]
+    for value in header { if not array_push(out,value) { return some(failure) } }
+    mut types: u8[] = array_new()
+    mut funcs: u8[] = array_new()
+    mut exports: u8[] = array_new()
+    mut code: u8[] = array_new()
+    if not uleb(types,count) or not uleb(funcs,count) or not uleb(code,count) { return some(failure) }
+    mut export_count: usize = 1
+    for i in 0..count {
+        let f = array_get(functions,i) else { return some(failure) }
+        if not supported_result(f.ret) { return some(function_error(f,"unsupported WebAssembly result type")) }
+        if not array_push(types,0x60) or not uleb(types,f.param_count) { return some(failure) }
+        for p in 0..f.param_count {
+            let at = checked_add(f.param_start,p) else { return some(failure) }
+            let param = array_get(contracts,at) else { return some(failure) }
+            if not scalar(param.ty) { return some(function_error(f,"WebAssembly parameters currently require 8/16/32/64-bit integers, f32/f64, char or bool")) }
+            if not array_push(types,valtype(param.ty)) { return some(failure) }
+        }
+        if f.ret.kind == ir.ty_kind_void() {
+            if not uleb(types,0) { return some(failure) }
+        } else {
+            if not uleb(types,1) or not array_push(types,valtype(f.ret)) { return some(failure) }
+        }
+        if not uleb(funcs,i) { return some(failure) }
+        if f.exported and i != program.entry {
+            let next = checked_add(export_count,1) else { return some(failure) }
+            export_count = next
+        }
+        let body = emit_body(f,contracts,blocks,ops,exprs,args,functions,code)
+        let error = body
+        if error != none { return error }
+    }
+    if not uleb(exports,export_count) or not export_name(exports,"main",program.entry) { return some(failure) }
+    for i in 0..count {
+        let f = array_get(functions,i) else { return some(failure) }
+        if f.exported and i != program.entry {
+            if t.text_eq(f.name,"main") or not export_name(exports,f.name,i) { return some(failure) }
+        }
+    }
+    if not section(out,1,types) or not section(out,3,funcs) or not section(out,7,exports) or not section(out,10,code) { return some(failure) }
+    return none
+}

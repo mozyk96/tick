@@ -551,7 +551,7 @@ fn alias_region(m: loader.Module, node: syntax_expr.Node, ty: ir.Ty, context: u8
 }
 
 public fn type_result(m: loader.Module, node: syntax_expr.Node, symbol: Declaration?,
-    tokens: ref lexer.Lexeme[], layouts: ref Layout[], pointer_bits: u8, context: u8): TypeResult {
+    tokens: ref lexer.Lexeme[], layouts: ref Layout[], pointer_bits: u8, context: u8, wide_scalars: bool = false): TypeResult {
     let decl = symbol else {
         if (node.op & 64) != 0 { return bad_type(report(m.id, node, "E_BORROW", "ref requires an array parameter")) }
         let name = loader.token_text(m, tokens, node.label) else { return bad_type(allocation(m.id, node)) }
@@ -562,7 +562,7 @@ public fn type_result(m: loader.Module, node: syntax_expr.Node, symbol: Declarat
             return bad_type(report(m.id, node, "E204", named_message("type `", name, "` is not supported here")))
         }
         // Check the scalar before wrapping it in an array, optional or aggregate.
-        if pointer_bits == 32 and (base.kind == ir.ty_kind_f64() or base.bits == 64) {
+        if pointer_bits == 32 and not wide_scalars and (base.kind == ir.ty_kind_f64() or base.bits == 64) {
             return bad_type(report(m.id, node, "E_TARGET_TYPE", named_message("type `", name, "` is not implemented on i686")))
         }
         return apply_type(m, node, tokens, base, pointer_bits, context)
@@ -585,7 +585,7 @@ public fn type_result(m: loader.Module, node: syntax_expr.Node, symbol: Declarat
     if (node.op & 64) != 0 { return bad_type(report(m.id, node, "E_BORROW", "ref requires an array parameter")) }
     if decl.node.tag != 43 and decl.node.tag != 46 {
         if node.label != node.c { return bad_type(report(m.id, node, "E225", "qualified name is not a structure")) }
-        return type_result(m, node, none, tokens, layouts, pointer_bits, context)
+        return type_result(m, node, none, tokens, layouts, pointer_bits, context, wide_scalars)
     }
     let layout = array_get(layouts, decl.id) else { return bad_type(allocation(m.id, node)) }
     if layout.state != 2 and layout.state != 6 { return bad_type(report(m.id, node, "E225", "unresolved structure or enum layout")) }
@@ -641,9 +641,9 @@ fn result_type(m: loader.Module, node: syntax_expr.Node, success: ir.Ty, failure
 
 public fn resolve_type(m: loader.Module, node: syntax_expr.Node, tokens: ref lexer.Lexeme[],
     nodes: ref syntax_expr.Node[], imports: ref loader.ImportEdge[], declarations: ref Declaration[],
-    layouts: ref mut Layout[], fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8, context: u8): TypeResult {
+    layouts: ref mut Layout[], fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8, context: u8, wide_scalars: bool = false): TypeResult {
     if node.tag == 14 {
-        return resolve_pointer(m, node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
+        return resolve_pointer(m, node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, wide_scalars)
     }
     if (node.op & 32) != 0 {
         if (node.op & 64) != 0 { return bad_type(report(m.id, node, "E_BORROW", "ref requires an array parameter")) }
@@ -678,9 +678,9 @@ public fn resolve_type(m: loader.Module, node: syntax_expr.Node, tokens: ref lex
         if ((success.op | failure.op) & 16) != 0 {
             return bad_type(report(m.id, node, "E_RESULT", "Result payloads cannot carry range contracts"))
         }
-        let ok = resolve_type(m, success, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_result_context())
+        let ok = resolve_type(m, success, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_result_context(), wide_scalars)
         if has_error(ok.error) { return ok }
-        let err = resolve_type(m, failure, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_field())
+        let err = resolve_type(m, failure, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_field(), wide_scalars)
         if has_error(err.error) { return err }
         if constrained(ok.contract) or constrained(err.contract) {
             return bad_type(report(m.id, node, "E_RESULT", "Result payloads cannot carry range contracts"))
@@ -691,7 +691,7 @@ public fn resolve_type(m: loader.Module, node: syntax_expr.Node, tokens: ref lex
     }
     let resolved = resolve(m, node, node.c, tokens, imports, declarations)
     let error = resolved.error else {
-        return type_result(m, node, resolved.declaration, tokens, layouts, pointer_bits, context)
+        return type_result(m, node, resolved.declaration, tokens, layouts, pointer_bits, context, wide_scalars)
     }
     return bad_type(error)
 }
@@ -739,7 +739,7 @@ fn callable_parameter(ty: ir.Ty): bool {
 
 fn resolve_pointer(m: loader.Module, node: syntax_expr.Node, tokens: ref lexer.Lexeme[],
     nodes: ref syntax_expr.Node[], imports: ref loader.ImportEdge[], declarations: ref Declaration[],
-    layouts: ref mut Layout[], fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8): TypeResult {
+    layouts: ref mut Layout[], fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8, wide_scalars: bool): TypeResult {
     let oom = allocation(m.id, node)
     let tick = loader.mod_token(m, tokens, node.label).token.kind == 128
     let invalid = report(m.id, node, "E_FFI", "function values require a concrete, unconstrained callable signature")
@@ -751,7 +751,7 @@ fn resolve_pointer(m: loader.Module, node: syntax_expr.Node, tokens: ref lexer.L
         let item = loader.mod_node(m, nodes, node.b) else { return bad_type(oom) }
         if (item.op & 16) != 0 { return bad_type(invalid) }
         let typed = resolve_type(m, item, tokens, nodes, imports, declarations, layouts, fields, slots,
-            pointer_bits, type_result_context())
+            pointer_bits, type_result_context(), wide_scalars)
         if has_error(typed.error) { return typed }
         if constrained(typed.contract) { return bad_type(invalid) }
         result = typed.contract.ty
@@ -765,7 +765,7 @@ fn resolve_pointer(m: loader.Module, node: syntax_expr.Node, tokens: ref lexer.L
         let item = loader.mod_node(m, nodes, link.a) else { return bad_type(oom) }
         if (item.op & 16) != 0 { return bad_type(invalid) }
         let typed = resolve_type(m, item, tokens, nodes, imports, declarations, layouts, fields, slots,
-            pointer_bits, type_parameter())
+            pointer_bits, type_parameter(), wide_scalars)
         if has_error(typed.error) { return typed }
         if constrained(typed.contract) or (if tick { not callable_parameter(typed.contract.ty) } else { not native_parameter(typed.contract.ty, layouts) }) { return bad_type(invalid) }
         if not array_push(types, typed.contract.ty) { return bad_type(oom) }
@@ -934,14 +934,14 @@ fn add_text_slots(ty: ir.Ty, offset: u16, layouts: ref Layout[],
 fn layout_dependency(m: loader.Module, node: syntax_expr.Node, depth: usize,
     modules: ref loader.Module[], tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
     imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref mut Layout[],
-    fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8): diag.Diag? {
+    fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8, wide_scalars: bool): diag.Diag? {
     if depth >= 64 { return some(report(m.id, node, "E225", "structure layout exceeds the bootstrap size limit")) }
     let nested = checked_add(depth, 1) else { return some(allocation(m.id, node)) }
     if node.tag == 14 {
         if node.b != 0 {
             let result = loader.mod_node(m, nodes, node.b) else { return some(allocation(m.id, node)) }
             let error = layout_dependency(m, result, nested, modules, tokens, nodes, imports, declarations,
-                layouts, fields, slots, pointer_bits)
+                layouts, fields, slots, pointer_bits, wide_scalars)
             if has_error(error) { return error }
         }
         mut next = node.a
@@ -949,7 +949,7 @@ fn layout_dependency(m: loader.Module, node: syntax_expr.Node, depth: usize,
             let link = loader.mod_node(m, nodes, next) else { return some(allocation(m.id, node)) }
             let item = loader.mod_node(m, nodes, link.a) else { return some(allocation(m.id, node)) }
             let error = layout_dependency(m, item, nested, modules, tokens, nodes, imports, declarations,
-                layouts, fields, slots, pointer_bits)
+                layouts, fields, slots, pointer_bits, wide_scalars)
             if has_error(error) { return error }
             next = link.b
         }
@@ -961,27 +961,27 @@ fn layout_dependency(m: loader.Module, node: syntax_expr.Node, depth: usize,
         if lexer.spelling(m.source, loader.mod_token(m, tokens, node.label), "cptr") { return none }
         let success = loader.mod_node(m, nodes, generic.a) else { return some(allocation(m.id, node)) }
         let failure = loader.mod_node(m, nodes, generic.b) else { return some(report(m.id, node, "E_GENERIC", "missing type argument")) }
-        let err = layout_dependency(m, success, nested, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
+        let err = layout_dependency(m, success, nested, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, wide_scalars)
         if has_error(err) { return err }
-        return layout_dependency(m, failure, nested, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
+        return layout_dependency(m, failure, nested, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, wide_scalars)
     }
     let resolved = resolve(m, node, node.c, tokens, imports, declarations)
     if has_error(resolved.error) { return resolved.error }
     let child = resolved.declaration else { return none }
     if child.node.tag == 45 {
-        return layout_alias(child, nested, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
+        return layout_alias(child, nested, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, wide_scalars)
     }
     if child.node.tag == 46 {
-        return layout_enum(child, nested, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
+        return layout_enum(child, nested, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, wide_scalars)
     }
     if child.node.tag != 43 { return none }
     return layout_record(child, nested, modules, tokens, nodes, imports, declarations,
-        layouts, fields, slots, pointer_bits)
+        layouts, fields, slots, pointer_bits, wide_scalars)
 }
 
 fn layout_alias(decl: Declaration, depth: usize, modules: ref loader.Module[], tokens: ref lexer.Lexeme[],
     nodes: ref syntax_expr.Node[], imports: ref loader.ImportEdge[], declarations: ref Declaration[],
-    layouts: ref mut Layout[], fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8): diag.Diag? {
+    layouts: ref mut Layout[], fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8, wide_scalars: bool): diag.Diag? {
     let node = decl.node
     let oom = allocation(decl.mod_id, node)
     let layout = array_get(layouts, decl.id) else { return some(oom) }
@@ -992,9 +992,9 @@ fn layout_alias(decl: Declaration, depth: usize, modules: ref loader.Module[], t
     let m = array_get(modules, decl.mod_id) else { return some(oom) }
     let target = loader.mod_node(m, nodes, node.a) else { return some(oom) }
     if not array_set(layouts, decl.id, Layout(1, layout.meta, 0, 0, no_native_layout(), no_alias(), 0)) { return some(oom) }
-    let error = layout_dependency(m, target, depth, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
+    let error = layout_dependency(m, target, depth, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, wide_scalars)
     if has_error(error) { return error }
-    let typed = resolve_type(m, target, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_local())
+    let typed = resolve_type(m, target, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_local(), wide_scalars)
     if has_error(typed.error) { return typed.error }
     if not array_set(layouts, decl.id, Layout(5, layout.meta, 0, 0, no_native_layout(), typed.contract, 0)) { return some(oom) }
     return none
@@ -1002,7 +1002,7 @@ fn layout_alias(decl: Declaration, depth: usize, modules: ref loader.Module[], t
 
 fn layout_record(decl: Declaration, depth: usize, modules: ref loader.Module[], tokens: ref lexer.Lexeme[],
     nodes: ref syntax_expr.Node[], imports: ref loader.ImportEdge[], declarations: ref Declaration[],
-    layouts: ref mut Layout[], fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8): diag.Diag? {
+    layouts: ref mut Layout[], fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8, wide_scalars: bool): diag.Diag? {
     let node = decl.node
     let mod_id = decl.mod_id
     let oom = allocation(mod_id, node)
@@ -1040,9 +1040,9 @@ fn layout_record(decl: Declaration, depth: usize, modules: ref loader.Module[], 
             return some(report(mod_id, type_node, "E223", "arrays cannot be structure fields or function results"))
         }
         let err = layout_dependency(m, type_node, depth, modules, tokens, nodes, imports, declarations,
-            layouts, fields, slots, pointer_bits)
+            layouts, fields, slots, pointer_bits, wide_scalars)
         if has_error(err) { return err }
-        let typed = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_field())
+        let typed = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_field(), wide_scalars)
         if has_error(typed.error) { return typed.error }
         let ty = typed.contract.ty
         let end = checked_add(words, ir.ty_words(ty)) else { return some(too_large) }
@@ -1087,7 +1087,7 @@ fn layout_record(decl: Declaration, depth: usize, modules: ref loader.Module[], 
 // struct field reads. No native ABI is inferred.
 fn layout_enum(decl: Declaration, depth: usize, modules: ref loader.Module[], tokens: ref lexer.Lexeme[],
     nodes: ref syntax_expr.Node[], imports: ref loader.ImportEdge[], declarations: ref Declaration[],
-    layouts: ref mut Layout[], fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8): diag.Diag? {
+    layouts: ref mut Layout[], fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8, wide_scalars: bool): diag.Diag? {
     let node = decl.node
     let m = array_get(modules, decl.mod_id) else { return some(allocation(decl.mod_id, node)) }
     let oom = allocation(m.id, node)
@@ -1124,9 +1124,9 @@ fn layout_enum(decl: Declaration, depth: usize, modules: ref loader.Module[], to
                 let prior = array_get(physical, i) else { return some(oom) }
                 if text_util.text_eq(prior.name, label) { return some(report(m.id, field, "E_ENUM", "duplicate enum payload field")) }
             }
-            let err = layout_dependency(m, type, depth, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits)
+            let err = layout_dependency(m, type, depth, modules, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, wide_scalars)
             if has_error(err) { return err }
-            let resolved = resolve_type(m, type, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_field())
+            let resolved = resolve_type(m, type, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_field(), wide_scalars)
             if has_error(resolved.error) { return resolved.error }
             let ty = resolved.contract.ty
             if ir.ty_kind_void() == ty.kind or ir.ty_is_region(ty) or constrained(resolved.contract) {
@@ -1207,12 +1207,12 @@ fn native_scalar(ty: ir.Ty): bool {
         ty.kind == ir.ty_kind_cptr() or (ty.kind == ir.ty_kind_function() and ty.len == 0)
 }
 
-public fn portable_c_scalar(ty: ir.Ty, pointer_bits: u8): bool {
+public fn portable_c_scalar(ty: ir.Ty, pointer_bits: u8, wide_scalars: bool = false): bool {
     if ty.kind == ir.ty_kind_bool() { return true }
-    if ty.kind == ir.ty_kind_int() { return ty.bits <= pointer_bits }
+    if ty.kind == ir.ty_kind_int() { return ty.bits <= pointer_bits or wide_scalars }
     if ty.kind == ir.ty_kind_cptr() { return ty.bits == pointer_bits }
     if ty.kind == ir.ty_kind_function() { return ty.len == 0 }
-    return ty.kind == ir.ty_kind_f32() or (pointer_bits == 64 and ty.kind == ir.ty_kind_f64())
+    return ty.kind == ir.ty_kind_f32() or ((pointer_bits == 64 or wide_scalars) and ty.kind == ir.ty_kind_f64())
 }
 
 public fn native_value(ty: ir.Ty, layouts: ref Layout[]): bool {
@@ -1276,6 +1276,7 @@ struct InferContext {
     public function: syntax_expr.Node
     public first: usize
     public pointer_bits: u8
+    public wide_scalars: bool
 }
 
 fn infer_annotation(ctx: InferContext, id: usize, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
@@ -1284,7 +1285,7 @@ fn infer_annotation(ctx: InferContext, id: usize, tokens: ref lexer.Lexeme[], no
     if node.tag != 12 or (node.op & 238) != 0 { return none }
     let named = resolve(ctx.source,node,node.c,tokens,imports,declarations)
     if has_error(named.error) { return none }
-    let typed = type_result(ctx.source,node,named.declaration,tokens,layouts,ctx.pointer_bits,type_result_context())
+    let typed = type_result(ctx.source,node,named.declaration,tokens,layouts,ctx.pointer_bits,type_result_context(),ctx.wide_scalars)
     if has_error(typed.error) or ir.ty_is_region(typed.contract.ty) { return none }
     return some(typed.contract.ty)
 }
@@ -1420,7 +1421,7 @@ fn return_hint(ctx: InferContext, id: usize, modules: ref loader.Module[], token
             if param != none { return param }
             let constant = infer_global(ctx,name,tokens,nodes,false) else { return none }
             let root = loader.mod_node(ctx.source,nodes,ctx.source.prog_node) else { return none }
-            let global = InferContext(ctx.source,root,array_len(params),ctx.pointer_bits)
+            let global = InferContext(ctx.source,root,array_len(params),ctx.pointer_bits,ctx.wide_scalars)
             if constant.a != 0 { return infer_annotation(global,constant.a,tokens,nodes,imports,declarations,layouts) }
             return return_hint(global,constant.b,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next)
         }
@@ -1439,7 +1440,7 @@ fn return_hint(ctx: InferContext, id: usize, modules: ref loader.Module[], token
             let target = loader.find_import(imports,ctx.source.id,qualifier) else { return none }
             let m = array_get(modules,target) else { return none }
             let root = loader.mod_node(m,nodes,m.prog_node) else { return none }
-            let global = InferContext(m,root,array_len(params),ctx.pointer_bits)
+            let global = InferContext(m,root,array_len(params),ctx.pointer_bits,ctx.wide_scalars)
             let constant = infer_global(global,name,tokens,nodes,true) else { return none }
             if constant.a != 0 { return infer_annotation(global,constant.a,tokens,nodes,imports,declarations,layouts) }
             return return_hint(global,constant.b,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next)
@@ -1500,7 +1501,7 @@ fn return_hint(ctx: InferContext, id: usize, modules: ref loader.Module[], token
         }
         if callee.node.tag != 42 or synthetic_name(callee.name) { return none }
         let m = array_get(modules,callee.mod_id) else { return none }
-        let sub = InferContext(m,callee.node,array_len(params),ctx.pointer_bits)
+        let sub = InferContext(m,callee.node,array_len(params),ctx.pointer_bits,ctx.wide_scalars)
         if callee.node.b != 0 { return infer_annotation(sub,callee.node.b,tokens,nodes,imports,declarations,layouts) }
         if m.id == ctx.source.id and callee.node.start == ctx.function.start { return none }
         return infer_returns(sub,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next)
@@ -1557,7 +1558,7 @@ fn inferred_result(ctx: InferContext, modules: ref loader.Module[], tokens: ref 
 
 public fn signature(decl: Declaration, modules: ref loader.Module[], tokens: ref lexer.Lexeme[],
     nodes: ref syntax_expr.Node[], imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref mut Layout[],
-    fields: ref mut Field[], slots: ref mut u16[], signatures: ref mut Signature[], params: ref mut Parameter[], pointer_bits: u8): diag.Diag? {
+    fields: ref mut Field[], slots: ref mut u16[], signatures: ref mut Signature[], params: ref mut Parameter[], pointer_bits: u8, wide_scalars: bool = false): diag.Diag? {
     let node = decl.node
     let oom = allocation(decl.mod_id, node)
     let m = array_get(modules, decl.mod_id) else { return some(oom) }
@@ -1590,7 +1591,7 @@ public fn signature(decl: Declaration, modules: ref loader.Module[], tokens: ref
         let parameter = loader.mod_node(m, nodes, link.a) else { return some(oom) }
         let type_node = loader.mod_node(m, nodes, parameter.a) else { return some(oom) }
         let name = loader.token_text(m, tokens, parameter.label) else { return some(oom) }
-        let typed = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_parameter())
+        let typed = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_parameter(), wide_scalars)
         if has_error(typed.error) { return typed.error }
         if native and not native_parameter(typed.contract.ty, layouts) {
             return some(report(m.id, parameter, "E_FFI", "native ABI parameters require C ABI scalar, structure or fixed byte buffer types"))
@@ -1618,7 +1619,7 @@ public fn signature(decl: Declaration, modules: ref loader.Module[], tokens: ref
         if external and (type_node.op & 16) != 0 {
             return some(report(m.id, type_node, "E_FFI", "external results cannot carry a range contract"))
         }
-        result = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_result_context())
+        result = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_result_context(), wide_scalars)
     }
     if node.b == 0 and not native and not synthetic_name(decl.name) {
         // An application entry with a valued return uses the conventional i32
@@ -1627,13 +1628,13 @@ public fn signature(decl: Declaration, modules: ref loader.Module[], tokens: ref
             for i in 1..m.node_count {
                 let item = loader.mod_node(m,nodes,i) else { continue }
                 if item.tag == 23 and item.a != 0 and item.start >= node.start and item.end <= node.end {
-                    let inferred = inferred_result(InferContext(m,node,start,pointer_bits),modules,tokens,nodes,imports,declarations,layouts,fields,params)
+                    let inferred = inferred_result(InferContext(m,node,start,pointer_bits,wide_scalars),modules,tokens,nodes,imports,declarations,layouts,fields,params)
                     if has_error(inferred.error) or inferred.contract.ty.kind != ir.ty_kind_void() { result = checked_type(ir.ty_i32()) }
                     break
                 }
             }
         } else {
-            result = inferred_result(InferContext(m,node,start,pointer_bits),modules,tokens,nodes,imports,declarations,layouts,fields,params)
+            result = inferred_result(InferContext(m,node,start,pointer_bits,wide_scalars),modules,tokens,nodes,imports,declarations,layouts,fields,params)
         }
     }
     if has_error(result.error) { return result.error }
@@ -1697,22 +1698,22 @@ fn complete_entry(modules: ref loader.Module[], nodes: ref syntax_expr.Node[], s
 // caller discards the arenas. Function bodies are lowered in a later pass.
 public fn declarations(modules: ref loader.Module[], imports: ref loader.ImportEdge[], tokens: ref lexer.Lexeme[],
     nodes: ref syntax_expr.Node[], pointer_bits: u8, symbols: ref mut Declaration[], layouts: ref mut Layout[],
-    fields: ref mut Field[], slots: ref mut u16[], signatures: ref mut Signature[], params: ref mut Parameter[]): diag.Diag? {
+    fields: ref mut Field[], slots: ref mut u16[], signatures: ref mut Signature[], params: ref mut Parameter[], wide_scalars: bool = false): diag.Diag? {
     let err = collect_declarations(modules, tokens, nodes, symbols, layouts)
     if has_error(err) { return err }
     for i in 0..array_len(symbols) {
         let symbol = array_get(symbols, i) else { return some(diag.make(0, "E_INTERNAL", 0, 0, "missing declaration")) }
         if symbol.node.tag == 45 {
-            let err = layout_alias(symbol, 0, modules, tokens, nodes, imports, symbols, layouts, fields, slots, pointer_bits)
+            let err = layout_alias(symbol, 0, modules, tokens, nodes, imports, symbols, layouts, fields, slots, pointer_bits, wide_scalars)
             if has_error(err) { return err }
         } elif symbol.node.tag == 46 {
-            let err = layout_enum(symbol, 0, modules, tokens, nodes, imports, symbols, layouts, fields, slots, pointer_bits)
+            let err = layout_enum(symbol, 0, modules, tokens, nodes, imports, symbols, layouts, fields, slots, pointer_bits, wide_scalars)
             if has_error(err) { return err }
         } elif symbol.node.tag == 43 {
-            let err = layout_record(symbol, 0, modules, tokens, nodes, imports, symbols, layouts, fields, slots, pointer_bits)
+            let err = layout_record(symbol, 0, modules, tokens, nodes, imports, symbols, layouts, fields, slots, pointer_bits, wide_scalars)
             if has_error(err) { return err }
         } else {
-            let err = signature(symbol, modules, tokens, nodes, imports, symbols, layouts, fields, slots, signatures, params, pointer_bits)
+            let err = signature(symbol, modules, tokens, nodes, imports, symbols, layouts, fields, slots, signatures, params, pointer_bits, wide_scalars)
             if has_error(err) { return err }
         }
     }

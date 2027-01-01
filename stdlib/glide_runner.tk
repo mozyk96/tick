@@ -51,7 +51,16 @@ fn elapsed(start: u64): f32 {
     return f32(u32(ms & 0xffffffff))/1000.0
 }
 
-fn loop_window(window: gpu.Window, path: text, shader_path: text, shader_name: text, fps: u32, palette: theme.Palette, quality: u8, cli: bool, on_action: fn(text): void): i32 {
+fn dispatch_action(action: text, bindings: ref mut gld.Binding[], on_action: fn(text): void, on_state: fn(text, ref mut gld.Binding[]): bool, stateful: bool): bool {
+    if stateful { return on_state(action,bindings) }
+    on_action(action)
+    return true
+}
+
+fn no_state(action: text, bindings: ref mut gld.Binding[]): bool { return true }
+fn no_action(action: text) {}
+
+fn loop_window(window: gpu.Window, path: text, shader_path: text, shader_name: text, fps: u32, palette: theme.Palette, quality: u8, cli: bool, on_action: fn(text): void, bindings: ref mut gld.Binding[], on_state: fn(text, ref mut gld.Binding[]): bool, stateful: bool): i32 {
     let mut source = try_source(path) else { return 3 }
     let mut attempted = source
     let mut effects: gui.Effect[] = array_new()
@@ -61,9 +70,10 @@ fn loop_window(window: gpu.Window, path: text, shader_path: text, shader_name: t
         attempted_shader = shader_text
         let _ = reload_shader(window,shader_text,shader_name,effects)
     }
-    let mut bindings: gld.Binding[] = array_new()
-    if not bindings.push(gld.Binding("count","0")) or not bindings.push(gld.Binding("motion","true")) or not bindings.push(gld.Binding("amount","65")) { return 6 }
-    if not bindings.push(gld.Binding("menu-open","false")) { return 6 }
+    if cli {
+        if not bindings.push(gld.Binding("count","0")) or not bindings.push(gld.Binding("motion","true")) or not bindings.push(gld.Binding("amount","65")) { return 6 }
+        if not bindings.push(gld.Binding("menu-open","false")) { return 6 }
+    }
     let mut arg: usize = 5
     while cli and arg < arg_count() {
         let key = arg_at(arg) else { break }
@@ -162,7 +172,10 @@ fn loop_window(window: gpu.Window, path: text, shader_path: text, shader_name: t
                         if not strings.equal(edited.value,editor.value) {
                             if not gld.apply_text(bindings,selected,edited.value) or not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 11 }
                             let changed = gld.action(actions,selected.id) else ""
-                            if text_len(changed) != 0 { print(changed) }
+                            if text_len(changed) != 0 {
+                                if not dispatch_action(changed,bindings,on_action,on_state,stateful) { return 11 }
+                                if stateful and not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 11 }
+                            }
                         }
                         editor = edited
                         continue
@@ -200,7 +213,13 @@ fn loop_window(window: gpu.Window, path: text, shader_path: text, shader_name: t
                 if not array_set(bindings,0,gld.Binding("count",count)) { return 11 }
                 if not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 11 }
                 state = glide.initial_state()
-            } else { on_action(action) }
+            } else {
+                if not dispatch_action(action,bindings,on_action,on_state,stateful) { return 11 }
+                if stateful {
+                    if not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 11 }
+                    state = glide.initial_state()
+                }
+            }
         }
         let now = time.monotonic_millis() else { return 8 }
         let interval = checked_sub(now,last_reload) else 0
@@ -278,7 +297,7 @@ fn print_action(action: text) { print(action) }
 
 // Shared application lifecycle: opening, configuring, rendering, events,
 // input, reload and deterministic cleanup are all owned by Glide.
-public fn run_window(title: text, width: u32, height: u32, path: text, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool, on_action: fn(text): void): i32 {
+fn run_configured(title: text, width: u32, height: u32, path: text, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool, on_action: fn(text): void, bindings: ref mut gld.Binding[], on_state: fn(text, ref mut gld.Binding[]): bool, stateful: bool): i32 {
     if width == 0 or height == 0 or fps > 1000 { print("Glide: invalid window size or frame rate")
         return 1 }
     let palette = theme.named(palette_name) else { print("Glide: unknown theme {palette_name}")
@@ -293,7 +312,16 @@ public fn run_window(title: text, width: u32, height: u32, path: text, backend: 
     }
     defer gpu.close_if_open(window)
     if fps != 0 { let _ = gpu.vsync(window,false) }
-    return loop_window(window,path,"","",fps,palette,1,false,on_action)
+    return loop_window(window,path,"","",fps,palette,1,false,on_action,bindings,on_state,stateful)
+}
+
+public fn run_window(title: text, width: u32, height: u32, path: text, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool, on_action: fn(text): void): i32 {
+    let mut bindings: gld.Binding[] = array_new()
+    return run_configured(title,width,height,path,backend,adapter,palette_name,fps,hardware,on_action,bindings,no_state,false)
+}
+
+public fn run_stateful(title: text, width: u32, height: u32, path: text, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool, bindings: ref mut gld.Binding[], on_state: fn(text, ref mut gld.Binding[]): bool): i32 {
+    return run_configured(title,width,height,path,backend,adapter,palette_name,fps,hardware,no_action,bindings,on_state,true)
 }
 
 public fn run(): i32 {
@@ -333,5 +361,6 @@ public fn run(): i32 {
     defer gpu.close_if_open(window)
     print(gpu.renderer(window) else "unknown GPU renderer")
     if fps != 0 { let _ = gpu.vsync(window,false) }
-    return loop_window(window,path,shader_path,shader_name,fps,palette,quality,true,print_action)
+    let mut bindings: gld.Binding[] = array_new()
+    return loop_window(window,path,shader_path,shader_name,fps,palette,quality,true,print_action,bindings,no_state,false)
 }

@@ -202,7 +202,7 @@ public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, ba
     mut signatures: semantic.Signature[] = array_new()
     mut params: semantic.Parameter[] = array_new()
     let declared = semantic.declarations(modules, imports, tokens, nodes, pointer_bits,
-        declarations, layouts, fields, slots, signatures, params)
+        declarations, layouts, fields, slots, signatures, params, text_util.text_eq(cpu_name,"wasm32"))
     if semantic.has_error(declared) { return failed(declared) }
     mut bindings: lower_expr.Binding[] = array_new()
     mut heads: usize[] = array_new()
@@ -232,7 +232,7 @@ public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, ba
         if f.tag != 42 { return internal() }
         let decl = semantic.Declaration(validator, mod_id, f, "$valid_utf8", ir.ty_void())
         let error = semantic.signature(decl, modules, tokens, nodes, imports, declarations,
-            layouts, fields, slots, signatures, params, pointer_bits)
+            layouts, fields, slots, signatures, params, pointer_bits, text_util.text_eq(cpu_name,"wasm32"))
         if semantic.has_error(error) { return failed(error) }
     }
 

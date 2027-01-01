@@ -207,6 +207,10 @@ fn remove(directory: text): bool {
         let windows = text_util.path_join(directory, "program.exe") else { return false }
         program = windows
     }
+    if not host_io.path_test("-e",program) and not host_io.path_test("-L",program) {
+        let wasm = text_util.path_join(directory,"program.wasm") else { return false }
+        program = wasm
+    }
     if host_io.path_test("-L", marker) or not host_io.path_test("-f", marker) or
         host_io.path_test("-L", program) or not host_io.path_test("-f", program) { return false }
     let identity = source_loader.read_path(marker) else { return false }

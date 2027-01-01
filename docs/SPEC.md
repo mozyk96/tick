@@ -347,7 +347,7 @@ Implemented scalar types: `bool`, `void`, `text`, `f32`, `f64`, `i8`, `i16`,
 `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`, and `usize`. `void` is a
 function result, not a value that can be bound or passed. `isize` and
 `usize` are aliases for the signed and unsigned pointer-width integers:
-`i64`/`u64` on 64-bit targets and `i32`/`u32` on i686. The i686 code generators
+`i64`/`u64` on 64-bit targets and `i32`/`u32` on i686 and wasm32. The i686 code generators
 reject explicit `i64`, `u64`, `f64`, and their optional forms; use a 64-bit
 target or change the program to use narrower types explicitly.
 
@@ -517,6 +517,14 @@ function declarations. `let mut` and `mut` remain accepted.
 Target tests such as `if target.os == linux` and `if target.arch == x86_64`
 select their branch during compilation. The experimental kernel object mode
 recognizes `target.os == baremetal` and does not select Linux or Windows branches.
+
+The freestanding `wasm32-unknown-unknown` target selects
+`target.arch == wasm32` and `target.os == wasm`, not a hosted OS.
+It emits executable WebAssembly modules with scalar functions and control
+flow, supports i64/u64/f64 despite 32-bit addresses, and exposes explicit C
+exports with full-width scalar host arguments. Memory-backed values,
+host imports, WASI and native system operations are not supported.
+
 See [the kernel guide](KERNEL.md). Target tests support equality,
 inequality, and boolean combinations of target tests. Only the selected
 branch is type checked and emitted. CPU profile tests use the requested

@@ -714,7 +714,7 @@ public fn widget_named(widgets: ref glide.Widget[], name: text): glide.Widget? {
     return none
 }
 
-fn binding_value(bindings: ref Binding[], name: text): text? {
+public fn binding_value(bindings: ref Binding[], name: text): text? {
     for i in usize(0)..bindings.len() {
         let b = bindings.get(i) else { return none }
         if eq(b.name,name) { return some(b.value) }
