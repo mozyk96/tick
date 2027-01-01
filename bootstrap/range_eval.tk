@@ -379,13 +379,19 @@ public fn expression(id: usize, strict: bool, exprs: ref ir.IrExpr[], args: ref 
         kind == ir.k_field() or kind == ir.k_text_len() or kind == ir.k_file_close() {
         return Result(top, none)
     }
-    if kind != ir.k_cptr_store() and kind != ir.k_binary() and kind != ir.k_checked() and kind != ir.k_array_set() and
+    if kind != ir.k_cptr_store() and kind != ir.k_binary() and kind != ir.k_text_compare() and kind != ir.k_checked() and kind != ir.k_array_set() and
         kind != ir.k_array_insert() and kind != ir.k_buffer_set() and kind != ir.k_text_byte() and kind != ir.k_text_char() and kind != ir.k_file_transfer() and
         kind != ir.k_file_seek() and kind != ir.k_thread_start() {
         return internal(e)
     }
     let rhs = expression(e.b, strict, exprs, args, contracts, functions, state, fuel, findings, scope, 0)
     if semantic.has_error(rhs.error) { return rhs }
+    if kind == ir.k_text_compare() {
+        let a = array_get(exprs,e.a) else { return internal(e) }
+        let b = array_get(exprs,e.b) else { return internal(e) }
+        if a.ty.kind != ir.ty_kind_text() or b.ty.kind != ir.ty_kind_text() or e.ty.kind != ir.ty_kind_bool() { return internal(e) }
+        return Result(top,none)
+    }
     if kind == ir.k_file_seek() {
         let origin = expression(e.c, strict, exprs, args, contracts, functions, state, fuel, findings, scope, 0)
         if semantic.has_error(origin.error) { return origin }

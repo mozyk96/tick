@@ -550,10 +550,13 @@ ordering comparisons are errors. CPU profile selection is part of the
 incremental object cache key.
 
 `and`, `or`, and conditional expressions are lazy. Other operands are
-evaluated left to right. Call arguments are evaluated in parameter order.
-For a positional call, this is left to right. The two operands of a binary
-operation use one representation. Comparisons yield `bool`; bools admit
-equality and logic but not ordering; text has no comparison or arithmetic.
+evaluated left to right. Explicit call arguments are evaluated once in
+source order, including named arguments; omitted defaults then run in
+parameter order. The two operands of a binary operation use one
+representation. Comparisons yield `bool`; bools admit equality and logic
+but not ordering. Text supports equality and inequality (`==`, `!=`)
+by exact UTF-8 bytes, including empty text, without Unicode normalization.
+Text ordering and arithmetic are not supported.
 Integer division truncates toward zero, and remainder has the dividend's
 sign when nonzero. Signed right shift fills with the sign bit; unsigned
 right shift fills with zero. Left shift multiplies by a power of two and

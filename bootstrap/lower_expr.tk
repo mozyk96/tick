@@ -140,6 +140,18 @@ fn boolean_op(op: u8): bool {
 public fn binary(ctx: ExprContext, node: syntax_expr.Node, exprs: ref mut ir.IrExpr[],
     op: u8, lhs: Value, rhs: Value): Result {
     let ty = lhs.ty
+    if ty.kind == ir.ty_kind_text() and rhs.ty.kind == ir.ty_kind_text() and (op == ir.bin_eq() or op == ir.bin_ne()) {
+        let a = array_get(exprs,lhs.id) else { return oom(ctx,node) }
+        let b = array_get(exprs,rhs.id) else { return oom(ctx,node) }
+        if a.kind == ir.k_text() and b.kind == ir.k_text() {
+            let equal = text_util.text_eq(a.text_val,b.text_val)
+            let result = if op == ir.bin_eq() { equal } else { not equal }
+            return emit_node(ctx,node,exprs,ir.ty_bool(),ir.k_bool(),0,0,0,0,if result { u64(1) } else { u64(0) })
+        }
+        let equal = emit_node(ctx,node,exprs,ir.ty_bool(),ir.k_text_compare(),0,lhs.id,rhs.id,0,0)
+        if semantic.has_error(equal.error) or op == ir.bin_eq() { return equal }
+        return emit_node(ctx,node,exprs,ir.ty_bool(),ir.k_unary(),ir.un_not(),equal.value.id,0,0,0)
+    }
     let boolean = ty.kind == ir.ty_kind_bool()
     mut valid = false
     if boolean_op(op) {

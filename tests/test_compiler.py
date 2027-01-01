@@ -4338,3 +4338,38 @@ if(e.main()!==83 || log.join(',')!=='83' || e.wide(9007199254740993n)!==90071992
         p.write("main.tk",source)
         result = p.run_tick(["build","main.tk",*target,"-o","invalid.wasm"])
         assert result.returncode == 1 and "E_WASM_UNSUPPORTED" in diagnostics(result), diagnostics(result)
+
+@test
+def tick20_text_equality():
+    p = Scratch('''const same = "a" == "a"
+const different = "a" != "b"
+fn identity(value: text) { return value }
+fn trace(value: text) { print(value)
+    return value
+}
+fn eq(a: text, b: text, result: bool = a == b) { return result }
+fn main() {
+    print(same and different)
+    print(trace("Ω") == trace("Ω"))
+    print(identity("a") != identity("b"))
+    print(identity("") == identity(""))
+    print(identity("aa") == identity("a"))
+    print(eq("Ω","Ω"))
+    print(eq("Ω","o"))
+}
+''')
+    expected = "true\nΩ\nΩ\ntrue\ntrue\ntrue\nfalse\ntrue\nfalse\n".encode()
+    for name, flags in [("debug",()),("release",("--release",))]:
+        assert_run(p.build_binary(name, flags), 0, expected)
+    for target in ["aarch64-linux-gnu","i686-unknown-linux-gnu","x86_64-pc-windows-gnu","i686-pc-windows-gnu"]:
+        result = p.run_tick(["emit-object","main.tk",target+".o","--target",target])
+        assert result.returncode == 0, diagnostics(result)
+    p.write("main.tk", '''fn main() {
+    let arg = arg_at(0) else ""
+    let generated = "{arg}"
+    print(generated == arg)
+}''')
+    assert_run(p.build_binary("heap"),0,b"true\n")
+    p.write("main.tk", 'fn main() { print("a" < "b") }')
+    result = p.run_tick(["check","main.tk"])
+    assert result.returncode == 1 and "E216" in diagnostics(result), diagnostics(result)

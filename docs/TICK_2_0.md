@@ -51,6 +51,12 @@ defaults with no unique type (such as `none`) still need annotations.
 Return types are inferred separately, without silently converting numeric
 types or making a function polymorphic.
 
+Text equality is now a normal operation: `name == "Side"` and
+`name != "Side"` compare exact UTF-8 bytes, evaluating each operand only
+once. Literal comparisons fold at compile time; dynamic comparisons use
+a shared checked Tick helper. The development compiler also uses a new
+object-cache namespace so 1.3 objects are not silently reused.
+
 ## First window
 
 ```tick

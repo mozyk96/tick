@@ -274,6 +274,37 @@ public fn lower(pointer_bits: u8, windows: bool, amd64: bool, cpu_name: text, ba
             if semantic.has_error(error) { return failed(error) }
         }
     }
+    // Runtime text equality is one ordinary checked Tick function, shared by
+    // all comparisons. No backend-specific pointer access or foreign call.
+    mut compare = false
+    let function_id = array_len(functions)
+    for id in 0..array_len(exprs) {
+        let e = array_get(exprs,id) else { return internal() }
+        if e.kind != ir.k_text_compare() { continue }
+        compare = true
+        let first = array_len(args)
+        if not array_push(args,e.a) or not array_push(args,e.b) { return internal() }
+        let call = ir.expression(e.ty,ir.k_call(),0,e.mod_id,e.start,e.end,first,2,function_id,0,"")
+        if not array_set(exprs,id,call) { return internal() }
+    }
+    if compare {
+        let helper_source = "fn compare(a: text, b: text): bool {{\n let length = text_len(a)\n if length != text_len(b) {{ return false }}\n for i in 0..length {{\n let x = text_byte(a,i) else {{ return false }}\n let y = text_byte(b,i) else {{ return false }}\n if x != y {{ return false }}\n }}\n return true\n}}\n"
+        let mod_id = array_len(modules)
+        let parsed = loader.parse_into(mod_id,"$text_compare","<text comparison runtime>",helper_source,modules,tokens,nodes)
+        if semantic.has_error(parsed) { return failed(parsed) }
+        let m = array_get(modules,mod_id) else { return internal() }
+        let root = loader.mod_node(m,nodes,m.prog_node) else { return internal() }
+        let item = loader.mod_node(m,nodes,root.a) else { return internal() }
+        let f = loader.mod_node(m,nodes,item.a) else { return internal() }
+        let decl = semantic.Declaration(function_id,mod_id,f,"$text_compare",ir.ty_void())
+        let sig_index = array_len(signatures)
+        let error = semantic.signature(decl,modules,tokens,nodes,imports,declarations,layouts,fields,slots,signatures,params,pointer_bits,text_util.text_eq(cpu_name,"wasm32"))
+        if semantic.has_error(error) { return failed(error) }
+        let sig = array_get(signatures,sig_index) else { return internal() }
+        mut local_bindings: lower_expr.Binding[] = array_new()
+        let lowered = lower_body.function(m,sig,pointer_bits,windows,amd64,cpu_name,baremetal,0,frame_bytes,false,heap_text,heap_text,validator,tokens,nodes,imports,declarations,layouts,fields,slots,signatures,params,local_bindings,contracts,exprs,args,ops,blocks,functions)
+        if semantic.has_error(lowered) { return failed(lowered) }
+    }
     let verified = range.verify(functions, contracts, blocks, ops, exprs, args, layouts, fields, slots, heap_text, windows and amd64)
     if semantic.has_error(verified) { return failed(verified) }
     return Result(ir.Program(start, heap_text, process_args, false), none)

@@ -116,6 +116,8 @@ public fn k_cptr_load(): u8 { return 67 }
 public fn k_cptr_store(): u8 { return 68 }
 public fn k_cptr_member(): u8 { return 69 }
 public fn k_cptr_free(): u8 { return 70 }
+// Temporary frontend marker, replaced by a verified ordinary call before IR verification.
+public fn k_text_compare(): u8 { return 71 }
 public fn is_cptr_memory(kind: u8): bool { return kind >= k_cptr_new() and kind <= k_cptr_free() }
 
 // Op kinds
