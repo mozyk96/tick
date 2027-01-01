@@ -1287,13 +1287,14 @@ struct InferContext {
 }
 
 fn infer_annotation(ctx: InferContext, id: usize, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
-    imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref Layout[]): ir.Ty? {
+    imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref Layout[], context: u8 = 255): ir.Ty? {
     let node = loader.mod_node(ctx.source,nodes,id) else { return none }
-    if node.tag != 12 or (node.op & 238) != 0 { return none }
+    let region = context != 255
+    if node.tag != 12 or (node.op & 32) != 0 or (not region and (node.op & 238) != 0) { return none }
     let named = resolve(ctx.source,node,node.c,tokens,imports,declarations)
     if has_error(named.error) { return none }
-    let typed = type_result(ctx.source,node,named.declaration,tokens,layouts,ctx.pointer_bits,type_result_context(),ctx.wide_scalars)
-    if has_error(typed.error) or ir.ty_is_region(typed.contract.ty) { return none }
+    let typed = type_result(ctx.source,node,named.declaration,tokens,layouts,ctx.pointer_bits,if region { context } else { type_result_context() },ctx.wide_scalars)
+    if has_error(typed.error) or (not region and ir.ty_is_region(typed.contract.ty)) { return none }
     return some(typed.contract.ty)
 }
 
@@ -1372,12 +1373,12 @@ fn default_hint(m: loader.Module, id: usize, nodes: ref syntax_expr.Node[], dept
 }
 
 fn infer_parameter(ctx: InferContext, name: text, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
-    imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref Layout[], params: ref Parameter[]): ir.Ty? {
+    imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref Layout[], params: ref Parameter[], region: bool = false): ir.Ty? {
     if ctx.function.tag != 42 { return none }
     for i in ctx.first..array_len(params) {
         let p = array_get(params,i) else { return none }
         if text_util.text_eq(p.name,name) {
-            if ir.ty_is_region(p.contract.ty) { return none }
+            if not region and ir.ty_is_region(p.contract.ty) { return none }
             return some(p.contract.ty)
         }
     }
@@ -1389,7 +1390,7 @@ fn infer_parameter(ctx: InferContext, name: text, tokens: ref lexer.Lexeme[], no
         let pname = loader.token_text(ctx.source,tokens,param.label) else { return none }
         if text_util.text_eq(pname,name) and param.op == 0 {
             if param.a == 0 { return default_hint(ctx.source,param.b,nodes,0) }
-            return infer_annotation(ctx,param.a,tokens,nodes,imports,declarations,layouts)
+            return infer_annotation(ctx,param.a,tokens,nodes,imports,declarations,layouts,if region { type_parameter() } else { 255 })
         }
     }
     return none
@@ -1495,6 +1496,34 @@ fn return_hint(ctx: InferContext, id: usize, modules: ref loader.Module[], token
         let lhs = return_hint(ctx,a,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next) else { return none }
         let rhs = return_hint(ctx,b,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next) else { return none }
         return infer_merge(ctx,a,b,lhs,rhs,tokens,nodes)
+    }
+    if node.tag == 18 {
+        // Only infer the element, never an escaping array or slice value.
+        let base = loader.mod_node(ctx.source,nodes,node.a) else { return none }
+        if base.tag != 2 { return none }
+        let name = loader.token_text(ctx.source,tokens,base.label) else { return none }
+        let binding = infer_local(ctx,base.start,name,tokens,nodes)
+        mut region: ir.Ty? = none
+        if binding != none {
+            let local = binding else { return none }
+            if local.tag != 21 or local.c != 0 or (local.op & 10) != 0 { return none }
+            if local.a != 0 {
+                region = infer_annotation(ctx,local.a,tokens,nodes,imports,declarations,layouts,type_local())
+            } else {
+                let init = loader.mod_node(ctx.source,nodes,local.b) else { return none }
+                if init.tag != 16 or init.b == 0 { return none }
+                let first = loader.mod_node(ctx.source,nodes,init.a) else { return none }
+                let element = return_hint(ctx,first.a,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next) else { return none }
+                // Normal lowering checks every element and index.
+                return some(element)
+            }
+        } else {
+            region = infer_parameter(ctx,name,tokens,nodes,imports,declarations,layouts,params,true)
+        }
+        let ty = region else { return none }
+        if ty.kind == ir.ty_kind_bytes() or ty.kind == ir.ty_kind_byte_ref() { return some(ir.ty_u8()) }
+        if ty.kind == ir.ty_kind_array() and not ir.is_record_ref(ty) { return ir.ty_inner(ty) }
+        return none
     }
     if node.tag == 17 {
         let ty = return_hint(ctx,node.a,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next) else { return none }

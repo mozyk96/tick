@@ -4559,3 +4559,31 @@ fn main() {
 ''')
     assert_run(p.build_binary("optional-inference"),0,b"42\n0\n9\nTick\n")
     expect_error('fn f() { let v = some(1) else "wrong"\n return v }\nfn main() {}', "E215")
+
+@test
+def beta2_inferred_index_results():
+    p = Scratch('''fn first(values: ref i64[2]) { return values[0] }
+fn forward(values: ref i64[2]) { return first(values) }
+fn bytes(values: ref u8[2]) { return values[1] }
+fn fixed() {
+    let values: i64[2] = [3, 4]
+    return values[1]
+}
+fn inferred() {
+    let values = ["Tick", "Glide"]
+    return values[0]
+}
+fn main() {
+    let values: i64[2] = [7, 8]
+    let octets: u8[2] = [2, 9]
+    print(first(values))
+    print(forward(values))
+    print(bytes(octets))
+    print(fixed())
+    print(inferred())
+}
+''')
+    assert_run(p.build_binary("index-result"),0,b"7\n7\n9\n4\nTick\n")
+    expect_error('fn f() { let a = [1, "bad"]\n return a[0] }\nfn main() {}', "E215")
+    expect_error('fn f() { let a = [1, 2]\n return a }\nfn main() {}', "E_INFER")
+

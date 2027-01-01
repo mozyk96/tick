@@ -574,7 +574,7 @@ retain their original checking rules.
 Ordinary unannotated functions infer a result from literals, typed
 parameters, lexical local bindings, constants, arithmetic and conditional
 expressions, scalar conversions, optional constructors, record constructors
-and fields, ordinary calls including forward and imported calls, and the payload of an ordinary optional binding with an else fallback. The fallback and the success path are still checked by normal lowering.
+and fields, ordinary calls including forward and imported calls, and the payload of an ordinary optional binding with an else fallback, and elements read from local fixed arrays or annotated array parameters. The fallback and the success path are still checked by normal lowering.
 Numeric literals may take a concrete numeric operand's type; an explicitly
 typed value is never implicitly converted. Unresolved/cyclic signatures,
 incompatible returns, and unsupported expressions report `E_INFER` and

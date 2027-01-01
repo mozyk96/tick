@@ -50,3 +50,9 @@ Verification at checkpoint 5: bootstrap development stage1 == stage2; full nativ
 - Added positive and negative regression tests and the detailed [agent handoff](AGENT_HANDOFF.md).
 
 Verification at checkpoint 6: self-host stage1 == stage2; native integration suite 175 passed, 0 failed, 4 skipped; generated API/HTML matches current Markdown and VERSION (`/usr/bin/python3 docs/render.py --check`). Not a packaged release or new hardware verification.
+
+## Beta.2 checkpoint 7
+
+- Infer function results from indexing a typed local array, an inferred fixed array literal, or an annotated array parameter, including forward calls.
+- Infer only the element, not an escaping array or loan; retain normal element, index, bounds and return checks.
+- Focused native tests: 4 passed, 0 failed.
