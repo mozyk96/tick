@@ -1,7 +1,6 @@
-# Tick language — implemented grammar (RC.3)
+# Tick language — implemented grammar (1.0.0-beta.2 development)
 
-RC.1 compatibility spellings are retained temporarily for the RC.3 SDK migration.
-The canonical target syntax is specified in [RC2_DESIGN](../RC2_DESIGN.md).
+The current grammar documents the restarted beta line. Historical spellings and the non-destructive migration command are described below.
 
 Tick files are UTF-8 and use `.tk`. Keywords are case sensitive. Identifiers
 start with `_` or an alphabetic Unicode scalar and continue with `_` or

@@ -1,4 +1,4 @@
-# Tick 1.0.0-beta.1
+# Tick — 1.0.0-beta.2 development
 
 **A native, self-hosted systems programming language.**
 
@@ -12,11 +12,13 @@ fn main() {
 
 ## Build Tick from source
 
+This branch contains buildable development [checkpoints](CHECKPOINTS.md) for beta.2. The latest packaged SDK is beta.1.
+
 The historical 1.0.0–2.0.0 series remains available as **Legacy / Experimental**. The restarted 1.0.0-beta series focuses on language consistency and toolchain quality. See [the release plan](docs/ROADMAP.md) and [changelog](CHANGELOG.md).
 Experimental target and language limitations are documented in [the release notes](RELEASE_2.0.0.md).
 
 ```sh
-sh bootstrap/bootstrap.sh
+sh bootstrap/bootstrap.sh --dev
 export TICK_STDLIB="$PWD/stdlib"
 build/tick --help
 ```

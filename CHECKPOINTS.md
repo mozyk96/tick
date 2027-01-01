@@ -40,3 +40,5 @@ The resulting compiler is build/tick; set TICK_STDLIB to the repository's stdlib
 - Migration can now normalize historical `pub`, `loop`, `&&`, `||`, `!`, and `::` tokens in addition to the compatible spellings.
 - Unrecognized lexical errors still stop migration. No new legacy syntax is accepted by the compiler itself.
 - Updated HTML and Markdown specification; regression covers a migrated multi-module program.
+
+Verification at checkpoint 5: bootstrap development stage1 == stage2; full native integration suite 174 passed, 0 failed, 4 skipped. This does not certify a new packaged SDK, native Windows/Android or hardware runtime.

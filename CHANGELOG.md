@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-beta.2 — development, not an SDK release
+
+- Report up to four independent native function-body errors in one invocation.
+- Explain malformed call arguments and incompatible backend options with corrective hints.
+- Add structured JSON compiler diagnostics using `TICK_DIAGNOSTICS=json`.
+- Add non-destructive `tick migrate` for compatible and historical keyword/operator spellings.
+- Prefer `mut` and `else if` while retaining existing valid equivalents.
+- See [buildable checkpoints](CHECKPOINTS.md) for the verified scope and limitations.
+
 ## 1.0.0-beta.1 — experimental prerelease
 
 First candidate of the restarted release line. The former 1.0.0–2.0.0 releases remain immutable as Legacy / Experimental.
