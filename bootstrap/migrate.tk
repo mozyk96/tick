@@ -17,6 +17,23 @@ fn horizontal_space(source: text, start: usize, end: usize): bool {
     return true
 }
 
+// The lexer rejects these historical spellings, but their token spans
+// remain unambiguous. No other invalid token is accepted by migration.
+fn legacy_replacement(source: text, item: lexer.Lexeme): text {
+    let kind = item.token.kind
+    if kind == 147 {
+        if lexer.spelling(source,item,"pub") { return "public" }
+        if lexer.spelling(source,item,"loop") { return "while true" }
+    }
+    if kind == 224 {
+        if lexer.spelling(source,item,"&&") { return " and " }
+        if lexer.spelling(source,item,"||") { return " or " }
+        if lexer.spelling(source,item,"!") { return "not " }
+        if lexer.spelling(source,item,"::") { return "." }
+    }
+    return ""
+}
+
 // Normalize only unambiguous, equivalent keyword spellings. Trivia and
 // string literals are copied verbatim. No partial result escapes on failure.
 public fn normalize(source: text, output: ref mut u8[]): bool? {
@@ -25,11 +42,16 @@ public fn normalize(source: text, output: ref mut u8[]): bool? {
     while true {
         let item = lexer.next_lexeme(source, cursor)
         let kind = item.token.kind
-        if kind >= 224 { return none }
+        let legacy = legacy_replacement(source,item)
+        if kind >= 224 and text_len(legacy) == 0 { return none }
         if not copy_range(source, cursor, item.start, output) { return none }
         if kind == 0 { return some(changed) }
         let end = lexer.token_end(item.token)
-        if kind == 148 {
+        if text_len(legacy) != 0 {
+            if not text_util.bytes_push_text(output,legacy) { return none }
+            changed = true
+            cursor = end
+        } else if kind == 148 {
             if not text_util.bytes_push_text(output, "else if") { return none }
             changed = true
             cursor = end

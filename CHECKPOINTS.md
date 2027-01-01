@@ -34,3 +34,9 @@ The resulting compiler is build/tick; set TICK_STDLIB to the repository's stdlib
 - `TICK_DIAGNOSTICS=json tick check FILE.tk` emits structured compiler diagnostic records on stderr for editors and external tooling.
 - Records include severity, code, path, message and start/end locations (one-based Unicode scalar lines/columns and zero-based UTF-8 byte offsets). Async source-map remapping is shared with terminal rendering.
 - Other CLI/setup output is still human-readable; consumers should parse the JSON record lines only. Default terminal output is unchanged.
+
+## Beta.2 checkpoint 5
+
+- Migration can now normalize historical `pub`, `loop`, `&&`, `||`, `!`, and `::` tokens in addition to the compatible spellings.
+- Unrecognized lexical errors still stop migration. No new legacy syntax is accepted by the compiler itself.
+- Updated HTML and Markdown specification; regression covers a migrated multi-module program.

@@ -520,7 +520,7 @@ left unless noted):
 `elif` remains accepted for compatibility. Tick rejects legacy
 `pub`, parenthesized imports, `::` qualification, `&&`/`||`/`!`,
 `loop { ... }`, short expression-bodied functions, and implicit C ABI
-function declarations. `mut` is preferred; `let mut` remains accepted. The command `tick migrate FILE.tk` normalizes these two compatible spellings without rewriting comments or string literals. A local
+function declarations. `mut` is preferred; `let mut` remains accepted. The command `tick migrate FILE.tk` normalizes these two compatible spellings and historical `pub`, `loop`, `&&`, `||`, `!`, and `::` tokens, without rewriting comments or string literals. It is not a semantic or API migration. A local
 `let _ = expression` evaluates the expression but introduces no usable
 name. Multiple discards in one scope are valid; owned values still
 receive normal cleanup.

@@ -4506,3 +4506,28 @@ def beta2_json_diagnostic_records():
     assert b"\x1b" not in result.stderr, diagnostics(result)
     result = p.run_tick(["check","main.tk"],env={"TICK_DIAGNOSTICS":"text","TICK_COLOR":"never"})
     assert b"error[E215]" in result.stderr and b"^" in result.stderr
+
+@test
+def beta2_migrate_legacy_tokens():
+    p = Scratch('''use project.api
+fn main() {
+    loop {
+        if !false&&true||false { print(api::value()) }
+        break
+    }
+    print("pub loop && || ! ::")
+    // pub loop && || ! ::
+}
+''')
+    p.write("api.tk","pub fn value(): i32 { return 7 }\n")
+    for name in ("main.tk","api.tk"):
+        result = p.run_tick(["migrate",name])
+        assert result.returncode == 0, diagnostics(result)
+        assert p.run_tick(["migrate",name,"--check"]).returncode == 1
+        p.write(name,result.stdout)
+        assert p.run_tick(["migrate",name,"--check"]).returncode == 0
+    assert "// pub loop && || ! ::" in (p.path/"main.tk").read_text()
+    assert_run(p.build_binary("legacy"),0,b"7\npub loop && || ! ::\n")
+    p.write("main.tk","fn main() { $ }")
+    result = p.run_tick(["migrate","main.tk"])
+    assert result.returncode != 0 and not result.stdout

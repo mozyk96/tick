@@ -697,7 +697,7 @@ fn help() {
     print("  check [path]                        Check a project or .tk file")
     print("  test [project] [--filter name]      Build and run independent tests/*.tk")
     print("  fmt [file.tk|file.tkc] [--check]    Format source or TKC, or check formatting")
-    print("  migrate FILE.tk [--check | -o FILE] Normalize compatible syntax without overwriting source")
+    print("  migrate FILE.tk [--check | -o FILE] Normalize syntax without overwriting source")
     print("  clean [path]                        Remove Tick-generated build artifacts")
     print("  doctor                              Verify that native compilation works")
     print("  pack <name> <version> <source> <out.tkl> --source")
@@ -762,7 +762,8 @@ fn command_help(name: text): i32 {
         print("Print formatted source, or check formatting without modifying a file.")
     } elif text_util.text_eq(name,"migrate") {
         print("Usage: tick migrate FILE.tk [--check | -o FILE]")
-        print("Normalize let mut to mut and elif to else if; preserve strings and comments.")
+        print("Normalize let mut, elif and legacy pub, loop, &&, ||, ! and :: spellings.")
+        print("Strings and comments remain unchanged.")
         print("Print to stdout by default. Output files must not already exist.")
     } elif text_util.text_eq(name,"update") {
         print("Usage: tick update [--check | --rollback | --archive FILE SHA256]")

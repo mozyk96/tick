@@ -48,14 +48,14 @@ stmt       := (&quot;let&quot; [&quot;mut&quot;] | &quot;mut&quot;) name [&quot;
             | &quot;const&quot; name [&quot;:&quot; type] &quot;=&quot; expr
             | name (&quot;=&quot; | compound-assignment) expr
             | &quot;return&quot; [expr]
-            | &quot;if&quot; expr block (&quot;elif&quot; expr block)* [&quot;else&quot; block]
+            | &quot;if&quot; expr block ((&quot;else&quot; &quot;if&quot; | &quot;elif&quot;) expr block)* [&quot;else&quot; block]
             | &quot;while&quot; expr block
             | &quot;for&quot; name &quot;in&quot; expr (&quot;..&quot; | &quot;..=&quot;) expr block
             | &quot;for&quot; name &quot;in&quot; name block
             | &quot;break&quot; | &quot;continue&quot; | expr
 expr       := literal | name | call | &quot;(&quot; expr &quot;)&quot; | expr &quot;.&quot; name
             | prefix expr | expr infix expr | expr &quot;else&quot; expr | name &quot;[&quot; expr &quot;]&quot;
-            | &quot;if&quot; expr &quot;{&quot; expr &quot;}&quot; (&quot;elif&quot; expr &quot;{&quot; expr &quot;}&quot;)* &quot;else&quot; &quot;{&quot; expr &quot;}&quot;
+            | &quot;if&quot; expr &quot;{&quot; expr &quot;}&quot; ((&quot;else&quot; &quot;if&quot; | &quot;elif&quot;) expr &quot;{&quot; expr &quot;}&quot;)* &quot;else&quot; &quot;{&quot; expr &quot;}&quot;
 call       := name (&quot;.&quot; name)* [type_params] &quot;(&quot;
               (argument (&quot;,&quot; argument)* &quot;,&quot;?)? &quot;)&quot;
 argument   := [name &quot;:&quot;] expr
@@ -510,11 +510,11 @@ left unless noted):</p>
 </tr>
 </tbody>
 </table>
-<p><code>elif</code> is the conditional-chain spelling for statements and expressions.
-The old chained <code>else if</code> spelling is rejected. RC.3 also rejects legacy
+<p><code>else if</code> is the preferred conditional-chain spelling for statements and expressions.
+<code>elif</code> remains accepted for compatibility. Tick rejects legacy
 <code>pub</code>, parenthesized imports, <code>::</code> qualification, <code>&amp;&amp;</code>/<code>||</code>/<code>!</code>,
 <code>loop { ... }</code>, short expression-bodied functions, and implicit C ABI
-function declarations. <code>let mut</code> and <code>mut</code> remain accepted. A local
+function declarations. <code>mut</code> is preferred; <code>let mut</code> remains accepted. <code>tick migrate FILE.tk</code> normalizes these and historical keyword/operator spellings without rewriting comments or string literals. It is not a semantic or API migration. A local
 <code>let _ = expression</code> evaluates the expression but introduces no usable
 name. Multiple discards in one scope are valid; owned values still
 receive normal cleanup.
