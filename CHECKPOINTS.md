@@ -76,3 +76,11 @@ Verification at checkpoint 9: stage1 == stage2; full native integration suite 17
 - Infer the result from a local `let value = call() else error cause { ... }` when the direct callee explicitly returns `Result<T, E>` with a supported success-payload type.
 - Works for imported calls and text/scalar payloads; normal lowering checks the handler and return paths. Does not infer a propagated Result contract for `try`, create speculative layout, or resolve arbitrary generic/method signatures.
 - Focused tests: 7 passed, 0 failed.
+
+## Beta.2 checkpoint 11
+
+- Manifest semantic validation reports project.tkc source positions and exact field paths for invalid project names/entries, target-list conflicts/duplicates, optimization levels and numeric limits.
+- Manifest parse/schema/semantic diagnostics now support the JSON format in addition to compiler diagnostics. Non-manifest CLI/setup errors remain text.
+- Focused tests: 7 passed, 0 failed.
+
+Verification at checkpoint 11: stage1 == stage2; full native integration suite 180 passed, 0 failed, 4 skipped. No new hardware/packaged SDK validation.

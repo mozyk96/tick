@@ -4655,3 +4655,25 @@ public fn message(flag: bool): Result<text, i32> {
 ''')
     assert_run(p.build_binary("handler-payload"),0,b"42\n11\nTick\nfallback\n")
     expect_error('fn read(): Result<i32, text> { return 1 }\nfn f() { let x = try read()\n return x }\nfn main() {}', "E_INFER")
+
+@test
+def beta2_manifest_semantic_diagnostics():
+    import json
+    p = Scratch("fn main() {}")
+    cases = [
+        ('project: {name: "test", entry: "main.tk"}\nprofiles: {debug: {optimization: 2}}\n', "$.profiles.debug.optimization", 2),
+        ('project: {name: "test", entry: "main.tk"}\nlimits: {modules: 0}\n', "$.limits.modules", 2),
+        ('project: {name: "test", entry: "missing.tk"}\n', "$.project.entry", 1),
+        ('project: {name: "test", entry: "main.tk"}\nbuild: {target: "x86_64-linux-gnu", targets: ["x86_64-linux-gnu"]}\n', "$.build.targets", 2),
+        ('project: {name: "test", entry: "main.tk"}\nbuild: {targets: ["x86_64-linux-gnu", "x86_64-linux-gnu"]}\n', "$.build.targets[1]", 2),
+        ('project: {name: "test", entry: "main.tk"}\nbuild: {target: {name: "bad"}}\n', "$.build.target", 2),
+    ]
+    for manifest, field, line in cases:
+        p.write("project.tkc",manifest)
+        result = p.run_tick(["check"])
+        message = diagnostics(result)
+        assert result.returncode == 1 and f"project.tkc:{line}:" in message and field in message, message
+        result = p.run_tick(["check","--diagnostics=json"])
+        records = [json.loads(row) for row in result.stderr.splitlines() if row.startswith(b"{")]
+        assert result.returncode == 1 and len(records) == 1, diagnostics(result)
+        assert records[0]["code"] == "TKC_VALIDATION" and field in records[0]["message"] and records[0]["start"]["line"] == line, records

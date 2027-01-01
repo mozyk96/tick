@@ -952,7 +952,8 @@ fn command(name: text, count: usize): i32 {
     let located = project.locate(input, targets)
     if semantic.has_error(located.error) {
         let error = located.error else { return 1 }
-        let message = project.render_error(located,error,diagnostic_color())
+        let json = json_diagnostics()
+        let message = project.render_error(located,error,not json and diagnostic_color(),json)
         let _ = console.write_error("{message}\n")
         return 1
     }
