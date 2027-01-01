@@ -6,7 +6,7 @@
 
 - Репозиторій: https://github.com/mozyk96/tick
 - Гілка роботи: **dev/tick-1.0-stable**. Починай з її актуального HEAD, а не зі старого локального checkout чи master.
-- Останній упакований SDK: 1.0.0-beta.1. Поточна розробка: beta.2, checkpoint 6. VERSION і вивід `--version` поки відповідають упакованій beta.1; не видавати проміжний source-checkpoint за встановлений реліз.
+- Останній упакований SDK: 1.0.0-beta.1. Поточна розробка: beta.2, checkpoint 8. VERSION і вивід `--version` поки відповідають упакованій beta.1; не видавати проміжний source-checkpoint за встановлений реліз.
 - `master` — опублікована beta.1, `linux-x86_64` — архіви SDK. Новий канал `sdk-v1-channel.txt` окремий від історичного `channel.txt`. Не перезаписувати старі релізи, теги чи архіви.
 - GitHub Actions у власника не працюють. Збірки, перевірки й release packaging робити локально. Не використовувати під-агентів без прямого прохання.
 - Linux x86-64 / glibc 2.34+ — reference host. У Кирила Arch Linux, Fish, Paru, Ryzen 5 5600H, GTX 1650M, KDE Wayland. Він може перевірити реальний Vulkan/Wayland на своєму ноутбуці.
@@ -42,6 +42,8 @@ TICK="$PWD/build/tick" python3 tests/run_tests.py
 4. `TICK_DIAGNOSTICS=json tick check FILE.tk`: JSON-записи stderr з code/message/path/severity і start/end (1-based line/Unicode column, 0-based UTF-8 byte). Інші CLI-повідомлення залишаються текстом, не вважати stderr цілим JSON-документом.
 5. Міграція історичних pub/loop/&&/||/!/::; підтримку цих форм у parser не повернули.
 6. Інференс типу результату через звичайний optional binding з else fallback, у т.ч. з блоком повернення. Typed Result/try inference досі потребує окремої роботи.
+7. Інференс елементів типізованих масивів, inferred fixed literals і параметрів-масивів.
+8. CLI `--diagnostics=json` / `--diagnostics=text` з пріоритетом над env, без впливу на аргументи програми.
 
 На checkpoint 5: stage1 == stage2; native suite 174 pass / 0 fail / 4 skip. На checkpoint 6 додано regression test. Дивись останній фактичний результат у CHECKPOINTS.md, а не припускай, що попередня перевірка покриває новий commit. У старому звіті 2.0.0: 93 PASS / 1 FAIL (агрегований compiler suite); пізніша регресія backend повідомлення виправлена. Старий hardware smoke пройшов на одному фізичному GTX 1650 Wayland, це не сертифікація всіх GPU.
 
@@ -51,7 +53,7 @@ TICK="$PWD/build/tick" python3 tests/run_tests.py
 Працюй невеликими конкретними зрізами.
 1. Інференс: перевір optional і Result/try, методи, індексацію, generic call results, scope/shadowing, defaults. Додай підтримку лише там, де тип однозначний; очікуваний тип і знайдений тип в E215, E_INFER з причиною і можливим виправленням. Не обіцяти arbitrary inference/поліморфізм.
 2. Діагностика: parser recovery на надійних межах (declaration/block), без каскаду хибних повідомлень, структуровані labels/notes/help для IDE, коректні spans у Unicode і після async lowering. Зрозуміло пояснювати missing return, імпорти, wrong argument names, типи, checked range failure, schema TKC path + рядок/колонка; корисні suggestions лише коли є доказова підказка.
-3. CLI: єдині правила options, --help, помилок і exit codes; check не створює executable; build/run/test/fmt/migrate/clean працюють передбачувано; JSON diagnostics option у CLI (поки є env); перевірити project root discovery, кеш та пакетний workflow. Не зламати існуючі скрипти; документувати міграцію.
+3. CLI: єдині правила options, --help, помилок і exit codes; check не створює executable; build/run/test/fmt/migrate/clean працюють передбачувано; JSON diagnostics option у CLI (вже додано в checkpoint 8); перевірити project root discovery, кеш та пакетний workflow. Не зламати існуючі скрипти; документувати міграцію.
 4. Синтаксис: аудит lexer/parser/spec/examples/stdlib. Єдиний рекомендований стиль, мінімум дублювань, міграція з dry-run; не видаляти сумісні токени до перевірки власних джерел і користувацьких програм. Не вигадувати API приклади — компілювати їх.
 5. Закриття beta.2: self-host fixed point, інтеграційний прогін, docs/render.py --check, базовий SDK smoke; тільки потім оновити версію, seed, контрольні суми, пакет/Setup, окремий канал релізу. Випустити справжню beta.2 після проходження gate, не просто перейменувати beta.1.
 
@@ -95,4 +97,4 @@ TICK="$PWD/build/tick" python3 tests/run_tests.py
 4. Buildable checkpoint має бути придатний до `sh bootstrap/bootstrap.sh --dev`; не змінюй VERSION/seed лише для номера checkpoint. Для packaged beta онови все узгоджено (VERSION, version command, seed_name, bin/tick, seed checksum, docs, installer metadata, separate SDK channel) і перевір package, не переписуй минулі artifacts.
 5. Чесно повідомляй commit/link, що фактично проходить, що skipped/unverified/не реалізовано. Продовжуй наступну задачу без зайвих погоджень, поки є можливість. Коли зупиняєшся — наступний агент має мати точний commit і конкретну наступну дію.
 
-Поточна наступна задача після checkpoint 6: audit return-type inference для optional/result/method expressions; реалізувати наступний вузький безпечний зріз (після підтвердження на реальному failing example), потім CLI diagnostic format option та parser recovery. Beta.2 не закрита автоматично цим документом.
+Поточна наступна задача після checkpoint 8: обмежене parser recovery між незалежними деклараціями, без побудови часткового IR; далі audit Result/try та method return inference. Beta.2 не закрита автоматично цим документом.

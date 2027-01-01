@@ -61,9 +61,27 @@ fn diagnostic_color(): bool {
     return status == 0
 }
 
-fn report(error: diag.Diag, modules: ref loader.Module[]): i32 {
+// The command parser validates this option before compilation. Read it
+// from the invocation so all compilation phases share one rendering mode.
+fn json_diagnostics(): bool {
     let mode = host_io.environment("TICK_DIAGNOSTICS") else "text"
-    let json = text_util.text_eq(mode,"json")
+    let name = arg_at(0) else { return text_util.text_eq(mode,"json") }
+    if text_util.text_eq(name,"build") or text_util.text_eq(name,"check") or text_util.text_eq(name,"run") or text_util.text_eq(name,"test") {
+        mut value = false
+        for i in 1..arg_count() {
+            let arg = arg_at(i) else { break }
+            if text_util.text_eq(arg,"--") { break }
+            if value { return text_util.text_eq(arg,"json") }
+            if text_util.text_eq(arg,"--diagnostics") { value = true }
+            if text_util.text_eq(arg,"--diagnostics=json") { return true }
+            if text_util.text_eq(arg,"--diagnostics=text") { return false }
+        }
+    }
+    return text_util.text_eq(mode,"json")
+}
+
+fn report(error: diag.Diag, modules: ref loader.Module[]): i32 {
+    let json = json_diagnostics()
     let message = loader.render_diag(error, modules, not json and diagnostic_color(), json) else "{error.code}: {error.message}"
     let _ = console.write_error("{message}\n")
     if text_util.text_eq(error.code,"E_SYNTAX") {
@@ -737,6 +755,7 @@ fn help() {
     print("--backend native and --profile <debug|release> (or --release).")
     print("Independent optimizations: --sccp --const-fold --math-opt --dce --prune-functions")
     print("--tail-call --memory-opt --fast-div --simd --copy-prop --bounds-opt --lto --whole-program. Use --explain-opt for a pass report.")
+    print("Build, run, check, and test accept --diagnostics <text|json>.")
     print("Build, run, and test accept repeatable --link <file> inputs.")
     print("TICK_CACHE_DIR enables the private incremental object cache for source builds.")
     print("Build also accepts -o, --output <file> (must not already exist).")
@@ -770,6 +789,9 @@ fn command_help(name: text): i32 {
         print("Update the managed SDK; tick update LIBRARY or --all updates SDK libraries.")
         print("Registry dependencies: tick update INDEX NAME VERSION.")
     } else { help() }
+    if text_util.text_eq(name,"build") or text_util.text_eq(name,"run") or text_util.text_eq(name,"check") or text_util.text_eq(name,"test") {
+        print("  --diagnostics <text|json>  Compiler diagnostic format; overrides TICK_DIAGNOSTICS.")
+    }
     return 0
 }
 
@@ -802,6 +824,7 @@ fn takes_value(flag: text): u8 {
     if text_util.text_eq(flag, "--cpu") { return 6 }
     if text_util.text_eq(flag, "--link") { return 7 }
     if text_util.text_eq(flag, "--filter") { return 8 }
+    if text_util.text_eq(flag, "--diagnostics") { return 9 }
     return 0
 }
 
@@ -853,6 +876,7 @@ fn command(name: text, count: usize): i32 {
     mut target_override: text? = none
     mut test_filter: text? = none
     mut backend_seen = false
+    mut diagnostics_seen = false
     mut passes: u16 = 0
     mut explain = false
     mut program_args: text[] = array_new()
@@ -883,6 +907,9 @@ fn command(name: text, count: usize): i32 {
                 if not array_push(libraries, argument) { return 1 }
             } elif pending == 8 {
                 test_filter = some(argument)
+            } elif pending == 9 {
+                if not text_util.text_eq(argument,"text") and not text_util.text_eq(argument,"json") { return cli_error(name,"invalid diagnostics format `{argument}`; expected text or json") }
+                diagnostics_seen = true
             }
             pending = 0
         } elif run and text_util.text_eq(argument, "--") {
@@ -896,7 +923,7 @@ fn command(name: text, count: usize): i32 {
             if has_text(target_override) { return cli_error(name,"target specified more than once") }
             target_override = some(if text_util.text_eq(argument, "--linux") { "x86_64-linux-gnu" } else { "x86_64-pc-windows-gnu" })
         } elif text_util.text_starts_with(argument, "-") {
-            if not build_options and not (check and text_util.text_eq(argument, "--target")) { return cli_error(name,"option not supported: {argument}") }
+            if not build_options and not (check and (text_util.text_eq(argument, "--target") or text_util.text_eq(argument,"--diagnostics"))) { return cli_error(name,"option not supported: {argument}") }
             let value_flag = takes_value(argument)
             if value_flag != 0 {
                 if value_flag == 1 and (not build_command or has_text(output)) { return cli_error(name,"output option is only valid once with build") }
@@ -905,6 +932,7 @@ fn command(name: text, count: usize): i32 {
                 if value_flag == 4 and backend_seen { return cli_error(name,"duplicate option: {argument}") }
                 if value_flag == 5 and has_text(target_override) { return cli_error(name,"duplicate option: {argument}") }
                 if value_flag == 6 and has_text(architecture) { return cli_error(name,"duplicate option: {argument}") }
+                if value_flag == 9 and diagnostics_seen { return cli_error(name,"duplicate option: {argument}") }
                 if value_flag == 8 and (not test or has_text(test_filter)) { return cli_error(name,"--filter is only valid once with test") }
                 pending = value_flag
             } else {

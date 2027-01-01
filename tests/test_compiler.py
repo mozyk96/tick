@@ -4587,3 +4587,21 @@ fn main() {
     expect_error('fn f() { let a = [1, "bad"]\n return a[0] }\nfn main() {}', "E215")
     expect_error('fn f() { let a = [1, 2]\n return a }\nfn main() {}', "E_INFER")
 
+@test
+def beta2_diagnostics_cli_format():
+    import json
+    p = Scratch('fn main() { let n: i32 = "wrong" }')
+    for args in (["--diagnostics=json"], ["--diagnostics","json"]):
+        result = p.run_tick(["check","main.tk",*args],env={"TICK_DIAGNOSTICS":"text"})
+        assert result.returncode == 1, diagnostics(result)
+        records = [json.loads(line) for line in result.stderr.splitlines() if line.startswith(b"{")]
+        assert len(records) == 1 and records[0]["code"] == "E215", diagnostics(result)
+    result = p.run_tick(["check","main.tk","--diagnostics=text"],env={"TICK_DIAGNOSTICS":"json"})
+    assert result.returncode == 1 and b"error[E215]" in result.stderr, diagnostics(result)
+    for args in (["--diagnostics"], ["--diagnostics=xml"], ["--diagnostics=json","--diagnostics=text"]):
+        result = p.run_tick(["check","main.tk",*args])
+        assert result.returncode == 2, diagnostics(result)
+    result = p.run_tick(["run","main.tk","--","--diagnostics=json"],env={"TICK_DIAGNOSTICS":"text"})
+    assert result.returncode == 1 and b"error[E215]" in result.stderr, diagnostics(result)
+    result = p.run_tick(["check","--help"])
+    assert b"--diagnostics" in result.stdout

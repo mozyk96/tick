@@ -56,3 +56,9 @@ Verification at checkpoint 6: self-host stage1 == stage2; native integration sui
 - Infer function results from indexing a typed local array, an inferred fixed array literal, or an annotated array parameter, including forward calls.
 - Infer only the element, not an escaping array or loan; retain normal element, index, bounds and return checks.
 - Focused native tests: 4 passed, 0 failed.
+
+## Beta.2 checkpoint 8
+
+- Native and freestanding WebAssembly compile commands accept `--diagnostics text|json` (or `--diagnostics=json`), overriding the environment. Setup/manifest and other CLI errors remain human-readable.
+- CLI rejects missing, invalid, or repeated diagnostic-format values; program arguments after `run --` do not affect compiler output.
+- Focused native tests: 5 passed, 0 failed.
