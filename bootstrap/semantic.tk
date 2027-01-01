@@ -1583,6 +1583,38 @@ fn return_hint(ctx: InferContext, id: usize, modules: ref loader.Module[], token
             }
         }
         if (node.op & 48) != 0 { return none }
+        // A directly imported namespace takes precedence over a receiver,
+        // just as it does during ordinary call lowering.
+        if node.label != node.c and loader.find_import(imports,ctx.source.id,name) == none {
+            let dot = next_path_token(ctx.source,tokens,node.label)
+            if loader.mod_token(ctx.source,tokens,dot).token.kind != 46 or next_path_token(ctx.source,tokens,dot) != node.c { return none }
+            let local = infer_local(ctx,node.start,name,tokens,nodes)
+            mut receiver: ir.Ty? = none
+            if local != none {
+                let binding = local else { return none }
+                if binding.tag != 21 { return none }
+                if binding.a != 0 {
+                    receiver = infer_annotation(ctx,binding.a,tokens,nodes,imports,declarations,layouts)
+                } else if binding.b != 0 and binding.c == 0 and (binding.op & 10) == 0 {
+                    receiver = return_hint(ctx,binding.b,modules,tokens,nodes,imports,declarations,layouts,fields,params,fuel,next)
+                }
+            } else {
+                receiver = infer_parameter(ctx,name,tokens,nodes,imports,declarations,layouts,params,true)
+            }
+            let raw = receiver else { return none }
+            let ty = if ir.is_record_ref(raw) { ir.ty_inner(raw) else ir.ty_void() } else { raw }
+            if ty.kind != ir.ty_kind_record() { return none }
+            let record = array_get(declarations,ty.id) else { return none }
+            if record.node.tag != 43 or record.id != ty.id { return none }
+            let member = loader.token_text(ctx.source,tokens,node.c) else { return none }
+            let method = find_symbol(declarations,record.mod_id,named_message(record.name,".",member)) else { return none }
+            if method.node.tag != 42 or (method.node.op & 14) != 0 or method.node.b == 0 { return none }
+            let owner = array_get(modules,method.mod_id) else { return none }
+            let sub = InferContext(owner,method.node,array_len(params),ctx.pointer_bits,ctx.wide_scalars)
+            // Ordinary lowering still checks receiver ownership, visibility,
+            // arguments and the explicitly declared result.
+            return infer_annotation(sub,method.node.b,tokens,nodes,imports,declarations,layouts)
+        }
         let resolved = resolve_call(ctx.source,node,name,tokens,imports,declarations)
         let callee = resolved.declaration else { return none }
         if callee.node.tag == 43 {

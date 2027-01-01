@@ -7,7 +7,7 @@
 - Locate project manifest semantic validation errors at their field and include manifest diagnostics in JSON mode.
 - Add structured JSON compiler diagnostics using `TICK_DIAGNOSTICS=json` or `--diagnostics=json`.
 - Add non-destructive `tick migrate` for compatible and historical keyword/operator spellings.
-- Infer function results through ordinary optional bindings with else fallbacks indexed array elements, and handlers of explicitly typed Result calls.
+- Infer function results through ordinary optional bindings with else fallbacks indexed array elements, handlers of explicitly typed Result calls, and explicitly typed declared record methods.
 - Prefer `mut` and `else if` while retaining existing valid equivalents.
 - See [buildable checkpoints](CHECKPOINTS.md) for the verified scope and limitations.
 

@@ -84,3 +84,9 @@ Verification at checkpoint 9: stage1 == stage2; full native integration suite 17
 - Focused tests: 7 passed, 0 failed.
 
 Verification at checkpoint 11: stage1 == stage2; full native integration suite 180 passed, 0 failed, 4 skipped. No new hardware/packaged SDK validation.
+
+## Beta.2 checkpoint 12
+
+- Infer function results from explicitly typed declared methods on concrete local or parameter record receivers, including imported records.
+- Namespace imports keep priority; normal lowering continues to enforce visibility, argument contracts and writable receiver ownership. Generic, unannotated and implicit module-level method cases are not extended.
+- Focused tests: 4 passed, 0 failed.

@@ -4677,3 +4677,41 @@ def beta2_manifest_semantic_diagnostics():
         records = [json.loads(row) for row in result.stderr.splitlines() if row.startswith(b"{")]
         assert result.returncode == 1 and len(records) == 1, diagnostics(result)
         assert records[0]["code"] == "TKC_VALIDATION" and field in records[0]["message"] and records[0]["start"]["line"] == line, records
+
+@test
+def beta2_inferred_declared_method_results():
+    p = Scratch('''use project.api
+struct Point {
+    value: i32
+    fn read(self): i32 { return self.value }
+}
+fn local() {
+    let point = Point(7)
+    return point.read()
+}
+fn parameter(point: Point) { return point.read() }
+fn imported() {
+    let point = api.Point(9)
+    return point.read()
+}
+fn main() {
+    print(local())
+    print(parameter(Point(8)))
+    print(imported())
+}
+''')
+    p.write("api.tk",'''public struct Point {
+    public value: i32
+    public fn read(self): i32 { return self.value }
+}
+''')
+    assert_run(p.build_binary("method-inference"),0,b"7\n8\n9\n")
+    p.write("main.tk",'''struct Point { value: i32
+    fn change(ref mut self): i32 { return self.value }
+}
+fn f() { let p = Point(1)
+ return p.change() }
+fn main() {}
+''')
+    result = p.run_tick(["check","main.tk"])
+    assert result.returncode == 1 and "E_BORROW" in diagnostics(result), diagnostics(result)

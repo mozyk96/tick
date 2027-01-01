@@ -6,7 +6,7 @@
 
 - Репозиторій: https://github.com/mozyk96/tick
 - Гілка роботи: **dev/tick-1.0-stable**. Починай з її актуального HEAD, а не зі старого локального checkout чи master.
-- Останній упакований SDK: 1.0.0-beta.1. Поточна розробка: beta.2, checkpoint 11. VERSION і вивід `--version` поки відповідають упакованій beta.1; не видавати проміжний source-checkpoint за встановлений реліз.
+- Останній упакований SDK: 1.0.0-beta.1. Поточна розробка: beta.2, checkpoint 12. VERSION і вивід `--version` поки відповідають упакованій beta.1; не видавати проміжний source-checkpoint за встановлений реліз.
 - `master` — опублікована beta.1, `linux-x86_64` — архіви SDK. Новий канал `sdk-v1-channel.txt` окремий від історичного `channel.txt`. Не перезаписувати старі релізи, теги чи архіви.
 - GitHub Actions у власника не працюють. Збірки, перевірки й release packaging робити локально. Не використовувати під-агентів без прямого прохання.
 - Linux x86-64 / glibc 2.34+ — reference host. У Кирила Arch Linux, Fish, Paru, Ryzen 5 5600H, GTX 1650M, KDE Wayland. Він може перевірити реальний Vulkan/Wayland на своєму ноутбуці.
@@ -47,6 +47,7 @@ TICK="$PWD/build/tick" python3 tests/run_tests.py
 9. Parser recovery: до 4 незалежних помилок у збалансованих деклараціях, без часткової компіляції.
 10. Інференс success payload у `else error cause` для прямих викликів з явним Result<T,E>; try propagation ще потребує явного контракту.
 11. TKC semantic manifest errors із точним шляхом/рядком/колонкою та підтримкою JSON mode.
+12. Інференс результатів явно типізованих declared methods на concrete record receivers.
 
 На checkpoint 5: stage1 == stage2; native suite 174 pass / 0 fail / 4 skip. На checkpoint 6 додано regression test. Дивись останній фактичний результат у CHECKPOINTS.md, а не припускай, що попередня перевірка покриває новий commit. У старому звіті 2.0.0: 93 PASS / 1 FAIL (агрегований compiler suite); пізніша регресія backend повідомлення виправлена. Старий hardware smoke пройшов на одному фізичному GTX 1650 Wayland, це не сертифікація всіх GPU.
 
@@ -100,4 +101,4 @@ TICK="$PWD/build/tick" python3 tests/run_tests.py
 4. Buildable checkpoint має бути придатний до `sh bootstrap/bootstrap.sh --dev`; не змінюй VERSION/seed лише для номера checkpoint. Для packaged beta онови все узгоджено (VERSION, version command, seed_name, bin/tick, seed checksum, docs, installer metadata, separate SDK channel) і перевір package, не переписуй минулі artifacts.
 5. Чесно повідомляй commit/link, що фактично проходить, що skipped/unverified/не реалізовано. Продовжуй наступну задачу без зайвих погоджень, поки є можливість. Коли зупиняєшся — наступний агент має мати точний commit і конкретну наступну дію.
 
-Поточна наступна задача після checkpoint 11: method return inference для однозначного конкретного receiver, структуровані notes/help і решта audit синтаксису/CLI. Beta.2 не закрита автоматично цим документом.
+Поточна наступна задача після checkpoint 12: зібрати й перевірити SDK beta.2, потім beta.3 — SDK та Glide. Структуровані notes/help і складні форми inference залишаються подальшими покращеннями, а не блокерами beta.2. Beta.2 не закрита автоматично цим документом.
