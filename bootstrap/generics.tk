@@ -184,7 +184,7 @@ fn finish(m: loader.Module, modules: ref mut loader.Module[], names: ref Name[],
     if array_len(bytes) == 0 { return true }
     let source = text_from_utf8(bytes) else { return false }
     return array_set(modules, m.id, loader.Module(m.id, m.name, m.path, source,
-        m.tok_start, m.tok_count, m.node_start, m.node_count, m.prog_node))
+        m.tok_start, m.tok_count, m.node_start, m.node_count, m.prog_node,m.original,m.source_map))
 }
 
 fn substitute(name: text, current: Instance?): text {

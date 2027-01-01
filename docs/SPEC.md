@@ -649,9 +649,17 @@ general reference creation, language-level raw pointer types, or user-written
 `unsafe`. The optional trusted `std.mem.raw` SDK permits explicit mapped
 address access and Linux x86-64 syscalls; it does not provide a proof of
 address validity or ownership.
-Anonymous functions, capturing closures and async/await are explicitly
-unsupported in this checkpoint (`E_UNSUPPORTED`). Named typed function values
-are separate from anonymous closures.
+Anonymous functions and capturing closures remain explicitly unsupported
+(`E_UNSUPPORTED`). Named typed function values are separate from anonymous
+closures. The experimental native `async fn` syntax constructs a lazy
+`std.task.Task`. Top-level `await` statements suspend on `std.task.Timer`
+values and resume in a generated, normally type-checked poll function.
+The frame currently supports up to four explicitly typed `u32`, `u64`,
+`i32` or `bool` parameters/locals and up to 256 suspension points. The
+outcome is `i32` (or zero for `void`). Async `main`, nested suspension,
+awaiting another future and resource-bearing frames are rejected rather
+than emulated with blocking. See [Tick 2.0](TICK_2_0.md) for the executor
+and current restrictions.
 Generic inference handles scalar expressions, nested calls, local record
 fields, nested generic record parameters, and direct-import aggregate
 results with module-qualified identities. Explicit specialization retains

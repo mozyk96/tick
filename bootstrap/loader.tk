@@ -1,5 +1,6 @@
 // Module loader, import resolver, and source map.
 use project.diag
+use project.async_lower
 use project.digest
 use project.source_package
 use project.host_io
@@ -30,6 +31,8 @@ public struct Module {
     public node_start: usize
     public node_count: usize
     public prog_node: usize
+    public original: text
+    public source_map: text
 }
 
 public struct ImportEdge {
@@ -85,6 +88,7 @@ public fn render_diag(d: diag.Diag, modules: ref Module[], color: bool = false):
     let m = array_get(modules, d.module_id) else {
         return diag.render(d, "<source>", "", color)
     }
+    if text_len(m.source_map) != 0 { return diag.render(async_lower.remap(d,m.source_map),m.path,m.original,color) }
     return diag.render(d, m.path, m.source, color)
 }
 
@@ -608,7 +612,7 @@ public fn parse_into(
 ): diag.Diag? {
     let size = text_len(source)
     if size > 4294967295 {
-        let _stored = array_push(modules, Module(mod_id, name, path, "", 0, 0, 0, 0, 0))
+        let _stored = array_push(modules, Module(mod_id, name, path, "", 0, 0, 0, 0, 0,"",""))
         return some(limit_error("32-bit token offset", 4294967295, size, mod_id, 0, 0))
     }
     mut local_tokens: lexer.Lexeme[] = array_new()
@@ -621,25 +625,39 @@ public fn parse_into(
             return some(diag.make(mod_id, "E_SYNTAX", 0, 0, "lexical analysis failed"))
         }
         if last.token.kind >= 224 {
-            let _stored = array_push(modules, Module(mod_id, name, path, source, 0, 0, 0, 0, 0))
+            let _stored = array_push(modules, Module(mod_id, name, path, source, 0, 0, 0, 0, 0,"",""))
             return some(syntax_diag(mod_id, syntax_expr.diagnostic(last.token.kind, last)))
         }
         return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "token allocation failed"))
     }
-    mut local_nodes: syntax_expr.Node[] = array_new()
-    let parsed = syntax_program.parse(source, local_tokens, local_nodes)
-    if parsed.error != 0 {
-        mut m_tmp = Module(mod_id, name, path, source, 0, 0, 0, 0, 0)
-        // Temporarily push module so render_diag can display the syntax error
-        let _ = array_push(modules, m_tmp)
-        return some(syntax_diag(mod_id, parsed))
+    let expansion = async_lower.expand(mod_id,source,local_tokens)
+    let failure = expansion.error
+    if failure != none {
+        let _ = array_push(modules,Module(mod_id,name,path,source,0,0,0,0,0,"",""))
+        return failure
     }
-    return attach(mod_id, name, path, source, parsed.node, local_tokens, local_nodes, modules, tokens, nodes)
+    let actual = expansion.source
+    let mapping = expansion.mapping
+    if text_len(mapping) != 0 {
+        while local_tokens.len() != 0 { let _ = local_tokens.pop() }
+        if not lexer.collect(actual,local_tokens) {
+            let _ = array_push(modules,Module(mod_id,name,path,actual,0,0,0,0,0,source,mapping))
+            return some(diag.make(mod_id,"E_ASYNC",0,0,"could not tokenize generated coroutine"))
+        }
+    }
+    mut local_nodes: syntax_expr.Node[] = array_new()
+    let parsed = syntax_program.parse(actual, local_tokens, local_nodes)
+    if parsed.error != 0 {
+        let m_tmp = Module(mod_id,name,path,actual,0,0,0,0,0,source,mapping)
+        let _ = array_push(modules,m_tmp)
+        return some(syntax_diag(mod_id,parsed))
+    }
+    return attach(mod_id,name,path,actual,parsed.node,local_tokens,local_nodes,modules,tokens,nodes,source,mapping)
 }
 
 fn attach(mod_id: usize, name: text, path: text, source: text, root: usize,
     local_tokens: ref lexer.Lexeme[], local_nodes: ref syntax_expr.Node[], modules: ref mut Module[],
-    tokens: ref mut lexer.Lexeme[], nodes: ref mut syntax_expr.Node[]): diag.Diag? {
+    tokens: ref mut lexer.Lexeme[], nodes: ref mut syntax_expr.Node[], original: text = "", mapping: text = ""): diag.Diag? {
     let tok_start = array_len(tokens)
     let tok_count = array_len(local_tokens)
     for i in 0..tok_count {
@@ -656,7 +674,7 @@ fn attach(mod_id: usize, name: text, path: text, source: text, root: usize,
             return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "node allocation failed"))
         }
     }
-    let m = Module(mod_id, name, path, source, tok_start, tok_count, node_start, node_count, root)
+    let m = Module(mod_id, name, path, source, tok_start, tok_count, node_start, node_count, root, if text_len(mapping) != 0 { original } else { "" },mapping)
     if not array_push(modules, m) {
         return some(diag.make(mod_id, "E_MODULE_LIMIT", 0, 0, "module allocation failed"))
     }

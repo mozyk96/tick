@@ -218,8 +218,42 @@ deadlines and supports cancellation without replaying the callback.
 Task IDs stay stable until the owning array is dropped. An application can
 drive `advance` itself with its monotonic clock instead of calling `run`.
 Callbacks must cooperate; there is no preemption or readiness-based I/O.
-Only scalar frames and i32 outcomes are supported. This is the runtime
-foundation, not yet compiler-generated `async fn` or `await`.
+Only scalar frames and i32 outcomes are supported.
+
+### Native async syntax (experimental)
+
+```tick
+use std.task
+
+async fn work(delay: u32): i32 {
+    let mut count: i32 = 1
+    print(count)
+    await task.sleep(delay)
+    count = 42
+    return count
+}
+
+fn main() {
+    let mut tasks: task.Task[] = array_new()
+    let id = task.schedule(tasks, work(100)) else error cause { return 1 }
+    let _ = task.run(tasks) else error cause { return 2 }
+    let result = task.outcome(tasks, id) else { return 3 }
+    print(result.value)
+}
+```
+
+Calling an async function constructs a lazy task; only the executor runs
+its body. The compiler generates native poll functions with independent
+program counters and scalar state. `await` actually suspends the current
+task, not the executor thread. Errors in copied code retain original source
+locations. The initial implementation supports `u32`, `u64`, `i32`, and
+`bool` parameters and explicitly typed locals, with four frame slots in
+total, at most 256 top-level timer awaits, and an `i32` or `void` outcome.
+Nested suspension, awaiting other futures, capturing closures, managed
+resources or `defer` across suspension, and async main are rejected. These
+restrictions are intentional until the typed frame and cancellation model
+can represent those cases safely. Hosted Linux AMD64 execution is tested;
+other hosted targets and portable package interop require verification.
 
 ## Release gates from the Qwen review
 
@@ -230,7 +264,7 @@ foundation, not yet compiler-generated `async fn` or `await`.
 | Result / Option | Already supported as Result<T,E> and T?; no duplicate spelling introduced |
 | Diagnostics and TKC | Improved; color, stderr, token spans, tab alignment; multi-error recovery pending |
 | REPL | Native persistent scalar values, mutable assignment, declarations and multiline cells; aggregate/handle state and portability remain |
-| async/await | Cooperative scalar executor and cancellation implemented; compiler state-machine lowering and ownership across suspension remain |
+| async/await | Native lazy timer coroutines with scalar frame, cancellation and original-source diagnostics; general futures, nested suspension, managed frames and integration remain |
 | WebAssembly | Direct freestanding scalar backend, Node execution tests; memory, aggregate ABI, imports and WASI remain |
 | C interop | GCC-assisted scalar header import with ABI validation on Linux x86-64; pointer/record ownership contracts and cross-target import remain |
 | Bootstrap | Preserves verified seed and fixed-point dev build; full release update pending |

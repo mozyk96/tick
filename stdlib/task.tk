@@ -127,3 +127,21 @@ public fn run(tasks: ref mut Task[]): Result<void,Error> {
         if not time.sleep_millis(chunk) { return error(Error(3)) }
     }
 }
+
+// A lazy future descriptor: constructing it never executes the task body.
+public struct Timer {
+    public milliseconds: u32
+}
+
+public fn sleep(milliseconds: u32): Timer { return Timer(milliseconds) }
+
+public fn create(poll: fn(Frame,u64): Step, initial: Frame): Task {
+    return Task(poll,initial,pending(),0,0)
+}
+
+public fn schedule(tasks: ref mut Task[], future: Task): Result<usize,Error> {
+    if future.status != pending() or future.wake != 0 { return error(Error(2)) }
+    let id = tasks.len()
+    if not tasks.push(future) { return error(Error(1)) }
+    return id
+}

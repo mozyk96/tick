@@ -1311,6 +1311,12 @@ public fn cancel(tasks: ref mut Task[], id: usize): bool
 public fn advance(tasks: ref mut Task[], now: u64): Result<usize,Error>
 public fn next_deadline(tasks: ref Task[]): u64?
 public fn run(tasks: ref mut Task[]): Result<void,Error>
+public struct Timer {
+    public milliseconds: u32
+}
+public fn sleep(milliseconds: u32): Timer
+public fn create(poll: fn(Frame,u64): Step, initial: Frame): Task
+public fn schedule(tasks: ref mut Task[], future: Task): Result<usize,Error>
 ```
 
 ## collections

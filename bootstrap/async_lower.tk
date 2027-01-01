@@ -1,0 +1,352 @@
+// Experimental native timer coroutines. Lower checked source into ordinary
+// Tick poll functions; no native stack pointer survives a suspension.
+use project.lexer
+use project.syntax_expr as syn
+use project.diag
+use project.text_util as t
+
+public struct Expansion {
+    public source: text
+    public mapping: text
+    public error: diag.Diag?
+}
+
+struct Slot {
+    name: text
+    ty: text
+    mutable: bool
+    origin: usize
+}
+
+fn token(tokens: ref lexer.Lexeme[], at: usize): lexer.Lexeme { return syn.token_at(tokens,at) }
+fn kind(tokens: ref lexer.Lexeme[], at: usize): u8 { return token(tokens,at).token.kind }
+fn word(source: text,tokens: ref lexer.Lexeme[],at: usize): text {
+    let x = token(tokens,at)
+    return t.text_slice(source,x.start,lexer.token_end(x.token)) else ""
+}
+fn advance(at: usize): usize { return syn.advance(at) }
+fn skip(tokens: ref lexer.Lexeme[],at: usize): usize { return syn.skip_newlines(tokens,at) }
+fn invalid(id: usize, at: lexer.Lexeme, message: text): Expansion {
+    return Expansion("","",some(diag.make(id,"E_ASYNC",at.start,lexer.token_end(at.token),message)))
+}
+fn storage(id: usize): Expansion {
+    return Expansion("","",some(diag.make(id,"E_ASYNC",0,0,"coroutine expansion exceeded compiler storage")))
+}
+
+// Each map row is four ASCII integers: generated start, end, original
+// start, and whether it is an exact byte-for-byte source segment.
+fn append(out: ref mut u8[],map: ref mut u8[],value: text,origin: usize,exact: bool): bool {
+    let start = out.len()
+    let extent = checked_add(start,text_len(value)) else { return false }
+    if extent > 33554432 or map.len() > 33554432 { return false }
+    if not t.bytes_push_text(out,value) { return false }
+    if start == out.len() { return true }
+    return t.bytes_push_u64(map,u64(start)) and map.push(44) and
+        t.bytes_push_u64(map,u64(out.len())) and map.push(44) and
+        t.bytes_push_u64(map,u64(origin)) and map.push(44) and
+        map.push(if exact { u8(49) } else { u8(48) }) and map.push(59)
+}
+fn copy(source: text,start: usize,end: usize,out: ref mut u8[],map: ref mut u8[]): bool {
+    let value = t.text_slice(source,start,end) else { return false }
+    return append(out,map,value,start,true)
+}
+fn generated(out: ref mut u8[],map: ref mut u8[],value: text,origin: usize): bool {
+    return append(out,map,value,origin,false)
+}
+
+fn scalar(ty: text): bool {
+    return t.text_eq(ty,"u32") or t.text_eq(ty,"u64") or t.text_eq(ty,"bool") or t.text_eq(ty,"i32")
+}
+fn unique(slots: ref Slot[],name: text): bool {
+    for i in usize(0)..slots.len() {
+        let item = slots.get(i) else { return false }
+        if t.text_eq(item.name,name) { return false }
+    }
+    return true
+}
+fn slot_field(i: usize): text {
+    if i == 0 { return "a" }
+    if i == 1 { return "b" }
+    if i == 2 { return "c" }
+    return "d"
+}
+fn pack(slot: Slot): text {
+    if t.text_eq(slot.ty,"bool") { return "if {slot.name} {{ u64(1) }} else {{ u64(0) }}" }
+    if t.text_eq(slot.ty,"i32") { return "u64(i64({slot.name}) + 2147483648)" }
+    return "u64({slot.name})"
+}
+fn unpack(slot: Slot,i: usize): text {
+    let field = slot_field(i)
+    let raw = "_tick_async_frame.{field}"
+    if t.text_eq(slot.ty,"bool") { return "{raw} != 0" }
+    if t.text_eq(slot.ty,"i32") { return "i32(i64({raw} & 0xffffffff) - 2147483648)" }
+    if t.text_eq(slot.ty,"u32") { return "u32({raw} & 0xffffffff)" }
+    return raw
+}
+fn frame(slots: ref Slot[],pc: usize,out: ref mut u8[],map: ref mut u8[],origin: usize): bool {
+    if not generated(out,map,"_tick_async_task.Frame({pc}",origin) { return false }
+    for i in usize(0)..usize(4) {
+        let value = slots.get(i)
+        let item = value else {
+            if not generated(out,map,",0",origin) { return false }
+            continue
+        }
+        let packed = pack(item)
+        if not generated(out,map,",{packed}",item.origin) { return false }
+    }
+    return generated(out,map,")",origin)
+}
+fn restore(slots: ref Slot[],out: ref mut u8[],map: ref mut u8[]): bool {
+    for i in usize(0)..slots.len() {
+        let s = slots.get(i) else { return false }
+        let mutability = if s.mutable { "mut " } else { "" }
+        let unpacked = unpack(s,i)
+        if not generated(out,map,"let {mutability}{s.name}: {s.ty} = {unpacked}\n",s.origin) { return false }
+    }
+    return true
+}
+
+// The current coroutine ABI deliberately accepts only explicit scalar frame
+// slots. Each await is a top-level statement; nested control flow may run
+// within a poll but may not suspend or return directly.
+public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
+    mut found = false
+    for i in usize(0)..tokens.len() {
+        if kind(tokens,i) == 150 { found = true
+            break }
+    }
+    if not found { return Expansion(source,"",none) }
+    for i in usize(0)..tokens.len() {
+        if kind(tokens,i) == 2 and t.text_starts_with(word(source,tokens,i),"_tick_async_") {
+            return invalid(id,token(tokens,i),"reserved coroutine compiler identifier")
+        }
+    }
+    mut out: u8[] = array_new()
+    mut map: u8[] = array_new()
+    mut pos: usize = 0
+    mut from: usize = 0
+    mut depth: usize = 0
+    mut serial: usize = 0
+    if not generated(out,map,"use std.task as _tick_async_task\n",0) { return storage(id) }
+    while kind(tokens,pos) != 0 {
+        let x = token(tokens,pos)
+        let k = x.token.kind
+        if k != 150 {
+            if k == 123 {
+                let next = checked_add(depth,usize(1)) else { return storage(id) }
+                depth = next
+            } elif k == 125 { depth = checked_sub(depth,usize(1)) else 0 }
+            pos = advance(pos)
+            continue
+        }
+        if depth != 0 or not lexer.spelling(source,x,"async") {
+            return invalid(id,x,"await is allowed only inside a native async function")
+        }
+        // Include an optional preceding public modifier in the replacement.
+        mut begin = x.start
+        mut visibility = ""
+        if pos > 0 {
+            let prior = token(tokens,pos-1)
+            if prior.token.kind == 129 {
+                begin = prior.start
+                visibility = "public "
+            }
+        }
+        if not copy(source,from,begin,out,map) { return storage(id) }
+        let fn_at = skip(tokens,advance(pos))
+        let name_at = skip(tokens,advance(fn_at))
+        let name = word(source,tokens,name_at)
+        if kind(tokens,fn_at) != 128 or kind(tokens,name_at) != 2 {
+            return invalid(id,x,"expected async fn name(parameters)")
+        }
+        if t.text_eq(name,"main") { return invalid(id,x,"async main requires an explicit executor in synchronous main") }
+        let open = skip(tokens,advance(name_at))
+        if kind(tokens,open) != 40 { return invalid(id,token(tokens,open),"async functions currently require a concrete parameter list") }
+        mut cursor = skip(tokens,advance(open))
+        mut slots: Slot[] = array_new()
+        while kind(tokens,cursor) != 41 {
+            let param = token(tokens,cursor)
+            let param_name = word(source,tokens,cursor)
+            let colon = skip(tokens,advance(cursor))
+            let type_at = skip(tokens,advance(colon))
+            let ty = word(source,tokens,type_at)
+            if kind(tokens,cursor) != 2 or kind(tokens,colon) != 58 or not scalar(ty) or not unique(slots,param_name) or slots.len() >= 4 {
+                return invalid(id,param,"async parameters require up to four named u32, u64, i32 or bool scalar slots")
+            }
+            if not slots.push(Slot(param_name,ty,false,param.start)) { return storage(id) }
+            cursor = skip(tokens,advance(type_at))
+            if kind(tokens,cursor) == 41 { break }
+            if kind(tokens,cursor) != 44 { return invalid(id,token(tokens,cursor),"expected comma or closing parenthesis in async parameters") }
+            cursor = skip(tokens,advance(cursor))
+        }
+        let close = token(tokens,cursor)
+        let param_end = lexer.token_end(close.token)
+        cursor = skip(tokens,advance(cursor))
+        mut void_result = false
+        mut value_result = false
+        if kind(tokens,cursor) == 58 {
+            cursor = skip(tokens,advance(cursor))
+            let result = word(source,tokens,cursor)
+            if not t.text_eq(result,"i32") and not t.text_eq(result,"void") { return invalid(id,token(tokens,cursor),"native async currently returns i32 or void") }
+            void_result = t.text_eq(result,"void")
+            value_result = t.text_eq(result,"i32")
+            cursor = skip(tokens,advance(cursor))
+        }
+        if kind(tokens,cursor) != 123 { return invalid(id,token(tokens,cursor),"expected async body") }
+        let body_open = token(tokens,cursor)
+        let helper = "_tick_async_poll_{serial}"
+        if not generated(out,map,"{visibility}fn {name}",begin) or not copy(source,token(tokens,open).start,param_end,out,map) or
+            not generated(out,map,": _tick_async_task.Task {{\nreturn _tick_async_task.create({helper},",begin) or not frame(slots,0,out,map,begin) or
+            not generated(out,map,")\n}}\nfn {helper}(_tick_async_frame: _tick_async_task.Frame, _tick_async_now: u64): _tick_async_task.Step {{\nif _tick_async_frame.pc == 0 {{\n",begin) or
+            not restore(slots,out,map) { return storage(id) }
+        cursor = advance(cursor)
+        mut chunk = lexer.token_end(body_open.token)
+        mut pc: usize = 0
+        mut nested: usize = 0
+        mut ended = false
+        while true {
+            let current = token(tokens,cursor)
+            let ck = current.token.kind
+            if ck == 0 { return invalid(id,current,"unclosed async body") }
+            if ck == 125 and nested == 0 {
+                if not copy(source,chunk,current.start,out,map) { return storage(id) }
+                if not ended and value_result { return invalid(id,current,"async i32 function must return a value") }
+                if not ended and not generated(out,map,"\nreturn _tick_async_task.ready()\n",current.start) { return storage(id) }
+                if not generated(out,map,"\n}}\nreturn _tick_async_task.fail(-1)\n}}\n",current.start) { return storage(id) }
+                from = lexer.token_end(current.token)
+                pos = advance(cursor)
+                break
+            }
+            if ended and ck != 10 { return invalid(id,current,"return must be the final async statement") }
+            if ck == 150 {
+                if nested != 0 or not lexer.spelling(source,current,"await") { return invalid(id,current,"async suspension must be a top-level await statement") }
+                if not copy(source,chunk,current.start,out,map) { return storage(id) }
+                let expr_at = advance(cursor)
+                let expr_start = token(tokens,expr_at).start
+                mut stop = expr_at
+                mut parens: usize = 0
+                while true {
+                    let sk = kind(tokens,stop)
+                    if sk == 0 or (parens == 0 and (sk == 10 or sk == 125)) { break }
+                    if sk == 123 or sk == 125 or sk == 150 { return invalid(id,token(tokens,stop),"await requires a timer expression without nested suspension") }
+                    if sk == 40 or sk == 91 {
+                        let n = checked_add(parens,usize(1)) else { return storage(id) }
+                        parens = n
+                    } elif sk == 41 or sk == 93 { parens = checked_sub(parens,usize(1)) else 0 }
+                    stop = advance(stop)
+                }
+                if stop == expr_at { return invalid(id,current,"await requires a task.Timer expression") }
+                let next_pc = checked_add(pc,usize(1)) else { return storage(id) }
+                if next_pc > 256 { return invalid(id,current,"async suspension limit is 256") }
+                if not generated(out,map,"let _tick_async_timer: _tick_async_task.Timer = ",current.start) or
+                    not copy(source,expr_start,token(tokens,stop).start,out,map) or
+                    not generated(out,map,"\nreturn _tick_async_task.suspend(",current.start) or
+                    not frame(slots,next_pc,out,map,current.start) or
+                    not generated(out,map,",_tick_async_timer.milliseconds)\n}}\nelif _tick_async_frame.pc == {next_pc} {{\n",current.start) or
+                    not restore(slots,out,map) { return storage(id) }
+                pc = next_pc
+                chunk = token(tokens,stop).start
+                cursor = stop
+                continue
+            }
+            if ck == 135 {
+                if nested != 0 { return invalid(id,current,"return inside nested async control flow is not supported yet") }
+                if not copy(source,chunk,current.start,out,map) { return storage(id) }
+                let expr_at = advance(cursor)
+                mut stop = expr_at
+                mut parens: usize = 0
+                while true {
+                    let sk = kind(tokens,stop)
+                    if sk == 0 or (parens == 0 and (sk == 10 or sk == 125)) { break }
+                    if sk == 123 or sk == 125 or sk == 150 { return invalid(id,token(tokens,stop),"async return requires a scalar expression") }
+                    if sk == 40 or sk == 91 {
+                        let n = checked_add(parens,usize(1)) else { return storage(id) }
+                        parens = n
+                    } elif sk == 41 or sk == 93 { parens = checked_sub(parens,usize(1)) else 0 }
+                    stop = advance(stop)
+                }
+                if void_result and stop != expr_at { return invalid(id,current,"void async function cannot return a value") }
+                if value_result and stop == expr_at { return invalid(id,current,"async i32 function must return a value") }
+                if not generated(out,map,"return _tick_async_task.ready(",current.start) or
+                    not copy(source,token(tokens,expr_at).start,token(tokens,stop).start,out,map) or
+                    not generated(out,map,"\n)\n",current.start) { return storage(id) }
+                chunk = token(tokens,stop).start
+                cursor = stop
+                ended = true
+                continue
+            }
+            if lexer.spelling(source,current,"defer") { return invalid(id,current,"defer across coroutine cancellation is not supported yet") }
+            if nested == 0 and (ck == 132 or ck == 134) {
+                mut n = advance(cursor)
+                mut writable = ck == 134
+                if ck == 132 and kind(tokens,n) == 134 { writable = true
+                    n = advance(n) }
+                let local_name = word(source,tokens,n)
+                let colon = advance(n)
+                let type_at = advance(colon)
+                let ty = word(source,tokens,type_at)
+                if kind(tokens,n) != 2 or kind(tokens,colon) != 58 or not scalar(ty) or not unique(slots,local_name) or slots.len() >= 4 or t.text_eq(local_name,"_") {
+                    return invalid(id,current,"async frame permits up to four uniquely named, explicitly typed scalar parameters and locals")
+                }
+                if kind(tokens,advance(type_at)) != 61 { return invalid(id,current,"async local requires an initializer") }
+                if not slots.push(Slot(local_name,ty,writable,token(tokens,n).start)) { return storage(id) }
+                cursor = advance(type_at)
+                continue
+            }
+            if nested == 0 and ck == 133 { return invalid(id,current,"local async constants are not supported; use a scalar binding") }
+            if ck == 123 {
+                let n = checked_add(nested,usize(1)) else { return storage(id) }
+                nested = n
+            } elif ck == 125 { nested = checked_sub(nested,usize(1)) else 0 }
+            cursor = advance(cursor)
+        }
+        serial = checked_add(serial,usize(1)) else serial
+    }
+    if not copy(source,from,text_len(source),out,map) { return storage(id) }
+    let expanded = text_from_utf8(out) else { return storage(id) }
+    let mapping = text_from_utf8(map) else { return storage(id) }
+    return Expansion(expanded,mapping,none)
+}
+
+struct Number {
+    value: usize
+    next: usize
+}
+fn read_number(map: text,start: usize,delimiter: u8): Number? {
+    mut pos = start
+    mut value: usize = 0
+    while pos < text_len(map) {
+        let b = text_byte(map,pos) else { return none }
+        if b == delimiter { return some(Number(value,advance(pos))) }
+        if b < 48 or b > 57 { return none }
+        let shifted = checked_mul(value,usize(10)) else { return none }
+        let next = checked_add(shifted,usize(b-48)) else { return none }
+        value = next
+        pos = advance(pos)
+    }
+    return none
+}
+public fn remap(problem: diag.Diag,map: text): diag.Diag {
+    if text_len(map) == 0 { return problem }
+    mut pos: usize = 0
+    mut last: usize = 0
+    while pos < text_len(map) {
+        let first = read_number(map,pos,44) else { break }
+        let end = read_number(map,first.next,44) else { break }
+        let origin = read_number(map,end.next,44) else { break }
+        let exact = read_number(map,origin.next,59) else { break }
+        last = origin.value
+        if problem.start >= first.value and problem.start < end.value {
+            if exact.value == 1 {
+                let offset = checked_sub(problem.start,first.value) else 0
+                let span = checked_sub(if problem.end < end.value { problem.end } else { end.value },problem.start) else 0
+                let start = checked_add(origin.value,offset) else origin.value
+                let stop = checked_add(start,span) else start
+                return diag.make(problem.module_id,problem.code,start,stop,problem.message)
+            }
+            return diag.make(problem.module_id,problem.code,origin.value,origin.value,problem.message)
+        }
+        pos = exact.next
+    }
+    return diag.make(problem.module_id,problem.code,last,last,problem.message)
+}

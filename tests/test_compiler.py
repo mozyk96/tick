@@ -3989,3 +3989,67 @@ fn main() { print(42) }
 ''')
     for switches, name in [(("--release",), "release"), (("--prune-functions",), "prune"), (("--whole-program",), "whole")]:
         assert_run(scratch.build_binary(name,switches),0,b"42\n")
+
+@test
+def tick20_native_async_timer_coroutines():
+    scratch = Scratch('''
+use std.task
+use project.worker
+
+async fn canceled_job(): i32 {
+    print("cancelled task executed")
+    await task.sleep(1)
+    return 99
+}
+fn main() {
+    let mut tasks: task.Task[] = array_new()
+    let future = worker.work(10,-3)
+    print("created")
+    let id = task.schedule(tasks,future) else error cause { return 1 }
+    let other = task.schedule(tasks,worker.work(5,7)) else error cause { return 2 }
+    let canceled = task.schedule(tasks,canceled_job()) else error cause { return 3 }
+    if not task.cancel(tasks,canceled) { return 4 }
+    let a = task.advance(tasks,100) else error cause { return 5 }
+    let b = task.advance(tasks,105) else error cause { return 6 }
+    let c = task.advance(tasks,110) else error cause { return 7 }
+    let d = task.advance(tasks,115) else error cause { return 8 }
+    if a != 2 or b != 1 or c != 2 or d != 1 { return 9 }
+    let x = task.outcome(tasks,id) else { return 10 }
+    let y = task.outcome(tasks,other) else { return 11 }
+    if x.status != task.completed() or y.status != task.completed() { return 12 }
+    print(x.value)
+    print(y.value)
+}
+''')
+    scratch.write("worker.tk",'''
+use std.task
+public async fn work(delay: u32, initial: i32): i32 {
+    let mut value: i32 = initial
+    print(value)
+    await task.sleep(delay)
+    value = 42
+    print(value)
+    await task.sleep(5)
+    return value // original source comment
+}
+''')
+    for flags, name in [((), "debug"), (("--release",), "release")]:
+        assert_run(scratch.build_binary(name,flags),0,b"created\n-3\n7\n42\n42\n42\n42\n")
+
+@test
+def tick20_async_diagnostics_and_safety():
+    for src, expected in [
+        ("async fn f(): i32 {\n return \"wrong\"\n}", "E215"),
+        ("async fn f(): i32 {\n await 5\n return 1\n}", "E215"),
+        ("async fn f(): i32 {\n let value: text = \"bad\"\n return 1\n}", "E_ASYNC"),
+        ("async fn f(): i32 {\n if true { await task.sleep(1) }\n return 1\n}", "E_ASYNC"),
+        ("async fn f(): i32 {\n let d: u32 = 1\n defer print(d)\n return 1\n}", "E_ASYNC"),
+        ("async fn f(): i32 {\n await task.sleep(1)\n}", "E_ASYNC"),
+        ("async fn f(): i32 {\n return\n}", "E_ASYNC"),
+        ("fn main() { await task.sleep(1) }", "E_ASYNC"),
+    ]:
+        scratch = Scratch("use std.task\n" + src + ("\nfn main() {}\n" if "fn main" not in src else "\n"))
+        result = scratch.run_tick(["check","main.tk"])
+        assert result.returncode == 1 and f"error[{expected}]" in diagnostics(result), diagnostics(result)
+        assert "main.tk:" in diagnostics(result), diagnostics(result)
+        assert "_tick_async_poll" not in diagnostics(result), diagnostics(result)

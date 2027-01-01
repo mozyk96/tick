@@ -1180,6 +1180,12 @@ public fn cancel(tasks: ref mut Task[], id: usize): bool
 public fn advance(tasks: ref mut Task[], now: u64): Result&lt;usize,Error&gt;
 public fn next_deadline(tasks: ref Task[]): u64?
 public fn run(tasks: ref mut Task[]): Result&lt;void,Error&gt;
+public struct Timer {
+    public milliseconds: u32
+}
+public fn sleep(milliseconds: u32): Timer
+public fn create(poll: fn(Frame,u64): Step, initial: Frame): Task
+public fn schedule(tasks: ref mut Task[], future: Task): Result&lt;usize,Error&gt;
 </code></pre>
 <h2 id="collections">collections</h2>
 <p>Integer sequences, sorted sets and ordered text maps · <code>use std.collections</code> · <a href="../stdlib/collections.tk">Source</a></p>
