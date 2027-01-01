@@ -532,8 +532,12 @@ The freestanding `wasm32-unknown-unknown` target selects
 `target.arch == wasm32` and `target.os == wasm`, not a hosted OS.
 It emits executable WebAssembly modules with scalar functions and control
 flow, supports i64/u64/f64 despite 32-bit addresses, and exposes explicit C
-exports with full-width scalar host arguments. Memory-backed values,
-host imports, WASI and native system operations are not supported.
+exports with full-width scalar host arguments. Explicit nonvariadic C
+extern declarations with only i32/u32/i64/u64/f32/f64 parameters and
+results (or void return) map to WebAssembly imports from the host
+namespace `env`; parameter and result ABI types remain checked. The
+host supplies implementations. Memory-backed values, WASI and native
+system operations are not supported.
 
 See [the kernel guide](KERNEL.md). Target tests support equality,
 inequality, and boolean combinations of target tests. Only the selected
@@ -672,7 +676,9 @@ its directly awaited children (not independently scheduled joins). The frame cur
 `i32` or `bool` parameters/locals and up to 256 suspension points. Simple
 local initializer types may be inferred. Async parameters support i32 and bool
 literal-default inference, and typed defaults for supported frame scalars.
-A top-level return may use a conditional expression. The outcome is `i32` (or zero for
+A return may use a conditional expression or exit early from nested control
+flow; an explicitly i32 function still requires a final top-level return.
+The outcome is `i32` (or zero for
 `void`). A parameterless async `main` runs through a native executor and returns its
 process status. Nested suspension and resource-bearing frames are rejected rather than emulated with
 blocking. See [Tick 2.0](TICK_2_0.md) for the executor

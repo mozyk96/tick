@@ -327,7 +327,6 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
                 continue
             }
             if ck == 135 {
-                if nested != 0 { return invalid(id,current,"return inside nested async control flow is not supported yet") }
                 if not copy(source,chunk,current.start,out,map) { return storage(id) }
                 let expr_at = advance(cursor)
                 mut stop = expr_at
@@ -345,7 +344,7 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
                     not generated(out,map,"\n)\n",current.start) { return storage(id) }
                 chunk = token(tokens,stop).start
                 cursor = stop
-                ended = true
+                if nested == 0 { ended = true }
                 continue
             }
             if lexer.spelling(source,current,"defer") { return invalid(id,current,"defer across coroutine cancellation is not supported yet") }

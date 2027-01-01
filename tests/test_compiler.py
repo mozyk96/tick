@@ -3870,7 +3870,7 @@ def tick20_wasm_rejects_unsupported_and_preserves_checks():
     target = ["--target", "wasm32-unknown-unknown"]
     cases = [
         ('fn main() { print("no host console") }', "E_WASM_UNSUPPORTED"),
-        ('extern "C" fn abs(value: i32): i32\nfn main() { return abs(-3) }', "E_WASM_UNSUPPORTED"),
+        ('extern "C" fn flag(value: bool): bool\nfn main() { if flag(true) { return 1 }\n return 0 }', "E_WASM_UNSUPPORTED"),
         ('export "C" fn value(x: bool): bool { return x }\nfn main() {}', "E_WASM_UNSUPPORTED"),
         ('export "C" fn value(x: u8): u8 { return x }\nfn main() {}', "E_WASM_UNSUPPORTED"),
         ('fn main() { let x: i32 = 2147483647\n return x + 1 }', "E305"),
@@ -4264,3 +4264,77 @@ async fn main() {
     p.write("main.tk", 'async fn bad(x = "text") {}\nfn main() {}')
     result = p.run_tick(["check", "main.tk"])
     assert result.returncode == 1 and "async parameter inference supports i32 and bool" in diagnostics(result), diagnostics(result)
+
+@test
+def tick20_async_early_return():
+    p = Scratch('''use std.task
+async fn choose(n: i32): i32 {
+    if n < 0 {
+        return -1
+    }
+    await task.sleep(1)
+    for i in 0..3 {
+        if i32(i) == n { return n }
+    }
+    return 42
+}
+async fn main() {
+    let a = await choose(-3)
+    print(a)
+    let b = await choose(2)
+    print(b)
+    let c = await choose(7)
+    print(c)
+}
+''')
+    for name, flags in [("debug",()),("release",("--release",))]:
+        assert_run(p.build_binary(name, flags), 0, b"-1\n2\n42\n")
+    p.write("main.tk", 'async fn f(n: bool): i32 {\n if n { return 1 }\n}\nfn main() {}')
+    result = p.run_tick(["check", "main.tk"])
+    assert result.returncode == 1 and "must return a value" in diagnostics(result), diagnostics(result)
+
+@test
+def tick20_wasm_host_imports():
+    import shutil
+    from harness import Skip
+    p = Scratch('''fn ordinary(n: i32[0..=10]) { return n + 1 }
+extern "C" fn host_add(a: i32, b: i32): i32
+extern "C" fn host_log(n: i32)
+extern "C" fn host_wide(n: i64): i64
+extern "C" fn host_float(x: f64): f64
+export "C" fn wide(n: i64): i64 { return host_wide(n) }
+export "C" fn floating(n: f64): f64 { return host_float(n) }
+fn main() {
+    let result = host_add(b: ordinary(2), a: ordinary(7))
+    host_log(result)
+    return result
+}
+''')
+    node = shutil.which("node")
+    target = ["--target", "wasm32-unknown-unknown"]
+    for output, flags in [("debug.wasm", []), ("release.wasm", ["--release"])]:
+        result = p.run_tick(["build", "main.tk", *target, *flags, "-o", output])
+        assert result.returncode == 0, diagnostics(result)
+        if not node:
+            raise Skip("Wasm compiled; Node.js runtime unavailable")
+        js = """
+const fs = require('fs');
+const m = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+const names = WebAssembly.Module.imports(m).map(x => x.module + '.' + x.name).sort();
+if (names.join(',') !== 'env.host_add,env.host_float,env.host_log,env.host_wide') throw Error(names);
+let log = [];
+const e = new WebAssembly.Instance(m,{env:{
+  host_add:(a,b)=>a*10+b, host_log:x=>log.push(x),
+  host_wide:x=>x+2n, host_float:x=>x*1.5
+}}).exports;
+if(e.main()!==83 || log.join(',')!=='83' || e.wide(9007199254740993n)!==9007199254740995n || e.floating(4)!==6)
+ throw Error('host ABI or function indices wrong');
+"""
+        subprocess.run([node,"-e",js,output],cwd=p.path,check=True,capture_output=True,timeout=20)
+    for source in [
+        'extern "C" fn narrow(x: u8): u8\nfn main() { return i32(narrow(1)) }',
+        'extern "C" fn variadic(x: i32, ...): i32\nfn main() { return variadic(1, 2) }',
+    ]:
+        p.write("main.tk",source)
+        result = p.run_tick(["build","main.tk",*target,"-o","invalid.wasm"])
+        assert result.returncode == 1 and "E_WASM_UNSUPPORTED" in diagnostics(result), diagnostics(result)

@@ -250,9 +250,29 @@ loops and short-circuit expressions. The target uses 32-bit addresses
 host parameters of i32/u32/i64/u64/f32/f64; narrower types, bool and char
 are restricted to internal arguments. The module exports `main` and any
 explicit C exports. Run it in an external WebAssembly engine.
-Unsupported runtime operations, aggregates, memory, host imports and
-WASI are rejected rather than silently emulated. This is not yet a browser
-UI or WASI application backend.
+Explicit nonvariadic `extern "C" fn` declarations map to functions in
+the WebAssembly host namespace `env`. Parameters and non-void results must
+be i32/u32/i64/u64/f32/f64. For example:
+
+```tick
+extern "C" fn twice(value: i32): i32
+
+fn main() {
+    return twice(21)
+}
+```
+
+```sh
+tick build main.tk --target wasm32-unknown-unknown -o main.wasm
+node -e 'WebAssembly.instantiate(require("fs").readFileSync("main.wasm"), {env:{twice:n=>n*2}}).then(({instance})=>console.log(instance.exports.main()))'
+```
+
+The host must implement the declared ABI; missing imports fail instantiation.
+The compiler preserves source-order argument evaluation and rejects
+variadic, narrow or pointer/aggregate imports and duplicate host names.
+Unsupported runtime operations, aggregates, memory and WASI are rejected
+rather than silently emulated. This is not yet a browser UI or WASI
+application backend.
 
 ## Cooperative task runtime
 
@@ -314,7 +334,9 @@ task, not the executor thread. Errors in copied code retain original source
 locations. The initial implementation supports `u32`, `u64`, `i32`, and
 `bool` parameters and locals (simple literal/cast/previous-binding types are
 inferred), with sixteen frame slots in total, at most 256 top-level awaits,
-and an `i32` or `void` outcome. `await task.join(id)` waits for another
+and an `i32` or `void` outcome. Returns work inside nested conditionals
+and loops, but suspension still has to occur at the top level. An explicitly
+i32 function requires a final top-level return. `await task.join(id)` waits for another
 scheduled task; `let value = await task.join(id)` restores its i32 result
 without replaying either task. Failure/cancellation propagates to the
 waiter, and invalid or cyclic dependency IDs fail the task. A timer has the void completion value zero.
@@ -339,7 +361,7 @@ other hosted targets and portable package interop require verification.
 | Diagnostics and TKC | Improved; color, stderr, token spans, tab alignment; multi-error recovery pending |
 | REPL | Native persistent scalar values, mutable assignment, declarations and multiline cells; aggregate/handle state and portability remain |
 | async/await | Native lazy timer, scheduled-task join and direct child coroutines; scalar frames, cancellation and original-source diagnostics; nested suspension, managed frames and integration remain |
-| WebAssembly | Direct freestanding scalar backend, Node execution tests; memory, aggregate ABI, imports and WASI remain |
+| WebAssembly | Direct freestanding scalar backend, Node execution tests; explicit scalar env imports; memory, aggregate ABI and WASI remain |
 | C interop | GCC-assisted scalar header import with ABI validation on Linux x86-64; pointer/record ownership contracts and cross-target import remain |
 | Bootstrap | Preserves verified seed and fixed-point dev build; full release update pending |
 | Android / bare-metal | Existing explicit experimental build commands remain separate; platform-specific runtime tests pending |
