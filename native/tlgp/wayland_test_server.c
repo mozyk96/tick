@@ -32,11 +32,12 @@ static struct wl_resource *pointers[16],*keyboard,*clipboard_device;
 static struct wl_resource *client_pointer(struct wl_client*c){for(unsigned i=0;i<16;i++)if(pointers[i]&&wl_resource_get_client(pointers[i])==c)return pointers[i];return NULL;}
 static unsigned surface_count;
 static int stagger_close;
+static unsigned forced_decoration;
 static FILE*clipboard_capture;
 static int clipboard_mode,clipboard_sent;
 static int keyboard_enabled,keyboard_tab,fixture_scroll;
 static int fixture_width=96,fixture_height=64,click_x=24,click_y=32,close_frame=2;
-typedef struct {struct wl_resource *surface,*xdg,*top,*buffer,*callback,*decoration;int configured,acked,frames,entered;unsigned ordinal;} Surface;
+typedef struct {struct wl_resource *surface,*xdg,*top,*buffer,*callback,*decoration;int configured,acked,frames,entered;unsigned ordinal,decoration_mode;} Surface;
 static void destroy_req(struct wl_client*c,struct wl_resource*r){(void)c;wl_resource_destroy(r);}
 static void region_rect(struct wl_client*c,struct wl_resource*r,int32_t x,int32_t y,int32_t w,int32_t h){(void)c;(void)r;(void)x;(void)y;(void)w;(void)h;}
 static void (*region_impl[])(void)={(void(*)(void))destroy_req,(void(*)(void))region_rect,(void(*)(void))region_rect};
@@ -72,7 +73,7 @@ static void(*manager_impl[])(void)={(void(*)(void))create_source,(void(*)(void))
 static void manager_bind(struct wl_client*c,void*d,uint32_t version,uint32_t id){(void)d;(void)version;struct wl_resource*r=wl_resource_create(c,&wl_data_device_manager_interface,1,id);wl_resource_set_implementation(r,manager_impl,NULL,NULL);}
 static void commit(struct wl_client*c,struct wl_resource*r){
  (void)c;Surface*s=wl_resource_get_user_data(r);
- if(s->xdg&&s->top&&!s->configured){if(s->decoration)wl_resource_post_event(s->decoration,0,2u);struct wl_array states={0,0,NULL};wl_resource_post_event(s->top,0,fixture_width,fixture_height,&states);wl_resource_post_event(s->xdg,0,wl_display_next_serial(display));s->configured=1;fprintf(stderr,"configure\n");}
+ if(s->xdg&&s->top&&!s->configured){if(s->decoration)wl_resource_post_event(s->decoration,0,forced_decoration?forced_decoration:(s->decoration_mode?s->decoration_mode:2u));struct wl_array states={0,0,NULL};wl_resource_post_event(s->top,0,fixture_width,fixture_height,&states);wl_resource_post_event(s->xdg,0,wl_display_next_serial(display));s->configured=1;fprintf(stderr,"configure\n");}
  if(s->buffer){
   if(!s->acked){fprintf(stderr,"ERROR buffer before ack\n");wl_display_terminate(display);return;}
   s->frames++;fprintf(stderr,"frame %d\n",s->frames);
@@ -97,7 +98,15 @@ static void str_req(struct wl_client*c,struct wl_resource*r,const char*s){(void)
 static void pair_req(struct wl_client*c,struct wl_resource*r,int a,int b){(void)c;(void)r;(void)a;(void)b;}
 static void noop(struct wl_client*c,struct wl_resource*r){(void)c;(void)r;}
 static void move_req(struct wl_client*c,struct wl_resource*r,struct wl_resource*seat,uint32_t serial){(void)c;(void)r;(void)seat;(void)serial;fprintf(stderr,"move\n");}
-static void (*top_impl[])(void)={(void(*)(void))destroy_req,NULL,(void(*)(void))str_req,(void(*)(void))str_req,NULL,(void(*)(void))move_req,NULL,(void(*)(void))pair_req,(void(*)(void))pair_req,(void(*)(void))noop,(void(*)(void))noop,NULL,(void(*)(void))noop,(void(*)(void))noop};
+static void configure_maximized(struct wl_resource*r,uint32_t maximized){
+ Surface*s=wl_resource_get_user_data(r);uint32_t value=1;struct wl_array states={maximized?sizeof(value):0,maximized?sizeof(value):0,maximized?&value:NULL};
+ wl_resource_post_event(r,0,fixture_width,fixture_height,&states);wl_resource_post_event(s->xdg,0,wl_display_next_serial(display));
+ fprintf(stderr,"maximized %u\n",maximized);
+}
+static void maximize_req(struct wl_client*c,struct wl_resource*r){(void)c;fprintf(stderr,"maximize\n");configure_maximized(r,1);}
+static void restore_req(struct wl_client*c,struct wl_resource*r){(void)c;fprintf(stderr,"restore\n");configure_maximized(r,0);}
+static void minimize_req(struct wl_client*c,struct wl_resource*r){(void)c;(void)r;fprintf(stderr,"minimize\n");}
+static void (*top_impl[])(void)={(void(*)(void))destroy_req,NULL,(void(*)(void))str_req,(void(*)(void))str_req,NULL,(void(*)(void))move_req,NULL,(void(*)(void))pair_req,(void(*)(void))pair_req,(void(*)(void))maximize_req,(void(*)(void))restore_req,NULL,(void(*)(void))noop,(void(*)(void))minimize_req};
 static void get_top(struct wl_client*c,struct wl_resource*r,uint32_t id){Surface*s=wl_resource_get_user_data(r);s->top=wl_resource_create(c,&xdg_toplevel_interface,1,id);wl_resource_set_implementation(s->top,top_impl,s,NULL);}
 static void ack(struct wl_client*c,struct wl_resource*r,uint32_t serial){(void)c;(void)serial;Surface*s=wl_resource_get_user_data(r);s->acked=1;fprintf(stderr,"ack\n");}
 static void (*xdg_impl[])(void)={(void(*)(void))destroy_req,(void(*)(void))get_top,NULL,(void(*)(void))region_rect,(void(*)(void))ack};
@@ -105,7 +114,7 @@ static void get_xdg(struct wl_client*c,struct wl_resource*r,uint32_t id,struct w
 static void pong(struct wl_client*c,struct wl_resource*r,uint32_t serial){(void)c;(void)r;(void)serial;}
 static void (*wm_impl[])(void)={(void(*)(void))destroy_req,NULL,(void(*)(void))get_xdg,(void(*)(void))pong};
 static void wm_bind(struct wl_client*c,void*d,uint32_t version,uint32_t id){(void)d;(void)version;struct wl_resource*r=wl_resource_create(c,&xdg_wm_base_interface,1,id);wl_resource_set_implementation(r,wm_impl,NULL,NULL);}
-static void decoration_mode(struct wl_client*c,struct wl_resource*r,uint32_t mode){(void)c;(void)r;fprintf(stderr,"decoration mode %u\n",mode);}
+static void decoration_mode(struct wl_client*c,struct wl_resource*r,uint32_t mode){(void)c;Surface*s=wl_resource_get_user_data(r);s->decoration_mode=mode;fprintf(stderr,"decoration mode %u\n",mode);}
 static void (*decoration_impl[])(void)={(void(*)(void))destroy_req,(void(*)(void))decoration_mode,(void(*)(void))noop};
 static void decoration_get(struct wl_client*c,struct wl_resource*r,uint32_t id,struct wl_resource*top){(void)r;Surface*s=wl_resource_get_user_data(top);s->decoration=wl_resource_create(c,&zxdg_toplevel_decoration_v1_interface,1,id);wl_resource_set_implementation(s->decoration,decoration_impl,s,NULL);}
 static void (*decoration_manager_impl[])(void)={(void(*)(void))destroy_req,(void(*)(void))decoration_get};
@@ -133,6 +142,7 @@ static void seat_bind(struct wl_client*c,void*d,uint32_t version,uint32_t id){(v
 int main(int argc,char**argv){
  const char*width=getenv("TLGP_FIXTURE_WIDTH"),*height=getenv("TLGP_FIXTURE_HEIGHT");if(width)fixture_width=atoi(width);if(height)fixture_height=atoi(height);
  const char*x=getenv("TLGP_FIXTURE_CLICK_X"),*y=getenv("TLGP_FIXTURE_CLICK_Y"),*frames=getenv("TLGP_FIXTURE_CLOSE_FRAME");if(x)click_x=atoi(x);if(y)click_y=atoi(y);if(frames)close_frame=atoi(frames);
+ const char*mode=getenv("TLGP_FIXTURE_DECORATION");if(mode&&(!strcmp(mode,"1")||!strcmp(mode,"2")))forced_decoration=(unsigned)atoi(mode);
  stagger_close=getenv("TLGP_FIXTURE_STAGGER")!=NULL;keyboard_enabled=getenv("TLGP_FIXTURE_KEYBOARD")!=NULL;keyboard_tab=getenv("TLGP_FIXTURE_TAB")!=NULL;fixture_scroll=getenv("TLGP_FIXTURE_SCROLL")!=NULL;clipboard_mode=getenv("TLGP_FIXTURE_CLIPBOARD")!=NULL;
  display=wl_display_create();if(!display)return 1;
  if(wl_display_init_shm(display)<0){perror("wl_display_init_shm");return 3;}

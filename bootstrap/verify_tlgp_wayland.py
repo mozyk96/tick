@@ -18,6 +18,7 @@ def compile_tick(source, output):
 def fixture_run(server, executable, args, width, height, keyboard=False, tab=False, scroll=False, clipboard=False):
     a, b = socket.socketpair()
     env = {**os.environ, "TLGP_FIXTURE_WIDTH": str(width), "TLGP_FIXTURE_HEIGHT": str(height)}
+    if "override" in args: env["TLGP_FIXTURE_DECORATION"] = "2"
     if keyboard: env["TLGP_FIXTURE_KEYBOARD"] = "1"
     if tab: env["TLGP_FIXTURE_TAB"] = "1"
     if scroll: env["TLGP_FIXTURE_SCROLL"] = "1"
@@ -35,10 +36,13 @@ def fixture_run(server, executable, args, width, height, keyboard=False, tab=Fal
         process.terminate()
         _, trace = process.communicate(timeout=5)
         print(trace.decode(), end="")
-    for expected in (b"configure", b"ack", b"frame 1", b"frame 2", b"decoration mode 2"):
+    for expected in (b"configure", b"ack", b"frame 1", b"frame 2", b"decoration mode 1" if "chrome" in args or "override" in args else b"decoration mode 2"):
         assert expected in trace, trace
     assert b"ERROR" not in trace, trace
     if clipboard: assert b"clipboard sent" in trace, trace
+    if "chrome" in args:
+        for marker in (b"maximized 1", b"maximized 0", b"minimize"):
+            assert marker in trace, trace
 
 with tempfile.TemporaryDirectory(prefix="tick-tlgp-") as tmp:
     work = Path(tmp)
@@ -56,6 +60,8 @@ with tempfile.TemporaryDirectory(prefix="tick-tlgp-") as tmp:
     window = work / "window"
     compile_tick("bootstrap/stdlib_tlgp_wayland_conformance.tk", window)
     fixture_run(server, window, [], 96, 64)
+    fixture_run(server, window, ["chrome"], 96, 64)
+    fixture_run(server, window, ["override"], 96, 64)
     fixture_run(server, window, ["text"], 96, 64, keyboard=True)
     fixture_run(server, window, ["clipboard"], 96, 64, keyboard=True, clipboard=True)
     demo = work / "demo"

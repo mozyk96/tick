@@ -1275,12 +1275,26 @@ public struct Frame {
     public b: u64
     public c: u64
     public d: u64
+    public e: u64
+    public f: u64
+    public g: u64
+    public h: u64
+    public i: u64
+    public j: u64
+    public k: u64
+    public l: u64
+    public m: u64
+    public n: u64
+    public o: u64
+    public p: u64
 }
 public struct Step {
     frame: Frame
     status: u8
     delay: u32
     value: i32
+    dependency: usize?
+    resume_slot: u8
 }
 public struct Task {
     poll: fn(Frame,u64): Step
@@ -1288,6 +1302,8 @@ public struct Task {
     status: u8
     wake: u64
     value: i32
+    dependency: usize?
+    resume_slot: u8
 }
 public struct Outcome {
     public status: u8
@@ -1296,7 +1312,7 @@ public struct Outcome {
 public struct Error {
     public code: u8
 }
-public fn frame(): Frame
+public fn frame(pc: u32 = 0,a: u64 = 0,b: u64 = 0,c: u64 = 0,d: u64 = 0,e: u64 = 0,f: u64 = 0,g: u64 = 0,h: u64 = 0,i: u64 = 0,j: u64 = 0,k: u64 = 0,l: u64 = 0,m: u64 = 0,n: u64 = 0,o: u64 = 0,p: u64 = 0): Frame
 public fn pending(): u8
 public fn completed(): u8
 public fn failed(): u8
@@ -1311,10 +1327,14 @@ public fn cancel(tasks: ref mut Task[], id: usize): bool
 public fn advance(tasks: ref mut Task[], now: u64): Result<usize,Error>
 public fn next_deadline(tasks: ref Task[]): u64?
 public fn run(tasks: ref mut Task[]): Result<void,Error>
-public struct Timer {
-    public milliseconds: u32
+public struct Awaitable {
+    milliseconds: u32
+    dependency: usize?
 }
-public fn sleep(milliseconds: u32): Timer
+public type Timer = Awaitable
+public fn sleep(milliseconds: u32): Awaitable
+public fn join(id: usize): Awaitable
+public fn suspend_await(next: Frame,wait: Awaitable,slot: u8 = 255): Step
 public fn create(poll: fn(Frame,u64): Step, initial: Frame): Task
 public fn schedule(tasks: ref mut Task[], future: Task): Result<usize,Error>
 ```
@@ -1847,6 +1867,10 @@ public fn pump(window: Window, milliseconds: u32 = 0): bool
 public fn begin_move(window: Window): bool
 public fn minimum_size(window: Window,width: u32,height: u32): bool
 public fn maximize(window: Window, yes: bool = true): bool
+public fn prefer_client_chrome(): bool
+public fn client_chrome(window: Window): bool
+public fn maximized(window: Window): bool
+public fn minimize(window: Window): bool
 public fn pointer(window: Window): Pointer
 public fn next_event(window: Window): Event?
 public fn last_error(): text?

@@ -297,6 +297,11 @@ extern "C" int32_t tlgp_native_y(uint32_t id){Window*w=get(id);return w?w->py:-1
 extern "C" uint32_t tlgp_native_move(uint32_t id){Window*w=get(id);if(!w||!w->hwnd)return 0;ReleaseCapture();PostMessageW(w->hwnd,WM_NCLBUTTONDOWN,HTCAPTION,0);return 1;}
 extern "C" uint32_t tlgp_native_min_size(uint32_t id,uint32_t width,uint32_t height){Window*w=get(id);if(!w||!w->hwnd||width>MAX_SIZE||height>MAX_SIZE)return 0;w->min_width=(int)width;w->min_height=(int)height;return 1;}
 extern "C" uint32_t tlgp_native_maximize(uint32_t id,uint32_t value){Window*w=get(id);if(!w||!w->hwnd)return 0;ShowWindow(w->hwnd,value?SW_MAXIMIZE:SW_RESTORE);return 1;}
+// Win32 currently uses system-decorated, resizable windows.
+extern "C" uint32_t tlgp_native_prefer_client_chrome(){return 0;}
+extern "C" uint32_t tlgp_native_client_chrome(uint32_t id){(void)id;return 0;}
+extern "C" uint32_t tlgp_native_maximized(uint32_t id){Window*w=get(id);return w&&w->hwnd&&IsZoomed(w->hwnd);}
+extern "C" uint32_t tlgp_native_minimize(uint32_t id){Window*w=get(id);if(!w||!w->hwnd)return 0;ShowWindow(w->hwnd,SW_MINIMIZE);return 1;}
 extern "C" uint32_t tlgp_native_log_byte(uint32_t id,uint32_t index){Window*w=get(id);const char*s=w?w->log:global_error;return index<strlen(s)?(unsigned char)s[index]:0;}
 extern "C" uint32_t tlgp_native_renderer_byte(uint32_t id,uint32_t index){Window*w=get(id);return w&&index<strlen(w->renderer)?(unsigned char)w->renderer[index]:0;}
 extern "C" uint32_t tlgp_native_stage_reset(uint32_t id){Window*w=get(id);if(!w)return 0;if(!w->source)w->source=(char*)malloc(65537);if(!w->source)return 0;w->used=0;w->source[0]=0;return 1;}

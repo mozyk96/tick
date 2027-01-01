@@ -2,16 +2,33 @@ use std.tlgp
 use std.tlgp.gpu as gpu
 use std.text as strings
 fn main(): i32 {
+    let chrome_test = strings.equal(arg_at(0) else "","chrome")
+    let override_test = strings.equal(arg_at(0) else "","override")
+    if (chrome_test or override_test) and not gpu.prefer_client_chrome() { return 15 }
     let window = gpu.open("TLGP conformance",100,80,false) else error cause {
         print(gpu.last_error() else "open failed")
         return 1
+    }
+    if gpu.client_chrome(window) != chrome_test { return 16 }
+    if chrome_test {
+        if not gpu.maximize(window) { return 17 }
+        for i in 0..10 {
+            if not gpu.pump(window,100) { return 18 }
+            if gpu.maximized(window) { break }
+        }
+        if not gpu.maximized(window) or not gpu.maximize(window,false) { return 19 }
+        for i in 0..10 {
+            if not gpu.pump(window,100) { return 20 }
+            if not gpu.maximized(window) { break }
+        }
+        if gpu.maximized(window) or not gpu.minimize(window) { return 21 }
     }
     let size = gpu.size(window)
     if size.width != 96 or size.height != 64 { return 2 }
     if not gpu.clear(window,tlgp.rgb(20,30,40)) { return 3 }
     if not gpu.rectangle(window,tlgp.Rect(10,10,50,40),tlgp.rgb(250,50,10),4.0) { return 4 }
     if not gpu.present(window) { return 5 }
-    let text_test = arg_at(0) != none
+    let text_test = arg_at(0) != none and not chrome_test and not override_test
     let clipboard_test = strings.equal(arg_at(0) else "","clipboard")
     let mut clipboard_done = false
     let mut latin = false

@@ -64,11 +64,59 @@ fn unique(slots: ref Slot[],name: text): bool {
     }
     return true
 }
+fn boundary(tokens: ref lexer.Lexeme[],at: usize): bool {
+    let k = kind(tokens,at)
+    return k == 10 or k == 125 or k == 0
+}
+fn simple_type(source: text,tokens: ref lexer.Lexeme[],at: usize,slots: ref Slot[]): text {
+    let k = kind(tokens,at)
+    if k == 150 and lexer.spelling(source,token(tokens,at),"await") { return "i32" }
+    let next = advance(at)
+    if k == 3 and boundary(tokens,next) { return "i32" }
+    if k == 45 and kind(tokens,next) == 3 and boundary(tokens,advance(next)) { return "i32" }
+    if (k == 144 or k == 145) and boundary(tokens,next) { return "bool" }
+    if k != 2 { return "" }
+    let name = word(source,tokens,at)
+    if boundary(tokens,next) {
+        for i in usize(0)..slots.len() {
+            let item = slots.get(i) else { return "" }
+            if t.text_eq(item.name,name) { return item.ty }
+        }
+    }
+    if not scalar(name) or kind(tokens,next) != 40 { return "" }
+    let mut cursor = advance(next)
+    let mut nesting: usize = 1
+    while kind(tokens,cursor) != 0 {
+        let ck = kind(tokens,cursor)
+        if ck == 40 {
+            let count = checked_add(nesting,usize(1)) else { return "" }
+            nesting = count
+        } elif ck == 41 {
+            nesting = checked_sub(nesting,usize(1)) else 0
+            if nesting == 0 { return if boundary(tokens,advance(cursor)) { name } else { "" } }
+        }
+        cursor = advance(cursor)
+    }
+    return ""
+}
+
 fn slot_field(i: usize): text {
     if i == 0 { return "a" }
     if i == 1 { return "b" }
     if i == 2 { return "c" }
-    return "d"
+    if i == 3 { return "d" }
+    if i == 4 { return "e" }
+    if i == 5 { return "f" }
+    if i == 6 { return "g" }
+    if i == 7 { return "h" }
+    if i == 8 { return "i" }
+    if i == 9 { return "j" }
+    if i == 10 { return "k" }
+    if i == 11 { return "l" }
+    if i == 12 { return "m" }
+    if i == 13 { return "n" }
+    if i == 14 { return "o" }
+    return "p"
 }
 fn pack(slot: Slot): text {
     if t.text_eq(slot.ty,"bool") { return "if {slot.name} {{ u64(1) }} else {{ u64(0) }}" }
@@ -84,8 +132,8 @@ fn unpack(slot: Slot,i: usize): text {
     return raw
 }
 fn frame(slots: ref Slot[],pc: usize,out: ref mut u8[],map: ref mut u8[],origin: usize): bool {
-    if not generated(out,map,"_tick_async_task.Frame({pc}",origin) { return false }
-    for i in usize(0)..usize(4) {
+    if not generated(out,map,"_tick_async_task.frame({pc}",origin) { return false }
+    for i in usize(0)..usize(16) {
         let value = slots.get(i)
         let item = value else {
             if not generated(out,map,",0",origin) { return false }
@@ -170,8 +218,8 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
             let colon = skip(tokens,advance(cursor))
             let type_at = skip(tokens,advance(colon))
             let ty = word(source,tokens,type_at)
-            if kind(tokens,cursor) != 2 or kind(tokens,colon) != 58 or not scalar(ty) or not unique(slots,param_name) or slots.len() >= 4 {
-                return invalid(id,param,"async parameters require up to four named u32, u64, i32 or bool scalar slots")
+            if kind(tokens,cursor) != 2 or kind(tokens,colon) != 58 or not scalar(ty) or not unique(slots,param_name) or slots.len() >= 16 {
+                return invalid(id,param,"async parameters require up to sixteen named u32, u64, i32 or bool scalar slots")
             }
             if not slots.push(Slot(param_name,ty,false,param.start)) { return storage(id) }
             cursor = skip(tokens,advance(type_at))
@@ -204,6 +252,7 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
         mut pc: usize = 0
         mut nested: usize = 0
         mut ended = false
+        mut resume_slot: u8 = 255
         while true {
             let current = token(tokens,cursor)
             let ck = current.token.kind
@@ -238,13 +287,14 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
                 if stop == expr_at { return invalid(id,current,"await requires a task.Timer expression") }
                 let next_pc = checked_add(pc,usize(1)) else { return storage(id) }
                 if next_pc > 256 { return invalid(id,current,"async suspension limit is 256") }
-                if not generated(out,map,"let _tick_async_timer: _tick_async_task.Timer = ",current.start) or
+                if not generated(out,map,"let _tick_async_timer: _tick_async_task.Awaitable = ",current.start) or
                     not copy(source,expr_start,token(tokens,stop).start,out,map) or
-                    not generated(out,map,"\nreturn _tick_async_task.suspend(",current.start) or
+                    not generated(out,map,"\nreturn _tick_async_task.suspend_await(",current.start) or
                     not frame(slots,next_pc,out,map,current.start) or
-                    not generated(out,map,",_tick_async_timer.milliseconds)\n}}\nelif _tick_async_frame.pc == {next_pc} {{\n",current.start) or
+                    not generated(out,map,",_tick_async_timer,{resume_slot})\n}}\nelif _tick_async_frame.pc == {next_pc} {{\n",current.start) or
                     not restore(slots,out,map) { return storage(id) }
                 pc = next_pc
+                resume_slot = 255
                 chunk = token(tokens,stop).start
                 cursor = stop
                 continue
@@ -283,14 +333,28 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
                     n = advance(n) }
                 let local_name = word(source,tokens,n)
                 let colon = advance(n)
+                let typed = kind(tokens,colon) == 58
                 let type_at = advance(colon)
-                let ty = word(source,tokens,type_at)
-                if kind(tokens,n) != 2 or kind(tokens,colon) != 58 or not scalar(ty) or not unique(slots,local_name) or slots.len() >= 4 or t.text_eq(local_name,"_") {
-                    return invalid(id,current,"async frame permits up to four uniquely named, explicitly typed scalar parameters and locals")
+                let equal = if typed { advance(type_at) } else { colon }
+                let init = advance(equal)
+                let ty = if typed { word(source,tokens,type_at) } else { simple_type(source,tokens,init,slots) }
+                if kind(tokens,n) != 2 or not scalar(ty) or not unique(slots,local_name) or slots.len() >= 16 or t.text_eq(local_name,"_") {
+                    return invalid(id,current,"async frame permits sixteen uniquely named scalar slots; annotate nontrivial initializers with u32, u64, i32 or bool")
                 }
-                if kind(tokens,advance(type_at)) != 61 { return invalid(id,current,"async local requires an initializer") }
+                if kind(tokens,equal) != 61 { return invalid(id,current,"async local requires an initializer") }
+                let index = slots.len()
                 if not slots.push(Slot(local_name,ty,writable,token(tokens,n).start)) { return storage(id) }
-                cursor = advance(type_at)
+                if kind(tokens,init) == 150 and lexer.spelling(source,token(tokens,init),"await") {
+                    if not t.text_eq(ty,"i32") { return invalid(id,current,"awaited task result must be an i32 binding") }
+                    if not copy(source,chunk,current.start,out,map) { return storage(id) }
+                    let mutability = if writable { "mut " } else { "" }
+                    if not generated(out,map,"let {mutability}{local_name}: i32 = 0\n",current.start) { return storage(id) }
+                    resume_slot = u8(index & 15)
+                    chunk = token(tokens,init).start
+                    cursor = init
+                    continue
+                }
+                cursor = init
                 continue
             }
             if nested == 0 and ck == 133 { return invalid(id,current,"local async constants are not supported; use a scalar binding") }

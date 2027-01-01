@@ -8,6 +8,18 @@ public struct Frame {
     public b: u64
     public c: u64
     public d: u64
+    public e: u64
+    public f: u64
+    public g: u64
+    public h: u64
+    public i: u64
+    public j: u64
+    public k: u64
+    public l: u64
+    public m: u64
+    public n: u64
+    public o: u64
+    public p: u64
 }
 
 public struct Step {
@@ -15,6 +27,8 @@ public struct Step {
     status: u8
     delay: u32
     value: i32
+    dependency: usize?
+    resume_slot: u8
 }
 
 public struct Task {
@@ -23,6 +37,8 @@ public struct Task {
     status: u8
     wake: u64
     value: i32
+    dependency: usize?
+    resume_slot: u8
 }
 
 public struct Outcome {
@@ -34,29 +50,29 @@ public struct Error {
     public code: u8
 }
 
-public fn frame(): Frame { return Frame(0,0,0,0,0) }
+public fn frame(pc: u32 = 0,a: u64 = 0,b: u64 = 0,c: u64 = 0,d: u64 = 0,e: u64 = 0,f: u64 = 0,g: u64 = 0,h: u64 = 0,i: u64 = 0,j: u64 = 0,k: u64 = 0,l: u64 = 0,m: u64 = 0,n: u64 = 0,o: u64 = 0,p: u64 = 0): Frame { return Frame(pc,a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p) }
 public fn pending(): u8 { return 0 }
 public fn completed(): u8 { return 1 }
 public fn failed(): u8 { return 2 }
 public fn canceled(): u8 { return 3 }
 
 public fn suspend(next: Frame, milliseconds: u32 = 0): Step {
-    return Step(next,pending(),milliseconds,0)
+    return Step(next,pending(),milliseconds,0,none,255)
 }
 
 public fn ready(value: i32 = 0): Step {
-    return Step(frame(),completed(),0,value)
+    return Step(frame(),completed(),0,value,none,255)
 }
 
 public fn fail(code: i32): Step {
-    return Step(frame(),failed(),0,code)
+    return Step(frame(),failed(),0,code,none,255)
 }
 
 // IDs remain stable until the caller drops the executor's array. Terminal
 // entries are never reused, so an old ID cannot cancel a newer task.
 public fn spawn_with_frame(tasks: ref mut Task[], poll: fn(Frame,u64): Step, initial: Frame): Result<usize,Error> {
     let id = tasks.len()
-    if not tasks.push(Task(poll,initial,pending(),0,0)) { return error(Error(1)) }
+    if not tasks.push(Task(poll,initial,pending(),0,0,none,255)) { return error(Error(1)) }
     return id
 }
 
@@ -73,29 +89,83 @@ public fn outcome(tasks: ref Task[], id: usize): Outcome? {
 public fn cancel(tasks: ref mut Task[], id: usize): bool {
     let task = tasks.get(id) else { return false }
     if task.status != pending() { return false }
-    return array_set(tasks,id,Task(task.poll,frame(),canceled(),0,0))
+    return array_set(tasks,id,Task(task.poll,frame(),canceled(),0,0,none,255))
 }
 
-// One fair round: each ready task gets at most one call. The caller may
-// integrate this with a GUI or use run() to drive the executor. 'now'
-// is monotonic milliseconds; callbacks may use it to calculate deadlines.
+// Follow outstanding join dependencies before registering a new edge.
+fn valid_dependency(tasks: ref Task[],owner: usize,id: usize): bool {
+    let mut current = id
+    for _i in usize(0)..tasks.len() {
+        if current == owner { return false }
+        let target = tasks.get(current) else { return false }
+        if target.status != pending() { return true }
+        let next = target.dependency else { return true }
+        current = next
+    }
+    return false
+}
+
+fn resume_value(state: Frame,slot: u8,value: i32): Frame {
+    let bits = u64(i64(value)+2147483648)
+    let mut result = state
+    if slot == 0 { result.a = bits }
+    if slot == 1 { result.b = bits }
+    if slot == 2 { result.c = bits }
+    if slot == 3 { result.d = bits }
+    if slot == 4 { result.e = bits }
+    if slot == 5 { result.f = bits }
+    if slot == 6 { result.g = bits }
+    if slot == 7 { result.h = bits }
+    if slot == 8 { result.i = bits }
+    if slot == 9 { result.j = bits }
+    if slot == 10 { result.k = bits }
+    if slot == 11 { result.l = bits }
+    if slot == 12 { result.m = bits }
+    if slot == 13 { result.n = bits }
+    if slot == 14 { result.o = bits }
+    if slot == 15 { result.p = bits }
+    return result
+}
+
+// One fair round: each runnable task gets at most one call. A join waits
+// for a terminal dependency, transfers its value, or propagates failure.
 public fn advance(tasks: ref mut Task[], now: u64): Result<usize,Error> {
     let count = tasks.len()
     let mut polled: usize = 0
     for id in usize(0)..count {
         let task = tasks.get(id) else { return error(Error(1)) }
         if task.status != pending() or now < task.wake { continue }
+        let mut state = task.frame
+        if task.dependency != none {
+            let dependency = task.dependency else { return error(Error(1)) }
+            let target = tasks.get(dependency) else {
+                if not array_set(tasks,id,Task(task.poll,frame(),failed(),0,-3,none,255)) { return error(Error(1)) }
+                continue
+            }
+            if target.status == pending() { continue }
+            if target.status != completed() {
+                if not array_set(tasks,id,Task(task.poll,frame(),target.status,0,target.value,none,255)) { return error(Error(1)) }
+                continue
+            }
+            state = resume_value(state,task.resume_slot,target.value)
+        }
         let poll = task.poll
-        let step = poll(task.frame,now)
+        let step = poll(state,now)
         let wake = if step.status == pending() { checked_add(now,u64(step.delay)) } else { some(u64(0)) }
         let deadline = wake else {
-            // Preserve the terminal failure, never replay a side-effecting poll.
-            if not array_set(tasks,id,Task(task.poll,frame(),failed(),0,-1)) { return error(Error(1)) }
+            if not array_set(tasks,id,Task(task.poll,frame(),failed(),0,-1,none,255)) { return error(Error(1)) }
             return error(Error(2))
         }
-        if not array_set(tasks,id,Task(task.poll,step.frame,step.status,deadline,step.value)) { return error(Error(1)) }
         let next = checked_add(polled,usize(1)) else { return error(Error(1)) }
         polled = next
+        if step.dependency != none {
+            let dep = step.dependency else { return error(Error(1)) }
+            if not valid_dependency(tasks,id,dep) {
+                if not array_set(tasks,id,Task(task.poll,frame(),failed(),0,-3,none,255)) { return error(Error(1)) }
+                continue
+            }
+        }
+        if not array_set(tasks,id,Task(task.poll,step.frame,step.status,deadline,step.value,step.dependency,step.resume_slot)) { return error(Error(1)) }
     }
     return polled
 }
@@ -105,6 +175,14 @@ public fn next_deadline(tasks: ref Task[]): u64? {
     for id in usize(0)..tasks.len() {
         let task = tasks.get(id) else { return none }
         if task.status != pending() { continue }
+        if task.dependency != none {
+            let dep = task.dependency else { return none }
+            let target = tasks.get(dep)
+            if target != none {
+                let child = target else { return none }
+                if child.status == pending() { continue }
+            }
+        }
         let previous = first else {
             first = some(task.wake)
             continue
@@ -118,7 +196,13 @@ public fn run(tasks: ref mut Task[]): Result<void,Error> {
     while true {
         let now = time.monotonic_millis() else { return error(Error(3)) }
         let _ = advance(tasks,now) else error cause { return error(cause) }
-        let wake = next_deadline(tasks) else { return }
+        let wake = next_deadline(tasks) else {
+            for i in usize(0)..tasks.len() {
+                let item = tasks.get(i) else { return error(Error(1)) }
+                if item.status == pending() { return error(Error(4)) }
+            }
+            return
+        }
         let later = time.monotonic_millis() else { return error(Error(3)) }
         let delay = checked_sub(wake,later) else 0
         // A zero-delay cooperative yield still allows other tasks to run,
@@ -129,18 +213,27 @@ public fn run(tasks: ref mut Task[]): Result<void,Error> {
 }
 
 // A lazy future descriptor: constructing it never executes the task body.
-public struct Timer {
-    public milliseconds: u32
+public struct Awaitable {
+    milliseconds: u32
+    dependency: usize?
+}
+public type Timer = Awaitable
+
+public fn sleep(milliseconds: u32): Awaitable { return Awaitable(milliseconds,none) }
+public fn join(id: usize): Awaitable { return Awaitable(0,some(id)) }
+
+public fn suspend_await(next: Frame,wait: Awaitable,slot: u8 = 255): Step {
+    if slot != 255 and slot > 15 { return fail(-2) }
+    let state = if wait.dependency == none { resume_value(next,slot,0) } else { next }
+    return Step(state,pending(),wait.milliseconds,0,wait.dependency,slot)
 }
 
-public fn sleep(milliseconds: u32): Timer { return Timer(milliseconds) }
-
 public fn create(poll: fn(Frame,u64): Step, initial: Frame): Task {
-    return Task(poll,initial,pending(),0,0)
+    return Task(poll,initial,pending(),0,0,none,255)
 }
 
 public fn schedule(tasks: ref mut Task[], future: Task): Result<usize,Error> {
-    if future.status != pending() or future.wake != 0 { return error(Error(2)) }
+    if future.status != pending() or future.wake != 0 or future.dependency != none { return error(Error(2)) }
     let id = tasks.len()
     if not tasks.push(future) { return error(Error(1)) }
     return id

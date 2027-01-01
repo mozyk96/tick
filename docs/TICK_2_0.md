@@ -87,6 +87,11 @@ multi-window behavior still require verification.
 Hardware remains required unless `hardware: false` is explicitly
 selected. Auto-linking supports the native AMD64 desktop adapters; the SDK
 adapter artifact and system runtime libraries must be available.
+The lower-level TLGP API also restores the installer window controls:
+Wayland negotiates client/server decoration preferences, reports actual
+maximize state and sends compositor minimize requests. Windows uses
+system chrome and native minimize/maximize controls; runtime validation
+on Windows remains outstanding.
 
 ## Compiler quality
 
@@ -197,7 +202,7 @@ use std.task
 fn work(state: task.Frame, now: u64): task.Step {
     if state.pc == 0 {
         print("Starting")
-        return task.suspend(task.Frame(1, 42, 0, 0, 0), 100)
+        return task.suspend(task.frame(1, 42, 0, 0, 0), 100)
     }
     print("Finished")
     return task.ready(i32(state.a & 127))
@@ -247,9 +252,13 @@ its body. The compiler generates native poll functions with independent
 program counters and scalar state. `await` actually suspends the current
 task, not the executor thread. Errors in copied code retain original source
 locations. The initial implementation supports `u32`, `u64`, `i32`, and
-`bool` parameters and explicitly typed locals, with four frame slots in
-total, at most 256 top-level timer awaits, and an `i32` or `void` outcome.
-Nested suspension, awaiting other futures, capturing closures, managed
+`bool` parameters and locals (simple literal/cast/previous-binding types are
+inferred), with sixteen frame slots in total, at most 256 top-level awaits,
+and an `i32` or `void` outcome. `await task.join(id)` waits for another
+scheduled task; `let value = await task.join(id)` restores its i32 result
+without replaying either task. Failure/cancellation propagates to the
+waiter, and invalid or cyclic dependency IDs fail the task. A timer has the void completion value zero.
+Nested suspension, directly awaiting an unscheduled future, capturing closures, managed
 resources or `defer` across suspension, and async main are rejected. These
 restrictions are intentional until the typed frame and cancellation model
 can represent those cases safely. Hosted Linux AMD64 execution is tested;
@@ -264,7 +273,7 @@ other hosted targets and portable package interop require verification.
 | Result / Option | Already supported as Result<T,E> and T?; no duplicate spelling introduced |
 | Diagnostics and TKC | Improved; color, stderr, token spans, tab alignment; multi-error recovery pending |
 | REPL | Native persistent scalar values, mutable assignment, declarations and multiline cells; aggregate/handle state and portability remain |
-| async/await | Native lazy timer coroutines with scalar frame, cancellation and original-source diagnostics; general futures, nested suspension, managed frames and integration remain |
+| async/await | Native lazy timer and scheduled-task join coroutines with scalar frame, cancellation and original-source diagnostics; direct future composition, nested suspension, managed frames and integration remain |
 | WebAssembly | Direct freestanding scalar backend, Node execution tests; memory, aggregate ABI, imports and WASI remain |
 | C interop | GCC-assisted scalar header import with ABI validation on Linux x86-64; pointer/record ownership contracts and cross-target import remain |
 | Bootstrap | Preserves verified seed and fixed-point dev build; full release update pending |

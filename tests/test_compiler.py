@@ -3949,16 +3949,16 @@ use std.task
 fn worker(f: task.Frame, now: u64): task.Step {
     print(f.a)
     if f.pc == 0 {
-        return task.suspend(task.Frame(1,f.a,0,0,0),10)
+        return task.suspend(task.frame(1,f.a,0,0,0),10)
     }
     return task.ready(i32(f.a & 127))
 }
 
 fn main() {
     let mut tasks: task.Task[] = array_new()
-    let a = task.spawn_with_frame(tasks,worker,task.Frame(0,11,0,0,0)) else error cause { return 1 }
-    let b = task.spawn_with_frame(tasks,worker,task.Frame(0,22,0,0,0)) else error cause { return 2 }
-    let c = task.spawn_with_frame(tasks,worker,task.Frame(0,33,0,0,0)) else error cause { return 3 }
+    let a = task.spawn_with_frame(tasks,worker,task.frame(0,11,0,0,0)) else error cause { return 1 }
+    let b = task.spawn_with_frame(tasks,worker,task.frame(0,22,0,0,0)) else error cause { return 2 }
+    let c = task.spawn_with_frame(tasks,worker,task.frame(0,33,0,0,0)) else error cause { return 3 }
     if not task.cancel(tasks,c) { return 4 }
     let first = task.advance(tasks,100) else error cause { return 5 }
     let early = task.advance(tasks,109) else error cause { return 6 }
@@ -3970,7 +3970,7 @@ fn main() {
     let z = task.outcome(tasks,c) else { return 12 }
     if x.status != task.completed() or x.value != 11 or y.status != task.completed() or y.value != 22 or z.status != task.canceled() { return 13 }
     if task.cancel(tasks,a) or task.next_deadline(tasks) != none { return 14 }
-    let d = task.spawn_with_frame(tasks,worker,task.Frame(0,44,0,0,0)) else error cause { return 15 }
+    let d = task.spawn_with_frame(tasks,worker,task.frame(0,44,0,0,0)) else error cause { return 15 }
     let _ = task.run(tasks) else error cause { return 16 }
     let w = task.outcome(tasks,d) else { return 17 }
     if w.status != task.completed() or w.value != 44 { return 18 }
@@ -4053,3 +4053,56 @@ def tick20_async_diagnostics_and_safety():
         assert result.returncode == 1 and f"error[{expected}]" in diagnostics(result), diagnostics(result)
         assert "main.tk:" in diagnostics(result), diagnostics(result)
         assert "_tick_async_poll" not in diagnostics(result), diagnostics(result)
+
+@test
+def tick20_async_join_value_cancellation_and_cycles():
+    scratch = Scratch('''
+use std.task
+async fn child(): i32 {
+    let value = -17
+    await task.sleep(10)
+    return value
+}
+async fn parent(id: u64): i32 {
+    let a = 1
+    let b = 2
+    let c = 3
+    let d = 4
+    let e = 5
+    let f = 6
+    let g = 7
+    let h = 8
+    let i = 9
+    let j = 10
+    let k = 11
+    let l = 12
+    let m = 13
+    let timer = await task.sleep(0)
+    let result = await task.join(id)
+    if timer != 0 or a != 1 or b != 2 or c != 3 or d != 4 or e != 5 or f != 6 or g != 7 or h != 8 or i != 9 or j != 10 or k != 11 or l != 12 or m != 13 { print(999) }
+    print(result)
+    return result
+}
+fn main() {
+    let mut tasks: task.Task[] = array_new()
+    let a = task.schedule(tasks,child()) else error cause { return 1 }
+    let b = task.schedule(tasks,parent(a)) else error cause { return 2 }
+    let doomed = task.schedule(tasks,child()) else error cause { return 3 }
+    let waiter = task.schedule(tasks,parent(doomed)) else error cause { return 4 }
+    let _ = task.advance(tasks,100) else error cause { return 5 }
+    if not task.cancel(tasks,doomed) { return 6 }
+    let _ = task.advance(tasks,109) else error cause { return 7 }
+    let _ = task.advance(tasks,110) else error cause { return 8 }
+    let result = task.outcome(tasks,b) else { return 9 }
+    let canceled = task.outcome(tasks,waiter) else { return 10 }
+    if result.status != task.completed() or result.value != -17 or canceled.status != task.canceled() { return 11 }
+    let cycle_a = task.schedule(tasks,parent(5)) else error cause { return 12 }
+    let cycle_b = task.schedule(tasks,parent(4)) else error cause { return 13 }
+    let _ = task.run(tasks) else error cause { return 14 }
+    let x = task.outcome(tasks,cycle_a) else { return 15 }
+    let y = task.outcome(tasks,cycle_b) else { return 16 }
+    if x.status != task.failed() or y.status != task.failed() { return 17 }
+}
+''')
+    for flags, name in [((), "debug"), (("--release",), "release")]:
+        assert_run(scratch.build_binary(name,flags),0,b"-17\n")

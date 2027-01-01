@@ -626,13 +626,16 @@ address validity or ownership.
 Anonymous functions and capturing closures remain explicitly unsupported
 (<code>E_UNSUPPORTED</code>). Named typed function values are separate from anonymous
 closures. The experimental native <code>async fn</code> syntax constructs a lazy
-<code>std.task.Task</code>. Top-level <code>await</code> statements suspend on <code>std.task.Timer</code>
-values and resume in a generated, normally type-checked poll function.
-The frame currently supports up to four explicitly typed <code>u32</code>, <code>u64</code>,
-<code>i32</code> or <code>bool</code> parameters/locals and up to 256 suspension points. The
-outcome is <code>i32</code> (or zero for <code>void</code>). Async <code>main</code>, nested suspension,
-awaiting another future and resource-bearing frames are rejected rather
-than emulated with blocking. See <a href="TICK_2_0.md">Tick 2.0</a> for the executor
+<code>std.task.Task</code>. Top-level <code>await</code> statements suspend on <code>std.task.Awaitable</code>
+values (timers or scheduled-task joins) and resume in a generated, normally
+type-checked poll function. <code>let value = await task.join(id)</code> receives the
+joined task's i32 outcome; timers produce zero, and unsuccessful dependencies propagate failure or
+cancellation. The frame currently supports up to sixteen <code>u32</code>, <code>u64</code>,
+<code>i32</code> or <code>bool</code> parameters/locals and up to 256 suspension points. Simple
+local initializer types may be inferred. The outcome is <code>i32</code> (or zero for
+<code>void</code>). Async <code>main</code>, nested suspension, directly awaiting an unscheduled
+future and resource-bearing frames are rejected rather than emulated with
+blocking. See <a href="TICK_2_0.md">Tick 2.0</a> for the executor
 and current restrictions.
 Generic inference handles scalar expressions, nested calls, local record
 fields, nested generic record parameters, and direct-import aggregate
