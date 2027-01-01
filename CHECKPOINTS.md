@@ -15,3 +15,10 @@ Build from the verified prior seed:
     sh bootstrap/bootstrap.sh --dev
 
 The resulting compiler is build/tick; set TICK_STDLIB to the repository's stdlib when running it directly.
+
+## Beta.2 checkpoint 2
+
+- `tick migrate FILE.tk` normalizes `let mut` to `mut` and `elif` to `else if`, keeping both source spellings accepted.
+- Preserves comments and strings verbatim. Refuses lexical errors and never overwrites existing files.
+- `--check` reports whether migration is needed; `-o FILE` creates a separate file. This is deliberately not a general 1.x API migration.
+- Updated language specification and command help.

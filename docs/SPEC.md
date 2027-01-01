@@ -39,14 +39,14 @@ stmt       := ("let" ["mut"] | "mut") name [":" type] "=" expr ["else" (block | 
             | "const" name [":" type] "=" expr
             | name ("=" | compound-assignment) expr
             | "return" [expr]
-            | "if" expr block ("elif" expr block)* ["else" block]
+            | "if" expr block (("else" "if" | "elif") expr block)* ["else" block]
             | "while" expr block
             | "for" name "in" expr (".." | "..=") expr block
             | "for" name "in" name block
             | "break" | "continue" | expr
 expr       := literal | name | call | "(" expr ")" | expr "." name
             | prefix expr | expr infix expr | expr "else" expr | name "[" expr "]"
-            | "if" expr "{" expr "}" ("elif" expr "{" expr "}")* "else" "{" expr "}"
+            | "if" expr "{" expr "}" (("else" "if" | "elif") expr "{" expr "}")* "else" "{" expr "}"
 call       := name ("." name)* [type_params] "("
               (argument ("," argument)* ","?)? ")"
 argument   := [name ":"] expr
@@ -516,11 +516,11 @@ left unless noted):
 | Logical AND | `and` |
 | Logical OR | `or` |
 
-`elif` is the conditional-chain spelling for statements and expressions.
-The old chained `else if` spelling is rejected. RC.3 also rejects legacy
+`else if` is the preferred conditional-chain spelling for statements and expressions.
+`elif` remains accepted for compatibility. Tick rejects legacy
 `pub`, parenthesized imports, `::` qualification, `&&`/`||`/`!`,
 `loop { ... }`, short expression-bodied functions, and implicit C ABI
-function declarations. `let mut` and `mut` remain accepted. A local
+function declarations. `mut` is preferred; `let mut` remains accepted. The command `tick migrate FILE.tk` normalizes these two compatible spellings without rewriting comments or string literals. A local
 `let _ = expression` evaluates the expression but introduces no usable
 name. Multiple discards in one scope are valid; owned values still
 receive normal cleanup.

@@ -15,6 +15,7 @@ use project.tss
 use project.unit_ir
 use project.lexer
 use project.loader
+use project.migrate
 use project.optimize
 use project.packages
 use project.project
@@ -694,6 +695,7 @@ fn help() {
     print("  check [path]                        Check a project or .tk file")
     print("  test [project] [--filter name]      Build and run independent tests/*.tk")
     print("  fmt [file.tk|file.tkc] [--check]    Format source or TKC, or check formatting")
+    print("  migrate FILE.tk [--check | -o FILE] Normalize compatible syntax without overwriting source")
     print("  clean [path]                        Remove Tick-generated build artifacts")
     print("  doctor                              Verify that native compilation works")
     print("  pack <name> <version> <source> <out.tkl> --source")
@@ -756,6 +758,10 @@ fn command_help(name: text): i32 {
     } elif text_util.text_eq(name,"fmt") {
         print("Usage: tick fmt [file.tk|file.tkc] [--check]")
         print("Print formatted source, or check formatting without modifying a file.")
+    } elif text_util.text_eq(name,"migrate") {
+        print("Usage: tick migrate FILE.tk [--check | -o FILE]")
+        print("Normalize let mut to mut and elif to else if; preserve strings and comments.")
+        print("Print to stdout by default. Output files must not already exist.")
     } elif text_util.text_eq(name,"update") {
         print("Usage: tick update [--check | --rollback | --archive FILE SHA256]")
         print("Update the managed SDK; tick update LIBRARY or --all updates SDK libraries.")
@@ -1251,6 +1257,50 @@ fn scaffold(command: text, count: usize): i32 {
 }
 
 
+fn migrate_source(count: usize): i32 {
+    if count < 2 or count > 4 { return cli_error("migrate","expected a .tk file and optional --check or -o FILE") }
+    let path = arg_at(1) else { return 2 }
+    if not text_util.text_ends_with(path,".tk") { return cli_error("migrate","expected a .tk source file") }
+    mut check = false
+    mut destination: text? = none
+    if count > 2 {
+        let option = arg_at(2) else { return 2 }
+        if count == 3 and text_util.text_eq(option,"--check") {
+            check = true
+        } else if count == 4 and (text_util.text_eq(option,"-o") or text_util.text_eq(option,"--output")) {
+            let output_path = arg_at(3) else { return 2 }
+            destination = some(output_path)
+        } else { return cli_error("migrate","expected --check or -o FILE") }
+    }
+    let source = source_loader.read_path(path) else {
+        let _ = console.write_error("{path}: error: cannot read source\n")
+        return 1
+    }
+    mut output: u8[] = array_new()
+    let changed = migrate.normalize(source,output) else {
+        let _ = console.write_error("{path}: error: migration stopped; invalid token or allocation failure. Run tick check for syntax diagnostics.\n")
+        return 1
+    }
+    if check {
+        if changed {
+            let _ = console.write_error("{path}: syntax migration needed\n")
+            return 1
+        }
+        return 0
+    }
+    if has_text(destination) {
+        let path_out = destination else { return 1 }
+        if not host_io.write_new_file(path_out,output) {
+            let _ = console.write_error("{path_out}: error: cannot create new output file\n")
+            return 1
+        }
+        return 0
+    }
+    let normalized = text_from_utf8(output) else { return 1 }
+    let _ = console.write(normalized) else error cause { return 1 }
+    return 0
+}
+
 fn format_config(count: usize): i32 {
     mut path: text? = none
     mut check = false
@@ -1377,7 +1427,7 @@ fn has_command(name: text): bool {
     return text_util.text_eq(name, "init") or text_util.text_eq(name, "new") or
         text_util.text_eq(name, "build") or text_util.text_eq(name, "run") or
         text_util.text_eq(name, "check") or text_util.text_eq(name, "test") or text_util.text_eq(name,"eval") or text_util.text_eq(name,"repl") or text_util.text_eq(name,"bind-c") or
-        text_util.text_eq(name, "fmt") or text_util.text_eq(name, "clean") or text_util.text_eq(name, "doctor") or
+        text_util.text_eq(name, "fmt") or text_util.text_eq(name, "migrate") or text_util.text_eq(name, "clean") or text_util.text_eq(name, "doctor") or
         text_util.text_eq(name, "pack") or text_util.text_eq(name, "add") or text_util.text_eq(name, "outdated") or text_util.text_eq(name, "registry") or text_util.text_eq(name,"update") or text_util.text_eq(name,"libraries") or text_util.text_eq(name,"rollback")
 }
 
@@ -1480,7 +1530,7 @@ fn android_command(count: usize): i32 {
 }
 
 fn completions(shell: text): i32 {
-    let words = "init new android new-kernel build-kernel run-kernel emit-kernel-object build run check test fmt clean doctor pack add registry outdated update rollback libraries bind-c eval repl completions version help --update --version --help"
+    let words = "init new android new-kernel build-kernel run-kernel emit-kernel-object build run check test fmt migrate clean doctor pack add registry outdated update rollback libraries bind-c eval repl completions version help --update --version --help"
     if text_util.text_eq(shell,"fish") {
         print("complete -c tick -n '__fish_use_subcommand' -a '{words}'")
         print("complete -c tick -n '__fish_seen_subcommand_from registry' -a 'add check'")
@@ -1767,6 +1817,7 @@ fn main(): i32 {
     }
     if text_util.text_eq(name, "init") or text_util.text_eq(name, "new") { return scaffold(name, count) }
     if text_util.text_eq(name, "fmt") { return format_config(count) }
+    if text_util.text_eq(name, "migrate") { return migrate_source(count) }
     if text_util.text_eq(name, "pack") { return pack_command(count) }
     if text_util.text_eq(name,"--update") { return sdk_update(count) }
     if text_util.text_eq(name,"completions") and count == 2 {

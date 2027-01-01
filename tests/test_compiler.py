@@ -4446,3 +4446,30 @@ fn second(): bool { return true }
 fn main(): i32 { print(first())\n return 0 }
 ''')
     assert_run(p.build_binary("good"),0,b"1\n")
+
+@test
+def beta2_migrate_compatible_syntax():
+    original = '''fn main() {
+    let mut x = 1
+    if false { x = 2 } elif true { x = 3 }
+    // let mut elif
+    print("let mut elif")
+    print(x)
+}
+'''
+    expected = original.replace("    let mut x", "    mut x").replace("} elif true", "} else if true")
+    p = Scratch(original)
+    result = p.run_tick(["migrate","main.tk"])
+    assert result.returncode == 0 and result.stdout.decode() == expected, diagnostics(result)
+    assert (p.path/"main.tk").read_text() == original
+    assert p.run_tick(["migrate","main.tk","--check"]).returncode == 1
+    result = p.run_tick(["migrate","main.tk","-o","new.tk"])
+    assert result.returncode == 0, diagnostics(result)
+    assert (p.path/"new.tk").read_text() == expected
+    assert p.run_tick(["migrate","new.tk","--check"]).returncode == 0
+    assert p.run_tick(["migrate","main.tk","-o","new.tk"]).returncode != 0
+    p.write("main.tk", expected)
+    assert_run(p.build_binary("migrated"),0,b"let mut elif\n3\n")
+    p.write("main.tk", 'fn main() { print("unterminated) }')
+    result = p.run_tick(["migrate","main.tk","-o","broken.tk"])
+    assert result.returncode != 0 and not (p.path/"broken.tk").exists()

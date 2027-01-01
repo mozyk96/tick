@@ -1,0 +1,51 @@
+use project.lexer
+use project.text_util
+
+fn copy_range(source: text, start: usize, end: usize, output: ref mut u8[]): bool {
+    for i in start..end {
+        let byte = text_byte(source, i) else { return false }
+        if not array_push(output, byte) { return false }
+    }
+    return true
+}
+
+fn horizontal_space(source: text, start: usize, end: usize): bool {
+    for i in start..end {
+        let byte = text_byte(source, i) else { return false }
+        if byte != 32 and byte != 9 { return false }
+    }
+    return true
+}
+
+// Normalize only unambiguous, equivalent keyword spellings. Trivia and
+// string literals are copied verbatim. No partial result escapes on failure.
+public fn normalize(source: text, output: ref mut u8[]): bool? {
+    mut cursor: usize = 0
+    mut changed = false
+    while true {
+        let item = lexer.next_lexeme(source, cursor)
+        let kind = item.token.kind
+        if kind >= 224 { return none }
+        if not copy_range(source, cursor, item.start, output) { return none }
+        if kind == 0 { return some(changed) }
+        let end = lexer.token_end(item.token)
+        if kind == 148 {
+            if not text_util.bytes_push_text(output, "else if") { return none }
+            changed = true
+            cursor = end
+        } else if kind == 132 {
+            let following = lexer.next_lexeme(source, end)
+            if following.token.kind == 134 and horizontal_space(source, end, following.start) {
+                if not text_util.bytes_push_text(output, "mut") { return none }
+                changed = true
+                cursor = lexer.token_end(following.token)
+            } else {
+                if not copy_range(source, item.start, end, output) { return none }
+                cursor = end
+            }
+        } else {
+            if not copy_range(source, item.start, end, output) { return none }
+            cursor = end
+        }
+    }
+}
