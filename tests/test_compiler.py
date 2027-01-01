@@ -3587,3 +3587,38 @@ printf 'mock VM invoked\n'
     assert result.returncode == 0 and b"mock VM invoked" in result.stdout, diagnostics(result)
     assert not list(project.path.glob(".tick-vm-*"))
     assert not (project.path/"kernel.elf").exists()
+
+@test
+def tick20_inferred_main_and_type_diagnostics():
+    p = Scratch('fn main() { return 7 }')
+    assert_run(p.build_binary("status"), 7, b"")
+    p.write("main.tk", 'fn main() {\n if false { return 1 }\n print("ok")\n}')
+    assert_run(p.build_binary("fallthrough"), 0, b"ok\n")
+    p.write("main.tk", 'fn main() { return true }')
+    result = p.run_tick(["check", "main.tk"])
+    assert result.returncode == 1 and "expected i32, found bool" in diagnostics(result), diagnostics(result)
+    p.write("main.tk", 'fn f() { return 1 }\nfn identity(value: text) { return value }\nfn main() { print(identity("hi"))\n print(f()) }')
+    assert_run(p.build_binary("inferred"), 0, b"hi\n1\n")
+    p.write("main.tk", 'fn f(): void { return 1 }\nfn main() {}')
+    result = p.run_tick(["check", "main.tk"])
+    assert result.returncode == 1 and "expected void, found i32" in diagnostics(result), diagnostics(result)
+
+@test
+def tick20_manifest_diagnostics():
+    p = Scratch()
+    p.write("project.tkc", '{\n project: { name: "test" }\n build: { target "x" }\n}\n')
+    result = p.run_tick(["check"])
+    assert result.returncode == 1 and "project.tkc:3:" in diagnostics(result) and "expected ':' or '='" in diagnostics(result), diagnostics(result)
+    p.write("project.tkc", '{\n project: { name: "test" }\n build: { target: {target: "x"} }\n}\n')
+    result = p.run_tick(["check"])
+    assert result.returncode == 1 and "project.tkc:3:" in diagnostics(result) and "$.build.target: expected string, found object" in diagnostics(result), diagnostics(result)
+
+@test
+def tick20_native_expression_repl():
+    p = Scratch()
+    result = p.run_tick(["eval", "6 * 7"])
+    assert result.returncode == 0 and b"42" in result.stdout.splitlines(), diagnostics(result)
+    result = p.run_tick(["repl"], stdin=b"2 + 3\ntrue\n:quit\n")
+    assert result.returncode == 0 and b"5" in result.stdout.splitlines() and b"true" in result.stdout.splitlines(), diagnostics(result)
+    result = p.run_tick(["eval", "1 / 0"])
+    assert result.returncode != 0 and "E303" in diagnostics(result), diagnostics(result)

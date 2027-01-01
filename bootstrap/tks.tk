@@ -156,6 +156,33 @@ fn charge(steps: ref mut usize[]): bool {
     return array_set(steps, 0, next)
 }
 
+fn kind_name(kind: u8): text {
+    if kind == tkc_parse.object_kind() { return "object" }
+    if kind == tkc_parse.array_kind() { return "array" }
+    if kind == tkc_parse.string_kind() { return "string" }
+    if kind == tkc_parse.number_kind() { return "number" }
+    if kind == tkc_parse.bool_kind() { return "boolean" }
+    if kind == tkc_parse.null_kind() { return "null" }
+    if kind == tkc_parse.unit_kind() { return "unit" }
+    return "unknown type"
+}
+
+fn located(problem: diag.Diag?, start: usize): diag.Diag? {
+    let issue = problem else { return none }
+    if issue.start != 0 or issue.end != 0 { return problem }
+    return some(diag.make(issue.module_id,issue.code,start,tkc_parse.step(start),issue.message))
+}
+
+fn key_position(container: tkc_parse.Value, name: text, members: ref tkc_parse.Member[]): usize {
+    mut link = container.first
+    while link != 0 {
+        let item = array_get(members,link) else { return 0 }
+        if text_util.text_eq(item.key,name) { return item.start }
+        link = item.next
+    }
+    return 0
+}
+
 fn check(id: usize, schema: usize, path: text, values: ref tkc_parse.Value[], members: ref tkc_parse.Member[],
     schema_values: ref tkc_parse.Value[], schema_members: ref tkc_parse.Member[], rules: ref Rule[],
     steps: ref mut usize[]): diag.Diag? {
@@ -171,7 +198,9 @@ fn check(id: usize, schema: usize, path: text, values: ref tkc_parse.Value[], me
     }
     if rule.kind < 8 {
         if value.kind == rule.kind { return none }
-        return mismatch(path, "value does not have the type required by the schema")
+        let expected = kind_name(rule.kind)
+        let found = kind_name(value.kind)
+        return mismatch(path, "expected {expected}, found {found}")
     }
     let container = array_get(schema_values, schema) else { return schema_error("invalid schema arena") }
     if rule.kind == 11 {
@@ -185,7 +214,7 @@ fn check(id: usize, schema: usize, path: text, values: ref tkc_parse.Value[], me
             let suffix = text_util.text_cat3("[", number, "]") else { return exhausted() }
             let nested = text_util.text_cat(path, suffix) else { return exhausted() }
             let failure = check(item.value, inner.value, nested, values, members, schema_values, schema_members, rules, steps)
-            if semantic.has_error(failure) { return failure }
+            if semantic.has_error(failure) { return located(failure,item.start) }
             index = tkc_parse.step(index)
             link = item.next
         }
@@ -205,7 +234,7 @@ fn check(id: usize, schema: usize, path: text, values: ref tkc_parse.Value[], me
             return mismatch(nested, "missing required field")
         }
         let failure = check(actual, field.value, nested, values, members, schema_values, schema_members, rules, steps)
-        if semantic.has_error(failure) { return failure }
+        if semantic.has_error(failure) { return located(failure,key_position(value,name,members)) }
     }
     link = value.first
     while link != 0 {
@@ -217,7 +246,8 @@ fn check(id: usize, schema: usize, path: text, values: ref tkc_parse.Value[], me
         if not text_util.text_ends_with(item.key, "?") and has_id(tkc_parse.find(container, item.key, schema_members)) {
             continue
         }
-        return mismatch(path, "unexpected field")
+        let nested = text_util.text_cat3(path,".",item.key) else { return exhausted() }
+        return located(mismatch(nested,"unexpected field"),item.start)
     }
     return none
 }

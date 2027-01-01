@@ -54,6 +54,7 @@ seed="$work/$seed_name"
 
 # Each generation must recompile the source, even in a cache-enabled shell.
 unset TICK_CACHE_DIR
+export TICK_STDLIB="$root/stdlib"
 # Omit host-specific CRT debug paths from the fixed point.
 export TICK_SEED_CC="${TICK_LINUX64_LINKER:-${TICK_LINKER:-cc}}"
 export TICK_LINUX64_LINKER="$root/bootstrap/seed_linker.sh"

@@ -40,6 +40,7 @@ fn bounds(window: gpu.Window): tlgp.Rect {
 }
 
 fn try_source(path: text): text? {
+    if strings.equal(path,"") { return some("Column {{}}") }
     let source = file(path,1048576) else error cause { return none }
     return some(source)
 }
@@ -50,7 +51,7 @@ fn elapsed(start: u64): f32 {
     return f32(u32(ms & 0xffffffff))/1000.0
 }
 
-fn loop_window(window: gpu.Window, path: text, shader_path: text, shader_name: text, fps: u32, palette: theme.Palette, quality: u8): i32 {
+fn loop_window(window: gpu.Window, path: text, shader_path: text, shader_name: text, fps: u32, palette: theme.Palette, quality: u8, cli: bool, on_action: fn(text): void): i32 {
     let mut source = try_source(path) else { return 3 }
     let mut attempted = source
     let mut effects: gui.Effect[] = array_new()
@@ -64,7 +65,7 @@ fn loop_window(window: gpu.Window, path: text, shader_path: text, shader_name: t
     if not bindings.push(gld.Binding("count","0")) or not bindings.push(gld.Binding("motion","true")) or not bindings.push(gld.Binding("amount","65")) { return 6 }
     if not bindings.push(gld.Binding("menu-open","false")) { return 6 }
     let mut arg: usize = 5
-    while arg < arg_count() {
+    while cli and arg < arg_count() {
         let key = arg_at(arg) else { break }
         let next = checked_add(arg,usize(1)) else { return 6 }
         let value = arg_at(next) else { return 6 }
@@ -185,21 +186,21 @@ fn loop_window(window: gpu.Window, path: text, shader_path: text, shader_name: t
                 let _ = gpu.maximize(window,maximized)
                 continue
             }
-            if strings.equal(action,"toggle-menu") {
+            if cli and strings.equal(action,"toggle-menu") {
                 menu_open = not menu_open
                 if not gld.set_binding(bindings,"menu-open",if menu_open { "true" } else { "false" }) { return 11 }
                 if not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 11 }
                 state = glide.initial_state()
                 continue
             }
-            if strings.equal(action,"increment") or strings.equal(action,"decrement") {
+            if cli and (strings.equal(action,"increment") or strings.equal(action,"decrement")) {
                 let next = if strings.equal(action,"increment") { checked_add(counter,i64(1)) } else { checked_sub(counter,i64(1)) }
                 counter = next else counter
                 let count = strings.format_i64(counter) else error cause { return 11 }
                 if not array_set(bindings,0,gld.Binding("count",count)) { return 11 }
                 if not reload(source,bounds(window),bindings,widgets,actions,effects,palette) { return 11 }
                 state = glide.initial_state()
-            } else { print(action) }
+            } else { on_action(action) }
         }
         let now = time.monotonic_millis() else { return 8 }
         let interval = checked_sub(now,last_reload) else 0
@@ -273,6 +274,28 @@ fn reload_shader(window: gpu.Window, source: text, name: text, effects: ref mut 
     return gpu.delete_shader(window,old.shader)
 }
 
+fn print_action(action: text) { print(action) }
+
+// Shared application lifecycle: opening, configuring, rendering, events,
+// input, reload and deterministic cleanup are all owned by Glide.
+public fn run_window(title: text, width: u32, height: u32, path: text, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool, on_action: fn(text): void): i32 {
+    if width == 0 or height == 0 or fps > 1000 { print("Glide: invalid window size or frame rate")
+        return 1 }
+    let palette = theme.named(palette_name) else { print("Glide: unknown theme {palette_name}")
+        return 1 }
+    if not gpu.backend_supported(backend) { print("Glide: graphics backend unavailable: {backend}")
+        return 2 }
+    let options = gpu.config(backend,adapter,hardware)
+    let window = gpu.open_configured(title,width,height,options) else error cause {
+        print("Glide: could not open window (error {cause.code})")
+        print(gpu.last_error() else "")
+        return 2
+    }
+    defer gpu.close_if_open(window)
+    if fps != 0 { let _ = gpu.vsync(window,false) }
+    return loop_window(window,path,"","",fps,palette,1,false,on_action)
+}
+
 public fn run(): i32 {
     let path = arg_at(0) else { return 1 }
     if strings.equal(path,"--list-gpus") {
@@ -310,5 +333,5 @@ public fn run(): i32 {
     defer gpu.close_if_open(window)
     print(gpu.renderer(window) else "unknown GPU renderer")
     if fps != 0 { let _ = gpu.vsync(window,false) }
-    return loop_window(window,path,shader_path,shader_name,fps,palette,quality)
+    return loop_window(window,path,shader_path,shader_name,fps,palette,quality,true,print_action)
 }

@@ -1,0 +1,5 @@
+Column {
+    background: #181818
+    padding: 20
+    Text { text: "Side"; font-size: 24; color: white }
+}

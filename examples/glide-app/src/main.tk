@@ -1,0 +1,5 @@
+use std.glide.app as glide
+
+fn main() {
+    return glide.run("Side", width: 1000, height: 700, interface: "interface.gld", backend: "vulkan")
+}

@@ -54,6 +54,7 @@ MODULES = {
     "cpu_native": "Explicit AMD64 CPUID, XCR0 and timestamp counter interface",
     "tlgp": "Portable software raster graphics",
     "tlgp_gpu": "Native GPU windows, drawing, shader effects and text",
+    "glide_app": "High-level window lifecycle and application actions",
     "glide_runner": "Shared Linux and Win64 GLD application runner",
     "glide_theme": "Custom Glide palettes and named light/dark themes",
     "glide_layout": "Row, column and grid geometry helpers",
@@ -152,7 +153,7 @@ def reference():
         imports = "\n".join(re.findall(r"^use .+$", source, re.M))
         if len(list(declarations(source))) != len(re.findall(r"^(?:pub|public) ", source, re.M)):
             raise ValueError(path)
-        namespace = name.replace("_", ".") if name.startswith("net_") or name in {"mem_mmio", "sys_state", "sys_interrupt", "mem_paging", "sys_pci", "sys_acpi", "boot_limine", "sys_kernel", "cpu_native", "mem_raw", "mem_address", "mem_mapping", "glide_runner", "bits_wide", "binary_wide", "tlgp_font", "tlgp_image", "tlgp_terminal", "tlgp_gpu", "glide_gld", "glide_gpu", "glide_theme", "glide_widgets", "glide_layout", "glide_navigation", "glide_effects", "glide_dialogs", "glide_motion", "glide_animation", "glide_focus", "glide_input", "phys_world", "phys_rigid2", "phys_rigid3", "math_formula", "compress_deflate", "archive_zip", "tlgp_scene"} else name
+        namespace = name.replace("_", ".") if name.startswith("net_") or name in {"mem_mmio", "sys_state", "sys_interrupt", "mem_paging", "sys_pci", "sys_acpi", "boot_limine", "sys_kernel", "cpu_native", "mem_raw", "mem_address", "mem_mapping", "glide_runner", "glide_app", "bits_wide", "binary_wide", "tlgp_font", "tlgp_image", "tlgp_terminal", "tlgp_gpu", "glide_gld", "glide_gpu", "glide_theme", "glide_widgets", "glide_layout", "glide_navigation", "glide_effects", "glide_dialogs", "glide_motion", "glide_animation", "glide_focus", "glide_input", "phys_world", "phys_rigid2", "phys_rigid3", "math_formula", "compress_deflate", "archive_zip", "tlgp_scene"} else name
         sections += [f"## {name}", f"{title} · `use std.{namespace}` · [Source](../{path})", "```tick\n" + (imports + "\n\n" if imports else "") + names + "\n```"]
     return "\n\n".join(sections) + "\n"
 

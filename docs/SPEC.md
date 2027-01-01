@@ -540,6 +540,24 @@ Assignments are statements, not expressions. Compound forms are `+=`, `-=`,
 `*=`, `/=`, `%=`, `**=`, `&=`, `|=`, `^=`, `<<=`, and `>>=`; their ordinary
 operator restrictions still apply, so `**=` cannot use a mutable base.
 
+### Inferred function results (2.0 development)
+
+An unannotated root `main()` with a valued return has an `i32` exit status;
+falling through that inferred entry returns zero. A root main with no
+valued return retains its void behavior. Explicit result annotations
+retain their original checking rules.
+
+Ordinary unannotated functions infer a result from supported scalar
+literals, typed parameters, explicit scalar conversions, and comparison
+or logical expressions. Complex expressions that cannot be inferred still
+require an explicit result type; public interfaces and foreign ABI
+declarations should remain explicitly typed. Inference does not authorize
+unchecked numeric conversions or bypass range, ownership, and return-path
+checks.
+
+The existing optional type `T?` and typed `Result<T, E>` below are the
+canonical representations; they do not require additional wrappers.
+
 ### Optional values
 
 `T?` is implemented for unconstrained scalar and structure values. Its internal

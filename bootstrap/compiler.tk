@@ -1,4 +1,5 @@
 // Linux x86-64 bootstrap entry point.
+use std.io as console
 use project.android_profile
 use project.artifacts
 use project.build_cache
@@ -286,7 +287,15 @@ fn link(object: text, executable: text, libraries: ref text[], settings: Setting
         let input = explicit_path(path) else { return false }
         if not array_push(args, input) { return false }
     }
-    if settings.graphics and settings.windows {
+    // A high-level Glide application need not repeat a graphics choice in its manifest.
+    // Explicit native adapter links used by the legacy build scripts remain supported.
+    mut explicit_graphics = false
+    for i in 0..array_len(libraries) {
+        let item = array_get(libraries,i) else { continue }
+        if text_util.text_ends_with(item,"/wayland_gpu.o") or text_util.text_ends_with(item,"/windows_dx.o") or text_util.text_eq(item,"wayland_gpu.o") or text_util.text_eq(item,"windows_dx.o") { explicit_graphics = true }
+    }
+    let graphics = (settings.graphics or (compiled.system_libraries & 32) != 0) and not explicit_graphics
+    if graphics and settings.windows {
         let sdk = host_io.environment("TICK_STDLIB") else { print("error: TICK_STDLIB required to link TLGP")
             return false }
         let adapter = text_util.path_join(sdk,"../native/tlgp/windows_dx.o") else { return false }
@@ -297,7 +306,7 @@ fn link(object: text, executable: text, libraries: ref text[], settings: Setting
             not array_push(args,"-ldxgi") or not array_push(args,"-ld3dcompiler") or not array_push(args,"-lgdi32") or
             not array_push(args,"-luser32") or not array_push(args,"-lole32") or not array_push(args,"-luuid") or not array_push(args,"-lstdc++") { return false }
     }
-    if settings.graphics and not settings.windows and not compiled.kernel_entry {
+    if graphics and not settings.windows and not compiled.kernel_entry {
         let sdk = host_io.environment("TICK_STDLIB") else { print("error: TICK_STDLIB required to link TLGP")
             return false }
         let adapter = text_util.path_join(sdk,"../native/tlgp/wayland_gpu.o") else { return false }
@@ -637,6 +646,8 @@ fn help() {
     print("  add <library.tkl|GitHub URL[@pin]>   Add a library to project.tkc and tick.lock")
     print("  --update [--check | --rollback]     Update or restore a managed Linux SDK")
     print("  --update --archive FILE SHA256      Use a verified local SDK archive")
+    print("  eval <expression>                   Compile and evaluate one expression")
+    print("  repl                                Experimental expression console")
     print("  completions <bash|fish|zsh>         Print shell completions")
     print("  update <index> <name> <version>     Upgrade one locked registry library")
     print("  libraries                           List installed SDK libraries")
@@ -801,8 +812,7 @@ fn command(name: text, count: usize): i32 {
     let located = project.locate(input, targets)
     if semantic.has_error(located.error) {
         let error = located.error else { return 1 }
-        let message = error.message
-        print("error: {message}")
+        print(project.render_error(located,error))
         return 1
     }
     if clean { return artifacts.clean(located.root) }
@@ -853,7 +863,7 @@ fn graphics_target(backend: text, name: text): bool {
     }
     if text_util.text_eq(backend,"auto") and windows_target(name) { return true }
     if (text_util.text_eq(backend,"auto") or text_util.text_eq(backend,"opengl") or text_util.text_eq(backend,"gles") or text_util.text_eq(backend,"vulkan")) and linux_target(name) { return true }
-    print("error: graphics backend {backend} is not implemented for {name} in RC.3")
+    print("error: graphics backend {backend} is not implemented for {name} ")
     return false
 }
 
@@ -1150,7 +1160,7 @@ fn doctor(): i32 {
 fn has_command(name: text): bool {
     return text_util.text_eq(name, "init") or text_util.text_eq(name, "new") or
         text_util.text_eq(name, "build") or text_util.text_eq(name, "run") or
-        text_util.text_eq(name, "check") or text_util.text_eq(name, "test") or
+        text_util.text_eq(name, "check") or text_util.text_eq(name, "test") or text_util.text_eq(name,"eval") or text_util.text_eq(name,"repl") or
         text_util.text_eq(name, "fmt") or text_util.text_eq(name, "clean") or text_util.text_eq(name, "doctor") or
         text_util.text_eq(name, "pack") or text_util.text_eq(name, "add") or text_util.text_eq(name, "outdated") or text_util.text_eq(name, "registry")
 }
@@ -1254,7 +1264,7 @@ fn android_command(count: usize): i32 {
 }
 
 fn completions(shell: text): i32 {
-    let words = "init new android new-kernel build-kernel run-kernel emit-kernel-object build run check test fmt clean doctor pack add registry outdated update rollback libraries completions version help --update --version --help"
+    let words = "init new android new-kernel build-kernel run-kernel emit-kernel-object build run check test fmt clean doctor pack add registry outdated update rollback libraries eval repl completions version help --update --version --help"
     if text_util.text_eq(shell,"fish") {
         print("complete -c tick -n '__fish_use_subcommand' -a '{words}'")
         print("complete -c tick -n '__fish_seen_subcommand_from registry' -a 'add check'")
@@ -1264,6 +1274,53 @@ fn completions(shell: text): i32 {
         print("compdef '_arguments \"1:command:({words})\" \"*:file:_files\"' tick")
     } else { print("error: choose bash, fish or zsh")
         return 2 }
+    return 0
+}
+
+// A small native expression REPL: each expression is compiled and executed
+// once with the normal type and safety checks. No hidden replay of old code.
+fn eval_expression(expression: text): i32 {
+    if not linux_target(host_io.host_target()) { print("error: eval is currently supported on Linux x86-64")
+        return 2 }
+    if text_len(expression) == 0 or text_len(expression) > 65536 { print("error: expression must contain 1 to 65536 bytes")
+        return 2 }
+    let directory = host_io.reserve_directory("/tmp",".tick-eval-") else { return 1 }
+    let path = text_util.path_join(directory,"expression.tk") else { return 1 }
+    mut data: u8[] = array_new()
+    let written = text_util.bytes_push_text(data,"fn main() {{\n    print(") and text_util.bytes_push_text(data,expression) and text_util.bytes_push_text(data,")\n}}\n") and host_io.write_file(path,data)
+    mut status: i32 = 1
+    if written {
+        let settings = Settings(0,false,x86_cpu.Cpu(0,false),"generic",false,false,false,"",false,false,false,loader.default_limits())
+        let args: text[] = array_new()
+        let libraries: text[] = array_new()
+        status = build(path,directory,none,true,args,libraries,settings)
+    }
+    let removed = host_io.remove_file(path)
+    let cleaned = host_io.remove_directory(directory)
+    if not removed or not cleaned { return 1 }
+    return status
+}
+
+fn repl(): i32 {
+    if not linux_target(host_io.host_target()) { print("error: repl is currently supported on Linux x86-64")
+        return 2 }
+    print("Tick expression REPL (experimental): expressions run independently; :quit to exit.")
+    let mut buffer = zero_bytes(2048)
+    let mut state: usize[2] = [0,0]
+    while true {
+        print("tick>")
+        let input = console.read_line(buffer,state,65536) else error cause {
+            print("error: could not read expression (error {cause.code})")
+            if cause.code == 1 or cause.code == 3 { return 1 }
+            continue
+        }
+        let line = input else { return 0 }
+        if text_util.text_eq(line,":quit") or text_util.text_eq(line,":q") { return 0 }
+        if text_util.text_eq(line,":help") { print("Enter a Tick expression; :quit exits. Variables are not retained between expressions.")
+            continue }
+        if text_len(line) == 0 { continue }
+        let _status = eval_expression(line)
+    }
     return 0
 }
 
@@ -1290,6 +1347,15 @@ fn main(): i32 {
             help()
             return 0
         }
+    }
+    if text_util.text_eq(name,"eval") {
+        if count != 2 { return usage() }
+        let expression = arg_at(1) else { return 2 }
+        return eval_expression(expression)
+    }
+    if text_util.text_eq(name,"repl") {
+        if count != 1 { return usage() }
+        return repl()
     }
     if text_util.text_eq(name, "doctor") {
         if count != 1 { return usage() }

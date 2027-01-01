@@ -2,7 +2,7 @@
 
 Use the [SDK guide](SDK.md) for error codes, limits, platform support and resource lifetimes. Set `TICK_STDLIB` to the absolute path of `stdlib`. Each section names its canonical `use std.name` import. A public `call` also accepts the import qualifier as its function name. Qualified record types use `.`. The signatures below omit implementation bodies.
 
-[sys](#sys) · [mem_mmio](#mem_mmio) · [android](#android) · [sys_state](#sys_state) · [sys_interrupt](#sys_interrupt) · [mem_paging](#mem_paging) · [sys_pci](#sys_pci) · [sys_acpi](#sys_acpi) · [boot_limine](#boot_limine) · [sys_kernel](#sys_kernel) · [file](#file) · [files](#files) · [io](#io) · [stream](#stream) · [phys](#phys) · [phys_world](#phys_world) · [phys_rigid2](#phys_rigid2) · [phys_rigid3](#phys_rigid3) · [compress_deflate](#compress_deflate) · [archive_zip](#archive_zip) · [glide_animation](#glide_animation) · [glide_focus](#glide_focus) · [glide_input](#glide_input) · [tlgp_scene](#tlgp_scene) · [glide_motion](#glide_motion) · [math](#math) · [math_formula](#math_formula) · [text](#text) · [time](#time) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem_address](#mem_address) · [mem_raw](#mem_raw) · [mem_mapping](#mem_mapping) · [mem](#mem) · [bits](#bits) · [bits_wide](#bits_wide) · [binary](#binary) · [binary_wide](#binary_wide) · [cpu](#cpu) · [cpu_native](#cpu_native) · [tlgp](#tlgp) · [tlgp_gpu](#tlgp_gpu) · [glide_runner](#glide_runner) · [glide_theme](#glide_theme) · [glide_layout](#glide_layout) · [glide_navigation](#glide_navigation) · [glide_effects](#glide_effects) · [glide_dialogs](#glide_dialogs) · [glide_widgets](#glide_widgets) · [glide_gpu](#glide_gpu) · [tlgp_image](#tlgp_image) · [tlgp_font](#tlgp_font) · [tlgp_terminal](#tlgp_terminal) · [glide](#glide) · [glide_gld](#glide_gld) · [device](#device) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_core](#net_core) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_scoped](#net_scoped) · [net_http](#net_http) · [net_http_fields](#net_http_fields) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
+[sys](#sys) · [mem_mmio](#mem_mmio) · [android](#android) · [sys_state](#sys_state) · [sys_interrupt](#sys_interrupt) · [mem_paging](#mem_paging) · [sys_pci](#sys_pci) · [sys_acpi](#sys_acpi) · [boot_limine](#boot_limine) · [sys_kernel](#sys_kernel) · [file](#file) · [files](#files) · [io](#io) · [stream](#stream) · [phys](#phys) · [phys_world](#phys_world) · [phys_rigid2](#phys_rigid2) · [phys_rigid3](#phys_rigid3) · [compress_deflate](#compress_deflate) · [archive_zip](#archive_zip) · [glide_animation](#glide_animation) · [glide_focus](#glide_focus) · [glide_input](#glide_input) · [tlgp_scene](#tlgp_scene) · [glide_motion](#glide_motion) · [math](#math) · [math_formula](#math_formula) · [text](#text) · [time](#time) · [collections](#collections) · [sequence](#sequence) · [sync](#sync) · [random](#random) · [mem_address](#mem_address) · [mem_raw](#mem_raw) · [mem_mapping](#mem_mapping) · [mem](#mem) · [bits](#bits) · [bits_wide](#bits_wide) · [binary](#binary) · [binary_wide](#binary_wide) · [cpu](#cpu) · [cpu_native](#cpu_native) · [tlgp](#tlgp) · [tlgp_gpu](#tlgp_gpu) · [glide_app](#glide_app) · [glide_runner](#glide_runner) · [glide_theme](#glide_theme) · [glide_layout](#glide_layout) · [glide_navigation](#glide_navigation) · [glide_effects](#glide_effects) · [glide_dialogs](#glide_dialogs) · [glide_widgets](#glide_widgets) · [glide_gpu](#glide_gpu) · [tlgp_image](#tlgp_image) · [tlgp_font](#tlgp_font) · [tlgp_terminal](#tlgp_terminal) · [glide](#glide) · [glide_gld](#glide_gld) · [device](#device) · [bytes](#bytes) · [crypto](#crypto) · [sha512](#sha512) · [hex](#hex) · [base64](#base64) · [aes_gcm](#aes_gcm) · [entropy](#entropy) · [json](#json) · [toml](#toml) · [toml_value](#toml_value) · [net](#net) · [net_addr](#net_addr) · [net_core](#net_core) · [net_dns](#net_dns) · [net_tcp](#net_tcp) · [net_udp](#net_udp) · [net_scoped](#net_scoped) · [net_http](#net_http) · [net_http_fields](#net_http_fields) · [net_http_server](#net_http_server) · [hw](#hw) · [testing](#testing)
 
 ## Examples
 
@@ -1832,6 +1832,17 @@ public fn clipboard_read(window: Window): text?
 public fn svg(window: Window,bounds: tlgp.Rect,source: text,tint: tlgp.Color? = none): bool
 ```
 
+## glide_app
+
+High-level window lifecycle and application actions · `use std.glide.app` · [Source](../stdlib/glide_app.tk)
+
+```tick
+use std.glide.runner as runner
+
+public fn run(title: text, width: u32 = 800, height: u32 = 600, interface: text = "", backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32
+public fn run_with_actions(title: text, interface: text, on_action: fn(text): void, width: u32 = 800, height: u32 = 600, backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32
+```
+
 ## glide_runner
 
 Shared Linux and Win64 GLD application runner · `use std.glide.runner` · [Source](../stdlib/glide_runner.tk)
@@ -1851,6 +1862,7 @@ use std.file
 use std.text as strings
 use std.time
 
+public fn run_window(title: text, width: u32, height: u32, path: text, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool, on_action: fn(text): void): i32
 public fn run(): i32
 ```
 

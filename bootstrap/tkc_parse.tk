@@ -25,6 +25,7 @@ public struct Member {
     public key: text
     public value: usize
     public next: usize
+    public start: usize
 }
 
 public struct Parsed {
@@ -348,6 +349,9 @@ fn collection_items(source: text, start: usize, depth: u8, schema: bool, kind: u
     mut last: usize = 0
     mut count: usize = 0
     while byte(source, pos) != end {
+        if byte(source,pos) == 255 {
+            return error(pos,if kind == object_kind() { "unclosed object; expected '}}'" } else { "unclosed array; expected ']'" })
+        }
         let key_pos = pos
         mut name = ""
         mut previous = last
@@ -377,7 +381,7 @@ fn collection_items(source: text, start: usize, depth: u8, schema: bool, kind: u
         let item = value(source, pos, child_depth, schema, values, members)
         if semantic.has_error(item.error) { return item }
         if array_len(members) >= node_limit() { return node_error(item.next) }
-        let added = add_member(previous, name, item.value, following, members) else { return limit(item.next) }
+        let added = add_member(previous, name, item.value, following, key_pos, members) else { return limit(item.next) }
         if previous == 0 { first = added }
         if following == 0 { last = added }
         let advance = separator(source, item.next, end)
@@ -389,12 +393,12 @@ fn collection_items(source: text, start: usize, depth: u8, schema: bool, kind: u
     return append(values, Value(kind, "", "", first, count), next)
 }
 
-fn add_member(previous: usize, key: text, value: usize, following: usize, members: ref mut Member[]): usize? {
+fn add_member(previous: usize, key: text, value: usize, following: usize, start: usize, members: ref mut Member[]): usize? {
     let id = array_len(members)
-    if id >= node_limit() or not array_push(members, Member(key, value, following)) { return none }
+    if id >= node_limit() or not array_push(members, Member(key, value, following, start)) { return none }
     if previous != 0 {
         let old = array_get(members, previous) else { return none }
-        if not array_set(members, previous, Member(old.key, old.value, id)) { return none }
+        if not array_set(members, previous, Member(old.key, old.value, id, old.start)) { return none }
     }
     return some(id)
 }
@@ -412,7 +416,7 @@ public fn insert_field(object: usize, key: text, value: usize, values: ref mut V
         previous = link
         link = member.next
     }
-    let inserted = add_member(previous, key, value, link, members) else { return false }
+    let inserted = add_member(previous, key, value, link, 0, members) else { return false }
     let first = if previous == 0 { inserted } else { container.first }
     let count = checked_add(container.count, 1) else { return false }
     return array_set(values, object, Value(container.kind, container.scalar, container.unit, first, count))
@@ -453,7 +457,7 @@ public fn document(source: text, schema: bool, values: ref mut Value[], members:
     if array_len(values) != 0 or array_len(members) != 0 {
         return limit(0)
     }
-    if not array_push(members, Member("", 0, 0)) { return limit(0) }
+    if not array_push(members, Member("", 0, 0, 0)) { return limit(0) }
     let space = trivia(source, 0)
     let failure = space.error else {
         let parsed = if implicit(source, space.next, schema) {

@@ -585,6 +585,7 @@ fn system_libraries(windows: bool, relocs: ref elf_object.Reloc[]): u8 {
         let reloc = array_get(relocs, i) else { return flags }
         if reloc.kind != 3 { continue }
         let name = reloc.name
+        if text_util.text_starts_with(name,"tlgp_native_") { flags = flags | 32 }
         if not windows {
             if libm_symbol(name) { flags = flags | 4 }
             if text_util.text_eq(name, "pthread_create") or text_util.text_eq(name, "pthread_join") {

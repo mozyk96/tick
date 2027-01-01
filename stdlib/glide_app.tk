@@ -1,0 +1,12 @@
+// The high-level Glide application API. TLGP is an implementation detail.
+use std.glide.runner as runner
+
+fn ignore_action(action: text) {}
+
+public fn run(title: text, width: u32 = 800, height: u32 = 600, interface: text = "", backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32 {
+    return runner.run_window(title,width,height,interface,backend,adapter,theme,fps,hardware,ignore_action)
+}
+
+public fn run_with_actions(title: text, interface: text, on_action: fn(text): void, width: u32 = 800, height: u32 = 600, backend: text = "auto", adapter: text = "auto", theme: text = "dark", fps: u32 = 60, hardware: bool = true): i32 {
+    return runner.run_window(title,width,height,interface,backend,adapter,theme,fps,hardware,on_action)
+}

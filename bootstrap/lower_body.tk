@@ -316,10 +316,17 @@ public fn function(m: loader.Module, sig: semantic.Signature, pointer_bits: u8, 
     let flow = lowered.flow
     let budget_error = check_storage(m, decl.node, pointer_bits, frame_bytes, contracts, local_start)
     if semantic.has_error(budget_error) { return budget_error }
-    let missing = flow.live and sig.result.ty.kind != ir.ty_kind_void()
+    let implicit_status = m.id == 0 and text_util.text_eq(decl.name,"main") and decl.node.b == 0 and ir.ty_eq(sig.result.ty,ir.ty_i32())
+    let missing = flow.live and sig.result.ty.kind != ir.ty_kind_void() and not implicit_status
     if flow.live {
         let term = if missing { ir.term_unreachable() } else { ir.term_return() }
-        if not finish(blocks, flow, array_len(ops), term, 0, 0, 0) { return internal(m, body) }
+        mut value: usize = 0
+        if implicit_status {
+            let zero = lower_expr.emit(exprs, ir.expression(ir.ty_i32(), ir.k_int(), 0, m.id, body.end, body.end, 0, 0, 0, 0, ""))
+            if semantic.has_error(zero.error) { return zero.error }
+            value = zero.value.id
+        }
+        if not finish(blocks, flow, array_len(ops), term, value, 0, 0) { return internal(m, body) }
     }
     let block_count = checked_sub(array_len(blocks), block_start) else { return internal(m, body) }
     let missing_block = flow.block

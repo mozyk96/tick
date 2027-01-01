@@ -649,6 +649,39 @@ fn direct_call_hint(ctx: ExprContext, node: syntax_expr.Node, name: text, tokens
         return some(sig.result.ty)
 }
 
+// Describe the types in a mismatch instead of guessing that every mismatch is numeric.
+fn diagnostic_type(ty: ir.Ty, declarations: ref semantic.Declaration[]): text {
+    if ty.kind == ir.ty_kind_int() {
+        let bits = text_util.u64_to_text(u64(ty.bits)) else "?"
+        let prefix = if ty.signed { "i" } else { "u" }
+        return "{prefix}{bits}"
+    }
+    if ty.kind == ir.ty_kind_void() { return "void" }
+    if ty.kind == ir.ty_kind_bool() { return "bool" }
+    if ty.kind == ir.ty_kind_text() { return "text" }
+    if ty.kind == ir.ty_kind_char() { return "char" }
+    if ty.kind == ir.ty_kind_f32() { return "f32" }
+    if ty.kind == ir.ty_kind_f64() { return "f64" }
+    if ty.kind == ir.ty_kind_record() {
+        let item = array_get(declarations,ty.id) else { return "record" }
+        return item.name
+    }
+    if ty.kind == ir.ty_kind_opt() {
+        let inner = ir.ty_inner(ty) else { return "optional" }
+        let label = diagnostic_type(inner,declarations)
+        return "{label}?"
+    }
+    if ty.kind == ir.ty_kind_array() {
+        let inner = ir.ty_inner(ty) else { return "array" }
+        let label = diagnostic_type(inner,declarations)
+        return "{label}[]"
+    }
+    if ty.kind == ir.ty_kind_bytes() or ty.kind == ir.ty_kind_byte_ref() { return "byte buffer" }
+    if ty.kind == ir.ty_kind_function() { return "function" }
+    if ty.kind == ir.ty_kind_cptr() { return "C pointer" }
+    return "unknown type"
+}
+
 public fn expression(ctx: ExprContext, id: usize, expected: ir.Ty?, tokens: ref lexer.Lexeme[],
     nodes: ref syntax_expr.Node[], imports: ref loader.ImportEdge[], declarations: ref semantic.Declaration[],
     layouts: ref semantic.Layout[], fields: ref semantic.Field[], signatures: ref semantic.Signature[],
@@ -664,7 +697,15 @@ public fn expression(ctx: ExprContext, id: usize, expected: ir.Ty?, tokens: ref 
         if semantic.unit_scalar(ty, layouts) != none or semantic.unit_scalar(result.value.ty, layouts) != none {
             return error(ctx, node, "E_UNIT", "incompatible unit types; use an explicit conversion")
         }
-        return error(ctx, node, "E215", "type mismatch; implicit numeric conversions are not supported")
+        let wanted = diagnostic_type(ty,declarations)
+        let found = diagnostic_type(result.value.ty,declarations)
+        if ty.kind == ir.ty_kind_int() and result.value.ty.kind == ir.ty_kind_int() {
+            return error(ctx, node, "E215", "type mismatch: expected {wanted}, found {found}; use an explicit checked conversion")
+        }
+        if ty.kind == ir.ty_kind_void() {
+            return error(ctx, node, "E215", "type mismatch: expected void, found {found}; remove the value or declare a return type")
+        }
+        return error(ctx, node, "E215", "type mismatch: expected {wanted}, found {found}")
     }
     return result
 }

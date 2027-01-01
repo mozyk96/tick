@@ -1267,6 +1267,61 @@ fn function_attributes(source: text, start: usize): u8 {
     }
 }
 
+// Infer simple return expressions before lowering. This is deliberately
+// conservative: no cross-function guessing, implicit cast, or ownership change.
+fn return_hint(m: loader.Module, id: usize, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], params: ref Parameter[], first: usize, pointer_bits: u8, depth: u8): ir.Ty? {
+    if depth >= 32 { return none }
+    let node = loader.mod_node(m,nodes,id) else { return none }
+    if node.tag == 3 { return some(ir.ty_i32()) }
+    if node.tag == 4 { return some(ir.ty_f64()) }
+    if node.tag == 5 { return some(ir.ty_text()) }
+    if node.tag == 153 { return some(ir.ty_char()) }
+    if node.tag == 144 or node.tag == 145 { return some(ir.ty_bool()) }
+    if node.tag == 2 {
+        let name = loader.token_text(m,tokens,node.label) else { return none }
+        for i in first..array_len(params) {
+            let p = array_get(params,i) else { return none }
+            if text_util.text_eq(p.name,name) and not ir.ty_is_region(p.contract.ty) { return some(p.contract.ty) }
+        }
+    }
+    if node.tag == 8 {
+        if node.op == 33 { return some(ir.ty_bool()) }
+        return return_hint(m,node.a,tokens,nodes,params,first,pointer_bits,depth + 1)
+    }
+    if node.tag == 9 {
+        if node.op == 60 or node.op == 62 or (node.op >= 164 and node.op <= 169) { return some(ir.ty_bool()) }
+    }
+    if node.tag == 6 and node.label == node.c and node.b == 1 {
+        let name = loader.token_text(m,tokens,node.label) else { return none }
+        if text_util.text_eq(name,"char") { return some(ir.ty_char()) }
+        let int = integer_type(name,pointer_bits)
+        if int != none { return int }
+        return float_type(name)
+    }
+    return none
+}
+
+fn inferred_result(m: loader.Module, node: syntax_expr.Node, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], params: ref Parameter[], first: usize, pointer_bits: u8): TypeResult {
+    mut inferred: ir.Ty? = none
+    mut index = node.c
+    while index > 1 {
+        index = index - 1
+        let item = loader.mod_node(m,nodes,index) else { break }
+        if item.start < node.start { break }
+        if item.tag != 23 or item.a == 0 { continue }
+        let hint = return_hint(m,item.a,tokens,nodes,params,first,pointer_bits,0) else { continue }
+        let previous = inferred
+        if previous != none {
+            let ty = previous else { return checked_type(ir.ty_void()) }
+            if not ir.ty_eq(ty,hint) {
+                return bad_type(report(m.id,item,"E_INFER","return expressions have different types; declare a result type explicitly"))
+            }
+        }
+        inferred = some(hint)
+    }
+    return checked_type(inferred else ir.ty_void())
+}
+
 public fn signature(decl: Declaration, modules: ref loader.Module[], tokens: ref lexer.Lexeme[],
     nodes: ref syntax_expr.Node[], imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref mut Layout[],
     fields: ref mut Field[], slots: ref mut u16[], signatures: ref mut Signature[], params: ref mut Parameter[], pointer_bits: u8): diag.Diag? {
@@ -1331,6 +1386,21 @@ public fn signature(decl: Declaration, modules: ref loader.Module[], tokens: ref
             return some(report(m.id, type_node, "E_FFI", "external results cannot carry a range contract"))
         }
         result = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_result_context())
+    }
+    if node.b == 0 and not native and not synthetic_name(decl.name) {
+        // An application entry with a valued return uses the conventional i32
+        // status, even when the value comes from a call.
+        if m.id == 0 and text_util.text_eq(decl.name,"main") {
+            for i in 1..m.node_count {
+                let item = loader.mod_node(m,nodes,i) else { continue }
+                if item.tag == 23 and item.a != 0 and item.start >= node.start and item.end <= node.end {
+                    result = checked_type(ir.ty_i32())
+                    break
+                }
+            }
+        } else {
+            result = inferred_result(m,node,tokens,nodes,params,start,pointer_bits)
+        }
     }
     if has_error(result.error) { return result.error }
     if external and constrained(result.contract) { return some(report(m.id, node, "E_FFI", "external results cannot carry a range contract")) }

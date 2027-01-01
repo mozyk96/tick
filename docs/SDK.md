@@ -1008,6 +1008,27 @@ integer operations and fixed buffers. It is not a complete kernel: hardware
 privilege transitions, MMIO, interrupts, kernel-specific linker layout,
 SIMD context policy and boot integration remain outside this tested example.
 
+### High-level Glide apps (2.0 development)
+
+Use `std.glide.app` to open a window without exposing TLGP or writing a
+render loop. The hosted AMD64 linker detects the native graphics symbols,
+so a separate manifest graphics setting is not required.
+
+```tick
+use std.glide.app as glide
+
+fn main() {
+    return glide.run("Side", width: 1000, height: 700, backend: "vulkan")
+}
+```
+
+An optional `interface: "interface.gld"` supplies a GLD layout. Use
+`glide.run_with_actions(title, interface, callback, ...)` to receive named
+widget actions in a typed `fn(text): void` callback. The API owns opening,
+drawing, events, resizing, input, hot reload and cleanup. It is currently
+a single-window runner; arbitrary live binding mutation and multi-window
+sessions are not exposed yet. See [the development tutorial](TICK_2_0.md).
+
 The shared Glide runner is `std.glide.runner.run()`. Both platform entry
 points use it; Win64 uses HLSL rather than GLSL for custom effects.
 Build `examples/glide-windows` via bootstrap/build_tlgp_windows.sh on a
