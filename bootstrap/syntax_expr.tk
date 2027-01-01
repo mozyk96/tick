@@ -387,7 +387,7 @@ fn conditional(tokens: ref lexer.Lexeme[], nodes: ref mut Node[], first: usize, 
     let branch = token_at(tokens, otherwise)
     if branch.token.kind != 137 and branch.token.kind != 148 { return diagnostic(7, branch) }
     let last = if branch.token.kind == 148 { otherwise } else { skip_newlines(tokens, advance(otherwise)) }
-    let no = if branch.token.kind == 148 {
+    let no = if branch.token.kind == 148 or token_at(tokens,last).token.kind == 136 {
         conditional(tokens, nodes, last, depth + 1)
     } else {
         value_block(tokens, nodes, last, depth)

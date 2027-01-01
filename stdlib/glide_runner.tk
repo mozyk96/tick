@@ -453,6 +453,10 @@ public fn request_minimize(requests: ref mut WindowRequest[], id: usize): bool {
     return requests.len() < 32 and requests.push(WindowRequest(3,id,WindowSpec("",0,0,"")))
 }
 
+public fn request_quit(requests: ref mut WindowRequest[]): bool {
+    return requests.len() < 32 and requests.push(WindowRequest(6,0,WindowSpec("",0,0,"")))
+}
+
 public fn request_maximize(requests: ref mut WindowRequest[], id: usize, yes: bool = true): bool {
     return requests.len() < 32 and requests.push(WindowRequest(if yes { u8(4) } else { u8(5) },id,WindowSpec("",0,0,"")))
 }
@@ -626,6 +630,7 @@ fn session_loop(windows: ref mut SessionWindow[], bindings: ref mut gld.Binding[
         // can reuse a freed native slot, but not its public window ID.
         for at in usize(0)..requests.len() {
             let request = requests.get(at) else { return 6 }
+            if request.kind == 6 { return 0 }
             if request.kind != 0 {
                 for i in usize(0)..windows.len() {
                     let item = windows.get(i) else { return 6 }

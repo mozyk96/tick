@@ -1,4 +1,4 @@
-# Tick — 2.0 development
+# Tick 2.0.0
 
 **A native, self-hosted systems programming language.**
 
@@ -10,13 +10,13 @@ fn main() {
 }
 ```
 
-## Try the 2.0 development candidate
+## Build Tick from source
 
-This branch is not a stable release. The published SDK remains 1.3.0;
-`bin/tick` is the existing bootstrap seed launcher, not the new compiler.
+The 2.0.0 release focuses on the core native Linux SDK and a simpler Glide API.
+Experimental target and language limitations are documented in [the release notes](RELEASE_2.0.0.md).
 
 ```sh
-sh bootstrap/bootstrap.sh --dev
+sh bootstrap/bootstrap.sh
 export TICK_STDLIB="$PWD/stdlib"
 build/tick --help
 ```
@@ -36,12 +36,12 @@ The local development-candidate gate is
 `bash bootstrap/verify_2x_candidate.sh --package`. It does not publish
 a release or replace the verified seed.
 
-## Install the published 1.3.0 SDK
+## Install the Linux SDK
 
-Download the [Linux x86-64 1.3.0 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-1.3.0-Linux-x86_64.tar.gz), verify its [published SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/SHA256SUMS), and extract it:
+Download the [Linux x86-64 2.0.0 archive](https://raw.githubusercontent.com/mozyk96/tick/linux-x86_64/Tick-2.0.0-Linux-x86_64.tar.gz), verify its [published SHA-256](https://github.com/mozyk96/tick/blob/linux-x86_64/SHA256SUMS), and extract it:
 
 ```sh
-tar -xzf Tick-1.3.0-Linux-x86_64.tar.gz
+tar -xzf Tick-2.0.0-Linux-x86_64.tar.gz
 sh Tick-Setup/install.sh
 ```
 
@@ -78,7 +78,7 @@ small platform adapters bridge operating-system and graphics APIs.
 - **Setup:** native Glide installation UI and a shared verified CLI backend.
 
 **Tick 1.0.0 establishes the stable 1.x API baseline.**
-See [1.3.0 changes](RELEASE_1.3.0.md), [1.2.0 changes](RELEASE_1.2.0.md), [1.1.4 changes](RELEASE_1.1.4.md), [1.1.3 changes](RELEASE_1.1.3.md), [1.1.2 changes](RELEASE_1.1.2.md), [1.1.1 changes](RELEASE_1.1.1.md) and [1.1.0 changes](RELEASE_1.1.0.md) and [Linux downloads](https://github.com/mozyk96/tick/tree/linux-x86_64).
+See [2.0.0 changes](RELEASE_2.0.0.md), [1.3.0 changes](RELEASE_1.3.0.md), [1.2.0 changes](RELEASE_1.2.0.md), [1.1.4 changes](RELEASE_1.1.4.md), [1.1.3 changes](RELEASE_1.1.3.md), [1.1.2 changes](RELEASE_1.1.2.md), [1.1.1 changes](RELEASE_1.1.1.md) and [1.1.0 changes](RELEASE_1.1.0.md) and [Linux downloads](https://github.com/mozyk96/tick/tree/linux-x86_64).
 Linux x86-64 is the verified reference host. Physical Vulkan, native
 Windows DirectX and additional hosted architectures require separate runtime
 verification. Read [known limits](KNOWN_ISSUES.md) and the

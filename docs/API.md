@@ -1,4 +1,4 @@
-# Tick 1.3.0 standard library
+# Tick 2.0.0 standard library
 
 Use the [SDK guide](SDK.md) for error codes, limits, platform support and resource lifetimes. Set `TICK_STDLIB` to the absolute path of `stdlib`. Each section names its canonical `use std.name` import. A public `call` also accepts the import qualifier as its function name. Qualified record types use `.`. The signatures below omit implementation bodies.
 
@@ -1943,6 +1943,8 @@ public fn run_session(windows: ref Window[], bindings: ref mut Binding[], on_act
 public fn set_title(requests: ref mut WindowRequest[], id: usize, title: text): bool
 public fn minimize(requests: ref mut WindowRequest[], id: usize): bool
 public fn maximize(requests: ref mut WindowRequest[], id: usize, yes: bool = true): bool
+public fn restore(requests: ref mut WindowRequest[], id: usize): bool
+public fn quit(requests: ref mut WindowRequest[]): bool
 ```
 
 ## glide_runner
@@ -1982,6 +1984,7 @@ public fn request_open(requests: ref mut WindowRequest[], spec: WindowSpec): boo
 public fn request_close(requests: ref mut WindowRequest[], id: usize): bool
 public fn request_title(requests: ref mut WindowRequest[], id: usize, title: text): bool
 public fn request_minimize(requests: ref mut WindowRequest[], id: usize): bool
+public fn request_quit(requests: ref mut WindowRequest[]): bool
 public fn request_maximize(requests: ref mut WindowRequest[], id: usize, yes: bool = true): bool
 public fn run_windows(specs: ref WindowSpec[], bindings: ref mut gld.Binding[], on_state: fn(text,ref mut gld.Binding[]): bool, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool): i32
 public fn run_session(specs: ref WindowSpec[], bindings: ref mut gld.Binding[], on_action: fn(usize,text,ref mut gld.Binding[],ref mut WindowRequest[]): bool, backend: text, adapter: text, palette_name: text, fps: u32, hardware: bool): i32

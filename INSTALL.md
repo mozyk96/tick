@@ -1,6 +1,6 @@
 # Tick Setup 1.1
 
-Tick Setup installs Tick 1.3.0 and recognizes managed 1.0.0, 1.1.0, 1.1.1, 1.1.2, 1.1.3, 1.1.4 and 1.2.0 installations. Its
+Tick Setup installs Tick 2.0.0 and recognizes managed 1.0.0, 1.1.0, 1.1.1, 1.1.2, 1.1.3, 1.1.4, 1.2.0 and 1.3.0 installations. Its
 installation policy lives in Tick (installer/backend.tk). A narrow native
 filesystem bridge supplies file-kind and executable permission operations.
 
@@ -43,6 +43,8 @@ skip all PATH changes.
 
 ```sh
 tick --version
+tick --update --check
+tick --update
 tick-setup verify
 tick-setup rollback
 tick-setup uninstall --path

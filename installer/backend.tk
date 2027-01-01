@@ -20,7 +20,7 @@ public struct Entry {
     public path: text
 }
 
-public fn version(): text { return "1.3.0" }
+public fn version(): text { return "2.0.0" }
 public fn all_components(): Options { return Options(true,true,true) }
 public fn kind(path: text): u32 {
     let mut buf = zero_bytes(4096)
@@ -164,7 +164,7 @@ fn parse_manifest(source: text, entries: ref mut Entry[], installed: bool): bool
     if not strings.equal(lines.get(0) else "", "TICK-SETUP-1") { return false }
     let target_name = if target.os == windows { "windows-x86_64" } else { "linux-x86_64" }
     if not strings.equal(lines.get(1) else "",target_name) { return false }
-    if not strings.equal(lines.get(2) else "",version()) and not (installed and (strings.equal(lines.get(2) else "","1.0.0") or strings.equal(lines.get(2) else "","1.1.0") or strings.equal(lines.get(2) else "","1.1.1") or strings.equal(lines.get(2) else "","1.1.2") or strings.equal(lines.get(2) else "","1.1.3") or strings.equal(lines.get(2) else "","1.1.4") or strings.equal(lines.get(2) else "","1.2.0"))) { return false }
+    if not strings.equal(lines.get(2) else "",version()) and not (installed and (strings.equal(lines.get(2) else "","1.0.0") or strings.equal(lines.get(2) else "","1.1.0") or strings.equal(lines.get(2) else "","1.1.1") or strings.equal(lines.get(2) else "","1.1.2") or strings.equal(lines.get(2) else "","1.1.3") or strings.equal(lines.get(2) else "","1.1.4") or strings.equal(lines.get(2) else "","1.2.0") or strings.equal(lines.get(2) else "","1.3.0"))) { return false }
     let mut required = false
     for i in usize(3)..lines.len() {
         let line = lines.get(i) else { return false }
@@ -276,39 +276,44 @@ fn verify_generation(root: text): bool {
     return verify_entries(root,entries,all_components())
 }
 
-fn installed_manifest(stage: text, entries: ref Entry[], options: Options): bool {
-    let path = manifest_path(stage) else { return false }
+fn installed_manifest(stage: text, entries: ref Entry[], options: Options): text? {
+    let path = manifest_path(stage) else { return none }
     let target_name = if target.os == windows { "windows-x86_64" } else { "linux-x86_64" }
-    let header = strings.concat("TICK-SETUP-1\n",target_name) else { return false }
-    let text1 = strings.concat(header,"\n1.3.0\n") else { return false }
-    let _ = file.write(path,text1) else error cause { return false }
+    let header = strings.concat("TICK-SETUP-1\n",target_name) else { return none }
+    let text1 = strings.concat(header,"\n2.0.0\n") else { return none }
+    let mut lines: text[] = []
+    if not lines.push(text1) { return none }
     for i in usize(0)..entries.len() {
-        let e = entries.get(i) else { return false }
+        let e = entries.get(i) else { return none }
         if not selected(e.component,options) { continue }
-        let line1 = strings.concat(e.component,"|") else { return false }
-        let line2 = strings.concat(line1,e.digest) else { return false }
-        let line3 = strings.concat(line2,"|") else { return false }
-        let line4 = strings.concat(line3,e.path) else { return false }
-        let line = strings.concat(line4,"\n") else { return false }
-        let _ = file.append(path,line) else error cause { return false }
+        let line1 = strings.concat(e.component,"|") else { return none }
+        let line2 = strings.concat(line1,e.digest) else { return none }
+        let line3 = strings.concat(line2,"|") else { return none }
+        let line4 = strings.concat(line3,e.path) else { return none }
+        let line = strings.concat(line4,"\n") else { return none }
+        if not lines.push(line) { return none }
     }
-    return true
+    let manifest = strings.join(lines,"") else error cause { return none }
+    let _ = file.write(path,manifest) else error cause { return none }
+    return some(manifest)
 }
 
 fn copy_generation(source: text, stage: text, entries: ref Entry[], options: Options): bool {
-    if not installed_manifest(stage,entries,options) { return false }
+    let expected_manifest = installed_manifest(stage,entries,options) else { return false }
     for i in usize(0)..entries.len() {
         let e = entries.get(i) else { return false }
         if not selected(e.component,options) { continue }
         let from = inside(source,e.path) else { return false }
         let to = prepare_destination(stage,e.path) else { return false }
         let _ = file.copy(from,to) else error cause { return false }
-        if not matches(to,e.digest) { return false }
+        // The complete staged generation is independently verified below.
         if strings.starts_with(e.path,"bin/") or strings.ends_with(e.path,".sh") {
             if not make_executable(to) { return false }
         }
     }
-    return verify_generation(stage)
+    let path = manifest_path(stage) else { return false }
+    let actual = file(path,4194304) else error cause { return false }
+    return strings.equal(actual,expected_manifest) and verify_entries(stage,entries,options)
 }
 
 fn relocate(source: text, destination: text): bool {
@@ -413,7 +418,7 @@ public fn detect(prefix: text): Installation {
     let mut lines: text[] = []
     let _ = strings.split(manifest,"\n",lines) else error cause { return Installation("damaged","") }
     let installed = lines.get(2) else ""
-    return Installation(if verify_generation(current) { "installed" } else { "damaged" },installed)
+    return Installation(if verify_entries(current,entries,all_components()) { "installed" } else { "damaged" },installed)
 }
 
 public fn install(source: text, prefix: text, options: Options, repair: bool = false): i32 {
@@ -455,7 +460,7 @@ public fn install(source: text, prefix: text, options: Options, repair: bool = f
         return 7
     }
     if damaged and not erase_generation(swap,true) { return 7 }
-    print("Tick 1.3.0 installed.")
+    print("Tick 2.0.0 installed.")
     return 0
 }
 

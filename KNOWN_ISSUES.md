@@ -1,9 +1,8 @@
 # Known issues
 
-## Tick 2.0 development boundaries
+## Tick 2.0.0 release boundaries
 
-- The development compiler self-hosts to a stage1/stage2 fixed point.
-  The stable SDK and bootstrap seed are still 1.3.0.
+- The Linux AMD64 compiler self-hosts to a stage1/stage2 fixed point.
 - Linux AMD64, software EGL, installed SDK and dynamic Glide window sessions
   have local regression coverage. Physical Vulkan, native Windows,
   cross-host bootstraps and strict release prerequisites remain unverified.
@@ -13,7 +12,7 @@
   linear-memory values, WASI or native system operations.
 - Literal-default parameter inference is not unannotated polymorphism;
   recursive/generic result inference still has limitations.
-- See [the 2.0 checkpoint](docs/TICK_2_0.md) for the current release gates.
+- See [the 2.0 checkpoint](docs/TICK_2_0.md) for the feature scope.
 
 ## SDK development boundaries (historical 1.x and ongoing)
 

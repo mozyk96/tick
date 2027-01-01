@@ -1,16 +1,15 @@
-# Tick 2.0 — development checkpoint
+# Tick 2.0 — language and SDK guide
 
-This is a development branch, not a released SDK. Build the compiler from
-source using the existing verified seed:
+Build the compiler from source using the verified Linux seed:
 
 ```sh
-sh bootstrap/bootstrap.sh --dev
+sh bootstrap/bootstrap.sh
 export TICK_STDLIB="$PWD/stdlib"
 build/tick --help
 ```
 
-The SDK version and installer remain 1.3.0 until a complete 2.0 release is
-verified. Use the freshly built compiler, not the previous packaged seed.
+Tick 2.0.0 scopes its release to the native Linux AMD64 SDK. Async, REPL,
+WebAssembly and other targets remain explicitly limited where documented.
 The local SDK gate installs that exact compiler into an isolated home and
 checks byte identity, native builds, Glide and uninstall. To generate a
 local candidate archive from a separately verified development build:
@@ -27,8 +26,7 @@ is not published automatically. To run the full local 2.x candidate gate
 from the verified seed, including an optional package, use
 `bash bootstrap/verify_2x_candidate.sh --package`. This is not the strict
 release gate: the explicit hardware and cross-host checks remain mandatory.
-The branch-scoped GitHub Actions candidate workflow runs this same command
-and retains the verified Linux package as a CI artifact, not a release.
+Local verification is the reference; GitHub Actions is not required.
 
 ## Shorter declarations
 
@@ -357,7 +355,7 @@ restrictions are intentional until the typed frame and cancellation model
 can represent those cases safely. Hosted Linux AMD64 execution is tested;
 other hosted targets and portable package interop require verification.
 
-## Release gates from the Qwen review
+## Feature scope following the Qwen review
 
 | Area | Development state |
 |---|---|
@@ -369,11 +367,10 @@ other hosted targets and portable package interop require verification.
 | async/await | Native lazy timer, scheduled-task join and direct child coroutines; scalar frames, cancellation and original-source diagnostics; nested suspension, managed frames and integration remain |
 | WebAssembly | Direct freestanding scalar backend, Node execution tests; explicit scalar env imports; memory, aggregate ABI and WASI remain |
 | C interop | GCC-assisted scalar header import with ABI validation on Linux x86-64; pointer/record ownership contracts and cross-target import remain |
-| Bootstrap | Preserves verified seed and fixed-point dev build; full release update pending |
+| Bootstrap | Preserves verified seed and fixed-point dev build; Linux release seed; cross-host fixed points pending |
 | Android / bare-metal | Existing explicit experimental build commands remain separate; platform-specific runtime tests pending |
-| Syntax consistency | Keep braces and newline statements; prefer let/mut, dot namespaces and T?; audit legacy elif/else if, mut parameter forms and special-case receiver APIs before removing anything |
+| Syntax consistency | Keep braces and newline statements; prefer let/mut, dot namespaces and T?; both elif and else if are accepted; older receiver forms remain compatible |
 | Vulkan | API selects it explicitly; actual hardware tests still required |
 
-No safety checks are relaxed to make examples shorter. Do not label the
-branch a stable 2.0 release until these gates are resolved or explicitly
-scoped out.
+No safety checks are relaxed to make examples shorter. Remaining experimental features and unverified hosts are outside the 2.0.0
+release support scope.

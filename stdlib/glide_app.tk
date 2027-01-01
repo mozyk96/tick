@@ -61,3 +61,11 @@ public fn minimize(requests: ref mut WindowRequest[], id: usize): bool {
 public fn maximize(requests: ref mut WindowRequest[], id: usize, yes: bool = true): bool {
     return runner.request_maximize(requests,id,yes)
 }
+
+public fn restore(requests: ref mut WindowRequest[], id: usize): bool {
+    return runner.request_maximize(requests,id,false)
+}
+
+public fn quit(requests: ref mut WindowRequest[]): bool {
+    return runner.request_quit(requests)
+}

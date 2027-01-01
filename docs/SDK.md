@@ -1513,3 +1513,5 @@ and bindings only. The SVG path currently requires OpenGL.
 glide check examples/glide2.gld --bind count 0
 glide run examples/glide2.gld --backend opengl --software --bind count 0
 ```
+
+Glide applications may queue `glide.restore(requests, id)` to unmaximize a window or `glide.quit(requests)` to end the session and close all windows.

@@ -55,7 +55,7 @@ argument   := [name ":"] expr
 Bindings are lexical and initialized at declaration. A mutable binding (`mut name` or compatibility `let mut name`)
 permits assignment. Mutable record fields and nested field paths support
 assignment and compound assignment; immutable roots cannot be modified. It is an error to redeclare a name in the same scope;
-an inner scope may shadow it. Parameters are immutable. A `const` is an immutable compile-time binding. Constants in the same
+an inner scope may shadow it. Both `elif` and `else if` introduce an additional conditional branch in statements and value expressions. Parameters are immutable. A `const` is an immutable compile-time binding. Constants in the same
 lexical scope may refer to one another regardless of declaration order;
 cycles, runtime dependencies, overflow and unsupported constant operations
 are errors. Module constants are visible in that module, including function

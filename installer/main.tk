@@ -20,7 +20,7 @@ fn help(): i32 {
 fn main(): i32 {
     let cmd = arg_at(0) else { return help() }
     if strings.equal(cmd,"--help") or strings.equal(cmd,"help") { return help() }
-    if strings.equal(cmd,"--version") { print("Tick Setup 1.3.0")
+    if strings.equal(cmd,"--version") { print("Tick Setup 2.0.0")
         return 0 }
     let install = strings.equal(cmd,"install")
     let update = strings.equal(cmd,"update")

@@ -135,7 +135,7 @@ fn conditional(source: text, tokens: ref lexer.Lexeme[], nodes: ref mut syntax_e
             test.node, yes.node, 0, 0), yes.next, 0)
     }
     let next = if branch == 148 { otherwise } else { syntax_expr.skip_newlines(tokens, syntax_expr.advance(otherwise)) }
-    let no = if branch == 148 {
+    let no = if branch == 148 or syntax_expr.token_at(tokens,next).token.kind == 136 {
         conditional(source, tokens, nodes, next, depth + 1)
     } else {
         block(source, tokens, nodes, next, depth)
