@@ -2,7 +2,7 @@
 
 ## Restarted 1.0 beta line
 
-- Beta.1 is an experimental quality milestone. Lexical recovery is limited to unterminated quoted literals; parser and semantic checks still stop at the first failure.
+- Beta.2 development checkpoints provide bounded diagnostics for independent, balanced top-level declarations and independent native function bodies. Lexical recovery is limited to unterminated quoted literals. Unbalanced delimiters, semantic declaration errors, and range checks still stop the affected phase. No partial program is emitted.
 - The 2.0.0 hardware report verified Vulkan on one NVIDIA GTX 1650 under Wayland, not all GPU configurations.
 - The historical release channel is separate. Initial migration must be explicit using the new Setup installer.
 

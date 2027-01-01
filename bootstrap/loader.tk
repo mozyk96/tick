@@ -238,7 +238,7 @@ fn syntax_diag(mod_id: usize, parsed: syntax_expr.Parsed): diag.Diag {
 }
 
 // Recover only at a physical line boundary after a malformed token.
-// Parser/type errors still terminate the current compilation.
+// The separate parser recovery pass handles lexically complete modules.
 public fn lexical_errors(m: Module, output: ref mut diag.Diag[]): bool {
     mut pos: usize = 0
     while pos < text_len(m.source) and array_len(output) < 8 {
@@ -260,6 +260,20 @@ public fn lexical_errors(m: Module, output: ref mut diag.Diag[]): bool {
             pos = next
             if byte == 10 or byte == 13 { break }
         }
+    }
+    return true
+}
+
+// Called only after a failed parse on a lexically complete module.
+public fn parser_errors(m: Module, output: ref mut diag.Diag[]): bool {
+    if array_len(output) != 0 { return false }
+    mut tokens: lexer.Lexeme[] = array_new()
+    if not lexer.collect(m.source,tokens) { return false }
+    mut errors: syntax_expr.Parsed[] = array_new()
+    if not syntax_program.recover_errors(m.source,tokens,errors) { return false }
+    for i in 0..array_len(errors) {
+        let item = array_get(errors,i) else { return false }
+        if not array_push(output,syntax_diag(m.id,item)) { return false }
     }
     return true
 }

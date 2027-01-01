@@ -2,7 +2,7 @@
 
 ## 1.0.0-beta.2 — development, not an SDK release
 
-- Report up to four independent native function-body errors in one invocation.
+- Report up to four independent native function-body errors or balanced top-level parser errors in one invocation.
 - Explain malformed call arguments and incompatible backend options with corrective hints.
 - Add structured JSON compiler diagnostics using `TICK_DIAGNOSTICS=json` or `--diagnostics=json`.
 - Add non-destructive `tick migrate` for compatible and historical keyword/operator spellings.

@@ -62,3 +62,11 @@ Verification at checkpoint 6: self-host stage1 == stage2; native integration sui
 - Native and freestanding WebAssembly compile commands accept `--diagnostics text|json` (or `--diagnostics=json`), overriding the environment. Setup/manifest and other CLI errors remain human-readable.
 - CLI rejects missing, invalid, or repeated diagnostic-format values; program arguments after `run --` do not affect compiler output.
 - Focused native tests: 5 passed, 0 failed.
+
+## Beta.2 checkpoint 9
+
+- Reports up to four independent parser errors in balanced top-level declarations. Recovery synchronizes only at a declaration after a newline with a balanced delimiter stack; mismatches/unclosed delimiters stop recovery.
+- Diagnostic-only replay uses fresh syntax arenas. The failed original parse is never lowered, cached or emitted. Lexical recovery is unchanged.
+- Focused tests cover three independent errors, a clean declaration between failures, suppression of cascades after unmatched delimiters, and no executable on failure.
+
+Verification at checkpoint 9: stage1 == stage2; full native integration suite 178 passed, 0 failed, 4 skipped; generated documentation check passed.

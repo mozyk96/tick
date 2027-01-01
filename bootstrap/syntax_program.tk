@@ -493,3 +493,72 @@ public fn parse(source: text, tokens: ref lexer.Lexeme[], nodes: ref mut syntax_
         pos = syntax_expr.skip_newlines(tokens, parsed.next)
     }
 }
+
+// Only synchronize at a new top-level declaration after a physical newline.
+// A mismatched/unclosed delimiter prevents further recovery, avoiding
+// diagnostics manufactured from the inside of a damaged function.
+fn declaration_boundary(source: text, token: lexer.Lexeme): bool {
+    let kind = token.token.kind
+    if kind == 128 or kind == 129 or kind == 130 or kind == 133 or kind == 64 { return true }
+    if kind != 2 { return false }
+    return lexer.spelling(source,token,"struct") or lexer.spelling(source,token,"enum") or
+        lexer.spelling(source,token,"type") or lexer.spelling(source,token,"extern") or lexer.spelling(source,token,"export")
+}
+
+fn recovery_boundary(source: text, tokens: ref lexer.Lexeme[], start: usize, error_at: usize): usize? {
+    mut stack: u8[256] = array_fill(0,256)
+    mut depth: usize = 0
+    mut newline = false
+    for i in start..array_len(tokens) {
+        let token = syntax_expr.token_at(tokens,i)
+        let kind = token.token.kind
+        if kind == 0 or kind >= 224 { return none }
+        if i != start and newline and depth == 0 and token.start >= error_at and declaration_boundary(source,token) { return some(i) }
+        if kind == 40 or kind == 91 or kind == 123 {
+            if depth >= 256 { return none }
+            let close: u8 = if kind == 40 { 41 } else if kind == 91 { 93 } else { 125 }
+            if not array_set(stack,depth,close) { return none }
+            let next = checked_add(depth,1) else { return none }
+            depth = next
+        } else if kind == 41 or kind == 93 or kind == 125 {
+            let last = checked_sub(depth,1) else { return none }
+            let close = array_get(stack,last) else { return none }
+            if close != kind { return none }
+            depth = last
+        }
+        newline = kind == 10
+    }
+    return none
+}
+
+// Diagnostic-only replay. Every item uses a fresh syntax arena; no partial
+// parse tree is returned, lowered, cached, or emitted.
+public fn recover_errors(source: text, tokens: ref lexer.Lexeme[], output: ref mut syntax_expr.Parsed[]): bool {
+    if array_len(output) != 0 { return false }
+    mut pos = syntax_expr.skip_newlines(tokens,0)
+    while array_len(output) < 4 {
+        let first = syntax_expr.token_at(tokens,pos)
+        if first.token.kind == 0 { return true }
+        if first.token.kind >= 224 { return false }
+        mut nodes: syntax_expr.Node[] = array_new()
+        if not array_push(nodes,syntax_expr.Node(0,0,0,0,0,0,0,0)) { return false }
+        let parsed = item(source,tokens,nodes,pos)
+        mut problem = parsed
+        if parsed.error == 0 {
+            let separator = syntax_expr.token_at(tokens,parsed.next)
+            if syntax_stmt.end_statement(separator.token.kind) {
+                let next = syntax_expr.skip_newlines(tokens,parsed.next)
+                if next <= pos { return false }
+                pos = next
+                continue
+            }
+            problem = syntax_expr.diagnostic(37,separator)
+        }
+        if not array_push(output,problem) { return false }
+        if problem.error == 9 or problem.error == 10 or problem.error == 11 { return true }
+        let next = recovery_boundary(source,tokens,pos,problem.start) else { return true }
+        if next <= pos { return false }
+        pos = next
+    }
+    return true
+}

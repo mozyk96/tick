@@ -4605,3 +4605,24 @@ def beta2_diagnostics_cli_format():
     assert result.returncode == 1 and b"error[E215]" in result.stderr, diagnostics(result)
     result = p.run_tick(["check","--help"])
     assert b"--diagnostics" in result.stdout
+
+@test
+def beta2_independent_parser_diagnostics():
+    p = Scratch('''fn first() { print(1 2) }
+fn valid() { print(3) }
+fn second() { let x = }
+fn third() { print("name": 5) }
+fn main() {}
+''')
+    result = p.run_tick(["check","main.tk"])
+    message = diagnostics(result)
+    assert result.returncode == 1 and message.count("error[E_SYNTAX]") == 3, message
+    assert all(f"main.tk:{line}:" in message for line in (1,3,4)), message
+    result = p.run_tick(["build","main.tk","-o","bad"])
+    assert result.returncode != 0 and not (p.path/"bad").exists()
+    p.write("main.tk", 'fn first() { print(1 2)\nfn second() { let x = }\n')
+    result = p.run_tick(["check","main.tk"])
+    assert result.returncode == 1 and diagnostics(result).count("error[E_SYNTAX]") == 1, diagnostics(result)
+    p.write("main.tk", 'fn first() { print(1) }\nfn main() { first() }')
+    assert_run(p.build_binary("good"),0,b"1\n")
+

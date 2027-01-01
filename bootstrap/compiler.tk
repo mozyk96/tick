@@ -87,15 +87,17 @@ fn report(error: diag.Diag, modules: ref loader.Module[]): i32 {
     if text_util.text_eq(error.code,"E_SYNTAX") {
         let m = array_get(modules,error.module_id) else { return 1 }
         if m.prog_node == 0 {
-            mut lex_errors: diag.Diag[] = array_new()
-            if loader.lexical_errors(m,lex_errors) {
-                let first = array_get(lex_errors,0) else { return 1 }
-                if first.start == error.start and text_util.text_eq(first.message,error.message) {
-                    for i in usize(1)..array_len(lex_errors) {
-                        let extra = array_get(lex_errors,i) else { break }
-                        let rendered = loader.render_diag(extra,modules,not json and diagnostic_color(),json) else { break }
-                        let _ = console.write_error("{rendered}\n")
-                    }
+            mut errors: diag.Diag[] = array_new()
+            if not loader.lexical_errors(m,errors) { return 1 }
+            if array_len(errors) == 0 {
+                if not loader.parser_errors(m,errors) { return 1 }
+            }
+            let first = array_get(errors,0) else { return 1 }
+            if first.start == error.start and text_util.text_eq(first.message,error.message) {
+                for i in usize(1)..array_len(errors) {
+                    let extra = array_get(errors,i) else { break }
+                    let rendered = loader.render_diag(extra,modules,not json and diagnostic_color(),json) else { break }
+                    let _ = console.write_error("{rendered}\n")
                 }
             }
         }
