@@ -352,7 +352,17 @@ fn call(tokens: ref lexer.Lexeme[], nodes: ref mut Node[], name: usize, member: 
         }
         args = next
         pos = arg.next
-        if token_at(tokens, pos).token.kind != 44 { break }
+        let separator = token_at(tokens, pos)
+        if separator.token.kind == 41 { break }
+        if separator.token.kind == 58 and token_at(tokens, label).token.kind == 5 {
+            return diagnostic(13, separator)
+        }
+        if separator.token.kind != 44 {
+            if separator.token.kind == 0 or separator.token.kind == 125 {
+                return diagnostic(2, separator)
+            }
+            return diagnostic(12, separator)
+        }
         pos = skip_newlines(tokens, advance(pos))
     }
     let close = token_at(tokens, pos)

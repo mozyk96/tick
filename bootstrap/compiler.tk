@@ -870,7 +870,7 @@ fn command(name: text, count: usize): i32 {
                 elif text_util.text_eq(argument, "release") { profile = 2 }
                 else { return cli_error(name,"invalid profile `{argument}`; expected debug or release") }
             } elif pending == 4 {
-                if not text_util.text_eq(argument, "native") { return cli_error(name,"invalid backend `{argument}`; expected native") }
+                if not text_util.text_eq(argument, "native") { return cli_error(name,"invalid backend `{argument}`; use --backend native") }
                 backend_seen = true
             } elif pending == 5 {
                 target_override = some(argument)

@@ -4473,3 +4473,16 @@ def beta2_migrate_compatible_syntax():
     p.write("main.tk", 'fn main() { print("unterminated) }')
     result = p.run_tick(["migrate","main.tk","-o","broken.tk"])
     assert result.returncode != 0 and not (p.path/"broken.tk").exists()
+
+@test
+def beta2_argument_syntax_diagnostics():
+    p = Scratch('fn draw(width: i32, height: i32) {}\nfn main() { draw(100 200) }')
+    result = p.run_tick(["check","main.tk"])
+    message = diagnostics(result)
+    assert result.returncode != 0 and "main.tk:2:" in message and "did you forget a comma?" in message, message
+    p.write("main.tk", 'fn draw(width: i32) {}\nfn main() { draw("width": 100) }')
+    result = p.run_tick(["check","main.tk"])
+    message = diagnostics(result)
+    assert result.returncode != 0 and "main.tk:2:" in message and "must not be quoted" in message, message
+    p.write("main.tk", 'fn draw(width: i32, height: i32) { print(width)\n print(height) }\nfn main() { draw(width: 100, height: 200) }')
+    assert_run(p.build_binary("arguments"),0,b"100\n200\n")

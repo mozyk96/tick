@@ -22,3 +22,9 @@ The resulting compiler is build/tick; set TICK_STDLIB to the repository's stdlib
 - Preserves comments and strings verbatim. Refuses lexical errors and never overwrites existing files.
 - `--check` reports whether migration is needed; `-o FILE` creates a separate file. This is deliberately not a general 1.x API migration.
 - Updated language specification and command help.
+
+## Beta.2 checkpoint 3
+
+- Function calls diagnose missing argument separators and quoted argument labels with actionable suggestions.
+- Unsupported backend diagnostics show the actual supported CLI flag (`--backend native`).
+- The full checkpoint 2 integration sweep found one message-contract regression; checkpoint 3 addresses it.
