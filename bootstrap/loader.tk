@@ -84,11 +84,17 @@ public fn find_namespace(imports: ref ImportEdge[], from_mod: usize, name: text,
     return none
 }
 
-public fn render_diag(d: diag.Diag, modules: ref Module[], color: bool = false): text? {
+public fn render_diag(d: diag.Diag, modules: ref Module[], color: bool = false, json: bool = false): text? {
     let m = array_get(modules, d.module_id) else {
+        if json { return diag.render_json(d, "<source>", "") }
         return diag.render(d, "<source>", "", color)
     }
-    if text_len(m.source_map) != 0 { return diag.render(async_lower.remap(d,m.source_map),m.path,m.original,color) }
+    if text_len(m.source_map) != 0 {
+        let mapped = async_lower.remap(d,m.source_map)
+        if json { return diag.render_json(mapped,m.path,m.original) }
+        return diag.render(mapped,m.path,m.original,color)
+    }
+    if json { return diag.render_json(d,m.path,m.source) }
     return diag.render(d, m.path, m.source, color)
 }
 

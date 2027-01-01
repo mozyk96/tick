@@ -62,7 +62,9 @@ fn diagnostic_color(): bool {
 }
 
 fn report(error: diag.Diag, modules: ref loader.Module[]): i32 {
-    let message = loader.render_diag(error, modules, diagnostic_color()) else "{error.code}: {error.message}"
+    let mode = host_io.environment("TICK_DIAGNOSTICS") else "text"
+    let json = text_util.text_eq(mode,"json")
+    let message = loader.render_diag(error, modules, not json and diagnostic_color(), json) else "{error.code}: {error.message}"
     let _ = console.write_error("{message}\n")
     if text_util.text_eq(error.code,"E_SYNTAX") {
         let m = array_get(modules,error.module_id) else { return 1 }
@@ -73,7 +75,7 @@ fn report(error: diag.Diag, modules: ref loader.Module[]): i32 {
                 if first.start == error.start and text_util.text_eq(first.message,error.message) {
                     for i in usize(1)..array_len(lex_errors) {
                         let extra = array_get(lex_errors,i) else { break }
-                        let rendered = loader.render_diag(extra,modules,diagnostic_color()) else { break }
+                        let rendered = loader.render_diag(extra,modules,not json and diagnostic_color(),json) else { break }
                         let _ = console.write_error("{rendered}\n")
                     }
                 }

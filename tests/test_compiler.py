@@ -4486,3 +4486,23 @@ def beta2_argument_syntax_diagnostics():
     assert result.returncode != 0 and "main.tk:2:" in message and "must not be quoted" in message, message
     p.write("main.tk", 'fn draw(width: i32, height: i32) { print(width)\n print(height) }\nfn main() { draw(width: 100, height: 200) }')
     assert_run(p.build_binary("arguments"),0,b"100\n200\n")
+
+@test
+def beta2_json_diagnostic_records():
+    import json
+    source = 'fn first(): i32 { return "не число" }\nfn second(): bool { return "wrong" }\nfn main() {}\n'
+    p = Scratch(source)
+    result = p.run_tick(["check","main.tk"],env={"TICK_DIAGNOSTICS":"json","TICK_COLOR":"always"})
+    assert result.returncode != 0, diagnostics(result)
+    records = [json.loads(line) for line in result.stderr.splitlines() if line.startswith(b"{")]
+    assert len(records) == 2, diagnostics(result)
+    first = records[0]
+    assert first["severity"] == "error" and first["code"] == "E215" and first["path"].endswith("main.tk"), first
+    assert first["start"]["line"] == 1 and first["end"]["line"] == 1, first
+    data = source.encode()
+    span = data[first["start"]["byte"]:first["end"]["byte"]].decode()
+    assert "не число" in span, (first,span)
+    assert records[1]["start"]["line"] == 2, records
+    assert b"\x1b" not in result.stderr, diagnostics(result)
+    result = p.run_tick(["check","main.tk"],env={"TICK_DIAGNOSTICS":"text","TICK_COLOR":"never"})
+    assert b"error[E215]" in result.stderr and b"^" in result.stderr

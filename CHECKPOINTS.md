@@ -28,3 +28,9 @@ The resulting compiler is build/tick; set TICK_STDLIB to the repository's stdlib
 - Function calls diagnose missing argument separators and quoted argument labels with actionable suggestions.
 - Unsupported backend diagnostics show the actual supported CLI flag (`--backend native`).
 - The full checkpoint 2 integration sweep found one message-contract regression; checkpoint 3 addresses it.
+
+## Beta.2 checkpoint 4
+
+- `TICK_DIAGNOSTICS=json tick check FILE.tk` emits structured compiler diagnostic records on stderr for editors and external tooling.
+- Records include severity, code, path, message and start/end locations (one-based Unicode scalar lines/columns and zero-based UTF-8 byte offsets). Async source-map remapping is shared with terminal rendering.
+- Other CLI/setup output is still human-readable; consumers should parse the JSON record lines only. Default terminal output is unchanged.
