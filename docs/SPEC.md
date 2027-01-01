@@ -651,17 +651,21 @@ address access and Linux x86-64 syscalls; it does not provide a proof of
 address validity or ownership.
 Anonymous functions and capturing closures remain explicitly unsupported
 (`E_UNSUPPORTED`). Named typed function values are separate from anonymous
-closures. The experimental native `async fn` syntax constructs a lazy
-`std.task.Task`. Top-level `await` statements suspend on `std.task.Awaitable`
-values (timers or scheduled-task joins) and resume in a generated, normally
+closures. Direct Tick callable fields may refer to their containing
+record in their parameter/result signatures: their physical layout is one
+word, while the full signature is resolved and checked separately. True
+by-value record cycles remain invalid. The experimental native `async fn` syntax constructs a lazy
+`std.task.Awaitable` descriptor. Top-level `await` statements suspend on
+values of this type (timers, scheduled-task joins or child coroutines) and resume in a generated, normally
 type-checked poll function. `let value = await task.join(id)` receives the
-joined task's i32 outcome; timers produce zero, and unsuccessful dependencies propagate failure or
-cancellation. The frame currently supports up to sixteen `u32`, `u64`,
+joined task's i32 outcome; `await worker()` starts a lazy child coroutine
+and restores its result. Timers produce zero. Unsuccessful dependencies
+propagate failure or cancellation, and canceling a parent also cancels
+its directly awaited children (not independently scheduled joins). The frame currently supports up to sixteen `u32`, `u64`,
 `i32` or `bool` parameters/locals and up to 256 suspension points. Simple
 local initializer types may be inferred. The outcome is `i32` (or zero for
 `void`). A parameterless async `main` runs through a native executor and returns its
-process status. Nested suspension, directly awaiting an unscheduled
-future and resource-bearing frames are rejected rather than emulated with
+process status. Nested suspension and resource-bearing frames are rejected rather than emulated with
 blocking. See [Tick 2.0](TICK_2_0.md) for the executor
 and current restrictions.
 Generic inference handles scalar expressions, nested calls, local record

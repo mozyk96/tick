@@ -1288,6 +1288,14 @@ public struct Frame {
     public o: u64
     public p: u64
 }
+public struct Awaitable {
+    kind: u8
+    milliseconds: u32
+    dependency: usize?
+    poll: fn(Frame,u64): Step
+    initial: Frame
+}
+public type Timer = Awaitable
 public struct Step {
     frame: Frame
     status: u8
@@ -1295,6 +1303,7 @@ public struct Step {
     value: i32
     dependency: usize?
     resume_slot: u8
+    child: Awaitable?
 }
 public struct Task {
     poll: fn(Frame,u64): Step
@@ -1304,6 +1313,7 @@ public struct Task {
     value: i32
     dependency: usize?
     resume_slot: u8
+    owns_dependency: bool
 }
 public struct Outcome {
     public status: u8
@@ -1327,17 +1337,12 @@ public fn cancel(tasks: ref mut Task[], id: usize): bool
 public fn advance(tasks: ref mut Task[], now: u64): Result<usize,Error>
 public fn next_deadline(tasks: ref Task[]): u64?
 public fn run(tasks: ref mut Task[]): Result<void,Error>
-public struct Awaitable {
-    milliseconds: u32
-    dependency: usize?
-}
-public type Timer = Awaitable
 public fn sleep(milliseconds: u32): Awaitable
 public fn join(id: usize): Awaitable
 public fn suspend_await(next: Frame,wait: Awaitable,slot: u8 = 255): Step
-public fn create(poll: fn(Frame,u64): Step, initial: Frame): Task
-public fn schedule(tasks: ref mut Task[], future: Task): Result<usize,Error>
-public fn execute(future: Task): i32
+public fn create(poll: fn(Frame,u64): Step, initial: Frame): Awaitable
+public fn schedule(tasks: ref mut Task[], future: Awaitable): Result<usize,Error>
+public fn execute(future: Awaitable): i32
 ```
 
 ## collections

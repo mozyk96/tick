@@ -4126,3 +4126,92 @@ async fn main() {
     scratch = Scratch("async fn main(x: i32) { return x }")
     result = scratch.run_tick(["check","main.tk"])
     assert result.returncode == 1 and "async main must have no parameters" in diagnostics(result), diagnostics(result)
+
+@test
+def tick20_recursive_callable_record_layout():
+    scratch = Scratch("""
+struct Frame { value: i32 }
+struct Step {
+    poll: fn(Frame): Step
+    frame: Frame
+}
+fn work(f: Frame): Step { return Step(work,f) }
+fn main() {
+    let s = work(Frame(42))
+    let callback = s.poll
+    let next = callback(s.frame)
+    print(next.frame.value)
+}
+""")
+    for name, flags in [("debug",()),("release",("--release",))]:
+        assert_run(scratch.build_binary(name,flags),0,b"42\n")
+    expect_error("struct Recursive { item: Recursive }\nfn main() {}", "E225")
+    expect_error("struct Wrong { callback: fn(i32): Missing }\nfn main() {}", "E204")
+
+@test
+def tick20_direct_async_composition():
+    scratch = Scratch("""
+use std.task
+use project.worker
+async fn middle(x: i32): i32 {
+    let value = await worker.child(x)
+    return value
+}
+async fn main() {
+    print("start")
+    let value = await middle(-42)
+    print(value)
+    await worker.child(7)
+    return 0
+}
+""")
+    scratch.write("worker.tk", """
+use std.task
+public async fn child(x: i32): i32 {
+    print(x)
+    await task.sleep(1)
+    return x
+}
+""")
+    for name, flags in [("debug",()),("release",("--release",))]:
+        assert_run(scratch.build_binary(name,flags),0,b"start\n-42\n-42\n7\n")
+
+@test
+def tick20_direct_async_owned_cancellation():
+    scratch = Scratch("""
+use std.task
+async fn leaf(): i32 {
+    print("leaf")
+    await task.sleep(100)
+    print("must not resume")
+    return 1
+}
+async fn branch(): i32 {
+    let value = await leaf()
+    print("branch must not resume")
+    return value
+}
+async fn parent(): i32 {
+    let value = await branch()
+    print("parent must not resume")
+    return value
+}
+fn main() {
+    let mut tasks: task.Task[] = array_new()
+    let id = task.schedule(tasks,parent()) else error cause { return 1 }
+    let _ = task.advance(tasks,100) else error cause { return 2 }
+    let _ = task.advance(tasks,100) else error cause { return 3 }
+    let _ = task.advance(tasks,100) else error cause { return 4 }
+    if tasks.len() != 3 or not task.cancel(tasks,id) { return 5 }
+    let _ = task.advance(tasks,1000) else error cause { return 6 }
+    for i in usize(0)..tasks.len() {
+        let result = task.outcome(tasks,i) else { return 7 }
+        if result.status != task.canceled() { return 8 }
+    }
+    let invalid = task.schedule(tasks,task.sleep(1))
+    let _ = invalid else error cause { return 0 }
+    return 9
+}
+""")
+    for name, flags in [("debug",()),("release",("--release",))]:
+        assert_run(scratch.build_binary(name,flags),0,b"leaf\n")

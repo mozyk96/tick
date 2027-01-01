@@ -1039,12 +1039,19 @@ fn layout_record(decl: Declaration, depth: usize, modules: ref loader.Module[], 
         if (type_node.op & 12) != 0 {
             return some(report(mod_id, type_node, "E223", "arrays cannot be structure fields or function results"))
         }
-        let err = layout_dependency(m, type_node, depth, modules, tokens, nodes, imports, declarations,
-            layouts, fields, slots, pointer_bits, wide_scalars)
-        if has_error(err) { return err }
-        let typed = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_field(), wide_scalars)
-        if has_error(typed.error) { return typed.error }
-        let ty = typed.contract.ty
+        // A Tick callable occupies a single word even when its signature
+        // mentions the containing record. Resolve that signature only after
+        // the record layouts are complete; no placeholder reaches lowering.
+        let deferred = type_node.tag == 14 and loader.mod_token(m, tokens, type_node.label).token.kind == 128
+        mut ty = ir.ty_tick_function(0)
+        if not deferred {
+            let err = layout_dependency(m, type_node, depth, modules, tokens, nodes, imports, declarations,
+                layouts, fields, slots, pointer_bits, wide_scalars)
+            if has_error(err) { return err }
+            let typed = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_field(), wide_scalars)
+            if has_error(typed.error) { return typed.error }
+            ty = typed.contract.ty
+        }
         let end = checked_add(words, ir.ty_words(ty)) else { return some(too_large) }
         if end > 128 { return some(too_large) }
         if not add_text_slots(ty, words, layouts, slots, record_slots) or
@@ -1695,6 +1702,34 @@ fn complete_entry(modules: ref loader.Module[], nodes: ref syntax_expr.Node[], s
     return none
 }
 
+// Complete direct Tick callable record fields after all physical record
+// layouts exist. C ABI callback fields retain their ordinary layout checks.
+fn complete_callable_fields(decl: Declaration, modules: ref loader.Module[], tokens: ref lexer.Lexeme[],
+    nodes: ref syntax_expr.Node[], imports: ref loader.ImportEdge[], declarations: ref Declaration[],
+    layouts: ref mut Layout[], fields: ref mut Field[], slots: ref mut u16[], pointer_bits: u8, wide_scalars: bool): diag.Diag? {
+    let oom = allocation(decl.mod_id, decl.node)
+    let m = array_get(modules, decl.mod_id) else { return some(oom) }
+    let layout = array_get(layouts, decl.id) else { return some(oom) }
+    mut next = decl.node.a
+    mut index = layout.field_start
+    while next != 0 {
+        let link = loader.mod_node(m, nodes, next) else { return some(oom) }
+        let field = loader.mod_node(m, nodes, link.a) else { return some(oom) }
+        let ty = loader.mod_node(m, nodes, field.a) else { return some(oom) }
+        if ty.tag == 14 and loader.mod_token(m, tokens, ty.label).token.kind == 128 {
+            let typed = resolve_type(m, ty, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_field(), wide_scalars)
+            if has_error(typed.error) { return typed.error }
+            let old = array_get(fields, index) else { return some(oom) }
+            if typed.contract.ty.kind != ir.ty_kind_function() or typed.contract.ty.len != 1 or
+                not array_set(fields, index, Field(old.name, typed.contract.ty, old.offset, old.variant_payload, old.private_owner, old.native_offset)) { return some(oom) }
+        }
+        let following = checked_add(index, 1) else { return some(oom) }
+        index = following
+        next = link.b
+    }
+    return none
+}
+
 // The caller provides empty arenas. A diagnostic aborts the pass and the
 // caller discards the arenas. Function bodies are lowered in a later pass.
 public fn declarations(modules: ref loader.Module[], imports: ref loader.ImportEdge[], tokens: ref lexer.Lexeme[],
@@ -1713,7 +1748,18 @@ public fn declarations(modules: ref loader.Module[], imports: ref loader.ImportE
         } elif symbol.node.tag == 43 {
             let err = layout_record(symbol, 0, modules, tokens, nodes, imports, symbols, layouts, fields, slots, pointer_bits, wide_scalars)
             if has_error(err) { return err }
-        } else {
+        }
+    }
+    for i in 0..array_len(symbols) {
+        let symbol = array_get(symbols, i) else { return some(diag.make(0, "E_INTERNAL", 0, 0, "missing declaration")) }
+        if symbol.node.tag == 43 {
+            let err = complete_callable_fields(symbol, modules, tokens, nodes, imports, symbols, layouts, fields, slots, pointer_bits, wide_scalars)
+            if has_error(err) { return err }
+        }
+    }
+    for i in 0..array_len(symbols) {
+        let symbol = array_get(symbols, i) else { return some(diag.make(0, "E_INTERNAL", 0, 0, "missing declaration")) }
+        if symbol.node.tag != 43 and symbol.node.tag != 45 and symbol.node.tag != 46 {
             let err = signature(symbol, modules, tokens, nodes, imports, symbols, layouts, fields, slots, signatures, params, pointer_bits, wide_scalars)
             if has_error(err) { return err }
         }

@@ -248,7 +248,7 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
         if entry and not generated(out,map,"{visibility}fn main(): i32 {{ return _tick_async_task.execute({factory}()) }}\n",begin) { return storage(id) }
         let factory_visibility = if entry { "" } else { visibility }
         if not generated(out,map,"{factory_visibility}fn {factory}",begin) or not copy(source,token(tokens,open).start,param_end,out,map) or
-            not generated(out,map,": _tick_async_task.Task {{\nreturn _tick_async_task.create({helper},",begin) or not frame(slots,0,out,map,begin) or
+            not generated(out,map,": _tick_async_task.Awaitable {{\nreturn _tick_async_task.create({helper},",begin) or not frame(slots,0,out,map,begin) or
             not generated(out,map,")\n}}\nfn {helper}(_tick_async_frame: _tick_async_task.Frame, _tick_async_now: u64): _tick_async_task.Step {{\nif _tick_async_frame.pc == 0 {{\n",begin) or
             not restore(slots,out,map) { return storage(id) }
         cursor = advance(cursor)

@@ -270,7 +270,10 @@ and an `i32` or `void` outcome. `await task.join(id)` waits for another
 scheduled task; `let value = await task.join(id)` restores its i32 result
 without replaying either task. Failure/cancellation propagates to the
 waiter, and invalid or cyclic dependency IDs fail the task. A timer has the void completion value zero.
-Nested suspension, directly awaiting an unscheduled future, capturing closures, managed
+Direct composition also works: `let value = await work(100)` starts a lazy
+child coroutine on the same executor; its result is restored on completion.
+Parent cancellation propagates down directly owned child chains while
+independent joins remain independent. Nested suspension, capturing closures, managed
 resources or `defer` across suspension are rejected. Parameterless
 `async fn main()` is supported: the compiler generates the native executor
 entry point and forwards its completed i32 result as the process status. These
@@ -287,7 +290,7 @@ other hosted targets and portable package interop require verification.
 | Result / Option | Already supported as Result<T,E> and T?; no duplicate spelling introduced |
 | Diagnostics and TKC | Improved; color, stderr, token spans, tab alignment; multi-error recovery pending |
 | REPL | Native persistent scalar values, mutable assignment, declarations and multiline cells; aggregate/handle state and portability remain |
-| async/await | Native lazy timer and scheduled-task join coroutines with scalar frame, cancellation and original-source diagnostics; direct future composition, nested suspension, managed frames and integration remain |
+| async/await | Native lazy timer, scheduled-task join and direct child coroutines; scalar frames, cancellation and original-source diagnostics; nested suspension, managed frames and integration remain |
 | WebAssembly | Direct freestanding scalar backend, Node execution tests; memory, aggregate ABI, imports and WASI remain |
 | C interop | GCC-assisted scalar header import with ABI validation on Linux x86-64; pointer/record ownership contracts and cross-target import remain |
 | Bootstrap | Preserves verified seed and fixed-point dev build; full release update pending |
