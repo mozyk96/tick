@@ -27,6 +27,29 @@ is not published automatically. To run the full local 2.x candidate gate
 from the verified seed, including an optional package, use
 `bash bootstrap/verify_2x_candidate.sh --package`. This is not the strict
 release gate: the explicit hardware and cross-host checks remain mandatory.
+The branch-scoped GitHub Actions candidate workflow runs this same command
+and retains the verified Linux package as a CI artifact, not a release.
+
+## Shorter declarations
+
+```tick
+fn greet(name = "World") {
+    return name
+}
+
+fn main() {
+    print(greet())
+    print(greet(name: "Tick"))
+}
+```
+
+Ordinary parameters can infer their fixed types from literal defaults.
+Native async functions also support i32 and bool literal-default inference
+and explicitly typed defaults for their supported scalar parameters.
+Nonliteral defaults, generic/variadic functions, native ABI parameters and
+defaults with no unique type (such as `none`) still need annotations.
+Return types are inferred separately, without silently converting numeric
+types or making a function polymorphic.
 
 ## First window
 
@@ -311,7 +334,7 @@ other hosted targets and portable package interop require verification.
 | Area | Development state |
 |---|---|
 | Glide app lifecycle | Implemented; named callbacks, live shared bindings, one-to-eight-window sessions, dynamic window creation and controls; per-window shaders and hardware verification remain |
-| Return-type inference | Main, scalar expressions, lexical locals, constants, record construction/fields, optionals and ordinary calls; parameter inference and unsupported recursive/generic signatures remain |
+| Return-type inference | Main, scalar expressions, lexical locals, constants, record construction/fields, optionals and ordinary calls; literal-default parameter inference; parameters without defaults and unsupported recursive/generic signatures remain |
 | Result / Option | Already supported as Result<T,E> and T?; no duplicate spelling introduced |
 | Diagnostics and TKC | Improved; color, stderr, token spans, tab alignment; multi-error recovery pending |
 | REPL | Native persistent scalar values, mutable assignment, declarations and multiline cells; aggregate/handle state and portability remain |

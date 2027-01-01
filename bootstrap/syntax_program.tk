@@ -102,6 +102,11 @@ fn named_type(tokens: ref lexer.Lexeme[], nodes: ref mut syntax_expr.Node[], fir
     pos = syntax_expr.advance(pos)
     if parameter { pos = syntax_expr.skip_newlines(tokens, pos) }
     let separator = syntax_expr.token_at(tokens, pos)
+    if parameter and not mutable and separator.token.kind == 61 {
+        let value = syntax_expr.parse(tokens, nodes, syntax_expr.skip_newlines(tokens, syntax_expr.advance(pos)), 1, true)
+        if value.error != 0 { return value }
+        return syntax_expr.append(nodes, syntax_expr.Node(44, 0, name.start, value.end, 0, value.node, 0, label), value.next, 0)
+    }
     if separator.token.kind != 58 { return syntax_expr.diagnostic(50, separator) }
     pos = syntax_expr.advance(pos)
     if parameter { pos = syntax_expr.skip_newlines(tokens, pos) }
@@ -274,6 +279,8 @@ fn function(source: text, tokens: ref lexer.Lexeme[], nodes: ref mut syntax_expr
         }
         let value = named_type(tokens, nodes, pos, true)
         if value.error != 0 { return value }
+        let declaration = array_get(nodes, value.node) else { return syntax_expr.diagnostic(10, current) }
+        if generic != 0 and declaration.a == 0 { return syntax_expr.diagnostic(59, current) }
         let linked = syntax_expr.link(nodes, parameters, value) else {
             return syntax_expr.diagnostic(10, syntax_expr.token_at(tokens, pos))
         }
@@ -287,6 +294,7 @@ fn function(source: text, tokens: ref lexer.Lexeme[], nodes: ref mut syntax_expr
                 return syntax_expr.diagnostic(52, tail)
             }
             let parameter = array_get(nodes, value.node) else { return syntax_expr.diagnostic(10, tail) }
+            if parameter.a == 0 { return syntax_expr.diagnostic(52, tail) }
             let ty = array_get(nodes, parameter.a) else { return syntax_expr.diagnostic(10, tail) }
             if ty.tag != 12 or (ty.op & 94) != 0 or parameter.b != 0 {
                 return syntax_expr.diagnostic(52, tail)

@@ -217,13 +217,36 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
             let param = token(tokens,cursor)
             let param_name = word(source,tokens,cursor)
             let colon = skip(tokens,advance(cursor))
-            let type_at = skip(tokens,advance(colon))
-            let ty = word(source,tokens,type_at)
-            if kind(tokens,cursor) != 2 or kind(tokens,colon) != 58 or not scalar(ty) or not unique(slots,param_name) or slots.len() >= 16 {
-                return invalid(id,param,"async parameters require up to sixteen named u32, u64, i32 or bool scalar slots")
+            if kind(tokens,cursor) != 2 or not unique(slots,param_name) or slots.len() >= 16 {
+                return invalid(id,param,"async parameters require up to sixteen unique named scalar slots")
             }
+            mut ty = ""
+            cursor = colon
+            if kind(tokens,cursor) == 58 {
+                let type_at = skip(tokens,advance(cursor))
+                ty = word(source,tokens,type_at)
+                cursor = skip(tokens,advance(type_at))
+                if not scalar(ty) { return invalid(id,param,"async parameters support u32, u64, i32 or bool") }
+            }
+            if kind(tokens,cursor) == 61 {
+                let start = skip(tokens,advance(cursor))
+                mut defaults: syn.Node[] = array_new()
+                let parsed = syn.parse(tokens,defaults,start,1,true)
+                if parsed.error != 0 { return invalid(id,token(tokens,start),"invalid async parameter default expression") }
+                if text_len(ty) == 0 {
+                    let value = defaults.get(parsed.node) else { return storage(id) }
+                    if value.tag == 3 { ty = "i32" }
+                    elif value.tag == 144 or value.tag == 145 { ty = "bool" }
+                    elif value.tag == 8 and value.op == 45 {
+                        let operand = defaults.get(value.a) else { return storage(id) }
+                        if operand.tag == 3 { ty = "i32" }
+                    }
+                    if text_len(ty) == 0 { return invalid(id,param,"async parameter inference supports i32 and bool literal defaults; other supported types require annotations") }
+                }
+                cursor = skip(tokens,parsed.next)
+            }
+            if not scalar(ty) { return invalid(id,param,"async parameters require a supported type or an inferable default") }
             if not slots.push(Slot(param_name,ty,false,param.start)) { return storage(id) }
-            cursor = skip(tokens,advance(type_at))
             if kind(tokens,cursor) == 41 { break }
             if kind(tokens,cursor) != 44 { return invalid(id,token(tokens,cursor),"expected comma or closing parenthesis in async parameters") }
             cursor = skip(tokens,advance(cursor))
@@ -308,16 +331,12 @@ public fn expand(id: usize,source: text,tokens: ref lexer.Lexeme[]): Expansion {
                 if not copy(source,chunk,current.start,out,map) { return storage(id) }
                 let expr_at = advance(cursor)
                 mut stop = expr_at
-                mut parens: usize = 0
-                while true {
-                    let sk = kind(tokens,stop)
-                    if sk == 0 or (parens == 0 and (sk == 10 or sk == 125)) { break }
-                    if sk == 123 or sk == 125 or sk == 150 { return invalid(id,token(tokens,stop),"async return requires a scalar expression") }
-                    if sk == 40 or sk == 91 {
-                        let n = checked_add(parens,usize(1)) else { return storage(id) }
-                        parens = n
-                    } elif sk == 41 or sk == 93 { parens = checked_sub(parens,usize(1)) else 0 }
-                    stop = advance(stop)
+                if not boundary(tokens,expr_at) {
+                    mut expression: syn.Node[] = array_new()
+                    let value = syn.parse(tokens,expression,expr_at,1,false)
+                    if value.error != 0 { return invalid(id,token(tokens,expr_at),"async return requires a scalar expression without nested suspension") }
+                    stop = value.next
+                    if not boundary(tokens,stop) { return invalid(id,token(tokens,stop),"expected end of async return expression") }
                 }
                 if void_result and stop != expr_at { return invalid(id,current,"void async function cannot return a value") }
                 if value_result and stop == expr_at { return invalid(id,current,"async i32 function must return a value") }

@@ -73,7 +73,14 @@ every reachable exit. A `void` function may fall through, use bare
 Declared functions accept named arguments. A positional prefix may be
 followed by named arguments in any order. Each parameter can be supplied
 once. Explicit arguments run once in source order. An omitted parameter
-must have a default. Defaults can use literals, constants, earlier parameters,
+must have a default. An ordinary non-generic parameter may omit its type
+when its default is a literal: `fn greet(name = "World") { return name }`.
+Integer literals (including a leading minus) infer i32, decimal literals
+infer f64, and text, bool and character literals infer their corresponding
+types. The inferred signature is fixed regardless of call sites; native
+ABI, generic and variadic parameters require explicit types. Other defaults,
+including `none`, require an explicit type.
+Defaults can use literals, constants, earlier parameters,
 operators and conditional expressions. The compiler checks types and range
 contracts at the declaration, even for unused defaults. A generated entry
 evaluates only the missing values in declaration order, then forwards the
@@ -663,7 +670,9 @@ and restores its result. Timers produce zero. Unsuccessful dependencies
 propagate failure or cancellation, and canceling a parent also cancels
 its directly awaited children (not independently scheduled joins). The frame currently supports up to sixteen `u32`, `u64`,
 `i32` or `bool` parameters/locals and up to 256 suspension points. Simple
-local initializer types may be inferred. The outcome is `i32` (or zero for
+local initializer types may be inferred. Async parameters support i32 and bool
+literal-default inference, and typed defaults for supported frame scalars.
+A top-level return may use a conditional expression. The outcome is `i32` (or zero for
 `void`). A parameterless async `main` runs through a native executor and returns its
 process status. Nested suspension and resource-bearing frames are rejected rather than emulated with
 blocking. See [Tick 2.0](TICK_2_0.md) for the executor

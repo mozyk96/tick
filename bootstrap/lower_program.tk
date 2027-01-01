@@ -42,7 +42,7 @@ fn runtime_flags(source: text, token: lexer.Lexeme): u8 {
 fn valid_default(ctx: lower_expr.ExprContext, id: usize, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[], bindings: ref lower_expr.Binding[],
     imports: ref loader.ImportEdge[], declarations: ref semantic.Declaration[]): bool {
     let node = loader.mod_node(ctx.source, nodes, id) else { return false }
-    if node.tag == 3 or node.tag == 4 or node.tag == 5 or (node.tag >= 144 and node.tag <= 146) {
+    if node.tag == 3 or node.tag == 4 or node.tag == 5 or node.tag == 153 or (node.tag >= 144 and node.tag <= 146) {
         return true
     }
     if node.tag == 6 {

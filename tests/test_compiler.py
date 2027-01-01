@@ -4215,3 +4215,52 @@ fn main() {
 """)
     for name, flags in [("debug",()),("release",("--release",))]:
         assert_run(scratch.build_binary(name,flags),0,b"leaf\n")
+
+@test
+def tick20_default_parameter_type_inference():
+    p = Scratch('''use project.api as api
+fn greeting(name = "World") { return name }
+fn count(n = -7, flag = true) { return if flag { n } else { 0 } }
+fn letter(c = 'a') { return c }
+fn fraction(x = 1.5) { return x }
+fn imported() { return api.number() }
+fn main() {
+    print(greeting())
+    print(greeting(name: "Tick"))
+    print(count())
+    print(count(flag: false))
+    print(letter())
+    print(imported())
+    if fraction() != 1.5 { return 1 }
+}
+''')
+    p.write("api.tk", 'public fn number(n = 42) { return n }')
+    assert_run(p.build_binary("inferred-defaults"), 0, b"World\nTick\n-7\n0\na\n42\n")
+    for source, message in [
+        ('fn f(x = none) {}\nfn main() {}', 'cannot infer parameter type'),
+        ('extern "C" fn f(x = 1): i32\nfn main() {}', 'require explicit types'),
+        ('fn f<T>(x: T, y = 1) {}\nfn main() {}', 'generic parameters with defaults require an explicit type'),
+        ('fn f(x = 1) {}\nfn main() { f(true) }', 'expected i32, found bool'),
+    ]:
+        p.write("main.tk", source)
+        result = p.run_tick(["check", "main.tk"])
+        assert result.returncode == 1 and message in diagnostics(result), diagnostics(result)
+
+@test
+def tick20_async_default_parameters():
+    p = Scratch('''use std.task
+async fn child(n = -7, flag = true, duration: u32 = 1): i32 {
+    await task.sleep(duration)
+    return if flag { n } else { 0 }
+}
+async fn main() {
+    let a = await child()
+    print(a)
+    let b = await child(flag: false, n: 9)
+    print(b)
+}
+''')
+    assert_run(p.build_binary("async-defaults"), 0, b"-7\n0\n")
+    p.write("main.tk", 'async fn bad(x = "text") {}\nfn main() {}')
+    result = p.run_tick(["check", "main.tk"])
+    assert result.returncode == 1 and "async parameter inference supports i32 and bool" in diagnostics(result), diagnostics(result)

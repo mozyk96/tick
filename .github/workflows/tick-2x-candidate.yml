@@ -1,0 +1,37 @@
+name: Tick 2.x development candidate
+on:
+  push:
+    branches: [dev/tick-2.0]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tick-2x-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native SDK and software graphics dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential zstd nodejs curl \
+            libwayland-client0 libwayland-egl1 libwayland-server0 \
+            libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers \
+            libpango-1.0-0 libpangocairo-1.0-0 libcairo2 libglib2.0-0 \
+            libxkbcommon0 librsvg2-2 python3-pil python3-markdown-it fonts-dejavu-core
+          echo "/usr/bin" >> "$GITHUB_PATH"
+      - name: Build, test and package the development candidate
+        run: bash bootstrap/verify_2x_candidate.sh --package
+      - name: Preserve verified Linux candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: tick-2x-linux-candidate-${{ github.sha }}
+          path: build/candidate-linux/
+          if-no-files-found: error
+      - name: Verification boundary
+        run: echo "Development package only; not a stable release. Physical Vulkan, native Windows and strict release gate remain separate."

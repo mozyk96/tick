@@ -1355,6 +1355,22 @@ fn infer_local(ctx: InferContext, at: usize, name: text, tokens: ref lexer.Lexem
     return best
 }
 
+// Defaults without annotations have a stable type independent of callers.
+fn default_hint(m: loader.Module, id: usize, nodes: ref syntax_expr.Node[], depth: u8): ir.Ty? {
+    if depth >= 16 { return none }
+    let node = loader.mod_node(m,nodes,id) else { return none }
+    if node.tag == 3 { return some(ir.ty_i32()) }
+    if node.tag == 4 { return some(ir.ty_f64()) }
+    if node.tag == 5 { return some(ir.ty_text()) }
+    if node.tag == 153 { return some(ir.ty_char()) }
+    if node.tag == 144 or node.tag == 145 { return some(ir.ty_bool()) }
+    if node.tag == 8 and node.op == 45 {
+        let ty = default_hint(m,node.a,nodes,depth+1) else { return none }
+        if ty.kind == ir.ty_kind_int() or ty.kind == ir.ty_kind_f64() { return some(ty) }
+    }
+    return none
+}
+
 fn infer_parameter(ctx: InferContext, name: text, tokens: ref lexer.Lexeme[], nodes: ref syntax_expr.Node[],
     imports: ref loader.ImportEdge[], declarations: ref Declaration[], layouts: ref Layout[], params: ref Parameter[]): ir.Ty? {
     if ctx.function.tag != 42 { return none }
@@ -1371,7 +1387,10 @@ fn infer_parameter(ctx: InferContext, name: text, tokens: ref lexer.Lexeme[], no
         next = link.b
         let param = loader.mod_node(ctx.source,nodes,link.a) else { return none }
         let pname = loader.token_text(ctx.source,tokens,param.label) else { return none }
-        if text_util.text_eq(pname,name) and param.op == 0 { return infer_annotation(ctx,param.a,tokens,nodes,imports,declarations,layouts) }
+        if text_util.text_eq(pname,name) and param.op == 0 {
+            if param.a == 0 { return default_hint(ctx.source,param.b,nodes,0) }
+            return infer_annotation(ctx,param.a,tokens,nodes,imports,declarations,layouts)
+        }
     }
     return none
 }
@@ -1597,14 +1616,30 @@ public fn signature(decl: Declaration, modules: ref loader.Module[], tokens: ref
     while next != 0 {
         let link = loader.mod_node(m, nodes, next) else { return some(oom) }
         let parameter = loader.mod_node(m, nodes, link.a) else { return some(oom) }
-        let type_node = loader.mod_node(m, nodes, parameter.a) else { return some(oom) }
         let name = loader.token_text(m, tokens, parameter.label) else { return some(oom) }
-        let typed = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_parameter(), wide_scalars)
+        mut typed = checked_type(ir.ty_void())
+        mut range_annotation = false
+        if parameter.a == 0 {
+            if native or parameter.op != 0 or (node.op & 40) != 0 {
+                return some(report(m.id, parameter, "E_INFER", "native ABI and variadic parameters require explicit types"))
+            }
+            let hint = default_hint(m,parameter.b,nodes,0) else {
+                return some(report(m.id, parameter, "E_INFER", "cannot infer parameter type from this default; add an explicit type"))
+            }
+            if pointer_bits == 32 and not wide_scalars and hint.kind == ir.ty_kind_f64() {
+                return some(report(m.id, parameter, "E_TARGET_TYPE", "inferred f64 is not implemented on i686; use f32 explicitly"))
+            }
+            typed = checked_type(hint)
+        } else {
+            let type_node = loader.mod_node(m, nodes, parameter.a) else { return some(oom) }
+            range_annotation = (type_node.op & 16) != 0
+            typed = resolve_type(m, type_node, tokens, nodes, imports, declarations, layouts, fields, slots, pointer_bits, type_parameter(), wide_scalars)
+        }
         if has_error(typed.error) { return typed.error }
         if native and not native_parameter(typed.contract.ty, layouts) {
             return some(report(m.id, parameter, "E_FFI", "native ABI parameters require C ABI scalar, structure or fixed byte buffer types"))
         }
-        if exported and ((type_node.op & 16) != 0 or constrained(typed.contract)) {
+        if exported and (range_annotation or constrained(typed.contract)) {
             return some(report(m.id, parameter, "E_FFI", "exported parameters cannot assume range contracts"))
         }
         for i in start..array_len(params) {

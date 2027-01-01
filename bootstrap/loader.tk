@@ -209,9 +209,10 @@ fn syntax_diag(mod_id: usize, parsed: syntax_expr.Parsed): diag.Diag {
     if code == 37 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a newline or end of block") }
     if code == 48 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a declaration") }
     if code == 49 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a module import path") }
+    if code == 59 { return diag.make(mod_id, "E_INFER", parsed.start, parsed.end, "generic parameters with defaults require an explicit type") }
     if code == 50 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expected a colon before the type") }
     if code == 51 { return diag.make(mod_id, "E_SYNTAX", parsed.start, parsed.end, "expression-bodied functions require a result type") }
-    if code == 58 { return diag.make(mod_id, "E_UNSUPPORTED", parsed.start, parsed.end, "closures and asynchronous functions are not supported") }
+    if code == 58 { return diag.make(mod_id, "E_UNSUPPORTED", parsed.start, parsed.end, "anonymous functions or misplaced async/await are not supported; use a named function or async fn declaration") }
     if code == 57 { return diag.make(mod_id, "E_ATTRIBUTE", parsed.start, parsed.end, "unknown, conflicting, or malformed declaration attribute") }
     if code == 56 { return diag.make(mod_id, "E_FFI", parsed.start, parsed.end, "only the C ABI is supported for foreign declarations") }
     if code == 55 { return diag.make(mod_id, "E_BORROW", parsed.start, parsed.end, "ref and ref mut currently require an array parameter; escaping loans are unsupported") }
